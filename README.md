@@ -55,7 +55,7 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Overtime** | OT / offset requests |
 | **Invoices** | Create/track client invoices |
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |
-| **Student Concerns** | In-system dashboard of the student concern tickets: open concerns, summary counts, and weekly / monthly / yearly / all-time KPI per staff. Data is read live from the Google Sheet. |
+| **Student Concerns** | In-system dashboard of the student concern tickets: open and resolved concerns, summary counts, weekly / monthly / yearly / all-time KPI per staff, the live Google Sheet, the Drive proofs folder and the student form. Data is read live from the Google Sheet. |
 | **Audit Logs** | Every action recorded |
 | **Admins** | Add / edit / block-unblock / delete admin accounts; menu permissions (including Student Concerns) |
 
@@ -63,10 +63,12 @@ Local runs can use a `.env` file (see `.env.example`).
 The dashboard is part of this system and is **view-only**. Tickets are still created, e-mailed and updated by the Google Apps Script that is bound to the sheet — nothing in this app changes a ticket.
 
 - **Data source:** the Google Sheet, read by `api/concerns.js` (server-side, so the sheet link is never exposed to the browser). The newest `Form Responses N` tab that has a `Concern Category` column is used.
-- **Shown:** total / pending / needs-proof / on-process / resolved / overdue counts, the open concerns queue, and KPI per staff (resolved, Low / Medium / High, points, on time, average days) for this week, this month, this year and all time.
+- **Shown:** total / pending / needs-proof / on-process / resolved / overdue counts, the open concerns queue, the resolved list, a detail view per ticket, and KPI per staff (resolved, Low / Medium / High, points, on time, average days) for this week, this month, this year and all time.
+- **Google Sheet and Drive inside the module:** the **Google Sheet** tab shows the live sheet and the **Proofs (Drive)** tab shows the upload folder; both also have a button to open the real Google page in a new tab.
+- **Student form:** the **Submit a Concern** tab shows the Google Form inside the system as soon as the form answers without a Google sign-in (Google refuses to show its sign-in page inside a frame). Until then the tab explains what to change in Google Forms and links to the form. Answers always land in the sheet's `Form Responses` tab.
 - **Sharing:** the sheet must be shared as **"Anyone with the link can view"**, otherwise the dashboard shows "The Google Sheet is not shared". Anyone who has the link can read the sheet, so treat the link as confidential.
 - **Access:** super admins, or admins whose menu permissions include Student Concerns.
-- **Optional settings:** `CONCERNS_SHEET_ID`, `CONCERNS_RESPONSE_SHEET`, `CONCERNS_TIMEZONE` (see `.env.example`).
+- **Optional settings:** `CONCERNS_SHEET_ID`, `CONCERNS_RESPONSE_SHEET`, `CONCERNS_RESPONSE_GID`, `CONCERNS_TIMEZONE`, `CONCERNS_STAFF`, `CONCERNS_FORM_ID` (see `.env.example`).
 
 | Resource | Link |
 |---|---|

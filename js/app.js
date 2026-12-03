@@ -17,7 +17,8 @@ const STORAGE_PREFIX = "cc_";
 const STUDENT_CONCERNS = {
   formUrl: "https://docs.google.com/forms/d/1W_gKHyRmAcZQ54inas9FFoKKANw-1bxQ_QzfqWPWfi4/edit?usp=drive_web&ouid=114329096568660795376",
   sheetUrl: "https://docs.google.com/spreadsheets/d/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M/edit?gid=1256401490#gid=1256401490",
-  driveUrl: "https://drive.google.com/drive/folders/1HMXd725essjQhkb0EIH1sgpcQkrddnnx3mF5ym2D7yUMOH15RbwZA186gVjCFZdmRbTyDDE6?usp=sharing"
+  driveUrl: "https://drive.google.com/drive/folders/1HMXd725essjQhkb0EIH1sgpcQkrddnnx3mF5ym2D7yUMOH15RbwZA186gVjCFZdmRbTyDDE6?usp=sharing",
+  driveEmbedUrl: "https://drive.google.com/embeddedfolderview?id=1HMXd725essjQhkb0EIH1sgpcQkrddnnx3mF5ym2D7yUMOH15RbwZA186gVjCFZdmRbTyDDE6#list"
 };
 
 /* Small "opens in a new tab" arrow used by external links */
@@ -4675,8 +4676,12 @@ const CONCERNS_TABS = [
   ["week", "KPI: This Week"],
   ["month", "KPI: This Month"],
   ["year", "KPI: This Year"],
-  ["all", "KPI: All-Time"]
+  ["all", "KPI: All-Time"],
+  ["sheet", "Google Sheet"],
+  ["proofs", "Proofs (Drive)"],
+  ["form", "Submit a Concern"]
 ];
+const CONCERNS_EMBED_TABS = ["sheet", "proofs", "form"];
 
 const CONCERNS_KPI_TITLES = {
   week: "KPI — This Week",
@@ -4801,17 +4806,96 @@ function paintConcerns() {
   const notes = [];
   if (d.staffSource === "default") notes.push("staff list");
   if (d.handlersSource === "default") notes.push("handlers");
+  const embedTab = CONCERNS_EMBED_TABS.includes(concernsTab);
+  const body = concernsTab === "open" ? concernsOpenCard()
+    : concernsTab === "resolved" ? concernsResolvedCard()
+    : concernsTab === "sheet" ? concernsSheetCard()
+    : concernsTab === "proofs" ? concernsProofsCard()
+    : concernsTab === "form" ? concernsFormCard()
+    : concernsKpiCard(concernsTab);
   content.innerHTML = `
+    ${embedTab ? "" : `
     <div class="kpi-row">
       ${cards.map(([label, value, cls]) => `
         <div class="kpi ${cls ? "kpi-" + cls : ""}">
           <div class="kpi-label">${label}</div>
           <div class="kpi-value">${value}</div>
         </div>`).join("")}
-    </div>
-    ${concernsTab === "open" ? concernsOpenCard() : concernsTab === "resolved" ? concernsResolvedCard() : concernsKpiCard(concernsTab)}
+    </div>`}
+    ${body}
     <p class="hint concerns-meta">Source: Google Sheet, tab “${escapeHtml(d.responseSheet || "")}” · Last updated ${escapeHtml(concernsWhen(d.fetchedAt))} · View only${notes.length ? ` · Default ${notes.join(" and ")} (the sheet's Staff / Concern Categories tabs could not be read)` : ""}</p>
   `;
+}
+
+function concernsEmbedCard(title, src, openUrl, openLabel, note) {
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3>${escapeHtml(title)}</h3>
+        <div class="card-actions">
+          <a class="btn-sm" href="${escapeAttr(openUrl)}" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">${escapeHtml(openLabel)}</a>
+        </div>
+      </div>
+      <div class="card-body">
+        ${note ? `<p class="hint" style="margin-bottom:10px;">${escapeHtml(note)}</p>` : ""}
+        <iframe class="concerns-embed" src="${escapeAttr(src)}" loading="lazy" title="${escapeAttr(title)}" allow="fullscreen"></iframe>
+      </div>
+    </div>`;
+}
+
+function concernsSheetCard() {
+  const d = concernsData || {};
+  const preview = d.sheetPreviewUrl || STUDENT_CONCERNS.sheetUrl.replace("/edit", "/preview");
+  return concernsEmbedCard(
+    "Google Sheet",
+    preview,
+    d.sheetUrl || STUDENT_CONCERNS.sheetUrl,
+    "Open to edit",
+    "The live Google Sheet. Update a ticket here (status, message, resolved by) and press Refresh."
+  );
+}
+
+function concernsProofsCard() {
+  return concernsEmbedCard(
+    "Uploaded Proofs",
+    STUDENT_CONCERNS.driveEmbedUrl,
+    STUDENT_CONCERNS.driveUrl,
+    "Open in Drive",
+    "The Google Drive folder where the form stores the students' uploaded photos and videos."
+  );
+}
+
+function concernsFormCard() {
+  const d = concernsData || {};
+  const form = d.form || {};
+  const viewUrl = form.viewUrl || STUDENT_CONCERNS.formUrl;
+  if (form.public && form.embedUrl) {
+    return concernsEmbedCard(
+      "Submit a Concern",
+      form.embedUrl,
+      viewUrl,
+      "Open in new tab",
+      "Answers go straight to the Google Sheet and show up in this dashboard."
+    );
+  }
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3>Submit a Concern</h3>
+        <div class="card-actions">
+          <a class="btn-sm teal" href="${escapeAttr(viewUrl)}" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Open the form</a>
+        </div>
+      </div>
+      <div class="card-body">
+        <p class="hint">The Google Form asks for a Google sign-in, so it cannot be shown inside the system yet.</p>
+        <ol class="concerns-steps">
+          <li>Open the form in Google Forms (Edit).</li>
+          <li>Set it to “Anyone with the link can respond” and remove the sign-in requirement.</li>
+          <li>Press Refresh here — the form will appear inside this tab.</li>
+        </ol>
+        <p class="hint">Answers still go to the Google Sheet, and this dashboard reads them from there.</p>
+      </div>
+    </div>`;
 }
 
 function concernsSearchBox() {

@@ -18,6 +18,8 @@
      CONCERNS_TIMEZONE        IANA zone of the sheet (default Asia/Manila)
      CONCERNS_STAFF           comma-separated staff names, used only when the
                               "Staff" tab cannot be read
+     CONCERNS_FORM_ID         student form id (defaults to the ACTI form)
+     CONCERNS_FORM_URL        internal: overrides the form's view URL (tests)
      CONCERNS_GVIZ_BASE       internal: overrides the Google host (tests)
    ========================================================================== */
 
@@ -84,9 +86,14 @@ const STAFF_HEADERS = ["staff name", "name"];
 const CATEGORY_HEADERS = ["concern category", "category"];
 const CATEGORY_ADMIN_HEADERS = ["assigned admin", "assigned staff", "assigned to", "handlers", "handler", "admin", "staff", "assigned"];
 
+/* The student form (answers land in the sheet's "Form Responses" tab) */
+const FORM_ID = process.env.CONCERNS_FORM_ID || "1W_gKHyRmAcZQ54inas9FFoKKANw-1bxQ_QzfqWPWfi4";
+const FORM_VIEW_URL = String(process.env.CONCERNS_FORM_URL || `https://docs.google.com/forms/d/${FORM_ID}/viewform`).trim();
+
 /* Warm serverless instances reuse these */
 let resultCache = { data: null, at: 0 };
 let discovered = { name: "", at: 0 };
+let formState = { data: null, at: 0 };
 
 /* ---------- small helpers ---------- */
 
@@ -585,18 +592,56 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
   };
 }
 
+/* ---------- the student form ---------- */
+
+/* The form can only be shown inside the system when it answers without a
+   Google sign-in (Google refuses to show its sign-in page inside a frame). */
+async function checkForm(refresh) {
+  const now = Date.now();
+  if (!refresh && formState.data && now - formState.at < DISCOVER_MS) return formState.data;
+
+  const data = { public: false, embedUrl: "", viewUrl: FORM_VIEW_URL };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch(FORM_VIEW_URL + "?embedded=true", {
+      redirect: "follow",
+      signal: controller.signal,
+      headers: { Accept: "text/html" }
+    });
+    const finalUrl = String(res.url || "");
+    const signIn = /accounts\.google\.com/i.test(finalUrl) || res.status === 401 || res.status === 403;
+    if (!signIn && res.ok && /\/forms\/d\//i.test(finalUrl)) {
+      const embed = new URL(finalUrl);
+      embed.searchParams.set("embedded", "true");
+      data.public = true;
+      data.embedUrl = embed.toString();
+    }
+  } catch (_) {
+    /* keep the default: the form is not shown inside the system */
+  } finally {
+    clearTimeout(timer);
+  }
+  formState = { data, at: now };
+  return data;
+}
+
 async function buildDashboard(refresh) {
   const response = await loadResponseTable(refresh);
-  const [staffTable, catTable] = await Promise.all([
+  const [staffTable, catTable, form] = await Promise.all([
     fetchGviz({ sheet: "Staff" }).catch(() => null),
-    fetchGviz({ sheet: "Concern Categories" }).catch(() => null)
+    fetchGviz({ sheet: "Concern Categories" }).catch(() => null),
+    checkForm(refresh)
   ]);
-  return computeDashboard(
+  const data = computeDashboard(
     tableToSheet(response.table, RESPONSE_HEADERS),
     staffTable ? tableToSheet(staffTable, STAFF_HEADERS) : null,
     catTable ? tableToSheet(catTable, CATEGORY_HEADERS) : null,
     response.name
   );
+  data.form = form;
+  data.sheetPreviewUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/preview`;
+  return data;
 }
 
 /* ---------- access ---------- */
