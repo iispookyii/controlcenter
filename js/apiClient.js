@@ -13,7 +13,8 @@ async function apiFetch(path, opts = {}) {
     const res = await fetch(API_BASE + path, { ...opts, headers, credentials: "include" });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || "Request failed");
+      const detail = err.detail ? " — " + err.detail : "";
+      throw new Error((err.error || "Request failed") + detail);
     }
     return await res.json();
   } catch (e) {
@@ -156,6 +157,28 @@ export class ApiClient {
     const removed = state[collection].splice(idx, 1)[0];
     lsPersist();
     return removed;
+  }
+
+  /* ---------- Strict calls (throw when the server cannot be reached) ----------
+     Used for loading and cloud sync, where "server said nothing" and "server is
+     unreachable" must be told apart. */
+  async listStrict(collection) {
+    const res = await apiFetch(`/api/data/${collection}`);
+    return res.items || [];
+  }
+
+  async listAdminsStrict() {
+    const res = await apiFetch("/api/admins");
+    return res.admins || [];
+  }
+
+  /* Push changed collections to the server database (Supabase when configured) */
+  async sync(collections) {
+    return apiFetch("/api/sync", { method: "POST", body: JSON.stringify({ collections }) });
+  }
+
+  async syncStatus() {
+    return apiFetch("/api/sync");
   }
 
   /* ---------- Admins ---------- */

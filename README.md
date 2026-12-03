@@ -14,17 +14,38 @@ Office management system with **backend API + database** (Vercel serverless func
 ## Backend (Vercel Serverless)
 | File | Purpose |
 |------|---------|
-| `api/store.js` | JSON-file database on localhost; in-memory fallback on Vercel serverless |
+| `api/store.js` | Database layer: Supabase when configured, `db.json` on localhost, in-memory fallback on serverless |
+| `api/supabase.js` | Zero-dependency Supabase (PostgREST) client |
 | `api/auth.js` | Google-only login / session / logout (main admin restricted) |
-| `api/admins.js` | Admin CRUD + block/unblock |
+| `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
 | `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, invoices, leaves, overtime, tasks, audit |
-| `vercel.json` | Routes `/api/*` to serverless functions |
+| `api/sync.js` | Saves the browser's changes to the database; reports storage status |
+| `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |
 | `js/apiClient.js` | API fetch client with localStorage fallback (works offline) |
+| `vercel.json` | Routes `/api/*` to serverless functions |
+
+## Database (Supabase)
+The API stores all records in **Supabase (Postgres)** when the environment variables below are set. Without them it falls back to `db.json` (localhost) or memory (serverless), and the dashboard footer shows **"No database — connect Supabase"**.
+
+### Setup
+1. Create a Supabase project → **SQL Editor** → paste and run [`supabase/schema.sql`](supabase/schema.sql) (creates `public.cc_records`).
+2. Vercel → **Project → Settings → Environment Variables** → add for Production, Preview and Development:
+   - `SUPABASE_URL` — Project Settings → Data API → Project URL
+   - `SUPABASE_SERVICE_ROLE_KEY` — Project Settings → API Keys → `service_role` (server-only; never put it in the frontend)
+3. Redeploy. The dashboard footer chip changes to **"Supabase connected"**.
+
+Local runs can use a `.env` file (see `.env.example`).
+
+### How the data flows
+- Every change is saved in the browser immediately, then pushed to `POST /api/sync` about a second later; the server replaces only the changed collections in `cc_records`.
+- Opening the dashboard reads the records back from Supabase, so the data is shared by every device that signs in.
+- Users, admins and sessions are managed by the API only; they are never bulk-replaced from the browser.
+- Attachments larger than 200 KB (proof-of-payment images, signatures) and SOA PDFs stay on the device that uploaded them; the rest of the record still syncs.
 
 ## Modules
 | Module | What it does |
-|---|---|
-| **Dashboard** | KPI cards, recent activity, staff tasks |
+|---|--------|
+| **Dashboard** | KPI cards, recent activity, staff tasks, Student Concerns resources |
 | **Auto Voucher** | Vouchers with auto-save draft; posts to Cash Flow |
 | **Cash Flow** | Money-in / money-out statement |
 | **Auto Payroll** | Auto-computes gross/deductions/net for permanent staff |
@@ -33,8 +54,19 @@ Office management system with **backend API + database** (Vercel serverless func
 | **Overtime** | OT / offset requests |
 | **Invoices** | Create/track client invoices |
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |
+| **Student Concerns** | Opens the ACTI Student Concerns web app (Google Apps Script) in a new tab — ticket tracking, status updates, email notifications and KPI reports. The dashboard also links to the student submission form, the responses sheet and the proofs folder. |
 | **Audit Logs** | Every action recorded |
 | **Admins** | Add / edit / block-unblock / delete admin accounts |
+
+### Student Concerns links
+| Resource | Link |
+|---|---|
+| Concerns Dashboard (staff) | https://script.google.com/a/macros/actinst.com/s/AKfycbzgsDHA6_p4BPZno0JRXtnnZxrLLvh2KZkGvPYYzurLg6htit-rUC9vsmISMaVIPE9H/exec |
+| Student Submission Form | https://docs.google.com/forms/d/1W_gKHyRmAcZQ54inas9FFoKKANw-1bxQ_QzfqWPWfi4/edit?usp=drive_web&ouid=114329096568660795376 |
+| Responses Sheet | https://docs.google.com/spreadsheets/d/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M/edit?gid=1256401490#gid=1256401490 |
+| Uploaded Proofs (Drive) | https://drive.google.com/drive/folders/1HMXd725essjQhkb0EIH1sgpcQkrddnnx3mF5ym2D7yUMOH15RbwZA186gVjCFZdmRbTyDDE6?usp=sharing |
+
+The web app blocks iframe embedding, so it always opens with `target="_blank" rel="noopener noreferrer"`. Its backend (login, tickets, emails, reports) is unchanged.
 
 ## Design
 - Teal color scheme (`#0097a7`, `#003b3f`)
@@ -44,8 +76,9 @@ Office management system with **backend API + database** (Vercel serverless func
 ## Deploy to Vercel
 1. [vercel.com](https://vercel.com) → **Add New → Project**
 2. Import GitHub repo `iispookyii/controlcenter`
-3. **Important:** Set production branch to **`arena/e04d96da-controlcenter`** (not `main`)
+3. **Important:** set the production branch to the branch you want live (for example `arena/712f8f4e-controlcenter`, or `main` once merged)
 4. Root Directory: `./` | Application Preset: `Other`
-5. Deploy
+5. Add the Supabase environment variables (see above)
+6. Deploy
 
-The app works offline (localStorage) and syncs to the Vercel API when online.
+The app works offline (localStorage) and syncs to the database when online.

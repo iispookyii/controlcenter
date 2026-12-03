@@ -1,10 +1,13 @@
 /* ==========================================================================
    CONTROL CENTER — Serverless Database Store
-   Vercel-compatible: JSON file on localhost, in-memory fallback on serverless
+   Primary backend: Supabase (Postgres) when SUPABASE_URL + key are set.
+   Fallback backend: db.json on localhost, in-memory on serverless.
+   Both backends expose the same async collection API.
    ========================================================================== */
 
 const fs = require("fs");
 const path = require("path");
+const supa = require("./supabase");
 
 const DB_PATH = path.join(process.cwd(), "db.json");
 
@@ -14,8 +17,8 @@ const SEED = {
     { id: "u1", email: "dcchamie25@gmail.com", name: "Chamie D.", role: "admin", status: "active", createdAt: new Date().toISOString() }
   ],
   admins: [
-    { id: "a0", email: "actinst.admin@gmail.com", name: "ACTI Admin", role: "admin", status: "active", createdAt: new Date().toISOString() },
-    { id: "a1", email: "dcchamie25@gmail.com", name: "Chamie D.", role: "admin", status: "active", createdAt: new Date().toISOString() }
+    { id: "a0", email: "actinst.admin@gmail.com", name: "ACTI Admin", role: "admin", status: "active", permissions: ["*"], createdAt: new Date().toISOString() },
+    { id: "a1", email: "dcchamie25@gmail.com", name: "Chamie D.", role: "admin", status: "active", permissions: ["*"], createdAt: new Date().toISOString() }
   ],
   // Staff / employees enrolled in the system
   // Paid leave: 5 days per year, eligible 1 year after permanent date
@@ -70,4 +73,68 @@ function save(data) {
   }
 }
 
-module.exports = { load, save, SEED, clone };
+/* ---------- Collection API (Supabase when configured, JSON/in-memory otherwise) ---------- */
+
+function backend() {
+  return supa.enabled() ? "supabase" : "json";
+}
+
+async function list(collection) {
+  if (supa.enabled()) return supa.list(collection);
+  const state = load();
+  return clone(Array.isArray(state[collection]) ? state[collection] : []);
+}
+
+async function get(collection, id) {
+  if (supa.enabled()) return supa.get(collection, id);
+  const items = await list(collection);
+  return items.find(i => String(i.id) === String(id)) || null;
+}
+
+async function find(collection, predicate) {
+  const items = await list(collection);
+  return items.find(predicate) || null;
+}
+
+async function create(collection, item) {
+  if (supa.enabled()) return supa.create(collection, item);
+  const state = load();
+  if (!Array.isArray(state[collection])) state[collection] = [];
+  state[collection].unshift(item);
+  save(state);
+  return item;
+}
+
+async function update(collection, id, updates) {
+  if (supa.enabled()) return supa.update(collection, id, updates);
+  const state = load();
+  const items = Array.isArray(state[collection]) ? state[collection] : [];
+  const idx = items.findIndex(i => String(i.id) === String(id));
+  if (idx === -1) return null;
+  items[idx] = { ...items[idx], ...updates, id: items[idx].id };
+  state[collection] = items;
+  save(state);
+  return items[idx];
+}
+
+async function remove(collection, id) {
+  if (supa.enabled()) return supa.remove(collection, id);
+  const state = load();
+  const items = Array.isArray(state[collection]) ? state[collection] : [];
+  const idx = items.findIndex(i => String(i.id) === String(id));
+  if (idx === -1) return null;
+  const [removed] = items.splice(idx, 1);
+  state[collection] = items;
+  save(state);
+  return removed;
+}
+
+async function replace(collection, items) {
+  if (supa.enabled()) return supa.replace(collection, items);
+  const state = load();
+  state[collection] = items;
+  save(state);
+  return items.length;
+}
+
+module.exports = { backend, list, get, find, create, update, remove, replace, load, save, SEED, clone };
