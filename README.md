@@ -19,6 +19,7 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/auth.js` | Google-only login / session / logout (main admin restricted) |
 | `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
 | `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, invoices, leaves, overtime, tasks, audit |
+| `api/bootstrap.js` | One request for the signed-in user, the admins and every collection (what a page load needs) |
 | `api/sync.js` | Saves the browser's changes to the database; reports storage status |
 | `api/concerns.js` | Student Concerns: dashboard data, KPI, and the staff actions (On-Process, Needs More Proof/Details, Resolve, Resend) |
 | `api/concerns-upload.js` | Public endpoint behind the "send more proof" link in the e-mail (no sign-in, signed link) |

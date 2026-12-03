@@ -172,6 +172,12 @@ export class ApiClient {
     return res.admins || [];
   }
 
+  /* Everything the app needs when a page opens, in one request:
+     { ok, signedIn, user, admins, collections } (18 calls -> 1). */
+  async bootstrap() {
+    return apiFetch("/api/bootstrap");
+  }
+
   /* Push changed collections to the server database (Supabase when configured) */
   async sync(collections) {
     return apiFetch("/api/sync", { method: "POST", body: JSON.stringify({ collections }) });
