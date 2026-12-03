@@ -20,6 +20,7 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
 | `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, invoices, leaves, overtime, tasks, audit |
 | `api/sync.js` | Saves the browser's changes to the database; reports storage status |
+| `api/concerns.js` | Student Concerns dashboard: reads the Google Sheet (read-only) and computes the KPI |
 | `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |
 | `js/apiClient.js` | API fetch client with localStorage fallback (works offline) |
 | `vercel.json` | Routes `/api/*` to serverless functions |
@@ -54,19 +55,24 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Overtime** | OT / offset requests |
 | **Invoices** | Create/track client invoices |
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |
-| **Student Concerns** | Opens the ACTI Student Concerns web app (Google Apps Script) in a new tab — ticket tracking, status updates, email notifications and KPI reports. The dashboard also links to the student submission form, the responses sheet and the proofs folder. |
+| **Student Concerns** | In-system dashboard of the student concern tickets: open concerns, summary counts, and weekly / monthly / yearly / all-time KPI per staff. Data is read live from the Google Sheet. |
 | **Audit Logs** | Every action recorded |
-| **Admins** | Add / edit / block-unblock / delete admin accounts |
+| **Admins** | Add / edit / block-unblock / delete admin accounts; menu permissions (including Student Concerns) |
 
-### Student Concerns links
+### Student Concerns
+The dashboard is part of this system and is **view-only**. Tickets are still created, e-mailed and updated by the Google Apps Script that is bound to the sheet — nothing in this app changes a ticket.
+
+- **Data source:** the Google Sheet, read by `api/concerns.js` (server-side, so the sheet link is never exposed to the browser). The newest `Form Responses N` tab that has a `Concern Category` column is used.
+- **Shown:** total / pending / needs-proof / on-process / resolved / overdue counts, the open concerns queue, and KPI per staff (resolved, Low / Medium / High, points, on time, average days) for this week, this month, this year and all time.
+- **Sharing:** the sheet must be shared as **"Anyone with the link can view"**, otherwise the dashboard shows "The Google Sheet is not shared". Anyone who has the link can read the sheet, so treat the link as confidential.
+- **Access:** super admins, or admins whose menu permissions include Student Concerns.
+- **Optional settings:** `CONCERNS_SHEET_ID`, `CONCERNS_RESPONSE_SHEET`, `CONCERNS_TIMEZONE` (see `.env.example`).
+
 | Resource | Link |
 |---|---|
-| Concerns Dashboard (staff) | https://script.google.com/a/macros/actinst.com/s/AKfycbzgsDHA6_p4BPZno0JRXtnnZxrLLvh2KZkGvPYYzurLg6htit-rUC9vsmISMaVIPE9H/exec |
 | Student Submission Form | https://docs.google.com/forms/d/1W_gKHyRmAcZQ54inas9FFoKKANw-1bxQ_QzfqWPWfi4/edit?usp=drive_web&ouid=114329096568660795376 |
-| Responses Sheet | https://docs.google.com/spreadsheets/d/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M/edit?gid=1256401490#gid=1256401490 |
+| Responses Sheet (update tickets here) | https://docs.google.com/spreadsheets/d/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M/edit?gid=1256401490#gid=1256401490 |
 | Uploaded Proofs (Drive) | https://drive.google.com/drive/folders/1HMXd725essjQhkb0EIH1sgpcQkrddnnx3mF5ym2D7yUMOH15RbwZA186gVjCFZdmRbTyDDE6?usp=sharing |
-
-The web app blocks iframe embedding, so it always opens with `target="_blank" rel="noopener noreferrer"`. Its backend (login, tickets, emails, reports) is unchanged.
 
 ## Design
 - Teal color scheme (`#0097a7`, `#003b3f`)

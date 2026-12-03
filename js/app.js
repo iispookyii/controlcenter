@@ -10,11 +10,11 @@ const SUPER_ADMINS = ["actinst.admin@gmail.com", "dcchamie25@gmail.com"];
 const ADMIN_EMAIL = "actinst.admin@gmail.com";
 const STORAGE_PREFIX = "cc_";
 
-/* ---------------- Student Concerns (external Google Apps Script web app) ----------------
-   The web app blocks iframe embedding (X-Frame-Options), so every link opens in a new tab.
-   All ticket logic (auth, tracking, emails, status updates, KPIs) stays in the Apps Script. */
+/* ---------------- Student Concerns (in-system dashboard, data from the Google Sheet) ----------------
+   The dashboard lives in this system and reads the Google Sheet through /api/concerns.
+   All ticket logic (ticket IDs, emails, status updates) stays in the sheet's Apps Script;
+   the dashboard here is view-only. The form and proofs folder still open in a new tab. */
 const STUDENT_CONCERNS = {
-  dashboardUrl: "https://script.google.com/a/macros/actinst.com/s/AKfycbzgsDHA6_p4BPZno0JRXtnnZxrLLvh2KZkGvPYYzurLg6htit-rUC9vsmISMaVIPE9H/exec",
   formUrl: "https://docs.google.com/forms/d/1W_gKHyRmAcZQ54inas9FFoKKANw-1bxQ_QzfqWPWfi4/edit?usp=drive_web&ouid=114329096568660795376",
   sheetUrl: "https://docs.google.com/spreadsheets/d/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M/edit?gid=1256401490#gid=1256401490",
   driveUrl: "https://drive.google.com/drive/folders/1HMXd725essjQhkb0EIH1sgpcQkrddnnx3mF5ym2D7yUMOH15RbwZA186gVjCFZdmRbTyDDE6?usp=sharing"
@@ -520,8 +520,8 @@ function isManager() {
 function hasModuleAccess(key) {
   if (isSuperAdmin()) return true;
   if (!currentUser) return false;
-  // Dashboard and the Student Concerns link are available to every signed-in user
-  if (key === "dashboard" || key === "studentconcerns") return true;
+  // The Dashboard is available to every signed-in user
+  if (key === "dashboard") return true;
   const adminRec = (state.admins || []).find(a => a.email.toLowerCase() === currentUser.email.toLowerCase());
   if (adminRec) {
     if (!adminRec.permissions || adminRec.permissions.includes("*") || adminRec.permissions.length === 0) return true;
@@ -582,7 +582,7 @@ const MODULES = [
   { key: "leave", label: "Online Leave", hash: "#/onlineleavefiling", svg: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="2" x2="16" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="8" y1="2" x2="8" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "overtime", label: "Overtime", hash: "#/overtime", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><polyline points="12 6 12 12 16 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "invoice", label: "Student Invoices & Refunds", hash: "#/invoice", svg: '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="13" x2="8" y2="13" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="17" x2="8" y2="17" stroke="currentColor" stroke-width="2.2"/><polyline points="10 9 9 9 8 9" stroke="currentColor" stroke-width="2.2"/></svg>' },
-  { key: "studentconcerns", label: "Student Concerns", hash: "#/studentconcerns", external: true, url: STUDENT_CONCERNS.dashboardUrl, svg: ICONS.concerns },
+  { key: "studentconcerns", label: "Student Concerns", hash: "#/studentconcerns", svg: ICONS.concerns },
   { key: "tasks", label: "Staff Daily Tasks", hash: "#/tasks", svg: '<svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "staff", label: "Staff Enrollment", hash: "#/staff", svg: '<svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="9" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "controls", label: "Controls Checklist", hash: "#/controls", svg: '<svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
@@ -602,23 +602,12 @@ function renderSidebar() {
     const link = document.createElement("a");
     link.className = "nav-link" + (currentModule === m.key ? " active" : "");
     link.setAttribute("data-module", m.key);
-    if (m.external) {
-      // External web app — Google Apps Script blocks iframe embedding, so open a new tab
-      link.href = m.url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.classList.add("nav-link-external");
-      link.title = m.label + " — opens in a new tab";
-      link.innerHTML = m.svg + "<span>" + m.label + "</span>" + EXTERNAL_LINK_SVG;
-      link.addEventListener("click", () => { closeSidebar(); });
-    } else {
-      link.href = m.hash;
-      link.innerHTML = m.svg + "<span>" + m.label + "</span>";
-      link.addEventListener("click", (e) => {
-        e.preventDefault();
-        appNavigate(m.key);
-      });
-    }
+    link.href = m.hash;
+    link.innerHTML = m.svg + "<span>" + m.label + "</span>";
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      appNavigate(m.key);
+    });
     li.appendChild(link);
     list.appendChild(li);
   });
@@ -680,6 +669,7 @@ function renderModule(key) {
     leave: "Online Leave Filing",
     overtime: "Overtime / Offset",
     invoice: "Student Invoices & Refunds",
+    studentconcerns: "Student Concerns",
     tasks: "Staff Daily Tasks",
     staff: "Staff Enrollment",
     controls: "Controls Checklist",
@@ -699,6 +689,7 @@ function renderModule(key) {
   else if (key === "leave") renderLeave(content);
   else if (key === "overtime") renderOvertime(content);
   else if (key === "invoice") renderInvoice(content);
+  else if (key === "studentconcerns") renderConcerns(content);
   else if (key === "tasks") renderTasks(content);
   else if (key === "staff") renderStaff(content);
   else if (key === "controls") renderControls(content);
@@ -771,30 +762,20 @@ function renderDashboard(el) {
           <button class="btn-sm" onclick="appNavigate('overtime')">OT Request</button>
           <button class="btn-sm" onclick="appNavigate('invoice')">Student Invoices</button>
           <button class="btn-sm" onclick="appNavigate('blogger')">New Blog Post</button>
-          ${hasModuleAccess("studentconcerns") ? `<a class="btn-sm" href="${STUDENT_CONCERNS.dashboardUrl}" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Student Concerns</a>` : ""}
+          ${hasModuleAccess("studentconcerns") ? `<button class="btn-sm" onclick="appNavigate('studentconcerns')">Student Concerns</button>` : ""}
         </div>
       </div>
       ${hasModuleAccess("studentconcerns") ? `
       <div class="card">
         <div class="card-header">
           <h3>Student Concerns</h3>
-          <span class="badge badge-info">Opens in new tab</span>
+          <span class="badge badge-info">Links open in a new tab</span>
         </div>
         <div class="card-body">
           <div class="resource-links">
-            <a class="resource-link primary" href="${STUDENT_CONCERNS.dashboardUrl}" target="_blank" rel="noopener noreferrer">
-              <span class="resource-link-icon">${ICONS.concerns}</span>
-              <span class="resource-link-text"><strong>Concerns Dashboard</strong><small>Ticket tracking, status updates &amp; KPI reports</small></span>
-              ${EXTERNAL_LINK_SVG}
-            </a>
             <a class="resource-link" href="${STUDENT_CONCERNS.formUrl}" target="_blank" rel="noopener noreferrer">
               <span class="resource-link-icon">${ICONS.form}</span>
               <span class="resource-link-text"><strong>Student Submission Form</strong><small>Share with students to file a concern</small></span>
-              ${EXTERNAL_LINK_SVG}
-            </a>
-            <a class="resource-link" href="${STUDENT_CONCERNS.sheetUrl}" target="_blank" rel="noopener noreferrer">
-              <span class="resource-link-icon">${ICONS.sheet}</span>
-              <span class="resource-link-text"><strong>Responses Sheet</strong><small>Raw data &amp; reports</small></span>
               ${EXTERNAL_LINK_SVG}
             </a>
             <a class="resource-link" href="${STUDENT_CONCERNS.driveUrl}" target="_blank" rel="noopener noreferrer">
@@ -803,7 +784,7 @@ function renderDashboard(el) {
               ${EXTERNAL_LINK_SVG}
             </a>
           </div>
-          <p class="hint" style="margin-top:10px;">The Concerns Dashboard is a separate Google web app with its own staff sign-in, so it opens in a new tab.</p>
+          <p class="hint" style="margin-top:10px;">Open the Student Concerns menu for the live dashboard: open tickets and the weekly, monthly, and yearly KPI. Tickets are updated in the Google Sheet.</p>
         </div>
       </div>` : ""}
       <div class="card">
@@ -4207,7 +4188,7 @@ function appOpenAdminModal() {
 
         <div class="acti-sheet-section-title" style="margin-top:14px;">Allowed Menus / Module Access</div>
         <div class="permission-matrix">
-          ${MODULES.filter(m => !m.external).map(m => `
+          ${MODULES.map(m => `
             <label class="perm-check-item">
               <input type="checkbox" name="admPerm" value="${m.key}" checked>
               <span>${m.label}</span>
@@ -4248,7 +4229,7 @@ function appEditAdminModal(id) {
 
         <div class="acti-sheet-section-title" style="margin-top:14px;">Menu Access Checkboxes</div>
         <div class="permission-matrix">
-          ${MODULES.filter(m => !m.external).map(m => `
+          ${MODULES.map(m => `
             <label class="perm-check-item">
               <input type="checkbox" name="editAdmPerm" value="${m.key}" ${currentPerms.includes(m.key) || currentPerms.includes("*") ? 'checked' : ''}>
               <span>${m.label}</span>
@@ -4677,6 +4658,343 @@ function appClearNotifications() {
 }
 
 /* ==========================================================================
+   STUDENT CONCERNS — read-only dashboard fed by /api/concerns
+   (open + resolved tickets and weekly / monthly / yearly KPI, straight from
+   the Google Sheet). Tickets are still updated in the sheet.
+   ========================================================================== */
+let concernsTab = "open";        // 'open' | 'resolved' | 'week' | 'month' | 'year' | 'all'
+let concernsData = null;
+let concernsError = "";
+let concernsLoading = false;
+let concernsSearch = "";
+let concernsRequestId = 0;
+
+const CONCERNS_TABS = [
+  ["open", "Open Concerns"],
+  ["resolved", "Resolved"],
+  ["week", "KPI: This Week"],
+  ["month", "KPI: This Month"],
+  ["year", "KPI: This Year"],
+  ["all", "KPI: All-Time"]
+];
+
+const CONCERNS_KPI_TITLES = {
+  week: "KPI — This Week",
+  month: "KPI — This Month",
+  year: "KPI — This Year",
+  all: "KPI — All-Time"
+};
+
+function escapeAttr(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function concernsStatusClass(status) {
+  if (status === "Pending") return "badge-warning";
+  if (status === "Needs More Proof/Details") return "badge-needs";
+  if (status === "On-Process") return "badge-info";
+  if (status === "Resolved") return "badge-success";
+  return "badge-info";
+}
+
+function concernsWhen(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString("en-PH", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function concernsOpenTickets() {
+  return concernsData ? concernsData.tickets.filter(t => t.status !== "Resolved") : [];
+}
+
+function concernsResolvedTickets() {
+  return concernsData ? concernsData.tickets.filter(t => t.status === "Resolved") : [];
+}
+
+async function renderConcerns(el) {
+  el.innerHTML = `
+    <div class="module-header">
+      <div>
+        <h2>Student Concern Dashboard</h2>
+        <div class="sub">Live from the Google Sheet. View only — tickets are updated in the sheet.</div>
+      </div>
+      <div class="card-actions">
+        <button class="btn-sm teal" id="concernsRefreshBtn" onclick="appRefreshConcerns()">Refresh</button>
+        <a class="btn-sm" id="concernsSheetLink" href="${STUDENT_CONCERNS.sheetUrl}" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Open Google Sheet</a>
+        <button class="btn-sm" onclick="appNavigateBack()">Back</button>
+      </div>
+    </div>
+    <div class="module-tabs" id="concernsTabs"></div>
+    <div id="concernsContent"></div>
+  `;
+  await loadConcerns(false);
+}
+
+async function loadConcerns(refresh) {
+  const requestId = ++concernsRequestId;
+  concernsLoading = true;
+  concernsError = "";
+  paintConcerns();
+  const before = $q("#concernsRefreshBtn");
+  if (before) before.disabled = true;
+  try {
+    const res = await api.concerns(refresh);
+    if (requestId !== concernsRequestId) return; // a newer request took over
+    concernsData = res.data;
+  } catch (e) {
+    if (requestId !== concernsRequestId) return;
+    concernsError = (e && e.message) || "Could not load the concerns.";
+  }
+  concernsLoading = false;
+  const after = $q("#concernsRefreshBtn");
+  if (after) after.disabled = false;
+  paintConcerns();
+}
+
+function paintConcerns() {
+  const tabs = $q("#concernsTabs");
+  const content = $q("#concernsContent");
+  if (!content) return; // the user moved to another module
+
+  const d = concernsData;
+  if (tabs) {
+    const counts = d ? { open: concernsOpenTickets().length, resolved: concernsResolvedTickets().length } : {};
+    tabs.innerHTML = CONCERNS_TABS.map(([key, label]) => {
+      const text = counts[key] !== undefined ? `${label} (${counts[key]})` : label;
+      return `<button class="tab-btn ${concernsTab === key ? "active" : ""}" onclick="appSwitchConcernsTab('${key}')">${text}</button>`;
+    }).join("");
+  }
+  const sheetLink = $q("#concernsSheetLink");
+  if (sheetLink && d && d.sheetUrl) sheetLink.href = d.sheetUrl;
+
+  if (concernsLoading) {
+    content.innerHTML = `<div class="empty-state"><p>Loading concerns from Google Sheets…</p></div>`;
+    return;
+  }
+  if (concernsError) {
+    content.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">⚠️</div>
+        <h3>Could not load the concerns</h3>
+        <p>${escapeHtml(concernsError)}</p>
+        <button class="btn-sm teal" style="margin-top:14px;" onclick="appRefreshConcerns()">Try again</button>
+      </div>`;
+    return;
+  }
+  if (!d) {
+    content.innerHTML = `<div class="empty-state"><p>No data yet.</p></div>`;
+    return;
+  }
+
+  const s = d.summary;
+  const cards = [
+    ["Total tickets", s.total, ""],
+    ["Pending", s.pending, ""],
+    ["Needs proof", s.needsInfo, ""],
+    ["On-process", s.onProcess, ""],
+    ["Resolved", s.resolved, ""],
+    ["Overdue", s.overdue, s.overdue > 0 ? "alert" : ""]
+  ];
+  const notes = [];
+  if (d.staffSource === "default") notes.push("staff list");
+  if (d.handlersSource === "default") notes.push("handlers");
+  content.innerHTML = `
+    <div class="kpi-row">
+      ${cards.map(([label, value, cls]) => `
+        <div class="kpi ${cls ? "kpi-" + cls : ""}">
+          <div class="kpi-label">${label}</div>
+          <div class="kpi-value">${value}</div>
+        </div>`).join("")}
+    </div>
+    ${concernsTab === "open" ? concernsOpenCard() : concernsTab === "resolved" ? concernsResolvedCard() : concernsKpiCard(concernsTab)}
+    <p class="hint concerns-meta">Source: Google Sheet, tab “${escapeHtml(d.responseSheet || "")}” · Last updated ${escapeHtml(concernsWhen(d.fetchedAt))} · View only${notes.length ? ` · Default ${notes.join(" and ")} (the sheet's Staff / Concern Categories tabs could not be read)` : ""}</p>
+  `;
+}
+
+function concernsSearchBox() {
+  return `<input type="search" class="concerns-search" id="concernsSearch" placeholder="Search ticket, student, concern…" value="${escapeAttr(concernsSearch)}" oninput="appConcernsSearch(this.value)">`;
+}
+
+function concernsFiltered(list) {
+  const q = concernsSearch.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(r =>
+    [r.ticketId, r.student, r.email, r.phone, r.program, r.batch, r.concerns, r.description, r.handlers, r.status, r.resolvedBy]
+      .some(v => String(v || "").toLowerCase().includes(q))
+  );
+}
+
+function concernsOpenCard() {
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3>Open Concerns</h3>
+        <div class="card-actions">${concernsSearchBox()}</div>
+      </div>
+      <div class="card-body concerns-table-wrap" id="concernsList">${concernsOpenTable()}</div>
+    </div>`;
+}
+
+function concernsResolvedCard() {
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3>Resolved Concerns</h3>
+        <div class="card-actions">${concernsSearchBox()}</div>
+      </div>
+      <div class="card-body concerns-table-wrap" id="concernsList">${concernsResolvedTable()}</div>
+    </div>`;
+}
+
+function concernsLinks(list) {
+  const safe = (list || []).filter(u => /^https?:\/\//i.test(String(u || "")));
+  if (!safe.length) return `<span class="concerns-sub">None</span>`;
+  return safe.map((u, i) =>
+    `<a href="${escapeAttr(u)}" target="_blank" rel="noopener noreferrer">Open${safe.length > 1 ? " " + (i + 1) : ""}</a>`
+  ).join("<br>");
+}
+
+function concernsTicketButton(r) {
+  return `<button type="button" class="concerns-link" onclick="appConcernsDetail('${escapeAttr(r.ticketId)}')">${escapeHtml(r.ticketId)}</button>`;
+}
+
+function concernsOpenTable() {
+  const all = concernsOpenTickets();
+  const rows = concernsFiltered(all);
+  if (!rows.length) {
+    return `<p class="hint">${all.length ? "No open concern matches the search." : "No open concerns."}</p>`;
+  }
+  return `
+    <table class="concerns-table">
+      <thead><tr>
+        <th>Ticket</th><th>Student &amp; Contact</th><th>Program / Batch</th><th>Concern Category</th>
+        <th>Description</th><th>Attachment</th><th>Target Date</th><th>Status</th><th>Can be handled by</th>
+      </tr></thead>
+      <tbody>
+        ${rows.map(r => `
+          <tr>
+            <td><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(r.submitted || "—")}</div></td>
+            <td><strong>${escapeHtml(r.student || "—")}</strong>${r.phone ? `<div class="concerns-sub">${escapeHtml(r.phone)}</div>` : ""}${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
+            <td>${escapeHtml(r.program || "—")}${r.batch ? `<div class="concerns-sub">Batch ${escapeHtml(r.batch)}</div>` : ""}</td>
+            <td><strong>${escapeHtml(r.concerns || "—")}</strong></td>
+            <td class="concerns-desc">${escapeHtml(r.description || "—")}</td>
+            <td>${concernsLinks(r.attachments)}</td>
+            <td class="${r.overdue ? "concerns-overdue" : ""}">${escapeHtml(r.targetDate || "—")}${r.overdue ? " (overdue)" : ""}${r.processingTime ? `<div class="concerns-sub">${escapeHtml(r.processingTime)}</div>` : ""}</td>
+            <td><span class="badge ${concernsStatusClass(r.status)}">${escapeHtml(r.status)}</span></td>
+            <td>${escapeHtml(r.handlers || "—")}</td>
+          </tr>`).join("")}
+      </tbody>
+    </table>`;
+}
+
+function concernsResolvedTable() {
+  const all = concernsResolvedTickets();
+  const rows = concernsFiltered(all);
+  if (!rows.length) {
+    return `<p class="hint">${all.length ? "No resolved concern matches the search." : "No resolved concerns yet."}</p>`;
+  }
+  return `
+    <table class="concerns-table">
+      <thead><tr>
+        <th>Ticket</th><th>Student</th><th>Concern Category</th><th>Resolved By</th>
+        <th>Resolved At</th><th>Complexity</th><th>On time</th><th>Days</th>
+      </tr></thead>
+      <tbody>
+        ${rows.map(r => `
+          <tr>
+            <td><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(r.submitted || "—")}</div></td>
+            <td><strong>${escapeHtml(r.student || "—")}</strong>${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
+            <td>${escapeHtml(r.concerns || "—")}</td>
+            <td>${escapeHtml(r.resolvedBy || "—")}</td>
+            <td>${escapeHtml(r.resolvedAt || "—")}</td>
+            <td>${escapeHtml(r.complexity || "—")}</td>
+            <td>${r.onTime === null ? "—" : r.onTime ? "Yes" : "No"}</td>
+            <td>${r.daysToResolve === null ? "—" : escapeHtml(r.daysToResolve)}</td>
+          </tr>`).join("")}
+      </tbody>
+    </table>`;
+}
+
+function concernsKpiCard(tab) {
+  const d = concernsData;
+  const rows = (d && d.kpi && d.kpi[tab === "all" ? "allTime" : tab]) || [];
+  const period = d && d.periods ? d.periods[tab] : "";
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3>${CONCERNS_KPI_TITLES[tab] || "KPI"}${period ? `<span class="concerns-period">${escapeHtml(period)}</span>` : ""}</h3>
+      </div>
+      <div class="card-body concerns-table-wrap">
+        ${rows.length ? `
+        <table>
+          <thead><tr><th>Staff</th><th>Resolved</th><th>Low</th><th>Medium</th><th>High</th><th>Points</th><th>On time</th><th>Avg. days</th></tr></thead>
+          <tbody>
+            ${rows.map(r => `<tr><td><strong>${escapeHtml(r[0])}</strong></td>${r.slice(1).map(c => `<td>${escapeHtml(c === "" || c === null ? "—" : c)}</td>`).join("")}</tr>`).join("")}
+          </tbody>
+        </table>` : `<p class="hint">No staff listed yet.</p>`}
+        <p class="hint" style="margin-top:10px;">Points: Low = 1, Medium = 2, High = 3. A ticket counts in the period when it was resolved.</p>
+      </div>
+    </div>`;
+}
+
+function appConcernsDetail(ticketId) {
+  const d = concernsData;
+  const r = d && d.tickets.find(t => t.ticketId === ticketId);
+  if (!r) return;
+  const row = (label, value) => value ? `<div class="field"><label>${label}</label><div class="concerns-detail-value">${value}</div></div>` : "";
+  const mod = document.createElement("div");
+  mod.className = "modal-overlay";
+  mod.innerHTML = `
+    <div class="modal" style="max-width:640px;">
+      <div class="modal-header"><h3>${escapeHtml(r.ticketId)}</h3><button class="btn-close" onclick="this.closest('.modal-overlay').remove()">&times;</button></div>
+      <div class="modal-body">
+        <div class="form-grid">
+          ${row("Status", `<span class="badge ${concernsStatusClass(r.status)}">${escapeHtml(r.status)}</span>`)}
+          ${row("Submitted", escapeHtml(r.submitted || "—"))}
+          ${row("Student", escapeHtml(r.student || "—"))}
+          ${row("Email", escapeHtml(r.email || "—"))}
+          ${row("Phone", escapeHtml(r.phone || "—"))}
+          ${row("Program / Batch", escapeHtml([r.program, r.batch ? "Batch " + r.batch : ""].filter(Boolean).join(" · ") || "—"))}
+          ${row("Concern Category", escapeHtml(r.concerns || "—"))}
+          ${row("Can be handled by", escapeHtml(r.handlers || "—"))}
+          ${row("Processing Time", escapeHtml(r.processingTime || "—"))}
+          ${row("Target Date", escapeHtml((r.targetDate || "—") + (r.overdue ? " (overdue)" : "")))}
+          ${row("Description", escapeHtml(r.description || "—"))}
+          ${row("Attachment", concernsLinks(r.attachments))}
+          ${row("Message to Student", escapeHtml(r.message || "—"))}
+          ${row("Status Updated", escapeHtml(r.statusUpdated || "—"))}
+          ${row("Last Email Sent", escapeHtml(r.lastEmailSent || "—"))}
+          ${row("Additional Proof", concernsLinks(r.additionalProof))}
+          ${row("Proof Received", escapeHtml(r.proofReceived || "—"))}
+          ${row("Resolved By", escapeHtml(r.resolvedBy || "—"))}
+          ${row("Resolved At", escapeHtml(r.resolvedAt || "—"))}
+          ${row("Complexity", escapeHtml(r.complexity || "—"))}
+          ${row("On time", r.onTime === null ? "" : r.onTime ? "Yes" : "No")}
+          ${row("Days to resolve", r.daysToResolve === null ? "" : escapeHtml(r.daysToResolve))}
+        </div>
+        <p class="hint" style="margin-top:10px;">View only. Update this ticket in the Google Sheet.</p>
+      </div>
+      <div class="modal-footer">
+        <a class="btn-sm" href="${escapeAttr((d && d.sheetUrl) || STUDENT_CONCERNS.sheetUrl)}" target="_blank" rel="noopener noreferrer">Open Google Sheet</a>
+        <button class="btn-sm teal" onclick="this.closest('.modal-overlay').remove()">Close</button>
+      </div>
+    </div>
+  `;
+  $q("#modals").appendChild(mod);
+}
+
+function appSwitchConcernsTab(tab) { concernsTab = tab; paintConcerns(); }
+function appRefreshConcerns() { loadConcerns(true); }
+function appConcernsSearch(value) {
+  concernsSearch = value;
+  const box = $q("#concernsList");
+  if (box) box.innerHTML = concernsTab === "resolved" ? concernsResolvedTable() : concernsOpenTable();
+}
+
+/* ==========================================================================
    GLOBAL ROUTER / INIT
    ========================================================================== */
 const HASH_TO_MODULE = {
@@ -4690,6 +5008,7 @@ const HASH_TO_MODULE = {
   "#/overtime": "overtime",
   "#/invoice": "invoice",
   "#/studentrefund": "invoice",
+  "#/studentconcerns": "studentconcerns",
   "#/tasks": "tasks",
   "#/staff": "staff",
   "#/controls": "controls",
@@ -4705,6 +5024,7 @@ const MODULE_TO_HASH = {
   "leave": "#/onlineleavefiling",
   "overtime": "#/overtime",
   "invoice": "#/invoice",
+  "studentconcerns": "#/studentconcerns",
   "tasks": "#/tasks",
   "staff": "#/staff",
   "controls": "#/controls",
@@ -5000,6 +5320,10 @@ Object.assign(window, {
   appSubmitOT,
   appOTAction,
   appSwitchInvoiceTab,
+  appSwitchConcernsTab,
+  appRefreshConcerns,
+  appConcernsSearch,
+  appConcernsDetail,
   appToggleStudentReqType,
   appHandlePOPSelect,
   appSubmitStudentRequest,

@@ -181,6 +181,11 @@ export class ApiClient {
     return apiFetch("/api/sync");
   }
 
+  /* Student Concerns dashboard, read from the Google Sheet by the server */
+  async concerns(refresh) {
+    return apiFetch("/api/concerns" + (refresh ? "?refresh=1" : ""));
+  }
+
   /* ---------- Admins ---------- */
   async listAdmins() {
     const res = await this._call("GET", "/api/admins");

@@ -5,6 +5,7 @@
     { "src": "/api/admins(.*)", "dest": "/api/admins.js" },
     { "src": "/api/data/(.*)", "dest": "/api/data.js" },
     { "src": "/api/sync", "dest": "/api/sync.js" },
+    { "src": "/api/concerns", "dest": "/api/concerns.js" },
     { "src": "/favicon.ico", "dest": "/favicon.svg" },
     { "src": "/", "dest": "/index.html" },
     { "src": "/(.*\\.(css|js|html|png|jpg|jpeg|svg|ico))", "dest": "/$1" },

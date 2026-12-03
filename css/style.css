@@ -1882,22 +1882,8 @@ tr:last-child td { border-bottom: none; }
 
 
 /* ==========================================================================
-   EXTERNAL LINKS (STUDENT CONCERNS — GOOGLE APPS SCRIPT WEB APP)
+   EXTERNAL LINKS (STUDENT CONCERNS — FORM, SHEET, PROOFS)
    ========================================================================== */
-
-/* Sidebar item that opens an external web app in a new tab */
-.nav-link-external .ext-icon {
-  width: 11px;
-  height: 11px;
-  margin-left: auto;
-  flex-shrink: 0;
-  opacity: 0.7;
-  transition: transform 0.2s, opacity 0.2s;
-}
-.nav-link-external:hover .ext-icon {
-  opacity: 1;
-  transform: translate(1px, -1px);
-}
 
 /* Quick-action style link (anchors need the same box as buttons) */
 a.btn-sm {
@@ -1989,6 +1975,58 @@ a.btn-sm {
 
 @media (max-width: 768px) {
   .resource-links { grid-template-columns: 1fr; }
+}
+
+/* ==========================================================================
+   STUDENT CONCERNS DASHBOARD (IN-SYSTEM VIEW OF THE GOOGLE SHEET)
+   ========================================================================== */
+.concerns-table-wrap { overflow-x: auto; }
+.concerns-table { min-width: 1040px; }
+.concerns-table td { vertical-align: top; }
+.concerns-sub { font-size: 0.68rem; color: var(--ink-dim); margin-top: 2px; }
+.concerns-desc { white-space: pre-wrap; max-width: 320px; }
+.concerns-overdue { color: var(--error); font-weight: 600; }
+.concerns-period { font-weight: 400; color: var(--ink-dim); font-size: 0.72rem; margin-left: 6px; }
+.concerns-meta { margin-top: 10px; }
+.concerns-search {
+  padding: 5px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  font-family: inherit;
+  color: var(--ink);
+  background: #fff;
+  height: 30px;
+  min-width: 230px;
+  outline: none;
+}
+.concerns-search:focus {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 2px rgba(14, 144, 162, 0.15);
+}
+.badge-needs { background: #ffedd5; color: #9a3412; }
+.kpi-alert .kpi-value { color: var(--error); }
+.concerns-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--teal-dark);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.concerns-link:hover { color: var(--teal); }
+.concerns-detail-value {
+  font-size: 0.8rem;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 768px) {
+  .concerns-search { min-width: 0; width: 100%; }
+  .concerns-desc { max-width: 220px; }
 }
 
 /* ==========================================================================
