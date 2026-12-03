@@ -76,11 +76,23 @@ async function init() {
   let serverAdmins = null;
 
   // null = the server could not be reached (offline / not signed in)
-  const loadOne = (name) => api.listStrict(name).then(items => { server[name] = items; }, () => { server[name] = null; });
-  await Promise.all([
-    ...NAMES.map(loadOne),
-    api.listAdminsStrict().then(items => { serverAdmins = items; }, () => { serverAdmins = null; })
-  ]);
+  // One request (/api/bootstrap) brings the user, the admins and every collection.
+  // A server without that endpoint falls back to the separate calls below.
+  let boot = null;
+  try { boot = await api.bootstrap(); } catch (_) { boot = null; }
+  if (boot && boot.ok) {
+    NAMES.forEach(name => {
+      const items = boot.collections ? boot.collections[name] : null;
+      server[name] = Array.isArray(items) ? items : null;
+    });
+    serverAdmins = Array.isArray(boot.admins) ? boot.admins : null;
+  } else {
+    const loadOne = (name) => api.listStrict(name).then(items => { server[name] = items; }, () => { server[name] = null; });
+    await Promise.all([
+      ...NAMES.map(loadOne),
+      api.listAdminsStrict().then(items => { serverAdmins = items; }, () => { serverAdmins = null; })
+    ]);
+  }
   loaded = NAMES.every(n => Array.isArray(server[n]));
 
   // Server records win. When the server has nothing yet for a collection (or is
@@ -127,10 +139,14 @@ async function init() {
     currentUser = state.users.find(u => u.id === storedUserId || u.email.toLowerCase() === storedUserId.toLowerCase());
   }
   if (!currentUser) {
-    try {
-      const sess = await api.session();
-      if (sess && sess.user) currentUser = sess.user;
-    } catch (_) {}
+    if (boot && boot.ok) {
+      if (boot.user) currentUser = boot.user; // already fetched together with the data
+    } else {
+      try {
+        const sess = await api.session();
+        if (sess && sess.user) currentUser = sess.user;
+      } catch (_) {}
+    }
   }
 
   return loaded;
