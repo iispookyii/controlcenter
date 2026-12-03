@@ -7,13 +7,15 @@
      PUT    /api/data/:collection/:id  -> update
      DELETE /api/data/:collection/:id  -> delete
    Collections: users, vouchers, cashflow, payroll, blogs, invoices, leaves,
-   overtime, tasks, audit, employees, soaUploads, studentRequests, balanceAdjustments
+   overtime, tasks, audit, employees, notifications, soaUploads,
+   studentRequests, balanceAdjustments
+   (sessions are deliberately NOT exposed here — they hold sign-in tokens)
    ========================================================================== */
 
 const store = require("./store");
 const { json, preflight, uid, readJson, requireSession, logAudit } = require("./_lib");
 
-const ALLOWED = new Set(["users","vouchers","cashflow","payroll","blogs","invoices","leaves","overtime","tasks","audit","employees","soaUploads","studentRequests","balanceAdjustments"]);
+const ALLOWED = new Set(["users","vouchers","cashflow","payroll","blogs","invoices","leaves","overtime","tasks","audit","employees","notifications","soaUploads","studentRequests","balanceAdjustments"]);
 
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, PUT, DELETE, OPTIONS");

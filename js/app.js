@@ -97,7 +97,7 @@ async function init() {
   state = {
     users: pick("users"),
     admins: (Array.isArray(serverAdmins) && serverAdmins.length) ? serverAdmins : (Array.isArray(local.admins) ? local.admins : []),
-    sessions: pick("sessions"),
+    sessions: Array.isArray(local.sessions) ? local.sessions : [],
     audit: pick("audit"),
     employees: pick("employees"),
     vouchers: pick("vouchers"),
