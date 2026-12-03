@@ -5,9 +5,15 @@
     { "src": "/api/admins(.*)", "dest": "/api/admins.js" },
     { "src": "/api/data/(.*)", "dest": "/api/data.js" },
     { "src": "/api/sync", "dest": "/api/sync.js" },
+    { "src": "/api/concerns/upload", "dest": "/api/concerns-upload.js" },
+    { "src": "/api/concerns/cron", "dest": "/api/concerns-cron.js" },
+    { "src": "/api/concerns", "dest": "/api/concerns.js" },
     { "src": "/favicon.ico", "dest": "/favicon.svg" },
     { "src": "/", "dest": "/index.html" },
     { "src": "/(.*\\.(css|js|html|png|jpg|jpeg|svg|ico))", "dest": "/$1" },
     { "src": "/(.*)", "dest": "/dashboard.html" }
+  ],
+  "crons": [
+    { "path": "/api/concerns/cron", "schedule": "0 0 * * *" }
   ]
 }

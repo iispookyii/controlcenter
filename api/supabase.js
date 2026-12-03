@@ -157,4 +157,4 @@ async function ping() {
   return true;
 }
 
-module.exports = { enabled, list, get, create, update, remove, replace, ping, TABLE };
+module.exports = { enabled, request, enc, list, get, create, update, remove, replace, ping, TABLE };

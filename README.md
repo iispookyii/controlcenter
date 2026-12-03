@@ -20,6 +20,13 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
 | `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, invoices, leaves, overtime, tasks, audit |
 | `api/sync.js` | Saves the browser's changes to the database; reports storage status |
+| `api/concerns.js` | Student Concerns: dashboard data, KPI, and the staff actions (On-Process, Needs More Proof/Details, Resolve, Resend) |
+| `api/concerns-upload.js` | Public endpoint behind the "send more proof" link in the e-mail (no sign-in, signed link) |
+| `api/concerns-cron.js` | Scheduled check that turns new form answers into tickets (Vercel Cron) |
+| `api/_concerns.js` | Shared helpers for the three endpoints: dates, ticket numbers, SLA, upload tokens |
+| `api/_google.js` | Google service-account client: Sheets, Drive and Gmail (no dependencies) |
+| `api/_mailer.js` | No-reply e-mail templates and MIME builder |
+| `api/_lock.js` | Short-lived lease, so two requests never create the same ticket twice |
 | `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |
 | `js/apiClient.js` | API fetch client with localStorage fallback (works offline) |
 | `vercel.json` | Routes `/api/*` to serverless functions |
@@ -54,19 +61,82 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Overtime** | OT / offset requests |
 | **Invoices** | Create/track client invoices |
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |
-| **Student Concerns** | Opens the ACTI Student Concerns web app (Google Apps Script) in a new tab — ticket tracking, status updates, email notifications and KPI reports. The dashboard also links to the student submission form, the responses sheet and the proofs folder. |
+| **Student Concerns** | In-system dashboard of the student concern tickets: open and resolved concerns, summary counts, weekly / monthly / yearly / all-time KPI per staff, the live Google Sheet, the Drive proofs folder and the student form. Staff can mark a ticket On-Process, ask for more proof (the student gets an e-mail with an upload link) or resolve it (the student gets an e-mail, optionally with a picture). Data is read live from the Google Sheet. |
 | **Audit Logs** | Every action recorded |
-| **Admins** | Add / edit / block-unblock / delete admin accounts |
+| **Admins** | Add / edit / block-unblock / delete admin accounts; menu permissions (including Student Concerns) |
 
-### Student Concerns links
+### Student Concerns
+The dashboard is part of this system and reads the Google Sheet live. Reading needs no Google account: the sheet is read through Google's public visualization endpoint, so the dashboard works while the sheet is shared as "Anyone with the link can view".
+
+With the service account connected (see the next section) staff can also **update a ticket and e-mail the student from the dashboard**. Without it the dashboard stays view-only and says so.
+
+**How a concern flows**
+
+1. A student submits the Google Form. The answer lands in the sheet's `Form Responses` tab.
+2. The system gives it a ticket number (`TKT-YYYY-NNNN`), sets the status to **Pending**, computes the processing time and target date from the concern category, and e-mails the student: "We received your concern".
+3. Staff open the ticket in the dashboard and choose:
+   - **On-Process** — the ticket is being handled. No e-mail.
+   - **Needs More Proof** — staff write what is needed; the student gets an e-mail with that message and a private link (`upload.html`) where they can upload a photo, video or PDF (up to 3 MB) or paste a link. The upload goes to the Drive proofs folder and shows on the ticket. The target date pauses while the system waits.
+   - **Resolve** — staff pick who resolved it and the complexity (Low / Medium / High). The student gets a "Resolved" e-mail, optionally with a picture attached (the picture is also kept in the proofs folder).
+   - **Resend e-mail** — sends the notice for the current status again.
+4. New answers are picked up whenever the dashboard is opened or refreshed, and by a daily cron job (`/api/concerns/cron`). A lease makes sure the same answer never becomes two tickets.
+
+**E-mail** is sent through the Gmail API as `management@actinst.com` with the display name "ACTI Student Concerns (No Reply)". The body says it is an automated message and asks the student not to reply; there is no Reply-To header unless `CONCERNS_REPLY_TO` is set.
+
+**The upload link** needs no sign-in. It carries a signature of the ticket number and an expiry date (30 days), so nobody can guess a link for another ticket, and it stops working after it expires.
+
+- **Data source:** the Google Sheet, read by `api/concerns.js` (server-side, so the sheet link is never exposed to the browser). The newest `Form Responses N` tab that has a `Concern Category` column is used.
+- **Shown:** total / pending / needs-proof / on-process / resolved / overdue counts, the open concerns queue, the resolved list, a detail view per ticket with the staff actions, and KPI per staff (resolved, Low / Medium / High, points, on time, average days) for this week, this month, this year and all time.
+- **Google Sheet and Drive inside the module:** the **Google Sheet** tab shows the live sheet and the **Proofs (Drive)** tab shows the upload folder; both also have a button to open the real Google page in a new tab.
+- **Student form:** the **Submit a Concern** tab shows the Google Form inside the system as soon as the form answers without a Google sign-in (Google refuses to show its sign-in page inside a frame). Until then the tab explains what to change in Google Forms and links to the form. Answers always land in the sheet's `Form Responses` tab.
+- **Sharing:** the sheet must be shared as **"Anyone with the link can view"**, otherwise the dashboard shows "The Google Sheet is not shared". Anyone who has the link can read the sheet, so treat the link as confidential.
+- **Access:** super admins, or admins whose menu permissions include Student Concerns.
+- **Optional settings:** `CONCERNS_SHEET_ID`, `CONCERNS_RESPONSE_SHEET`, `CONCERNS_RESPONSE_GID`, `CONCERNS_TIMEZONE`, `CONCERNS_STAFF`, `CONCERNS_FORM_ID` (see `.env.example`).
+
+### Student Concerns: e-mail and status updates
+
+One-time setup so the system can write tickets to the sheet, upload proofs to Drive and send e-mail as `management@actinst.com`.
+
+**1. Google Cloud**
+1. Open [console.cloud.google.com](https://console.cloud.google.com) and create a project (or pick one).
+2. **APIs & Services → Library** → enable **Google Sheets API**, **Google Drive API** and **Gmail API**.
+3. **IAM & Admin → Service Accounts → Create service account** (for example `control-center`), then **Keys → Add key → Create new key → JSON**. Keep the downloaded file private. Note its `client_email` and its **Client ID** (a long number, under *Advanced settings* / *Domain-wide delegation*).
+
+**2. Share the sheet and the proofs folder**
+- Sheet → **Share** → add the service account's `client_email` as **Editor**.
+- Drive proofs folder → **Share** → add the same address as **Editor**.
+
+**3. Allow sending as management@actinst.com**
+1. In the service account's **Advanced settings**, turn on **Domain-wide delegation**.
+2. A Google Workspace super admin for `actinst.com` opens [admin.google.com](https://admin.google.com) → **Security → Access and data control → API controls → Domain-wide delegation → Manage domain-wide delegation → Add new**.
+3. Client ID: the service account's client ID. OAuth scope: `https://www.googleapis.com/auth/gmail.send`.
+
+**4. Vercel environment variables** (Project → Settings → Environment Variables, then redeploy)
+
+| Variable | Value |
+|---|---|
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | the whole key file as one line (or `GOOGLE_SERVICE_ACCOUNT_EMAIL` + `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`) |
+| `GOOGLE_SENDER_EMAIL` | `management@actinst.com` |
+| `CONCERNS_PUBLIC_URL` | the public address of this system, e.g. `https://controlcenter-kappa.vercel.app` — used for the upload links |
+| `CONCERNS_DRIVE_FOLDER_ID` | optional; the proofs folder (defaults to the ACTI folder) |
+| `CONCERNS_LINK_SECRET` | optional; a random string that signs the upload links |
+| `CRON_SECRET` | optional; protects `/api/concerns/cron` (Vercel sends it automatically) |
+
+**5. Turn off the Apps Script triggers** that used to create and e-mail tickets, so nothing is done twice: open the sheet → **Extensions → Apps Script → Triggers** (clock icon) → delete the triggers. The script's code can stay.
+
+**6. Make the form public** so students can answer without signing in: Google Forms → **Settings → Responses** → set it to *Anyone with the link can respond*, turn off *Limit to 1 response*, and if the form collects **verified** e-mail addresses, change it to *Input by respondent* (a normal e-mail question) — otherwise Google still asks for a sign-in. The student then types their own e-mail address, which is the address the system writes to.
+
+**Check:** submit the form once, open the dashboard (or press Refresh) — the ticket appears as Pending and the student receives the e-mail from `management@actinst.com`.
+
+The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel plan allows. On a Pro plan the schedule can be made more frequent, for example every 10 minutes (`*/10 * * * *`).
+
+**What the system adds to the sheet:** the columns it manages (`Ticket ID`, `Status`, `Processing Time`, `Target Date`, `Message to Student`, `Status Updated`, `Last Email Sent`, `Last Notified Status`, `Resolved By`, `Resolved At`, `Complexity`, `Additional Proof`, `Proof Received`, `Resolution Attachment`, `SLA Paused At`). Missing columns are added automatically. Existing tickets are adopted on the first run and are never e-mailed.
+
 | Resource | Link |
 |---|---|
-| Concerns Dashboard (staff) | https://script.google.com/a/macros/actinst.com/s/AKfycbzgsDHA6_p4BPZno0JRXtnnZxrLLvh2KZkGvPYYzurLg6htit-rUC9vsmISMaVIPE9H/exec |
 | Student Submission Form | https://docs.google.com/forms/d/1W_gKHyRmAcZQ54inas9FFoKKANw-1bxQ_QzfqWPWfi4/edit?usp=drive_web&ouid=114329096568660795376 |
-| Responses Sheet | https://docs.google.com/spreadsheets/d/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M/edit?gid=1256401490#gid=1256401490 |
+| Responses Sheet (update tickets here) | https://docs.google.com/spreadsheets/d/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M/edit?gid=1256401490#gid=1256401490 |
 | Uploaded Proofs (Drive) | https://drive.google.com/drive/folders/1HMXd725essjQhkb0EIH1sgpcQkrddnnx3mF5ym2D7yUMOH15RbwZA186gVjCFZdmRbTyDDE6?usp=sharing |
-
-The web app blocks iframe embedding, so it always opens with `target="_blank" rel="noopener noreferrer"`. Its backend (login, tickets, emails, reports) is unchanged.
 
 ## Design
 - Teal color scheme (`#0097a7`, `#003b3f`)

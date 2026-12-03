@@ -23,5 +23,12 @@ create index if not exists cc_records_collection_seq_idx
 -- anon / publishable key from reading or writing the data.
 alter table public.cc_records enable row level security;
 
+-- Grant the server role explicitly. This project does not hand out table
+-- privileges to the API roles by default, so without this the API gets
+-- "403 permission denied for table cc_records" even with the right key.
+-- anon / authenticated are deliberately left without any privilege.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on table public.cc_records to service_role;
+
 -- Optional: verify the table exists
 -- select collection, count(*) from public.cc_records group by collection;

@@ -1,0 +1,1007 @@
+/* ==========================================================================
+   CONTROL CENTER — Student Concerns
+   GET  /api/concerns            -> dashboard data (cached for 30 seconds)
+   GET  /api/concerns?refresh=1  -> bypass the cache
+   POST /api/concerns            -> staff actions (on_process, needs_more,
+                                    resolve, resend, process)
+
+   Reading needs no Google credentials: the sheet is read through the public
+   "Google Visualization" endpoint, so the dashboard works with sharing set to
+   "Anyone with the link can view".
+
+   Writing (new tickets, status changes, e-mail, uploads to Drive) needs the
+   service account described in README -> "Student Concerns: e-mail and status
+   updates". Without it the dashboard stays view-only.
+
+   Environment (all optional):
+     CONCERNS_SHEET_ID        spreadsheet id (defaults to the ACTI sheet)
+     CONCERNS_RESPONSE_SHEET  exact response tab name, e.g. "Form Responses 2"
+     CONCERNS_RESPONSE_GID    tab id used when the name cannot be resolved
+                              (default 1256401490; empty disables the fallback)
+     CONCERNS_TIMEZONE        IANA zone of the sheet (default Asia/Manila)
+     CONCERNS_STAFF           comma-separated staff names, used only when the
+                              "Staff" tab cannot be read
+     CONCERNS_FORM_ID         student form id (defaults to the ACTI form)
+     CONCERNS_FORM_URL        internal: overrides the form's view URL (tests)
+     CONCERNS_GVIZ_BASE       internal: overrides the Google host (tests)
+   ========================================================================== */
+
+const store = require("./store");
+const { json, preflight, requireSession, readJson, logAudit, SUPER_ADMINS } = require("./_lib");
+const google = require("./_google");
+const lock = require("./_lock");
+const mailer = require("./_mailer");
+const lib = require("./_concerns");
+
+const {
+  SHEET_ID, DRIVE_FOLDER_ID, TIMEZONE,
+  STATUS_PENDING, STATUS_NEEDS_INFO, STATUS_ON_PROCESS, STATUS_RESOLVED,
+  COMPLEXITY_POINTS, DEFAULT_COMPLEXITY, RESOLUTION_ATTACHMENT, SLA_PAUSED, MANAGED_COLUMNS, FORM_FIELDS,
+  norm, normKey, text, pad, at, camel, fmtDate, fmtDateTime, fmtStamp, parseGvizDate,
+  toDate, splitList, urls, isEmail, normalizeComplexity, fail
+} = lib;
+
+const GVIZ_BASE = String(process.env.CONCERNS_GVIZ_BASE || "https://docs.google.com/spreadsheets/d").replace(/\/+$/, "");
+const RESPONSE_SHEET = String(process.env.CONCERNS_RESPONSE_SHEET || "").trim();
+const RESPONSE_GID = process.env.CONCERNS_RESPONSE_GID === undefined
+  ? "1256401490"
+  : String(process.env.CONCERNS_RESPONSE_GID).trim();
+const FORM_ID = process.env.CONCERNS_FORM_ID || "1W_gKHyRmAcZQ54inas9FFoKKANw-1bxQ_QzfqWPWfi4";
+const FORM_VIEW_URL = String(process.env.CONCERNS_FORM_URL || `https://docs.google.com/forms/d/${FORM_ID}/viewform`).trim();
+
+const CACHE_MS = 30 * 1000;          // how long a result is reused
+const DISCOVER_MS = 5 * 60 * 1000;   // how long the response tab name is reused
+const FETCH_TIMEOUT_MS = 15000;
+const PROCESS_COOLDOWN_MS = 45 * 1000; // how often a warm instance looks for new answers
+const PROCESS_LEASE_MS = 120 * 1000;   // one instance at a time creates tickets
+
+/* Used only when the "Staff" / "Concern Categories" tabs cannot be read, so
+   the KPI still lists the whole team. Override with CONCERNS_STAFF. */
+const DEFAULT_STAFF = ["Abi", "Sarah", "Eds", "Sir Jun", "Ten", "Mon", "Isa", "Anj", "Pat", "Ma'am Cham"];
+const DEFAULT_HANDLERS = [
+  { test: /enroll/i, handlers: ["Abi", "Sarah", "Eds", "Sir Jun"] },
+  { test: /payment|balance/i, handlers: ["Sir Jun", "Abi", "Sarah", "Eds"] },
+  { test: /group\s*chat/i, handlers: ["Ten", "Mon", "Eds"] },
+  { test: /\blms\b/i, handlers: ["Ten", "Sarah", "Eds", "Sir Jun"] },
+  { test: /gmeet|google\s*meet/i, handlers: ["Ten", "Abi", "Sarah"] },
+  { test: /class|exam/i, handlers: ["Ten", "Mon", "Sarah"] },
+  { test: /certificate/i, handlers: ["Mon", "Eds", "Abi"] },
+  { test: /student\s*id/i, handlers: ["Isa", "Mon", "Sarah"] },
+  { test: /renewal/i, handlers: ["Mon", "Eds", "Abi"] },
+  { test: /track|courier/i, handlers: ["Sarah", "Abi", "Mon", "Isa"] }
+];
+const OTHER_HANDLERS = ["Anj", "Pat", "Ma'am Cham"];
+
+const RESPONSE_HEADERS = ["ticket id", "concern category", "category"];
+const STAFF_HEADERS = ["staff name", "name"];
+const CATEGORY_HEADERS = ["concern category", "category"];
+const CATEGORY_ADMIN_HEADERS = ["assigned admin", "assigned staff", "assigned to", "handlers", "handler", "admin", "staff", "assigned"];
+
+/* Warm serverless instances reuse these */
+let resultCache = { data: null, at: 0 };
+let discovered = { name: "", at: 0 };
+let formState = { data: null, at: 0 };
+let lastProcessAt = 0;
+
+/* ---------- Google Visualization API (gviz): reading without credentials ---------- */
+
+function cellValue(cell) {
+  if (!cell || cell.v === null || cell.v === undefined) return "";
+  const v = cell.v;
+  if (typeof v === "number") {
+    // keep the displayed text (e.g. a phone number stored as a number)
+    return cell.f === null || cell.f === undefined || cell.f === "" ? v : String(cell.f);
+  }
+  if (typeof v === "boolean") return v;
+  if (typeof v === "string") {
+    if (v.indexOf("Date(") === 0) return parseGvizDate(v) || (cell.f == null ? v : String(cell.f));
+    return v;
+  }
+  return v;
+}
+
+/* Reads one tab. Returns the gviz table, or null when the tab does not exist.
+   Throws with .code:
+     sheet_not_shared  Google answered with a sign-in / error page
+     timeout           Google did not answer in time
+     network           Google could not be reached
+     upstream          Google answered with an unexpected error               */
+async function fetchGviz(target) {
+  const query = target.sheet
+    ? "sheet=" + encodeURIComponent(target.sheet)
+    : "gid=" + encodeURIComponent(target.gid);
+  const url = `${GVIZ_BASE}/${encodeURIComponent(SHEET_ID)}/gviz/tq?tqx=out:json&headers=1&${query}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    let res;
+    try {
+      res = await fetch(url, {
+        redirect: "follow",
+        signal: controller.signal,
+        headers: { Accept: "application/json, text/plain, */*" }
+      });
+    } catch (e) {
+      if (e && e.name === "AbortError") throw fail("timeout", "Google Sheets did not answer in time.");
+      throw fail("network", "Could not reach Google Sheets.");
+    }
+
+    const body = await res.text();
+    const marker = body.indexOf("setResponse(");
+    if (marker === -1) {
+      // A sign-in page (sheet not shared) or an HTML error page.
+      const signIn = res.status === 401 || res.status === 403 || /accounts\.google\.com/i.test(res.url || "") || /<html/i.test(body);
+      throw signIn ? fail("sheet_not_shared") : fail("upstream", `Google Sheets answered with HTTP ${res.status}.`);
+    }
+
+    const from = body.indexOf("{", marker);
+    const to = body.lastIndexOf("}");
+    if (from === -1 || to <= from) throw fail("upstream", "Google Sheets returned an unreadable response.");
+    let payload;
+    try { payload = JSON.parse(body.slice(from, to + 1)); }
+    catch (_) { throw fail("upstream", "Google Sheets returned an unreadable response."); }
+
+    if (payload && payload.status === "error") {
+      const message = text((payload.errors && payload.errors[0] && (payload.errors[0].detailed_message || payload.errors[0].message)) || "");
+      if (/not found/i.test(message)) return null; // the tab does not exist
+      throw fail("upstream", message || "Google Sheets rejected the request.");
+    }
+    if (!res.ok) throw fail("upstream", `Google Sheets answered with HTTP ${res.status}.`);
+    if (!payload || payload.status !== "ok" || !payload.table) return null;
+    return payload.table;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function matchesExpected(row, expected) {
+  return expected.some(name => row.some(v => { const k = norm(v); return k === name || k.indexOf(name) === 0; }));
+}
+
+/* gviz table -> { headers, rows }. When every column label is generic it may
+   treat the first row as data; the expected header names let us correct that. */
+function tableToSheet(table, expected) {
+  const cols = Array.isArray(table.cols) ? table.cols : [];
+  let headers = cols.map(c => String(c && c.label !== null && c.label !== undefined ? c.label : ""));
+  let rows = (Array.isArray(table.rows) ? table.rows : [])
+    .map(r => (r && Array.isArray(r.c) ? r.c : []).map(cellValue));
+  const generic = headers.every(h => !h || /^[A-Za-z]+$/.test(h));
+  if (generic && rows.length && matchesExpected(rows[0], expected || [])) {
+    headers = rows[0].map(v => text(v));
+    rows = rows.slice(1);
+  }
+  return { headers, rows };
+}
+
+function buildHeaderMap(headers) {
+  const byName = {};
+  const all = {};
+  headers.forEach((h, index) => {
+    const key = norm(h);
+    if (!key) return;
+    if (!(key in byName)) byName[key] = index;
+    if (!all[key]) all[key] = [];
+    all[key].push(index);
+  });
+  return { byName, all };
+}
+
+function emailCols(map) {
+  const exact = [];
+  const loose = [];
+  Object.keys(map.all).forEach(key => {
+    if (key.indexOf("email") === -1) return;
+    (key === "email address" || key === "email" ? exact : loose).push(...map.all[key]);
+  });
+  const byColumn = (a, b) => a - b;
+  return exact.sort(byColumn).concat(loose.sort(byColumn));
+}
+
+/* A response tab is the one with the form's category column. (The second form
+   that collects additional proof has none and is skipped.) The Ticket ID column
+   is added by this system, so a new tab does not need to have it yet. */
+function isResponseTable(table) {
+  if (!table) return false;
+  const hm = buildHeaderMap(tableToSheet(table, RESPONSE_HEADERS).headers);
+  return lib.findCol(hm.byName, FORM_FIELDS.category) >= 0;
+}
+
+/* Cheap fingerprint: two different tab names that answer with the same data
+   mean the names are not being resolved (Google is returning a default tab). */
+function tableSignature(table) {
+  const first = table.rows && table.rows[0] && Array.isArray(table.rows[0].c) ? table.rows[0].c.map(cellValue) : [];
+  return [(table.cols || []).length, (table.rows || []).length, norm(first.join("|"))].join("#");
+}
+
+/* ---------- finding the response tab ---------- */
+
+async function loadResponseTable(refresh) {
+  const now = Date.now();
+  const errors = [];
+  const tryName = async (name) => {
+    try {
+      const table = await fetchGviz({ sheet: name });
+      return isResponseTable(table) ? table : null;
+    } catch (e) {
+      if (e && e.code === "sheet_not_shared") throw e;
+      errors.push(e);
+      return null;
+    }
+  };
+
+  let ambiguous = null; // newest valid candidate when the names are unreliable
+
+  if (RESPONSE_SHEET) {
+    const table = await tryName(RESPONSE_SHEET);
+    if (table) return { table, name: RESPONSE_SHEET, target: { sheet: RESPONSE_SHEET } };
+  } else {
+    const cached = !refresh && discovered.name && now - discovered.at < DISCOVER_MS ? discovered.name : "";
+    if (cached) {
+      const table = await tryName(cached);
+      if (table) return { table, name: cached, target: { sheet: cached } };
+    }
+    // Newest "Form Responses N" with the category column.
+    // (A second form for additional proof has no category column and is skipped.)
+    const candidates = [];
+    for (let i = 9; i >= 1; i--) if ("Form Responses " + i !== cached) candidates.push("Form Responses " + i);
+    const tables = await Promise.all(candidates.map(tryName));
+    const valid = [];
+    for (let i = 0; i < candidates.length; i++) {
+      if (tables[i]) valid.push({ name: candidates[i], table: tables[i], sig: tableSignature(tables[i]) });
+    }
+    if (valid.length && !(valid.length > 1 && valid.every(v => v.sig === valid[0].sig))) {
+      discovered = { name: valid[0].name, at: now };
+      return { table: valid[0].table, name: valid[0].name, target: { sheet: valid[0].name } };
+    }
+    if (valid.length) ambiguous = valid[0];
+  }
+
+  // Fallback: the tab id from the sheet link (works when names are not resolved).
+  if (RESPONSE_GID) {
+    try {
+      const table = await fetchGviz({ gid: RESPONSE_GID });
+      if (isResponseTable(table)) return { table, name: "gid " + RESPONSE_GID, target: { gid: RESPONSE_GID } };
+    } catch (e) {
+      if (e && e.code === "sheet_not_shared") throw e;
+      errors.push(e);
+    }
+  }
+
+  if (ambiguous) {
+    discovered = { name: ambiguous.name, at: now };
+    return { table: ambiguous.table, name: ambiguous.name, target: { sheet: ambiguous.name } };
+  }
+  if (errors.length) throw errors[0];
+  throw fail("no_response_sheet");
+}
+
+/* The real tab name, also when the dashboard only knows its id */
+async function tabTitle(response) {
+  if (response.target.sheet) return response.target.sheet;
+  const sheets = await google.sheetsMeta(SHEET_ID);
+  const found = sheets.find(s => String(s.sheetId) === String(response.target.gid));
+  if (!found) throw fail("no_response_sheet", "The response tab could not be found in the sheet.");
+  return found.title;
+}
+
+/* Finds the response tab through the service account (no public sharing needed) */
+async function scanResponseTab() {
+  const sheets = await google.sheetsMeta(SHEET_ID);
+  const candidates = sheets
+    .map(s => {
+      const m = /^form responses\s*(\d+)$/i.exec(s.title);
+      return { title: s.title, order: m ? Number(m[1]) : -1 };
+    })
+    .filter(s => s.order > 0)
+    .sort((a, b) => b.order - a.order);
+  for (const candidate of candidates) {
+    const header = await google.sheetsRead(SHEET_ID, candidate.title, "A1:ZZ1");
+    const index = lib.headerIndex(header[0] || []);
+    if (lib.findCol(index, FORM_FIELDS.category) >= 0) return candidate.title;
+  }
+  if (RESPONSE_GID) {
+    const found = sheets.find(s => String(s.sheetId) === String(RESPONSE_GID));
+    if (found) return found.title;
+  }
+  throw fail("no_response_sheet");
+}
+
+/* The tab the dashboard shows is the tab that is written to. When the sheet
+   cannot be read publicly, the service account finds it instead. */
+async function resolveWritableTab() {
+  if (RESPONSE_SHEET) return RESPONSE_SHEET;
+  try {
+    return await tabTitle(await loadResponseTable(false));
+  } catch (_) {
+    return scanResponseTab();
+  }
+}
+
+/* ---------- reading the supporting tabs ---------- */
+
+function readCategories(sheet) {
+  const map = {};
+  if (!sheet) return map;
+  const hm = buildHeaderMap(sheet.headers);
+  const cCategory = lib.findCol(hm.byName, CATEGORY_HEADERS);
+  const cAdmin = lib.findCol(hm.byName, CATEGORY_ADMIN_HEADERS);
+  if (cCategory < 0) return map;
+  sheet.rows.forEach(values => {
+    const category = text(at(values, cCategory));
+    if (!category) return;
+    map[normKey(category)] = { category, adminNames: cAdmin >= 0 ? splitList(at(values, cAdmin)) : [] };
+  });
+  return map;
+}
+
+function readStaff(sheet, categories) {
+  const names = [];
+  const add = (name) => {
+    if (name && !names.some(existing => normKey(existing) === normKey(name))) names.push(name);
+  };
+  if (sheet) {
+    const cName = lib.findCol(buildHeaderMap(sheet.headers).byName, STAFF_HEADERS);
+    if (cName >= 0) {
+      sheet.rows.forEach(values => add(text(at(values, cName))));
+      if (names.length) return { names, source: "sheet" };
+    }
+  }
+  Object.keys(categories).forEach(key => categories[key].adminNames.forEach(add));
+  if (names.length) return { names, source: "sheet" };
+  splitList(process.env.CONCERNS_STAFF || DEFAULT_STAFF.join(",")).forEach(add);
+  return { names, source: "default" };
+}
+
+function defaultHandlers(category) {
+  for (const rule of DEFAULT_HANDLERS) if (rule.test.test(category)) return rule.handlers;
+  return OTHER_HANDLERS;
+}
+
+/* ---------- KPI ---------- */
+
+function buildKpiLines(tickets, staffNames, filterFn) {
+  const kpi = {};
+  tickets.forEach(t => {
+    if (t.status !== STATUS_RESOLVED || !t.resolvedBy) return;
+    if (filterFn && !filterFn(t, t._resolvedAt)) return;
+    const k = kpi[t.resolvedBy] || (kpi[t.resolvedBy] = { resolved: 0, points: 0, onTime: 0, days: 0, counted: 0, levels: {} });
+    const level = normalizeComplexity(t.complexity);
+    k.resolved++;
+    k.levels[level] = (k.levels[level] || 0) + 1;
+    k.points += COMPLEXITY_POINTS[level] || 0;
+    if (t.onTime === true) k.onTime++;
+    if (t.daysToResolve !== null) { k.days += t.daysToResolve; k.counted++; }
+  });
+
+  const names = staffNames.slice();
+  Object.keys(kpi).forEach(name => { if (names.indexOf(name) === -1) names.push(name); });
+  return names.map(name => {
+    const k = kpi[name] || { resolved: 0, points: 0, onTime: 0, days: 0, counted: 0, levels: {} };
+    return [
+      name,
+      k.resolved,
+      k.levels.Low || 0,
+      k.levels.Medium || 0,
+      k.levels.High || 0,
+      k.points,
+      k.onTime,
+      k.counted ? Math.round((k.days / k.counted) * 10) / 10 : ""
+    ];
+  });
+}
+
+/* ---------- dashboard ---------- */
+
+function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
+  const map = buildHeaderMap(resp.headers);
+  const col = {};
+  MANAGED_COLUMNS.forEach(name => { col[camel(name)] = map.byName[norm(name)] !== undefined ? map.byName[norm(name)] : -1; });
+  const form = {};
+  Object.keys(FORM_FIELDS).forEach(key => { form[key] = lib.findCol(map.byName, FORM_FIELDS[key]); });
+  const mailCols = emailCols(map);
+
+  const categories = readCategories(catSheet);
+  // "sheet" only when the tab really lists handlers (a wrong tab has none).
+  const handlersSource = Object.keys(categories).some(key => categories[key].adminNames.length) ? "sheet" : "default";
+  const staff = readStaff(staffSheet, categories);
+  const handlersFor = (categoryText) => {
+    const names = [];
+    const add = (list) => list.forEach(name => { if (names.indexOf(name) === -1) names.push(name); });
+    text(categoryText).split(",").forEach(part => {
+      const category = text(part);
+      if (!category) return;
+      if (handlersSource === "sheet") {
+        const entry = categories[normKey(category)];
+        if (entry) add(entry.adminNames);
+      } else {
+        add(defaultHandlers(category));
+      }
+    });
+    return names.join(" / ");
+  };
+
+  const { y, m, d } = lib.nowInZone(TIMEZONE);
+  const todayStart = new Date(Date.UTC(y, m - 1, d));
+
+  const tickets = [];
+  resp.rows.forEach(values => {
+    const ticketId = text(at(values, col.ticketId));
+    if (!ticketId) return; // rows without a ticket are not tickets yet
+    let email = "";
+    for (const index of mailCols) {
+      const candidate = text(at(values, index));
+      if (isEmail(candidate)) { email = candidate; break; }
+    }
+    const status = text(at(values, col.status)) || STATUS_PENDING;
+    const targetDate = toDate(at(values, col.targetDate));
+    const submitted = toDate(at(values, form.timestamp));
+    const resolvedAt = toDate(at(values, col.resolvedAt));
+    const concerns = text(at(values, form.category));
+    const endOfTarget = targetDate ? new Date(targetDate.getTime()) : null;
+    if (endOfTarget) endOfTarget.setUTCHours(23, 59, 59, 999);
+    const lastEmailSent = toDate(at(values, col.lastEmailSent));
+
+    tickets.push({
+      ticketId,
+      status,
+      submitted: fmtDateTime(submitted),
+      student: text(at(values, form.fullName)),
+      email,
+      phone: text(at(values, form.phone)),
+      program: text(at(values, form.program)),
+      batch: text(at(values, form.batch)),
+      concerns,
+      description: text(at(values, form.description)),
+      attachments: urls(at(values, form.upload)),
+      processingTime: text(at(values, col.processingTime)),
+      targetDate: targetDate ? fmtDate(targetDate) : (status === STATUS_NEEDS_INFO ? "Waiting for proof" : ""),
+      overdue: status !== STATUS_RESOLVED && !!targetDate && targetDate.getTime() < todayStart.getTime(),
+      handlers: handlersFor(concerns),
+      message: text(at(values, col.messageToStudent)),
+      statusUpdated: fmtDateTime(toDate(at(values, col.statusUpdated))),
+      lastEmailSent: fmtDateTime(lastEmailSent),
+      emailSent: !!lastEmailSent,
+      complexity: text(at(values, col.complexity)),
+      resolvedBy: text(at(values, col.resolvedBy)),
+      resolvedAt: fmtDateTime(resolvedAt),
+      additionalProof: urls(at(values, col.additionalProof)),
+      proofReceived: fmtDateTime(toDate(at(values, col.proofReceived))),
+      resolutionAttachment: text(at(values, col.resolutionAttachment)),
+      onTime: status === STATUS_RESOLVED && endOfTarget && resolvedAt ? resolvedAt.getTime() <= endOfTarget.getTime() : null,
+      daysToResolve: submitted && resolvedAt
+        ? Math.max(0, Math.round(((resolvedAt.getTime() - submitted.getTime()) / 86400000) * 10) / 10)
+        : null,
+      // kept for the KPI maths only
+      _submitted: submitted,
+      _resolvedAt: resolvedAt,
+      _targetDate: targetDate
+    });
+  });
+
+  const summary = { total: tickets.length, pending: 0, needsInfo: 0, onProcess: 0, resolved: 0, overdue: 0 };
+  tickets.forEach(t => {
+    if (t.status === STATUS_PENDING) summary.pending++;
+    else if (t.status === STATUS_NEEDS_INFO) summary.needsInfo++;
+    else if (t.status === STATUS_ON_PROCESS) summary.onProcess++;
+    else if (t.status === STATUS_RESOLVED) summary.resolved++;
+    if (t.overdue) summary.overdue++;
+  });
+
+  // Open tickets first (earliest target date), then resolved (newest first).
+  tickets.sort((a, b) => {
+    const aOpen = a.status !== STATUS_RESOLVED;
+    const bOpen = b.status !== STATUS_RESOLVED;
+    if (aOpen !== bOpen) return aOpen ? -1 : 1;
+    if (aOpen) {
+      const ta = a._targetDate ? a._targetDate.getTime() : null;
+      const tb = b._targetDate ? b._targetDate.getTime() : null;
+      if (ta !== null && tb !== null && ta !== tb) return ta - tb;
+      if (ta !== null && tb === null) return -1;
+      if (ta === null && tb !== null) return 1;
+      return (a._submitted ? a._submitted.getTime() : 0) - (b._submitted ? b._submitted.getTime() : 0);
+    }
+    return (b._resolvedAt ? b._resolvedAt.getTime() : 0) - (a._resolvedAt ? a._resolvedAt.getTime() : 0);
+  });
+
+  const dayOfWeek = (todayStart.getUTCDay() + 6) % 7; // 0 = Monday
+  const weekStart = new Date(Date.UTC(y, m - 1, d - dayOfWeek));
+  const weekEnd = new Date(Date.UTC(weekStart.getUTCFullYear(), weekStart.getUTCMonth(), weekStart.getUTCDate() + 6, 23, 59, 59, 999));
+  const monthStart = new Date(Date.UTC(y, m - 1, 1));
+  const monthEnd = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
+  const yearStart = new Date(Date.UTC(y, 0, 1));
+  const yearEnd = new Date(Date.UTC(y, 11, 31, 23, 59, 59, 999));
+  const inRange = (start, end) => (t, when) =>
+    !!when && when.getTime() >= start.getTime() && when.getTime() <= end.getTime();
+
+  const staffNames = staff.names;
+  const kpi = {
+    allTime: buildKpiLines(tickets, staffNames, null),
+    week: buildKpiLines(tickets, staffNames, inRange(weekStart, weekEnd)),
+    month: buildKpiLines(tickets, staffNames, inRange(monthStart, monthEnd)),
+    year: buildKpiLines(tickets, staffNames, inRange(yearStart, yearEnd))
+  };
+
+  tickets.forEach(t => { delete t._submitted; delete t._resolvedAt; delete t._targetDate; });
+
+  return {
+    summary,
+    staff: staffNames,
+    tickets,
+    kpi,
+    periods: {
+      week: `${fmtDate(weekStart)} to ${fmtDate(weekEnd)}`,
+      month: `${y}-${pad(m)}`,
+      year: String(y)
+    },
+    sheetUrl: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`,
+    responseSheet: responseSheetName,
+    handlersSource,
+    staffSource: staff.source,
+    fetchedAt: new Date().toISOString()
+  };
+}
+
+/* ---------- the student form ---------- */
+
+/* The form can only be shown inside the system when it answers without a
+   Google sign-in (Google refuses to show its sign-in page inside a frame). */
+async function checkForm(refresh) {
+  const now = Date.now();
+  if (!refresh && formState.data && now - formState.at < DISCOVER_MS) return formState.data;
+
+  const data = { public: false, embedUrl: "", viewUrl: FORM_VIEW_URL };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch(FORM_VIEW_URL + "?embedded=true", {
+      redirect: "follow",
+      signal: controller.signal,
+      headers: { Accept: "text/html" }
+    });
+    const finalUrl = String(res.url || "");
+    const signIn = /accounts\.google\.com/i.test(finalUrl) || res.status === 401 || res.status === 403;
+    if (!signIn && res.ok && /\/forms\/d\//i.test(finalUrl)) {
+      const embed = new URL(finalUrl);
+      embed.searchParams.set("embedded", "true");
+      data.public = true;
+      data.embedUrl = embed.toString();
+    }
+  } catch (_) {
+    /* keep the default: the form is not shown inside the system */
+  } finally {
+    clearTimeout(timer);
+  }
+  formState = { data, at: now };
+  return data;
+}
+
+/* ---------- writing: tickets from new form answers ---------- */
+
+async function readCategorySla() {
+  try {
+    const grid = await lib.readGrid("Concern Categories");
+    const catCol = lib.findCol(grid.index, CATEGORY_HEADERS);
+    if (catCol < 0) return {};
+    const procCol = lib.findCol(grid.index, ["processing time", "processing"]);
+    const slaCol = lib.findCol(grid.index, ["sla", "days", "target days"]);
+    const map = {};
+    grid.rows.forEach(row => {
+      const category = text(at(row.cells, catCol));
+      if (!category) return;
+      const fallback = lib.SLA_RULES.find(r => r.test.test(category)) || lib.SLA_DEFAULT;
+      const days = Number(text(at(row.cells, slaCol)));
+      const processing = procCol >= 0 ? text(at(row.cells, procCol)) : "";
+      map[normKey(category)] = {
+        processing: processing || fallback.processing,
+        days: Number.isFinite(days) && days > 0 ? days : fallback.days
+      };
+    });
+    return map;
+  } catch (_) {
+    return {}; // the built-in SLA list is used instead
+  }
+}
+
+/* Ticket IDs already used anywhere in the spreadsheet, so the numbering keeps
+   going even when older answers live in another "Form Responses" tab. */
+async function allTicketIds(title, grid) {
+  const ids = [];
+  const collect = (values) => {
+    const col = lib.findCol(lib.headerIndex(values[0] || []), ["ticket id"]);
+    if (col < 0) return;
+    for (let r = 1; r < values.length; r++) {
+      const id = text(at(values[r], col));
+      if (id) ids.push(id);
+    }
+  };
+  collect([grid.headers].concat(grid.rows.map(row => row.cells)));
+  try {
+    const sheets = await google.sheetsMeta(SHEET_ID);
+    for (const sheet of sheets) {
+      if (sheet.title === title || !/^form responses\b/i.test(sheet.title)) continue;
+      collect(await google.sheetsRead(SHEET_ID, sheet.title));
+    }
+  } catch (_) { /* numbering falls back to the response tab */ }
+  return ids;
+}
+
+/* The first run adopts the tickets that already exist, so the system never
+   e-mails a ticket it did not create. */
+async function isAdopted() {
+  try {
+    const meta = await store.get("concerns_meta", "state");
+    return !!(meta && meta.adopted);
+  } catch (_) {
+    return false; // when in doubt, do not e-mail old tickets
+  }
+}
+
+async function markAdopted() {
+  const stamp = new Date().toISOString();
+  try {
+    const meta = await store.get("concerns_meta", "state");
+    if (meta) await store.update("concerns_meta", "state", { adopted: true, adoptedAt: stamp });
+    else await store.create("concerns_meta", { id: "state", adopted: true, adoptedAt: stamp });
+  } catch (_) { /* the sheet itself records what was adopted */ }
+}
+
+/* Turns new form answers into tickets and sends the "we received your
+   concern" e-mail. One instance at a time (lease), so nothing is duplicated. */
+async function processSheet({ title }) {
+  if (!google.isConfigured()) return { skipped: "not_configured" };
+  const lease = await lock.acquire("concerns-process", PROCESS_LEASE_MS);
+  if (!lease.ok) return { skipped: "busy" };
+
+  const result = { created: [], notified: [], errors: [] };
+  try {
+    const grid = await lib.readGrid(title);
+    await lib.ensureColumns(title, grid, MANAGED_COLUMNS);
+    const idx = grid.index;
+    const apply = (row, updates) => {
+      Object.keys(updates).forEach(name => lib.setCell(row, idx, name, updates[name]));
+    };
+
+    // First run only: tickets that already exist are adopted as they are.
+    if (!(await isAdopted())) {
+      const entries = [];
+      grid.rows.forEach(row => {
+        if (!text(lib.cellOf(row, idx, "Ticket ID"))) return;
+        if (text(lib.cellOf(row, idx, "Last Notified Status"))) return;
+        entries.push({ rowNumber: row.rowNumber, status: text(lib.cellOf(row, idx, "Status")) || STATUS_PENDING });
+      });
+      if (entries.length) {
+        await lib.writeMany(title, idx, entries.map(e => ({ rowNumber: e.rowNumber, updates: { "Last Notified Status": e.status } })));
+        entries.forEach(e => {
+          const row = grid.rows.find(r => r.rowNumber === e.rowNumber);
+          if (row) apply(row, { "Last Notified Status": e.status });
+        });
+      }
+      await markAdopted();
+    }
+
+    // New answers -> tickets
+    const ids = await allTicketIds(title, grid);
+    const slaMap = await readCategorySla();
+    const now = lib.nowWall();
+    for (const row of grid.rows) {
+      if (result.created.length >= 25) break;
+      if (text(lib.cellOf(row, idx, "Ticket ID"))) continue;
+      const submitted = toDate(lib.pick(row, idx, FORM_FIELDS.timestamp));
+      const email = lib.studentEmail(row, grid);
+      const student = text(lib.pick(row, idx, FORM_FIELDS.fullName));
+      if (!submitted || (!email && !student)) continue; // an empty row
+      const concerns = text(lib.pick(row, idx, FORM_FIELDS.category));
+      const sla = lib.slaFor(concerns, slaMap);
+      const ticketId = lib.nextTicketId(ids, submitted.getUTCFullYear());
+      ids.push(ticketId);
+      const updates = {
+        "Ticket ID": ticketId,
+        "Status": STATUS_PENDING,
+        "Processing Time": sla.processing,
+        "Target Date": fmtDate(lib.addBusinessDays(submitted, sla.days)),
+        "Status Updated": fmtStamp(now)
+      };
+      await lib.writeCells(title, idx, row.rowNumber, updates);
+      apply(row, updates);
+      result.created.push(ticketId);
+      await logAudit(null, "concern_ticket_created", ticketId, `New concern from ${email || student}`);
+    }
+
+    // Tickets that are still waiting for their first e-mail
+    for (const row of grid.rows) {
+      const ticketId = text(lib.cellOf(row, idx, "Ticket ID"));
+      if (!ticketId || text(lib.cellOf(row, idx, "Last Notified Status"))) continue;
+      const ticket = lib.ticketFromRow(row, grid);
+      if (!ticket.email) {
+        result.errors.push({ ticketId, error: "The ticket has no student e-mail address." });
+        continue;
+      }
+      const sent = await mailer.sendMail({ to: ticket.email, toName: ticket.student, ...mailer.acknowledgmentMail(ticket) });
+      if (!sent.ok) {
+        result.errors.push({ ticketId, error: sent.error });
+        continue;
+      }
+      const updates = { "Last Email Sent": fmtStamp(lib.nowWall()), "Last Notified Status": ticket.status };
+      await lib.writeCells(title, idx, row.rowNumber, updates);
+      apply(row, updates);
+      result.notified.push(ticketId);
+      await logAudit(null, "concern_email_sent", ticketId, "Acknowledgment e-mail sent");
+    }
+  } finally {
+    await lease.release();
+  }
+  return result;
+}
+
+/* ---------- staff actions ---------- */
+
+function guessMime(url) {
+  const m = /\.([A-Za-z0-9]+)(?:[?#]|$)/.exec(String(url || ""));
+  const ext = m ? m[1].toLowerCase() : "";
+  const types = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", pdf: "application/pdf" };
+  return types[ext] || "";
+}
+
+/* The notice for the ticket's current status (used by "resend") */
+async function mailForStatus(ticket, baseUrl) {
+  if (ticket.status === STATUS_NEEDS_INFO) {
+    const url = lib.uploadUrl(baseUrl, ticket.ticketId);
+    if (!url) return { error: "Upload links are not configured (set CONCERNS_LINK_SECRET)." };
+    return { mail: mailer.needsMoreMail(ticket, url), attachments: [] };
+  }
+  if (ticket.status === STATUS_RESOLVED) {
+    const attachments = [];
+    const fileId = lib.driveFileId(ticket.resolutionAttachment);
+    if (fileId) {
+      try {
+        const content = await google.driveDownload(fileId);
+        attachments.push({ name: `${ticket.ticketId}-resolved`, mimeType: guessMime(ticket.resolutionAttachment) || "image/jpeg", content });
+      } catch (_) { /* send without the picture */ }
+    }
+    return { mail: mailer.resolvedMail(ticket, attachments.length > 0), attachments };
+  }
+  return { mail: mailer.acknowledgmentMail(ticket), attachments: [] };
+}
+
+async function handleAction(req, res, user) {
+  let body;
+  try { body = await readJson(req, 6 * 1024 * 1024); }
+  catch (e) { return json(res, e.status || 400, { error: e.message }); }
+
+  const action = text(body.action);
+  if (!google.isConfigured()) {
+    return json(res, 503, {
+      error: "Status updates are not connected",
+      detail: "Add the Google service account (README: Student Concerns setup) to enable Resolve and e-mail."
+    });
+  }
+  const baseUrl = lib.publicUrl(req);
+
+  let title;
+  try { title = await resolveWritableTab(); }
+  catch (e) { return json(res, 502, { error: "Could not find the response tab", detail: describe(e) }); }
+
+  if (action === "process") {
+    let result;
+    try { result = await processSheet({ title }); }
+    catch (e) { return json(res, 502, { error: "Could not process new answers", detail: String(e && e.message || e) }); }
+    resultCache = { data: null, at: 0 };
+    return json(res, 200, { ok: true, result });
+  }
+
+  const ticketId = text(body.ticketId);
+  let grid;
+  try {
+    grid = await lib.readGrid(title);
+    await lib.ensureColumns(title, grid, MANAGED_COLUMNS);
+  } catch (e) {
+    return json(res, 502, { error: "Could not read the Google Sheet", detail: String(e && e.message || e) });
+  }
+  const row = lib.findTicketRow(grid, ticketId);
+  if (!row) return json(res, 404, { error: "Ticket not found" });
+  const ticket = lib.ticketFromRow(row, grid);
+  const idx = grid.index;
+  const stamp = fmtStamp(lib.nowWall());
+
+  let updates = {};
+  let mail = null;
+  let attachments = [];
+
+  if (action === "on_process") {
+    if (ticket.status === STATUS_RESOLVED) return json(res, 409, { error: "This ticket is already resolved." });
+    if (ticket.status === STATUS_ON_PROCESS) return json(res, 200, { ok: true, ticketId, status: ticket.status, email: { sent: false, skipped: true } });
+    updates = { "Status": STATUS_ON_PROCESS, "Status Updated": stamp, "Last Notified Status": STATUS_ON_PROCESS };
+  } else if (action === "needs_more") {
+    if (ticket.status === STATUS_RESOLVED) return json(res, 409, { error: "This ticket is already resolved." });
+    const message = text(body.message).slice(0, 2000);
+    if (!message) return json(res, 400, { error: "Write what the student needs to send." });
+    const url = lib.uploadUrl(baseUrl, ticketId);
+    if (!url) return json(res, 503, { error: "Upload links are not configured", detail: "Set CONCERNS_LINK_SECRET or the Google service account key." });
+    updates = { "Status": STATUS_NEEDS_INFO, "Message to Student": message, "Status Updated": stamp };
+    // the countdown stops while the student is asked for more proof
+    if (!text(lib.cellOf(row, idx, SLA_PAUSED))) updates[SLA_PAUSED] = stamp;
+    mail = mailer.needsMoreMail({ ...ticket, message }, url);
+  } else if (action === "resolve") {
+    if (ticket.status === STATUS_RESOLVED) return json(res, 409, { error: "This ticket is already resolved." });
+    const resolvedBy = text(body.resolvedBy).slice(0, 80);
+    if (!resolvedBy) return json(res, 400, { error: "Choose who resolved this ticket." });
+    const complexity = normalizeComplexity(body.complexity);
+    const message = text(body.message).slice(0, 2000);
+    const file = lib.parseUpload(body.attachment, { imagesOnly: true });
+    if (file instanceof Error) return json(res, 400, { error: file.message });
+    let attachmentUrl = "";
+    if (file) {
+      try {
+        const uploaded = await google.driveUpload({
+          folderId: DRIVE_FOLDER_ID,
+          name: `${ticketId}-resolved-${Date.now()}-${file.name}`,
+          mimeType: file.mimeType,
+          content: file.content
+        });
+        await google.driveMakePublic(uploaded.id).catch(() => {});
+        attachmentUrl = uploaded.url;
+        attachments = [{ name: file.name, mimeType: file.mimeType, content: file.content }];
+      } catch (e) {
+        return json(res, 502, { error: "The picture could not be uploaded", detail: String(e && e.message || e) });
+      }
+    }
+    updates = {
+      "Status": STATUS_RESOLVED,
+      "Resolved By": resolvedBy,
+      "Resolved At": stamp,
+      "Complexity": complexity,
+      "Status Updated": stamp
+    };
+    if (message) updates["Message to Student"] = message;
+    if (attachmentUrl) updates[RESOLUTION_ATTACHMENT] = attachmentUrl;
+    mail = mailer.resolvedMail({ ...ticket, message, resolvedBy, complexity }, attachments.length > 0);
+  } else if (action === "resend") {
+    const picked = await mailForStatus(ticket, baseUrl);
+    if (picked.error) return json(res, 503, { error: picked.error });
+    mail = picked.mail;
+    attachments = picked.attachments;
+  } else {
+    return json(res, 400, { error: "Unknown action" });
+  }
+
+  try { await lib.writeCells(title, idx, row.rowNumber, updates); }
+  catch (e) { return json(res, 502, { error: "Could not update the Google Sheet", detail: String(e && e.message || e) }); }
+
+  let email = { sent: false, skipped: true };
+  if (mail) {
+    if (!ticket.email) {
+      email = { sent: false, error: "The ticket has no student e-mail address." };
+    } else {
+      const sent = await mailer.sendMail({ to: ticket.email, toName: ticket.student, ...mail, attachments });
+      if (sent.ok) {
+        email = { sent: true, id: sent.id };
+        const status = updates["Status"] || ticket.status;
+        await lib.writeCells(title, idx, row.rowNumber, { "Last Email Sent": fmtStamp(lib.nowWall()), "Last Notified Status": status })
+          .catch(() => { /* the notice went out; the stamp is cosmetic */ });
+      } else {
+        email = { sent: false, error: sent.error };
+      }
+    }
+  }
+
+  resultCache = { data: null, at: 0 };
+  const newStatus = updates["Status"] || ticket.status;
+  await logAudit(user, "concern_" + action, ticketId, `${ticket.student || ticket.email} -> ${newStatus}${email.sent ? " (e-mail sent)" : email.error ? " (e-mail failed: " + email.error + ")" : ""}`);
+  return json(res, 200, { ok: true, ticketId, status: newStatus, email });
+}
+
+/* ---------- access ---------- */
+
+/* Same rule as the menu: super admins, or an admin whose permissions include
+   "studentconcerns" (no permission list = every module). */
+async function canView(user) {
+  const email = String(user.email || "").toLowerCase();
+  if (SUPER_ADMINS.includes(email)) return true;
+  const admin = await store.find("admins", a => String(a.email || "").toLowerCase() === email);
+  if (!admin) return false;
+  const perms = admin.permissions;
+  if (!Array.isArray(perms) || perms.length === 0 || perms.includes("*")) return true;
+  return perms.includes("studentconcerns");
+}
+
+function describe(err) {
+  const code = err && err.code;
+  if (code === "sheet_not_shared") {
+    return "The Google Sheet could not be read. Share it as \"Anyone with the link can view\" (or check CONCERNS_SHEET_ID).";
+  }
+  if (code === "no_response_sheet") {
+    return "No \"Form Responses\" tab with a Concern Category column was found in the sheet.";
+  }
+  if (code === "timeout") return "Google Sheets did not answer in time.";
+  if (code === "network") return "Could not reach Google Sheets.";
+  return String(err && err.message ? err.message : err);
+}
+
+/* ---------- assembling the dashboard ---------- */
+
+async function buildDashboard(refresh, req) {
+  let response = await loadResponseTable(refresh);
+
+  // New form answers become tickets and get their first e-mail.
+  let processing = { skipped: "not_configured" };
+  if (google.isConfigured() && (refresh || Date.now() - lastProcessAt > PROCESS_COOLDOWN_MS)) {
+    lastProcessAt = Date.now();
+    try {
+      processing = await processSheet({ title: await tabTitle(response) });
+    } catch (e) {
+      processing = { error: String(e && e.message ? e.message : e) };
+    }
+    const changed = (processing.created && processing.created.length) || (processing.notified && processing.notified.length);
+    if (changed) {
+      const again = await fetchGviz(response.target).catch(() => null);
+      if (isResponseTable(again)) response = { ...response, table: again };
+    }
+  }
+
+  const [staffTable, catTable, form] = await Promise.all([
+    fetchGviz({ sheet: "Staff" }).catch(() => null),
+    fetchGviz({ sheet: "Concern Categories" }).catch(() => null),
+    checkForm(refresh)
+  ]);
+  const data = computeDashboard(
+    tableToSheet(response.table, RESPONSE_HEADERS),
+    staffTable ? tableToSheet(staffTable, STAFF_HEADERS) : null,
+    catTable ? tableToSheet(catTable, CATEGORY_HEADERS) : null,
+    response.name
+  );
+  data.form = form;
+  data.sheetPreviewUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/preview`;
+  data.config = {
+    actions: google.isConfigured(),
+    email: google.isConfigured() && !!google.senderEmail(),
+    sender: google.senderEmail()
+  };
+  data.processing = processing;
+  return data;
+}
+
+/* ---------- route ---------- */
+
+module.exports = async (req, res) => {
+  if (req.method === "OPTIONS") return preflight(res, "GET, POST, OPTIONS");
+
+  const check = await requireSession(req);
+  if (!check.ok) return json(res, check.status, { error: check.error, detail: check.detail });
+
+  let allowed;
+  try { allowed = await canView(check.user); }
+  catch (e) { return json(res, 503, { error: "Storage unavailable", detail: String(e && e.message || e) }); }
+  if (!allowed) return json(res, 403, { error: "You do not have access to Student Concerns" });
+
+  if (req.method === "POST") return handleAction(req, res, check.user);
+  if (req.method !== "GET") return json(res, 405, { error: "Method not allowed" });
+
+  let refresh = false;
+  try { refresh = new URL(req.url || "/api/concerns", "http://localhost").searchParams.get("refresh") === "1"; }
+  catch (_) { /* keep the default */ }
+
+  if (!refresh && resultCache.data && Date.now() - resultCache.at < CACHE_MS) {
+    res.setHeader("Cache-Control", "no-store");
+    return json(res, 200, { ok: true, cached: true, data: resultCache.data });
+  }
+
+  try {
+    const data = await buildDashboard(refresh, req);
+    resultCache = { data, at: Date.now() };
+    res.setHeader("Cache-Control", "no-store");
+    return json(res, 200, { ok: true, cached: false, data });
+  } catch (e) {
+    return json(res, 502, { error: "Could not read the Google Sheet", detail: describe(e) });
+  }
+};
+
+/* Used by the daily cron (api/concerns-cron.js) and the student upload link */
+module.exports.resolveWritableTab = resolveWritableTab;
+module.exports.processNewTickets = async (req) => {
+  if (!google.isConfigured()) return { skipped: "not_configured" };
+  const title = await resolveWritableTab();
+  return processSheet({ title });
+};
+
+/* Google can be slow on a cold start; keep the function alive a little longer. */
+module.exports.config = { maxDuration: 30 };
