@@ -10,6 +10,27 @@ const SUPER_ADMINS = ["actinst.admin@gmail.com", "dcchamie25@gmail.com"];
 const ADMIN_EMAIL = "actinst.admin@gmail.com";
 const STORAGE_PREFIX = "cc_";
 
+/* ---------------- Student Concerns (external Google Apps Script web app) ----------------
+   The web app blocks iframe embedding (X-Frame-Options), so every link opens in a new tab.
+   All ticket logic (auth, tracking, emails, status updates, KPIs) stays in the Apps Script. */
+const STUDENT_CONCERNS = {
+  dashboardUrl: "https://script.google.com/a/macros/actinst.com/s/AKfycbzgsDHA6_p4BPZno0JRXtnnZxrLLvh2KZkGvPYYzurLg6htit-rUC9vsmISMaVIPE9H/exec",
+  formUrl: "https://docs.google.com/forms/d/1W_gKHyRmAcZQ54inas9FFoKKANw-1bxQ_QzfqWPWfi4/edit?usp=drive_web&ouid=114329096568660795376",
+  sheetUrl: "https://docs.google.com/spreadsheets/d/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M/edit?gid=1256401490#gid=1256401490",
+  driveUrl: "https://drive.google.com/drive/folders/1HMXd725essjQhkb0EIH1sgpcQkrddnnx3mF5ym2D7yUMOH15RbwZA186gVjCFZdmRbTyDDE6?usp=sharing"
+};
+
+/* Small "opens in a new tab" arrow used by external links */
+const EXTERNAL_LINK_SVG = '<svg class="ext-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="15 3 21 3 21 9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="10" y1="14" x2="21" y2="3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+/* Line icons in the same stroke style as the rest of the sidebar */
+const ICONS = {
+  concerns: '<svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  form: '<svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  sheet: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="3" y1="9" x2="21" y2="9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><line x1="3" y1="15" x2="21" y2="15" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><line x1="9" y1="3" x2="9" y2="21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+};
+
 /* ---------------- Storage helpers (localStorage fallback) ---------------- */
 function $id(key) { return STORAGE_PREFIX + key; }
 function lsLoad(key, def) {
@@ -50,51 +71,54 @@ let taskActiveFilter = 'boxes'; // 'boxes' | 'my' | 'all'
 
 async function init() {
   let loaded = false;
-  try {
-    const [users, sessions, audit, employees, vouchers, cashflow, payroll, blogs, invoices, leaves, overtime, tasks, notifications, soaUploads, studentRequests, balanceAdjustments, admins] = await Promise.all([
-      api.list("users"),
-      api.list("sessions"),
-      api.list("audit"),
-      api.list("employees"),
-      api.list("vouchers"),
-      api.list("cashflow"),
-      api.list("payroll"),
-      api.list("blogs"),
-      api.list("invoices"),
-      api.list("leaves"),
-      api.list("overtime"),
-      api.list("tasks"),
-      api.list("notifications"),
-      api.list("soaUploads"),
-      api.list("studentRequests").catch(() => []),
-      api.list("balanceAdjustments").catch(() => []),
-      api.listAdmins().catch(() => [])
-    ]);
-    state = {
-      users: users || [],
-      admins: admins || [],
-      sessions: sessions || [],
-      audit: audit || [],
-      employees: employees || [],
-      vouchers: vouchers || [],
-      cashflow: cashflow || [],
-      payroll: payroll || [],
-      blogs: blogs || [],
-      invoices: invoices || [],
-      studentRequests: studentRequests || [],
-      leaves: leaves || [],
-      overtime: overtime || [],
-      tasks: tasks || [],
-      notifications: notifications || [],
-      soaUploads: soaUploads || [],
-      balanceAdjustments: balanceAdjustments || []
-    };
-    loaded = true;
-  } catch (e) {
-    const s = lsLoad("state");
-    if (s) state = s;
-    loaded = false;
-  }
+  const local = lsLoad("state") || {};
+  const NAMES = ["users","sessions","audit","employees","vouchers","cashflow","payroll","blogs","invoices","leaves","overtime","tasks","notifications","soaUploads","studentRequests","balanceAdjustments"];
+  const server = {};
+  let serverAdmins = null;
+
+  // null = the server could not be reached (offline / not signed in)
+  const loadOne = (name) => api.listStrict(name).then(items => { server[name] = items; }, () => { server[name] = null; });
+  await Promise.all([
+    ...NAMES.map(loadOne),
+    api.listAdminsStrict().then(items => { serverAdmins = items; }, () => { serverAdmins = null; })
+  ]);
+  loaded = NAMES.every(n => Array.isArray(server[n]));
+
+  // Server records win. When the server has nothing yet for a collection (or is
+  // unreachable) keep what this device already has, so nothing is lost.
+  const pick = (name) => {
+    const fromServer = server[name];
+    const fromDevice = Array.isArray(local[name]) ? local[name] : [];
+    if (Array.isArray(fromServer) && fromServer.length) return fromServer;
+    if (fromDevice.length) return fromDevice;
+    return Array.isArray(fromServer) ? fromServer : [];
+  };
+
+  state = {
+    users: pick("users"),
+    admins: (Array.isArray(serverAdmins) && serverAdmins.length) ? serverAdmins : (Array.isArray(local.admins) ? local.admins : []),
+    sessions: Array.isArray(local.sessions) ? local.sessions : [],
+    audit: pick("audit"),
+    employees: pick("employees"),
+    vouchers: pick("vouchers"),
+    cashflow: pick("cashflow"),
+    payroll: pick("payroll"),
+    blogs: pick("blogs"),
+    invoices: pick("invoices"),
+    studentRequests: pick("studentRequests"),
+    leaves: pick("leaves"),
+    overtime: pick("overtime"),
+    tasks: pick("tasks"),
+    notifications: pick("notifications"),
+    soaUploads: pick("soaUploads"),
+    balanceAdjustments: pick("balanceAdjustments")
+  };
+
+  // Baseline for cloud sync = what the server currently holds
+  SYNCED_COLLECTIONS.forEach(k => {
+    syncedSnapshot[k] = Array.isArray(server[k]) ? JSON.stringify(server[k]) : null;
+  });
+
   seedIfEmpty();
   persist();
 
@@ -284,8 +308,140 @@ function seedIfEmpty() {
   }
 }
 
+/* ---------------- Cloud sync (Supabase through POST /api/sync) ----------------
+   Every change is saved to localStorage immediately, then pushed to the server
+   database in the background. Users, admins, sessions and SOA PDFs stay under
+   the server's / browser's own control and are never bulk-replaced. */
+const SYNCED_COLLECTIONS = ["vouchers","cashflow","payroll","blogs","invoices","leaves","overtime","tasks","audit","employees","notifications","studentRequests","balanceAdjustments"];
+const SYNC_DELAY_MS = 1000;            // wait for typing / clicks to settle
+const SYNC_BLOB_LIMIT = 200 * 1024;    // larger data: URLs stay on this device only
+const SYNC_MAX_BYTES = 4 * 1024 * 1024;
+const syncedSnapshot = {};
+let syncEnabled = false;
+let syncTimer = null;
+let syncBusy = false;
+let syncAgain = false;
+let syncFailures = 0;
+let syncStorage = null;
+
+function stripLargeBlobs(value, depth) {
+  if (typeof value === "string") return value.length > SYNC_BLOB_LIMIT && value.startsWith("data:") ? "" : value;
+  if (!value || typeof value !== "object" || depth > 5) return value;
+  if (Array.isArray(value)) return value.map(v => stripLargeBlobs(v, depth + 1));
+  const out = {};
+  Object.keys(value).forEach(k => { out[k] = stripLargeBlobs(value[k], depth + 1); });
+  return out;
+}
+
+function collectDirtyCollections(commit = true) {
+  const dirty = {};
+  let total = 0;
+  SYNCED_COLLECTIONS.forEach(k => {
+    const payload = stripLargeBlobs(state[k] || [], 0);
+    const json = JSON.stringify(payload);
+    if (syncedSnapshot[k] === json) return;
+    if (total + json.length > SYNC_MAX_BYTES) {
+      console.warn("Cloud sync: " + k + " is too large to upload and stays on this device.");
+      return;
+    }
+    dirty[k] = payload;
+    if (commit) syncedSnapshot[k] = json;
+    total += json.length;
+  });
+  return dirty;
+}
+
+function setSyncStatus(text, kind) {
+  const el = $q("#syncStatus");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "sync-status" + (kind ? " " + kind : "");
+  el.title = "Data is saved on this device and synced to the database when online.";
+}
+
+function scheduleSync() {
+  if (!syncEnabled) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(runSync, SYNC_DELAY_MS);
+}
+
+async function runSync() {
+  if (!syncEnabled) return;
+  if (syncBusy) { syncAgain = true; return; }
+  const dirty = collectDirtyCollections();
+  const keys = Object.keys(dirty);
+  if (!keys.length) return;
+
+  syncBusy = true;
+  setSyncStatus("Syncing…", "busy");
+  try {
+    const res = await api.sync(dirty);
+    syncFailures = 0;
+    if (res && res.results) {
+      Object.keys(res.results).forEach(k => {
+        if (res.results[k] && res.results[k].ok === false) {
+          syncedSnapshot[k] = null; // try again on the next change
+          console.warn("Cloud sync skipped " + k + ": " + res.results[k].error);
+        }
+      });
+    }
+    if (syncStorage === "json") setSyncStatus("Saved on server — no database", "warn");
+    else setSyncStatus(syncStorage === "supabase" ? "Saved to Supabase ✓" : "Saved ✓", "ok");
+  } catch (e) {
+    keys.forEach(k => { syncedSnapshot[k] = null; });
+    syncFailures++;
+    const msg = String(e && e.message || e);
+    if (msg.includes("Not signed in")) {
+      syncEnabled = false;
+      setSyncStatus("Cloud sync paused — sign in to resume", "warn");
+    } else if (/Supabase/i.test(msg)) {
+      setSyncStatus("Supabase error — check setup", "warn");
+      console.warn("Cloud sync failed:", msg);
+    } else {
+      setSyncStatus("Offline — saved on this device", "warn");
+      if (syncFailures <= 5) syncTimer = setTimeout(runSync, 4000);
+      else console.warn("Cloud sync failed:", msg);
+    }
+  } finally {
+    syncBusy = false;
+    if (syncAgain) { syncAgain = false; scheduleSync(); }
+  }
+}
+
+/* Last chance to push pending changes when the tab is closed or hidden */
+function flushSync() {
+  if (!syncEnabled || syncBusy) return;
+  const dirty = collectDirtyCollections(false);
+  const keys = Object.keys(dirty);
+  if (!keys.length) return;
+  try {
+    const body = new Blob([JSON.stringify({ collections: dirty })], { type: "application/json" });
+    if (navigator.sendBeacon && navigator.sendBeacon("/api/sync", body)) {
+      keys.forEach(k => { syncedSnapshot[k] = JSON.stringify(dirty[k]); });
+    }
+  } catch (_) { /* the regular sync will retry */ }
+}
+
+async function refreshSyncStatus() {
+  try {
+    const res = await api.syncStatus();
+    syncStorage = res.storage;
+    if (res.storage === "supabase") setSyncStatus("Supabase connected", "ok");
+    else setSyncStatus("No database — connect Supabase", "warn");
+  } catch (e) {
+    if (/Supabase/i.test(String(e && e.message || ""))) {
+      syncStorage = "supabase";
+      setSyncStatus("Supabase error — check setup", "warn");
+      console.warn("Supabase status:", e.message);
+    } else {
+      setSyncStatus("Offline — saved on this device", "warn");
+    }
+  }
+}
+
 function persist() {
   lsSave("state", state);
+  scheduleSync();
 }
 
 function nowIso() { return new Date().toISOString(); }
@@ -336,7 +492,7 @@ async function logout() {
   if (currentUser) audit("logout", currentUser.email, "Signed out");
   try { await api.logout(); } catch (_) {}
   currentUser = null;
-  lsSave($id("state"), state);
+  lsSave("state", state);
   sessionStorage.removeItem("cc_user");
   localStorage.removeItem("cc_user");
   window.location.href = "index.html";
@@ -364,7 +520,8 @@ function isManager() {
 function hasModuleAccess(key) {
   if (isSuperAdmin()) return true;
   if (!currentUser) return false;
-  if (key === "dashboard") return true;
+  // Dashboard and the Student Concerns link are available to every signed-in user
+  if (key === "dashboard" || key === "studentconcerns") return true;
   const adminRec = (state.admins || []).find(a => a.email.toLowerCase() === currentUser.email.toLowerCase());
   if (adminRec) {
     if (!adminRec.permissions || adminRec.permissions.includes("*") || adminRec.permissions.length === 0) return true;
@@ -425,6 +582,7 @@ const MODULES = [
   { key: "leave", label: "Online Leave", hash: "#/onlineleavefiling", svg: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="2" x2="16" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="8" y1="2" x2="8" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "overtime", label: "Overtime", hash: "#/overtime", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><polyline points="12 6 12 12 16 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "invoice", label: "Student Invoices & Refunds", hash: "#/invoice", svg: '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="13" x2="8" y2="13" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="17" x2="8" y2="17" stroke="currentColor" stroke-width="2.2"/><polyline points="10 9 9 9 8 9" stroke="currentColor" stroke-width="2.2"/></svg>' },
+  { key: "studentconcerns", label: "Student Concerns", hash: "#/studentconcerns", external: true, url: STUDENT_CONCERNS.dashboardUrl, svg: ICONS.concerns },
   { key: "tasks", label: "Staff Daily Tasks", hash: "#/tasks", svg: '<svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "staff", label: "Staff Enrollment", hash: "#/staff", svg: '<svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="9" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "controls", label: "Controls Checklist", hash: "#/controls", svg: '<svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
@@ -444,12 +602,23 @@ function renderSidebar() {
     const link = document.createElement("a");
     link.className = "nav-link" + (currentModule === m.key ? " active" : "");
     link.setAttribute("data-module", m.key);
-    link.href = m.hash;
-    link.innerHTML = m.svg + "<span>" + m.label + "</span>";
-    link.addEventListener("click", (e) => {
-      e.preventDefault();
-      appNavigate(m.key);
-    });
+    if (m.external) {
+      // External web app — Google Apps Script blocks iframe embedding, so open a new tab
+      link.href = m.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.classList.add("nav-link-external");
+      link.title = m.label + " — opens in a new tab";
+      link.innerHTML = m.svg + "<span>" + m.label + "</span>" + EXTERNAL_LINK_SVG;
+      link.addEventListener("click", () => { closeSidebar(); });
+    } else {
+      link.href = m.hash;
+      link.innerHTML = m.svg + "<span>" + m.label + "</span>";
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+        appNavigate(m.key);
+      });
+    }
     li.appendChild(link);
     list.appendChild(li);
   });
@@ -602,8 +771,41 @@ function renderDashboard(el) {
           <button class="btn-sm" onclick="appNavigate('overtime')">OT Request</button>
           <button class="btn-sm" onclick="appNavigate('invoice')">Student Invoices</button>
           <button class="btn-sm" onclick="appNavigate('blogger')">New Blog Post</button>
+          ${hasModuleAccess("studentconcerns") ? `<a class="btn-sm" href="${STUDENT_CONCERNS.dashboardUrl}" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Student Concerns</a>` : ""}
         </div>
       </div>
+      ${hasModuleAccess("studentconcerns") ? `
+      <div class="card">
+        <div class="card-header">
+          <h3>Student Concerns</h3>
+          <span class="badge badge-info">Opens in new tab</span>
+        </div>
+        <div class="card-body">
+          <div class="resource-links">
+            <a class="resource-link primary" href="${STUDENT_CONCERNS.dashboardUrl}" target="_blank" rel="noopener noreferrer">
+              <span class="resource-link-icon">${ICONS.concerns}</span>
+              <span class="resource-link-text"><strong>Concerns Dashboard</strong><small>Ticket tracking, status updates &amp; KPI reports</small></span>
+              ${EXTERNAL_LINK_SVG}
+            </a>
+            <a class="resource-link" href="${STUDENT_CONCERNS.formUrl}" target="_blank" rel="noopener noreferrer">
+              <span class="resource-link-icon">${ICONS.form}</span>
+              <span class="resource-link-text"><strong>Student Submission Form</strong><small>Share with students to file a concern</small></span>
+              ${EXTERNAL_LINK_SVG}
+            </a>
+            <a class="resource-link" href="${STUDENT_CONCERNS.sheetUrl}" target="_blank" rel="noopener noreferrer">
+              <span class="resource-link-icon">${ICONS.sheet}</span>
+              <span class="resource-link-text"><strong>Responses Sheet</strong><small>Raw data &amp; reports</small></span>
+              ${EXTERNAL_LINK_SVG}
+            </a>
+            <a class="resource-link" href="${STUDENT_CONCERNS.driveUrl}" target="_blank" rel="noopener noreferrer">
+              <span class="resource-link-icon">${ICONS.folder}</span>
+              <span class="resource-link-text"><strong>Uploaded Proofs</strong><small>Drive folder for student attachments</small></span>
+              ${EXTERNAL_LINK_SVG}
+            </a>
+          </div>
+          <p class="hint" style="margin-top:10px;">The Concerns Dashboard is a separate Google web app with its own staff sign-in, so it opens in a new tab.</p>
+        </div>
+      </div>` : ""}
       <div class="card">
         <div class="card-header"><h3>Recent Activity</h3></div>
         <div class="card-body">
@@ -4005,7 +4207,7 @@ function appOpenAdminModal() {
 
         <div class="acti-sheet-section-title" style="margin-top:14px;">Allowed Menus / Module Access</div>
         <div class="permission-matrix">
-          ${MODULES.map(m => `
+          ${MODULES.filter(m => !m.external).map(m => `
             <label class="perm-check-item">
               <input type="checkbox" name="admPerm" value="${m.key}" checked>
               <span>${m.label}</span>
@@ -4046,7 +4248,7 @@ function appEditAdminModal(id) {
 
         <div class="acti-sheet-section-title" style="margin-top:14px;">Menu Access Checkboxes</div>
         <div class="permission-matrix">
-          ${MODULES.map(m => `
+          ${MODULES.filter(m => !m.external).map(m => `
             <label class="perm-check-item">
               <input type="checkbox" name="editAdmPerm" value="${m.key}" ${currentPerms.includes(m.key) || currentPerms.includes("*") ? 'checked' : ''}>
               <span>${m.label}</span>
@@ -4073,6 +4275,7 @@ async function appSaveNewAdmin() {
   try {
     const admin = await api.addAdmin(email, name);
     admin.permissions = perms;
+    try { await api.editAdmin(admin.id, { permissions: perms }); } catch (_) {}
     const existing = (state.admins || []).find(a => a.email.toLowerCase() === email.toLowerCase());
     if (existing) existing.permissions = perms;
     audit("admin_added", admin.email, `${admin.name} added with ${perms.length} menu permissions`);
@@ -4088,7 +4291,7 @@ async function appSaveNewAdmin() {
   renderSidebar();
 }
 
-function appSaveAdminPerms(id) {
+async function appSaveAdminPerms(id) {
   const admin = (state.admins || []).find(a => a.id === id);
   if (!admin) return;
   const name = $q("#editAdmName") ? $q("#editAdmName").value.trim() : admin.name;
@@ -4101,6 +4304,7 @@ function appSaveAdminPerms(id) {
   admin.permissions = perms;
   audit("admin_permissions_updated", admin.email, `Updated permissions: ${perms.join(", ")}`);
   persist();
+  try { await api.editAdmin(id, { name, email, permissions: perms }); } catch (_) {}
 
   const mod = $q(".modal-overlay");
   if (mod) mod.remove();
@@ -4694,6 +4898,13 @@ async function initApp() {
     }
   }
   shellDashboard();
+
+  // Cloud sync (Supabase) — starts once the user is on the dashboard
+  syncEnabled = true;
+  refreshSyncStatus();
+  scheduleSync();
+  window.addEventListener("pagehide", flushSync);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushSync(); });
 
   // Sidebar toggle
   const openSidebarBtn = $q("#openSidebar");
