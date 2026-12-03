@@ -186,6 +186,11 @@ export class ApiClient {
     return apiFetch("/api/concerns" + (refresh ? "?refresh=1" : ""));
   }
 
+  /* Student Concerns: staff actions (on-process, needs more proof, resolve, resend) */
+  async concernsAction(payload) {
+    return apiFetch("/api/concerns", { method: "POST", body: JSON.stringify(payload) });
+  }
+
   /* ---------- Admins ---------- */
   async listAdmins() {
     const res = await this._call("GET", "/api/admins");

@@ -2039,6 +2039,25 @@ a.btn-sm {
 }
 .concerns-steps li { margin-bottom: 4px; }
 
+/* staff actions in the ticket window */
+.concerns-notice {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  font-size: 0.8rem;
+}
+.concerns-notice.error { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+.concerns-problem { color: var(--error); }
+.concerns-actions { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.concerns-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.concerns-action-form { margin-top: 12px; display: grid; gap: 8px; }
+.concerns-action-form[hidden] { display: none; }
+.concerns-action-status { margin-top: 8px; min-height: 1em; font-size: 0.75rem; color: var(--ink-dim); }
+.concerns-action-status.error { color: var(--error); }
+
 @media (max-width: 768px) {
   .concerns-search { min-width: 0; width: 100%; }
   .concerns-desc { max-width: 220px; }

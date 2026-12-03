@@ -4659,9 +4659,11 @@ function appClearNotifications() {
 }
 
 /* ==========================================================================
-   STUDENT CONCERNS — read-only dashboard fed by /api/concerns
+   STUDENT CONCERNS — dashboard fed by /api/concerns
    (open + resolved tickets and weekly / monthly / yearly KPI, straight from
-   the Google Sheet). Tickets are still updated in the sheet.
+   the Google Sheet). Staff can also update a ticket from here: On-Process,
+   Needs More Proof/Details (e-mail with an upload link) and Resolve (e-mail,
+   optional picture). The sheet stays the record of every change.
    ========================================================================== */
 let concernsTab = "open";        // 'open' | 'resolved' | 'week' | 'month' | 'year' | 'all'
 let concernsData = null;
@@ -4669,6 +4671,8 @@ let concernsError = "";
 let concernsLoading = false;
 let concernsSearch = "";
 let concernsRequestId = 0;
+let concernsBusy = false;        // a staff action is running
+let concernsNotice = null;       // { text, error } shown after an action
 
 const CONCERNS_TABS = [
   ["open", "Open Concerns"],
@@ -4724,7 +4728,7 @@ async function renderConcerns(el) {
     <div class="module-header">
       <div>
         <h2>Student Concern Dashboard</h2>
-        <div class="sub">Live from the Google Sheet. View only — tickets are updated in the sheet.</div>
+        <div class="sub">Live from the Google Sheet. Open a ticket to update it and e-mail the student.</div>
       </div>
       <div class="card-actions">
         <button class="btn-sm teal" id="concernsRefreshBtn" onclick="appRefreshConcerns()">Refresh</button>
@@ -4807,6 +4811,14 @@ function paintConcerns() {
   if (d.staffSource === "default") notes.push("staff list");
   if (d.handlersSource === "default") notes.push("handlers");
   const embedTab = CONCERNS_EMBED_TABS.includes(concernsTab);
+  const cfg = d.config || {};
+  const mode = cfg.actions
+    ? (cfg.email ? `E-mail is sent from ${cfg.sender}` : "E-mail is not connected (GOOGLE_SENDER_EMAIL is missing)")
+    : "View only — connect the Google service account to update tickets from here";
+  const problems = d.processing && Array.isArray(d.processing.errors) ? d.processing.errors : [];
+  const notice = concernsNotice
+    ? `<div class="concerns-notice ${concernsNotice.error ? "error" : ""}">${escapeHtml(concernsNotice.text)}</div>`
+    : "";
   const body = concernsTab === "open" ? concernsOpenCard()
     : concernsTab === "resolved" ? concernsResolvedCard()
     : concernsTab === "sheet" ? concernsSheetCard()
@@ -4814,6 +4826,7 @@ function paintConcerns() {
     : concernsTab === "form" ? concernsFormCard()
     : concernsKpiCard(concernsTab);
   content.innerHTML = `
+    ${notice}
     ${embedTab ? "" : `
     <div class="kpi-row">
       ${cards.map(([label, value, cls]) => `
@@ -4823,7 +4836,8 @@ function paintConcerns() {
         </div>`).join("")}
     </div>`}
     ${body}
-    <p class="hint concerns-meta">Source: Google Sheet, tab “${escapeHtml(d.responseSheet || "")}” · Last updated ${escapeHtml(concernsWhen(d.fetchedAt))} · View only${notes.length ? ` · Default ${notes.join(" and ")} (the sheet's Staff / Concern Categories tabs could not be read)` : ""}</p>
+    ${problems.length ? `<p class="hint concerns-meta concerns-problem">Could not e-mail ${problems.length} ticket(s): ${escapeHtml(problems.map(p => `${p.ticketId} (${p.error})`).join("; "))}</p>` : ""}
+    <p class="hint concerns-meta">Source: Google Sheet, tab “${escapeHtml(d.responseSheet || "")}” · Last updated ${escapeHtml(concernsWhen(d.fetchedAt))} · ${escapeHtml(mode)}${notes.length ? ` · Default ${notes.join(" and ")} (the sheet's Staff / Concern Categories tabs could not be read)` : ""}</p>
   `;
 }
 
@@ -4851,7 +4865,7 @@ function concernsSheetCard() {
     preview,
     d.sheetUrl || STUDENT_CONCERNS.sheetUrl,
     "Open to edit",
-    "The live Google Sheet. Update a ticket here (status, message, resolved by) and press Refresh."
+    "The live Google Sheet — the same tickets you see here. Changes made in the sheet show up after Refresh."
   );
 }
 
@@ -5059,7 +5073,7 @@ function appConcernsDetail(ticketId) {
           ${row("On time", r.onTime === null ? "" : r.onTime ? "Yes" : "No")}
           ${row("Days to resolve", r.daysToResolve === null ? "" : escapeHtml(r.daysToResolve))}
         </div>
-        <p class="hint" style="margin-top:10px;">View only. Update this ticket in the Google Sheet.</p>
+        ${concernsActionsHtml(r, d)}
       </div>
       <div class="modal-footer">
         <a class="btn-sm" href="${escapeAttr((d && d.sheetUrl) || STUDENT_CONCERNS.sheetUrl)}" target="_blank" rel="noopener noreferrer">Open Google Sheet</a>
@@ -5070,7 +5084,159 @@ function appConcernsDetail(ticketId) {
   $q("#modals").appendChild(mod);
 }
 
-function appSwitchConcernsTab(tab) { concernsTab = tab; paintConcerns(); }
+/* ---------- staff actions ---------- */
+
+function concernsDefaultResolver(r, staff) {
+  const names = staff || [];
+  const find = (value) => names.find(n => String(n).toLowerCase() === String(value || "").toLowerCase()) || "";
+  const mine = typeof currentUser !== "undefined" && currentUser ? currentUser.name : "";
+  return find(r.resolvedBy) || find(mine);
+}
+
+function concernsActionsHtml(r, d) {
+  const cfg = (d && d.config) || {};
+  if (!cfg.actions) {
+    return `<p class="hint" style="margin-top:12px;">View only. Update this ticket in the Google Sheet, or connect the Google service account to resolve tickets and e-mail students from here.</p>`;
+  }
+  const id = escapeAttr(r.ticketId); // only ever placed in an HTML attribute
+  const call = (action) => `appConcernsAction(this.dataset.ticket,'${action}')`;
+  const resolved = r.status === "Resolved";
+  const staff = (d && d.staff) || [];
+  const picked = concernsDefaultResolver(r, staff);
+  const options = staff.map(name =>
+    `<option value="${escapeAttr(name)}"${name === picked ? " selected" : ""}>${escapeHtml(name)}</option>`
+  ).join("");
+  return `
+    <div class="concerns-actions" id="concernsActions">
+      <div class="concerns-action-buttons">
+        ${resolved ? "" : `
+        <button class="btn-sm" data-ticket="${id}" onclick="${call("on_process")}">On-Process</button>
+        <button class="btn-sm" onclick="appConcernsShowForm('needs_more')">Needs More Proof</button>
+        <button class="btn-sm teal" onclick="appConcernsShowForm('resolve')">Resolve</button>`}
+        <button class="btn-sm" data-ticket="${id}" onclick="${call("resend")}">Resend e-mail</button>
+      </div>
+      ${resolved ? "" : `
+      <div class="concerns-action-form" id="concernsFormNeeds" hidden>
+        <div class="field">
+          <label>What does the student need to send?</label>
+          <textarea id="concernsNeedsMessage" placeholder="e.g. Please upload a photo of your receipt and a photo of your ID."></textarea>
+        </div>
+        <p class="hint">The student gets an e-mail with this message and a private link where they can upload a photo, video or PDF. The ticket waits for their reply.</p>
+        <div class="concerns-action-buttons">
+          <button class="btn-sm teal" data-ticket="${id}" onclick="${call("needs_more")}">Send e-mail with upload link</button>
+        </div>
+      </div>
+      <div class="concerns-action-form" id="concernsFormResolve" hidden>
+        <div class="form-grid">
+          <div class="field">
+            <label>Resolved by</label>
+            <select id="concernsResolvedBy" onchange="appConcernsResolverChange(this.value)">
+              <option value="">Choose…</option>
+              ${options}
+              <option value="__other__">Other (type the name)</option>
+            </select>
+            <input type="text" id="concernsResolvedByOther" placeholder="Staff name" hidden style="margin-top:6px;">
+          </div>
+          <div class="field">
+            <label>Complexity</label>
+            <select id="concernsComplexity">
+              <option>Low</option><option selected>Medium</option><option>High</option>
+            </select>
+          </div>
+          <div class="field" style="grid-column:1/-1;">
+            <label>Message to the student (optional)</label>
+            <textarea id="concernsResolveMessage" placeholder="e.g. Your certificate has been released."></textarea>
+          </div>
+          <div class="field" style="grid-column:1/-1;">
+            <label>Picture to attach to the e-mail (optional, up to 3 MB)</label>
+            <input type="file" id="concernsResolvePicture" accept="image/*,application/pdf">
+          </div>
+        </div>
+        <p class="hint">The student gets a “Resolved” e-mail. The picture is attached to that e-mail and kept in the Drive proofs folder.</p>
+        <div class="concerns-action-buttons">
+          <button class="btn-sm teal" data-ticket="${id}" onclick="${call("resolve")}">Resolve and send e-mail</button>
+        </div>
+      </div>`}
+      <div class="concerns-action-status" id="concernsActionStatus"></div>
+    </div>`;
+}
+
+function appConcernsShowForm(which) {
+  const needs = $q("#concernsFormNeeds");
+  const resolve = $q("#concernsFormResolve");
+  const status = $q("#concernsActionStatus");
+  if (status) status.textContent = "";
+  if (needs) needs.hidden = which !== "needs_more";
+  if (resolve) resolve.hidden = which !== "resolve";
+}
+
+function appConcernsResolverChange(value) {
+  const other = $q("#concernsResolvedByOther");
+  if (other) other.hidden = value !== "__other__";
+}
+
+function concernsReadFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, type: file.type, data: String(reader.result || "") });
+    reader.onerror = () => reject(new Error("The file could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function appConcernsAction(ticketId, action) {
+  if (concernsBusy) return;
+  const status = $q("#concernsActionStatus");
+  const setStatus = (message, isError) => {
+    if (!status) return;
+    status.textContent = message;
+    status.className = "concerns-action-status" + (isError ? " error" : "");
+  };
+  const value = (sel) => { const node = $q(sel); return node ? node.value : ""; };
+
+  const payload = { action, ticketId };
+  if (action === "needs_more") {
+    payload.message = value("#concernsNeedsMessage").trim();
+    if (!payload.message) { setStatus("Write what the student needs to send.", true); return; }
+  }
+  if (action === "resolve") {
+    payload.resolvedBy = value("#concernsResolvedBy") === "__other__" ? value("#concernsResolvedByOther").trim() : value("#concernsResolvedBy");
+    if (!payload.resolvedBy) { setStatus("Choose who resolved this ticket.", true); return; }
+    payload.complexity = value("#concernsComplexity") || "Medium";
+    const message = value("#concernsResolveMessage").trim();
+    if (message) payload.message = message;
+    const picker = $q("#concernsResolvePicture");
+    const file = picker && picker.files ? picker.files[0] : null;
+    if (file) {
+      if (file.size > 3 * 1024 * 1024) { setStatus("The picture is larger than 3 MB. Choose a smaller one.", true); return; }
+      try { payload.attachment = await concernsReadFile(file); }
+      catch (e) { setStatus("The picture could not be read.", true); return; }
+    }
+  }
+
+  concernsBusy = true;
+  setStatus(action === "on_process" ? "Updating the sheet…" : "Updating the sheet and sending the e-mail…");
+  document.querySelectorAll("#concernsActions button").forEach(b => { b.disabled = true; });
+  try {
+    const res = await api.concernsAction(payload);
+    concernsBusy = false;
+    const mail = res.email || {};
+    const note = mail.sent ? "E-mail sent to the student."
+      : mail.error ? "Saved in the sheet, but the e-mail failed: " + mail.error
+      : mail.skipped ? "No e-mail is sent for this status." : "";
+    const overlay = $q(".modal-overlay");
+    if (overlay) overlay.remove();
+    await loadConcerns(true);
+    concernsNotice = { text: `${ticketId} is now ${res.status}.${note ? " " + note : ""}`, error: !!(mail.error) };
+    paintConcerns();
+  } catch (e) {
+    concernsBusy = false;
+    document.querySelectorAll("#concernsActions button").forEach(b => { b.disabled = false; });
+    setStatus((e && e.message) || "The action failed.", true);
+  }
+}
+
+function appSwitchConcernsTab(tab) { concernsTab = tab; concernsNotice = null; paintConcerns(); }
 function appRefreshConcerns() { loadConcerns(true); }
 function appConcernsSearch(value) {
   concernsSearch = value;
@@ -5408,6 +5574,9 @@ Object.assign(window, {
   appRefreshConcerns,
   appConcernsSearch,
   appConcernsDetail,
+  appConcernsAction,
+  appConcernsShowForm,
+  appConcernsResolverChange,
   appToggleStudentReqType,
   appHandlePOPSelect,
   appSubmitStudentRequest,
