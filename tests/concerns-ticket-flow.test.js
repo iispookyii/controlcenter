@@ -66,6 +66,7 @@ let respond;
 let sheet;
 let gvizMode;   // "signin" (the sheet is restricted) | "public" (anyone with the link)
 let sheetsMode; // "ok" | "forbidden" (the service account has no access)
+let tokenMode;  // "ok" | "invalid" (Google rejects the service account key)
 
 function newSheet() {
   return {
@@ -151,7 +152,10 @@ function gvizBody(values) {
 function googleDefault(req, entry) {
   if (req.url === "/token") {
     if (entry.form.grant_type === "refresh_token") return { body: { access_token: "user-token-1", expires_in: 3600 } };
-    if (entry.form.grant_type === "urn:ietf:params:oauth:grant-type:jwt-bearer") return { body: { access_token: "sa-token", expires_in: 3600 } };
+    if (entry.form.grant_type === "urn:ietf:params:oauth:grant-type:jwt-bearer") {
+      if (tokenMode === "invalid") return { status: 400, body: { error: "invalid_grant", error_description: "Invalid JWT Signature." } };
+      return { body: { access_token: "sa-token", expires_in: 3600 } };
+    }
   }
   if (req.url === "/gmail/v1/users/me/messages/send") return { body: { id: `msg-${calls.filter(c => c.url === req.url).length}` } };
   if (req.url === "/gmail/v1/users/me/profile") return { body: { emailAddress: SENDER } };
@@ -243,6 +247,7 @@ beforeEach(() => {
   sheet = newSheet();
   gvizMode = "signin";
   sheetsMode = "ok";
+  tokenMode = "ok";
   // every test starts with a fresh database (the store keeps db.json in WORK_DIR)
   fs.rmSync(path.join(WORK_DIR, "db.json"), { force: true });
 });
@@ -542,7 +547,10 @@ test("dashboard: the service account has no access to the sheet -> say so", asyn
   const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
   const res = await dashboardRequest(m);
   assert.equal(res.statusCode, 502);
-  assert.match(JSON.parse(res.body).detail, /service account as Editor/);
+  const { detail } = JSON.parse(res.body);
+  assert.match(detail, /service account as Editor/);
+  assert.match(detail, /control-center@automatic-vent-516723-r1\.iam\.gserviceaccount\.com/);
+  assert.match(detail, /1yMDup…QM7M/, "the spreadsheet that was asked for");
 });
 
 test("dashboard: a wrong sheet id is reported as not found, not as a missing tab", async () => {
@@ -550,7 +558,20 @@ test("dashboard: a wrong sheet id is reported as not found, not as a missing tab
   const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
   const res = await dashboardRequest(m);
   assert.equal(res.statusCode, 502);
-  assert.match(JSON.parse(res.body).detail, /CONCERNS_SHEET_ID/);
+  const { detail } = JSON.parse(res.body);
+  assert.match(detail, /CONCERNS_SHEET_ID/);
+  assert.match(detail, /control-center@automatic-vent-516723-r1\.iam\.gserviceaccount\.com/);
+  assert.match(detail, /1yMDup…QM7M/, "the spreadsheet that was asked for");
+});
+
+test("dashboard: a rejected service account key is not reported as a missing sheet", async () => {
+  tokenMode = "invalid";
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 502);
+  const { detail } = JSON.parse(res.body);
+  assert.match(detail, /Google sign-in/);
+  assert.doesNotMatch(detail, /was not found/);
 });
 
 test("dashboard: a tab that does not exist is skipped for the next candidate", async () => {

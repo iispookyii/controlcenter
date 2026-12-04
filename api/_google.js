@@ -89,6 +89,7 @@ function googleError(what, status, data) {
   if (!message) message = typeof data === "string" && data ? data.slice(0, 300) : `HTTP ${status}`;
   const err = new Error(`${what}: ${message}`);
   err.status = status;
+  err.googleMessage = message; // what Google itself said, without the request path
   return err;
 }
 
