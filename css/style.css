@@ -2109,6 +2109,36 @@ a.btn-sm {
 }
 .concerns-confirm[hidden] { display: none; }
 .concerns-confirm-text { margin: 0; font-size: 0.85rem; color: var(--ink); }
+/* an attachment shown inside the ticket window */
+.concerns-preview {
+  margin-top: 12px; padding: 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  display: grid; gap: 8px;
+}
+.concerns-preview[hidden] { display: none; }
+.concerns-preview-head { display: flex; align-items: center; gap: 10px; font-size: 0.75rem; color: var(--ink-dim); }
+.concerns-preview-head span { font-weight: 600; color: var(--ink); margin-right: auto; }
+.concerns-preview iframe, .concerns-preview img {
+  width: 100%; height: 60vh; min-height: 320px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: #fff; object-fit: contain;
+}
+/* short pop-up messages at the top of the page */
+.toast-host {
+  position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+  z-index: 300; width: min(560px, calc(100vw - 32px));
+  display: grid; gap: 8px; pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 14px; border-radius: var(--radius-sm);
+  background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46;
+  box-shadow: var(--shadow); font-size: 0.85rem; line-height: 1.45;
+}
+.toast.error { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+.toast-close { margin-left: auto; border: 0; background: none; color: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer; padding: 0 2px; }
 /* Program / Batch, Concern Category and Attachment filters above a list */
 .concerns-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .concerns-select {

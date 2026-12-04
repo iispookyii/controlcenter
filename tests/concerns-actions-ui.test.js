@@ -31,7 +31,7 @@ const STATUS_BUTTONS = [
   ["resolve", "Resolve"]
 ];
 
-function loadApp(reply) {
+function loadApp(reply, actionFails) {
   let src = fs.readFileSync(path.join(ROOT, "js/app.js"), "utf8");
   src = src.replace(/^import \{ api \} from "\.\/apiClient\.js";\s*$/m, "const api = globalThis.__api;");
   src = src.replace(/^window\.addEventListener\("hashchange"[^\n]*\n/m, "");
@@ -39,7 +39,8 @@ function loadApp(reply) {
   src += `
 ;globalThis.__exports = {
   concernsActionsHtml, appConcernsConfirm, appConcernsConfirmAnswer, appConcernsShowForm,
-  appConcernsAction, appConcernsResolverChange,
+  appConcernsAction, appConcernsResolverChange, appConcernsDetail,
+  appConcernsPreview, appConcernsClosePreview, concernsLinks, showToast,
   setConcernsData: (d) => { concernsData = d; },
   getNotice: () => concernsNotice,
   isBusy: () => concernsBusy
@@ -58,8 +59,12 @@ function loadApp(reply) {
         id, innerHTML: "", value: "", disabled: false, hidden: false, style: {}, className: "",
         classList: { add() {}, remove() {}, toggle() {} },
         children: [],
-        appendChild(child) { this.children.push(child); return child; },
-        remove() { this.removed = true; },
+        appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
+        remove() {
+          this.removed = true;
+          const parent = this.parentNode;
+          if (parent) parent.children = parent.children.filter(c => c !== this);
+        },
         setAttribute(name, value) { this[name] = value; },
         getAttribute(name) { return this[name]; },
         addEventListener() {}
@@ -79,9 +84,12 @@ function loadApp(reply) {
   dom.node = node;
   dom.text = (id) => node(id)._text || "";
 
+  /* timers are only remembered, so nothing keeps the test process alive */
+  const timers = [];
   const context = {
     console,
-    setTimeout, clearTimeout, setInterval, clearInterval,
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     navigator: { sendBeacon: () => false },
@@ -96,6 +104,7 @@ function loadApp(reply) {
     },
     __api: {
       concernsAction: async (payload) => {
+        if (actionFails) throw new Error("Not signed in.");
         calls.push(JSON.parse(JSON.stringify(payload)));
         return reply || { ok: true, ticketId: payload.ticketId, status: "Needs More Proof/Details", email: { sent: true, id: "msg-1" } };
       },
@@ -109,6 +118,7 @@ function loadApp(reply) {
 
   dom.app = context.__exports;
   dom.app.setConcernsData(DATA);
+  dom.timers = timers;
   return dom;
 }
 
@@ -292,4 +302,119 @@ test("A failed e-mail is still reported after the ticket was saved", async () =>
   assert.equal(notice.error, true);
   assert.match(notice.text, /TKT-2026-0002 is now Needs More Proof\/Details\. Saved in the sheet, but the e-mail failed: /);
   assert.match(notice.text, /not allowed to send e-mail as management@actinst\.com/);
+});
+
+/* ---------- attachments inside the ticket window ---------- */
+
+const ATTACHMENTS = {
+  ...TICKET,
+  attachments: ["https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view"],
+  additionalProof: ["https://drive.google.com/file/d/1QrStUvWxYz0123456/view", "https://example.com/photo.png"]
+};
+
+test("the ticket window opens attachments inside it", () => {
+  const dom = loadApp();
+  dom.app.setConcernsData({ ...DATA, tickets: [ATTACHMENTS] });
+  dom.app.appConcernsDetail(TICKET.ticketId);
+
+  const html = dom.node("modals").children[0].innerHTML;
+  assert.match(html, /<div class="concerns-preview" id="concernsPreview" hidden><\/div>/, "a place for the preview");
+  const views = [...html.matchAll(/<a href="([^"]+)" target="_blank" rel="noopener noreferrer"([^>]*)>View(?: \d+)?<\/a>/g)];
+  assert.deepEqual(plain(views.map(m => m[1])), ATTACHMENTS.attachments.concat(ATTACHMENTS.additionalProof));
+  assert.ok(views.every(m => m[2] === ` onclick="return !appConcernsPreview(this.href)"`), "every View tries the window first");
+
+  // the list keeps opening files in a new tab
+  assert.doesNotMatch(dom.app.concernsLinks(ATTACHMENTS.attachments), /appConcernsPreview/);
+});
+
+test("View shows a Drive file in the window, with a way out to a new tab", () => {
+  const dom = loadApp();
+  assert.equal(dom.app.appConcernsPreview("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view"), true);
+  const box = dom.node("concernsPreview");
+  assert.equal(box.hidden, false);
+  assert.match(box.innerHTML, /<iframe src="https:\/\/drive\.google\.com\/file\/d\/1AbCdEfGhIjKlMnOp\/preview"/);
+  assert.match(box.innerHTML, /<a href="https:\/\/drive\.google\.com\/file\/d\/1AbCdEfGhIjKlMnOp\/view" target="_blank" rel="noopener noreferrer">Open in a new tab<\/a>/);
+  assert.match(box.innerHTML, /onclick="appConcernsClosePreview\(\)"/);
+
+  // the other kinds of Drive link work too
+  assert.match(dom.node("concernsPreview").innerHTML, /1AbCdEfGhIjKlMnOp/);
+  assert.equal(dom.app.appConcernsPreview("https://drive.google.com/open?id=1QrStUvWxYz0123456"), true);
+  assert.match(dom.node("concernsPreview").innerHTML, /\/file\/d\/1QrStUvWxYz0123456\/preview/);
+
+  dom.app.appConcernsClosePreview();
+  assert.equal(dom.node("concernsPreview").hidden, true);
+  assert.equal(dom.node("concernsPreview").innerHTML, "");
+});
+
+test("a direct picture is shown as it is; anything else is left to the link", () => {
+  const dom = loadApp();
+  assert.equal(dom.app.appConcernsPreview("https://example.com/photo.png?size=large"), true);
+  assert.match(dom.node("concernsPreview").innerHTML, /<img src="https:\/\/example\.com\/photo\.png\?size=large" alt="Attachment">/);
+  assert.doesNotMatch(dom.node("concernsPreview").innerHTML, /<iframe/);
+
+  dom.app.appConcernsClosePreview();
+  for (const url of ["https://example.com/page", "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOp", "not-a-link", ""]) {
+    assert.equal(dom.app.appConcernsPreview(url), false, url);
+    assert.equal(dom.node("concernsPreview").hidden, true, url);
+    assert.equal(dom.node("concernsPreview").innerHTML, "", url);
+  }
+});
+
+test("a link is never placed in a script: the preview reads this.href", () => {
+  const dom = loadApp();
+  const html = dom.app.concernsLinks(["https://example.com/a'b\"c.png"], true);
+  assert.match(html, /onclick="return !appConcernsPreview\(this\.href\)"/);
+  assert.match(html, /href="https:\/\/example\.com\/a&#39;b&quot;c\.png"/);
+});
+
+/* ---------- the pop-up after an action ---------- */
+
+const toasts = (dom) => dom.node("toastHost").children;
+
+test("a sent e-mail pops up as a message", async () => {
+  const dom = loadApp();
+  dom.app.appConcernsConfirm("needs_more");
+  dom.app.appConcernsConfirmAnswer(true);
+  dom.node("concernsNeedsMessage").value = "Please send a photo of your receipt.";
+
+  await dom.app.appConcernsAction("TKT-2026-0002", "needs_more");
+
+  assert.equal(toasts(dom).length, 1);
+  const toast = toasts(dom)[0];
+  assert.equal(toast.className, "toast");
+  assert.equal(toast.getAttribute("role"), "status");
+  assert.equal(toast._text, "TKT-2026-0002 is now Needs More Proof/Details. E-mail sent to the student.");
+  assert.equal(toast.children.length, 1, "a close button");
+  assert.equal(dom.timers.length >= 1, true, "it goes away by itself");
+  dom.timers.forEach(fn => fn());
+  assert.equal(toasts(dom).length, 0, "after its time");
+});
+
+test("a failed e-mail pops up as an error, and nothing pops up when the action fails", async () => {
+  const dom = loadApp({
+    ok: true,
+    ticketId: "TKT-2026-0002",
+    status: "Needs More Proof/Details",
+    email: { sent: false, error: "Google sign-in: the service account is not allowed to send e-mail as management@actinst.com." }
+  });
+  dom.app.appConcernsConfirm("needs_more");
+  dom.app.appConcernsConfirmAnswer(true);
+  dom.node("concernsNeedsMessage").value = "Please send a photo of your receipt.";
+
+  await dom.app.appConcernsAction("TKT-2026-0002", "needs_more");
+  assert.equal(toasts(dom).length, 1);
+  assert.equal(toasts(dom)[0].className, "toast error");
+  assert.match(toasts(dom)[0]._text, /Saved in the sheet, but the e-mail failed: /);
+
+  // the action itself fails: the window stays open and says why, no pop-up
+  const failing = loadApp(undefined, true);
+  failing.app.appConcernsConfirm("resolve");
+  failing.app.appConcernsConfirmAnswer(true);
+  failing.node("concernsResolvedBy").value = "Ten";
+  await failing.app.appConcernsAction("TKT-2026-0002", "resolve");
+  assert.equal(toasts(failing).length, 0);
+  assert.equal(failing.calls.length, 0);
+  assert.equal(failing.text("concernsActionStatus"), "Not signed in.");
+  assert.equal(failing.node("concernsActionStatus").className, "concerns-action-status error");
+  assert.equal(failing.app.isBusy(), false);
 });

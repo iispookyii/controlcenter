@@ -89,6 +89,8 @@ With the service account connected (see the next section) staff can also **updat
    - **Resolve** — staff pick who resolved it and the complexity (Low / Medium / High). The student gets a "Resolved" e-mail, optionally with a picture attached (the picture is also kept in the proofs folder).
    - Each of the three buttons first asks **"Are you sure?" Yes / No**. "Yes" opens the form for that status, "No" closes it again; nothing is sent until the form's own button is clicked.
    - There is no "Resend e-mail" button in the Manage window. (The server still answers `action: "resend"`, which sends the notice for the ticket's current status again.)
+   - After the form's button is clicked, a message pops up at the top of the page: "… E-mail sent to the student.", or in red why the e-mail failed. The same text stays as a note above the list.
+   - **View** on an attachment (the student's upload, the additional proof) shows the file inside the ticket window, through Drive's preview or as the picture itself. "Open in a new tab" is always next to it.
 4. New answers are picked up whenever the dashboard is opened or refreshed, and by a daily cron job (`/api/concerns/cron`). A lease makes sure the same answer never becomes two tickets.
 
 **E-mail** is sent through the Gmail API as `management@actinst.com` with the display name "ACTI Student Support Team" (`CONCERNS_FROM_NAME` changes it). The footer asks the student to reply with the ticket number; replies go to the sender unless `CONCERNS_REPLY_TO` is set.
