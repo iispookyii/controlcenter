@@ -8,7 +8,7 @@
      PATCH  /api/admins/:id/block    -> block/unblock {blocked: boolean}
    ========================================================================== */
 
-const store = require("./store");
+const store = require("./_store");
 const {
   SUPER_ADMINS,
   json,

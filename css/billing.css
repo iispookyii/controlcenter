@@ -1,0 +1,153 @@
+/* ==========================================================================
+   STUDENT INVOICES & REFUNDS (IN-SYSTEM VIEW OF THE GOOGLE SHEET
+   "REFUND AND INVOICE REQUEST")
+   ========================================================================== */
+.billing-table-wrap { overflow-x: auto; }
+.billing-table { min-width: 1080px; }
+.billing-table th, .billing-table td { padding: 6px 7px; font-size: 0.7rem; }
+.billing-table th { font-size: 0.62rem; }
+.billing-table td { vertical-align: top; }
+.billing-table .billing-nowrap { white-space: nowrap; }
+.billing-table .billing-amount { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.billing-table .billing-actions { white-space: nowrap; }
+.billing-main { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.billing-sub { font-size: 0.64rem; color: var(--ink-dim); margin-top: 2px; overflow-wrap: anywhere; }
+.billing-multiline { white-space: pre-line; overflow-wrap: anywhere; }
+.billing-none { color: var(--ink-dim); font-style: italic; }
+.billing-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--teal-dark);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.billing-link:hover { color: var(--teal); }
+.billing-search {
+  padding: 5px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  font-family: inherit;
+  color: var(--ink);
+  background: #fff;
+  height: 30px;
+  min-width: 210px;
+  outline: none;
+}
+.billing-search:focus {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 2px rgba(14, 144, 162, 0.15);
+}
+.billing-filter {
+  height: 30px;
+  padding: 4px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  font-family: inherit;
+  color: var(--ink);
+  background: #fff;
+}
+.billing-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.billing-subtab {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink-dim);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.72rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+.billing-subtab.active { background: var(--teal); border-color: var(--teal); color: #fff; font-weight: 600; }
+.billing-subtab:hover:not(.active) { border-color: var(--teal); color: var(--teal-dark); }
+.billing-refund-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border: 1px solid #cfe9ee;
+  background: #f4fbfc;
+  border-radius: var(--radius-sm);
+  font-size: 0.74rem;
+}
+.billing-refund-form span { color: var(--ink-dim); font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; font-size: 0.64rem; }
+.billing-refund-form a { color: var(--teal-dark); font-weight: 600; }
+
+/* status pills, coloured by where the request sits in the flow */
+.billing-status { display: inline-block; white-space: nowrap; }
+.billing-status.is-done { background: #dcfce7; color: #166534; }
+.billing-status.is-moving { background: #dbeafe; color: #1e40af; }
+.billing-status.is-waiting { background: #ffedd5; color: #9a3412; }
+.billing-status.is-new { background: #f1f5f9; color: #475569; }
+
+/* the request / record window */
+.billing-modal { max-width: 860px; display: flex; flex-direction: column; overflow: hidden; }
+.billing-modal .modal-header { padding: 12px 20px; }
+.billing-modal .modal-header h3 { font-size: 1rem; }
+.billing-modal-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.billing-modal .modal-body { padding: 14px 20px 0; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+.billing-modal .modal-footer { padding: 10px 20px; }
+.billing-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; }
+.billing-detail-grid .field.wide { grid-column: 1 / -1; }
+.billing-detail-grid .field label { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.3px; color: #64748b; }
+.billing-detail-grid .billing-detail-value { font-size: 0.76rem; }
+.billing-detail-value { font-size: 0.8rem; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
+.billing-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+.billing-form-grid .field.wide { grid-column: 1 / -1; }
+.billing-form-grid .field label { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.3px; color: #64748b; }
+.billing-computation {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+.billing-computation > div {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  background: #f8fafc;
+}
+.billing-computation strong { display: block; font-size: 0.92rem; color: var(--ink); font-variant-numeric: tabular-nums; }
+.billing-computation span { font-size: 0.6rem; color: var(--ink-dim); text-transform: uppercase; letter-spacing: 0.3px; }
+.billing-computation .is-total { border-color: #a7f3d0; background: #ecfdf5; }
+.billing-computation .is-total strong { color: #065f46; }
+.billing-note {
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  font-size: 0.74rem;
+  color: var(--ink-dim);
+}
+.billing-note.error { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+.billing-note.ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+.billing-modal .billing-actions {
+  position: sticky;
+  bottom: 0;
+  margin: 12px -20px 0;
+  padding: 10px 20px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.billing-actions { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.billing-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.billing-action-status { margin-top: 8px; min-height: 1em; font-size: 0.75rem; color: var(--ink-dim); }
+.billing-action-status.error { color: var(--error); }
+.billing-skeleton { color: var(--ink-dim); font-size: 0.8rem; padding: 18px 4px; }
+@media (max-width: 640px) {
+  .billing-detail-grid, .billing-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .billing-computation { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .billing-search { min-width: 0; width: 100%; }
+}

@@ -3,7 +3,7 @@
    (Leading underscore: this file is a module, not a route.)
    ========================================================================== */
 
-const store = require("./store");
+const store = require("./_store");
 
 const SUPER_ADMINS = ["actinst.admin@gmail.com", "dcchamie25@gmail.com"];
 const SUPER_ADMIN_NAMES = {

@@ -7,7 +7,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const supa = require("./supabase");
+const supa = require("./_supabase");
 
 const DB_PATH = path.join(process.cwd(), "db.json");
 
@@ -20,32 +20,26 @@ const SEED = {
     { id: "a0", email: "actinst.admin@gmail.com", name: "ACTI Admin", role: "admin", status: "active", permissions: ["*"], createdAt: new Date().toISOString() },
     { id: "a1", email: "dcchamie25@gmail.com", name: "Chamie D.", role: "admin", status: "active", permissions: ["*"], createdAt: new Date().toISOString() }
   ],
-  // Staff / employees enrolled in the system
-  // Paid leave: 5 days per year, eligible 1 year after permanent date
-  // contractStartDate = start of contract; permanentDate = when became permanent (leave eligibility basis)
+  // The two built-in admin accounts. The staff themselves are enrolled by the
+  // browser from its staff list (js/app.js -> STAFF_LIST), so there is one
+  // list to maintain.
   employees: [
-    { id: "e0", email: "actinst.admin@gmail.com", name: "ACTI Admin", type: "super_admin", status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", salary: 50000, leaveBalance: 15, enrolled: true, leaveEntitlement: 15, leaveType: "paid" },
-    { id: "e1", email: "actianj@gmail.com", name: "Angelina A. Aquino", type: "supervisor", status: "Active", joinDate: new Date().toISOString().split("T")[0], contractStartDate: new Date().toISOString().split("T")[0], permanentDate: new Date().toISOString().split("T")[0], salary: 0, leaveBalance: 14, enrolled: true, leaveEntitlement: 5, leaveType: "paid" },
-    { id: "e2", email: "actitrish0303@gmail.com", name: "Danica R. Tuliao", type: "staff", status: "Active", joinDate: "2022-10-03", contractStartDate: "2022-10-03", permanentDate: "2022-10-03", salary: 0, leaveBalance: 5, enrolled: true, leaveEntitlement: 5, leaveType: "paid" },
-    { id: "e3", email: "charmaine.mallillin@gmail.com", name: "Charmaine Mallillin", type: "regular", status: "Active", joinDate: "2022-10-03", contractStartDate: "2022-10-03", permanentDate: "2022-10-03", salary: 0, leaveBalance: 5, enrolled: true, leaveEntitlement: 5, leaveType: "paid" },
-    { id: "e4", email: "maria@office.local", name: "Maria Santos", type: "staff", status: "Active", joinDate: "2023-01-15", contractStartDate: "2023-01-15", permanentDate: "2023-01-15", salary: 28000, leaveBalance: 14, enrolled: true, leaveEntitlement: 5, leaveType: "paid" },
-    { id: "e5", email: "john@office.local", name: "John Reyes", type: "staff", status: "Active", joinDate: "2022-06-10", contractStartDate: "2022-06-10", permanentDate: "2022-06-10", salary: 32000, leaveBalance: 10, enrolled: true, leaveEntitlement: 5, leaveType: "paid" },
-    { id: "e6", email: "dcchamie25@gmail.com", name: "Chamie D.", type: "super_admin", status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", salary: 50000, leaveBalance: 15, enrolled: true, leaveEntitlement: 15, leaveType: "paid" }
+    { id: "e0", email: "actinst.admin@gmail.com", name: "ACTI Admin", type: "super_admin", builtInAdmin: true, status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", salary: 50000, leaveBalance: 0, enrolled: true, leaveEntitlement: 5, leaveType: "paid" },
+    { id: "e6", email: "dcchamie25@gmail.com", name: "Chamie D.", type: "super_admin", builtInAdmin: true, status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", salary: 50000, leaveBalance: 0, enrolled: true, leaveEntitlement: 5, leaveType: "paid" }
   ],
   sessions: [],
   vouchers: [],
   cashflow: [],
   payroll: [],
   blogs: [],
-  invoices: [],
   leaves: [],
   overtime: [],
   tasks: [],
   audit: [],
   notifications: [],
   soaUploads: [],  // Statement of Account uploads
-  studentRequests: [], // Student Invoices & Refund Requests with Proof of Payment
-  balanceAdjustments: [] // Supervisor adjustments awaiting Manager approval
+  balanceAdjustments: [], // Supervisor adjustments awaiting Manager approval
+  removedStaff: [] // Staff taken off the staff list with Delete: [{ id, email }]
 };
 
 let memory = null;

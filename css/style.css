@@ -1853,31 +1853,8 @@ tr:last-child td { border-bottom: none; }
   flex-wrap: wrap;
   gap: 4px 8px;
 }
-.app-footer-links {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
-}
-.app-footer-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 12px;
-  background: var(--surface-2);
-  color: var(--ink);
-  text-decoration: none;
-  font-weight: 500;
-  font-size: 0.75rem;
-  border: 1px solid var(--line);
-  transition: all 0.2s ease;
-}
-.app-footer-pill:hover {
-  background: var(--teal-pale);
-  color: var(--teal-dark);
-  border-color: var(--teal);
-}
+/* The footer carries no links any more: the request forms are reached from
+   their own modules, not from a pill at the bottom of every page. */
 
 
 
@@ -1981,10 +1958,16 @@ a.btn-sm {
    STUDENT CONCERNS DASHBOARD (IN-SYSTEM VIEW OF THE GOOGLE SHEET)
    ========================================================================== */
 .concerns-table-wrap { overflow-x: auto; }
-.concerns-table { min-width: 1040px; }
+.concerns-table { min-width: 980px; }
+.concerns-table th, .concerns-table td { padding: 6px 7px; font-size: 0.7rem; }
+.concerns-table th { font-size: 0.62rem; }
 .concerns-table td { vertical-align: top; }
-.concerns-sub { font-size: 0.68rem; color: var(--ink-dim); margin-top: 2px; }
-.concerns-desc { white-space: pre-wrap; max-width: 320px; }
+.concerns-table .concerns-link { white-space: nowrap; }
+.concerns-nowrap { white-space: nowrap; }
+.concerns-sub { font-size: 0.64rem; color: var(--ink-dim); margin-top: 2px; overflow-wrap: anywhere; }
+.concerns-subcat { font-size: 0.7rem; color: var(--ink); margin-top: 2px; overflow-wrap: anywhere; }
+.concerns-none { color: var(--ink-dim); font-style: italic; }
+.concerns-desc { white-space: pre-wrap; max-width: 260px; overflow-wrap: anywhere; }
 .concerns-overdue { color: var(--error); font-weight: 600; }
 .concerns-period { font-weight: 400; color: var(--ink-dim); font-size: 0.72rem; margin-left: 6px; }
 .concerns-meta { margin-top: 10px; }
@@ -2022,6 +2005,35 @@ a.btn-sm {
   color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* the ticket window: two compact columns, and the staff actions always in view */
+.concerns-modal { max-width: 760px; display: flex; flex-direction: column; overflow: hidden; }
+.concerns-modal .modal-header { padding: 12px 20px; }
+.concerns-modal .modal-header h3 { font-size: 1rem; }
+.concerns-modal-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.concerns-modal .modal-body { padding: 14px 20px 0; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+.concerns-modal .modal-footer { padding: 10px 20px; }
+.concerns-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; }
+.concerns-detail-grid .field.wide { grid-column: 1 / -1; }
+.concerns-detail-grid .field label { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.3px; color: #64748b; }
+.concerns-detail-grid .concerns-detail-value { font-size: 0.76rem; }
+.concerns-answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 18px; }
+.concerns-answer { display: flex; gap: 6px; font-size: 0.72rem; line-height: 1.45; }
+.concerns-answer-label { color: var(--ink-dim); flex: 0 0 auto; max-width: 55%; }
+.concerns-answer-value { min-width: 0; overflow-wrap: anywhere; }
+.concerns-modal .concerns-actions {
+  position: sticky;
+  bottom: 0;
+  margin: 12px -20px 0;
+  padding: 10px 20px 12px;
+  max-height: 70%;
+  overflow-y: auto;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 640px) {
+  .concerns-detail-grid, .concerns-answers { grid-template-columns: minmax(0, 1fr); }
 }
 .concerns-embed {
   display: block;

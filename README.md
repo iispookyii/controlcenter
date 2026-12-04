@@ -14,21 +14,22 @@ Office management system with **backend API + database** (Vercel serverless func
 ## Backend (Vercel Serverless)
 | File | Purpose |
 |------|---------|
-| `api/store.js` | Database layer: Supabase when configured, `db.json` on localhost, in-memory fallback on serverless |
-| `api/supabase.js` | Zero-dependency Supabase (PostgREST) client |
+| `api/_store.js` | Database layer: Supabase when configured, `db.json` on localhost, in-memory fallback on serverless |
+| `api/_supabase.js` | Zero-dependency Supabase (PostgREST) client |
 | `api/auth.js` | Google-only login / session / logout (main admin restricted) |
 | `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
-| `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, invoices, leaves, overtime, tasks, audit |
+| `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, leaves, overtime, tasks, audit |
+| `api/billing.js` | Reads and writes the REFUND AND INVOICE REQUEST sheet (Student Invoices & Refunds) |
 | `api/bootstrap.js` | One request for the signed-in user, the admins and every collection (what a page load needs) |
 | `api/sync.js` | Saves the browser's changes to the database; reports storage status |
 | `api/concerns.js` | Student Concerns: dashboard data, KPI, and the staff actions (On-Process, Needs More Proof/Details, Resolve, Resend) |
 | `api/concerns-upload.js` | Public endpoint behind the "send more proof" link in the e-mail (no sign-in, signed link) |
 | `api/concerns-cron.js` | Scheduled check that turns new form answers into tickets (Vercel Cron) |
 | `api/concerns-templates.js` | Student Concerns: lists, saves, resets and previews the e-mail templates (`/api/concerns/templates`) |
-| `api/_concerns.js` | Shared helpers for the three endpoints: dates, ticket numbers, SLA, upload tokens |
+| `api/_concerns.js` | Shared helpers for the three endpoints: dates, ticket numbers, the category table (processing time, assigned staff), upload tokens |
 | `api/_google.js` | Google client (no dependencies): Sheets and Drive with the service account, Gmail with the OAuth refresh token (legacy: service account) |
 | `api/google.js` | One-time Gmail OAuth connect flow: mints the refresh token that sends the Student Concerns e-mail |
-| `api/_mailer.js` | No-reply e-mail: MIME builder and the layout of the three notices; their text is data, edited in the E-mail Templates tab of Student Concerns |
+| `api/_mailer.js` | E-mail: MIME builder and the layout of the six notices; their text is data, edited in the E-mail Templates tab of Student Concerns |
 | `api/_lock.js` | Short-lived lease, so two requests never create the same ticket twice |
 | `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |
 | `js/apiClient.js` | API fetch client with localStorage fallback (works offline) |
@@ -63,11 +64,11 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Cash Flow** | Money-in / money-out statement |
 | **Auto Payroll** | Auto-computes gross/deductions/net for permanent staff |
 | **Blogger** | Create/update/view posts + QR code per post |
-| **Leave** | Online filing + leave balance (permanent); contractual file-only; admin approve/reject |
+| **File Leave** | Online filing, requests for approval, and the **staff list** (enroll staff; only a Super Admin edits or removes a staff member and gives a leave balance). Staff Enrollment is no longer a separate menu item: its roster is the "Staff List & Total Leave per Employee" tab, and `#/staff` still opens that tab. The staff list of ACTI is in `STAFF_LIST` (`js/app.js`); each person has a status (Regular / Probationary) and the date they joined. Changing the list in the code is what changes the roster everywhere. Removing someone with **Delete** keeps them removed on every device (the address is stored in the `removedStaff` collection); enrolling the same address again brings them back. The built-in admin accounts are not listed as staff. The remaining leave balance of every staff member **starts at 0**; the 5 days per year is the cap, and a balance is given with the **Balance** button. Only a **Super Admin** (`actinst.admin@gmail.com`, `dcchamie25@gmail.com`) may **edit** or **delete** a staff member: every other account sees the list as view-only, the functions refuse the action, and `/api/data/employees` and `/api/sync` refuse it as well. A Supervisor may still propose a balance and a Manager approve it |
 | **Overtime** | OT / offset requests |
-| **Invoices** | Create/track client invoices |
+| **Student Invoices & Refunds** | Two tabs, **INVOICE** and **REFUND**, read live from the Google Sheet **REFUND AND INVOICE REQUEST**: the requests of the forms and the tracking tabs of the staff. A request can be given a status, encoded into the tracking tab (the REFUND tab computes 5%, convenience fee and refund amount) and edited; every change is written back to the sheet |
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |
-| **Student Concerns** | In-system dashboard of the student concern tickets: open and resolved concerns, summary counts, weekly / monthly / yearly / all-time KPI per staff, and the student form. Staff can mark a ticket On-Process, ask for more proof (the student gets an e-mail with an upload link) or resolve it (the student gets an e-mail, optionally with a picture). Data is read live from the Google Sheet. |
+| **Student Concerns** | In-system dashboard of the student concern tickets: open and resolved concerns, summary counts, weekly / monthly / yearly / all-time KPI per staff, and the student form. Staff can mark a ticket On-Process, ask for more proof (the student gets an e-mail with an upload link) or resolve it (the student gets an e-mail, optionally with a picture); each of these e-mails the student. Data is read live from the Google Sheet. |
 | **Audit Logs** | Every action recorded |
 | **Admins** | Add / edit / block-unblock / delete admin accounts; menu permissions (including Student Concerns) |
 
@@ -79,15 +80,27 @@ With the service account connected (see the next section) staff can also **updat
 **How a concern flows**
 
 1. A student submits the Google Form. The answer lands in the sheet's `Form Responses` tab.
-2. The system gives it a ticket number (`TKT-YYYY-NNNN`), sets the status to **Pending**, computes the processing time and target date from the concern category, and e-mails the student: "We received your concern".
+2. The system gives it a ticket number (`TKT-YYYY-NNNN`), sets the status to **Pending**, computes the processing time and target date from the concern category, and e-mails the student: "Student Concern Received". The staff assigned to the concerns are told about the new ticket as well (see **Staff notices** below).
 3. Staff open the ticket in the dashboard and choose:
-   - **On-Process** — the ticket is being handled. No e-mail.
-   - **Needs More Proof** — staff write what is needed; the student gets an e-mail with that message and a private link (`upload.html`) where they can upload a photo, video or PDF (up to 3 MB) or paste a link. The upload goes to the Drive proofs folder and shows on the ticket. The target date pauses while the system waits.
+   - **On-Process** — the ticket is being handled. The student gets an "On-Process" e-mail, with an optional message (for example which concerns are still in progress).
+   - **Needs More Proof** — staff write what is needed; the student gets an e-mail with that message and a private link (`upload.html`) where they can upload a photo, video or PDF (up to 3 MB) or paste a link. The upload goes to the Drive proofs folder and shows on the ticket. The target date pauses while the system waits; when the proof arrives the ticket goes back to On-Process and the target date is counted from that day, with the business days that were left. The e-mail says so: "Processing time will start after the additional uploads." 
    - **Resolve** — staff pick who resolved it and the complexity (Low / Medium / High). The student gets a "Resolved" e-mail, optionally with a picture attached (the picture is also kept in the proofs folder).
-   - **Resend e-mail** — sends the notice for the current status again.
+   - **Resend e-mail** — sends the notice for the current status again (Pending, Needs More Proof, On-Process or Resolved).
 4. New answers are picked up whenever the dashboard is opened or refreshed, and by a daily cron job (`/api/concerns/cron`). A lease makes sure the same answer never becomes two tickets.
 
-**E-mail** is sent through the Gmail API as `management@actinst.com` with the display name "ACTI Student Concerns (No Reply)". The body says it is an automated message and asks the student not to reply; there is no Reply-To header unless `CONCERNS_REPLY_TO` is set.
+**E-mail** is sent through the Gmail API as `management@actinst.com` with the display name "ACTI Student Support Team" (`CONCERNS_FROM_NAME` changes it). The footer asks the student to reply with the ticket number; replies go to the sender unless `CONCERNS_REPLY_TO` is set.
+
+The layout is the ACTI letterhead: the seal, "ACTI, INC.", the institute name and a teal rule, then the greeting, the heading, the ticket number, the status, the staff message, a table of the ticket's concerns with their processing times, the ticket details and the sign-off, in Poppins. The seal is loaded from `<CONCERNS_PUBLIC_URL>/assets/acti-logo.png` (`CONCERNS_LOGO_URL` overrides it; with no public address the header is text only). Mail apps that do not load web fonts (Gmail, Outlook) show their own sans-serif instead of Poppins.
+
+**Reading the form's answers.** The questions of the form are found by their header text, never by their position, so a question that is renamed, repeated in several sections or added later is picked up without a code change. The current form asks for one concern per ticket and repeats its description question ("Please explain your concern clearly and concisely…") and its sub-category question ("Please select all concerns that apply…") in every section; each copy is its own column in the sheet.
+
+- **Description** — the first description column that is filled is the ticket's description.
+- **Sub-category** — what the student ticked under the category ("Cannot access quiz"). It is listed under the category in the dashboard and in every notice, and it is part of the staff notice's subject.
+- **Other answers** — every other question that was answered (LMS username, quiz / module / video, contact details, Facebook link, invoice or refund details, level of urgency, enrollment status, and any question added later) is shown as "label: answer" in the dashboard and in the staff notice, and repeated to the student in the first e-mail ("Details you submitted"). Long instructions in a header are shortened to a label ("For Refund, please provide the ff. …" becomes "Refund").
+
+**The category table.** Every notice lists each concern of the ticket with its processing time (students) and, in the staff notice, the assigned admins. The built-in table is the approved one (Enrollment — within 24 hours — Abi / Sarah / Eds / Sir Jun; Payments and Account Balances — 2-3 days — Sir Jun / Abi / Sarah / Eds; Group Chat Access and Concerns — within 24 hours — Ten / Mon / Eds; Learning Management System (LMS) — within 24 hours — Ten / Sarah / Eds / Sir Jun; Google Meet (GMeet)- related — within 24 hours — Ten / Abi / Sarah; Classes and Examinations — within 48 hours — Ten / Mon / Sarah; Certificate Requests and Concerns — 3-6 weeks — Mon / Eds / Abi; Student ID Requests and Concerns — 3-6 weeks — Isa / Mon / Sarah; Renewal — 3-6 weeks — Mon / Eds / Abi; Tracking No. and Courier Concerns — within 48 hours — Sarah / Abi / Mon / Isa; Other Concerns — within 48 hours — Anj / Pat / Ma'am Cham). When the sheet's `Concern Categories` tab lists a processing time or an "Assigned admin" for a category, that value is used instead, so the sheet stays the live source. A time written as "24 hours" is shown as "within 24 hours".
+
+**Staff notices.** A new ticket is e-mailed to the staff assigned to its concerns when the sheet's `Staff` tab has an **Email** column next to the staff name (an e-mail address written directly in the "Assigned admin" column is used as it is). Without addresses nothing is sent to staff, and the dashboard says "New-ticket notices to assigned staff: off". The notice has a link that opens the ticket's row in the Google Sheet.
 
 **The upload link** needs no sign-in. It carries a signature of the ticket number and an expiry date (30 days), so nobody can guess a link for another ticket, and it stops working after it expires.
 
@@ -98,11 +111,20 @@ With the service account connected (see the next section) staff can also **updat
 - **Access:** super admins, or admins whose menu permissions include Student Concerns.
 - **Optional settings:** `CONCERNS_SHEET_ID`, `CONCERNS_RESPONSE_SHEET`, `CONCERNS_RESPONSE_GID`, `CONCERNS_TIMEZONE`, `CONCERNS_STAFF`, `CONCERNS_FORM_ID` (see `.env.example`).
 
-### Email templates
-The words of the three automatic e-mails ("We received your concern", "Action needed: more details", "Resolved") are edited in the **E-mail Templates** tab of Student Concerns. The preview is rendered by the server, so it is the e-mail the student would receive. **Save** applies to every e-mail sent from then on; **Reset to default** brings the original text back.
+### Student Invoices & Refunds
 
-- **Text only.** The layout (teal header, ticket details table, "do not reply" footer) stays in `api/_mailer.js`. Typed text is escaped, so it can never break an e-mail or inject HTML.
-- **Placeholders** such as `{{student}}`, `{{ticket_id}}`, `{{concern}}` and `{{message}}` are replaced per ticket; the page lists them and inserts them on click. A placeholder that is not recognised stays visible, so a typo shows in the preview.
+- **Data source:** the Google Sheet **REFUND AND INVOICE REQUEST**, read and written by `api/billing.js` (server-side, so the sheet link is never exposed to the browser). `api/_billing.js` holds the parsing and the write helpers; `tests/billing.test.js` runs them against a local stand-in for Google.
+- **Tabs:** `INVOICE REQUESTS` and `REFUND REQUESTS` (the form answers), `INVOICE` (NO., date, payee, company, address, TIN, line of business, program, amount, status) and `REFUND` (name, program, amount, 5%, convenience fee, refund amount, status, remarks).
+- **Sharing:** the sheet has to be shared with the service account `control-center@automatic-vent-516723-r1.iam.gserviceaccount.com` as **Editor**. Until then the module shows a note with the address to add.
+- **Writes:** setting a status, encoding a request into a tracking tab and editing a record are written to the sheet at once. The 5% and the refund amount of the REFUND tab stay formulas, and a TIN that starts with 0 is written as text so the 0 is kept.
+- **Optional setting:** `BILLING_SHEET_ID` (see `.env.example`).
+
+### Email templates
+The words of the six automatic e-mails are edited in the **E-mail Templates** tab of Student Concerns: **Received**, **Pending**, **Needs more info**, **On-Process**, **Resolved** (to the student) and **Staff notice** (to the assigned staff). The preview is rendered by the server, so it is the e-mail that would be sent. **Save** applies to every e-mail sent from then on; **Reset to default** brings the original text back.
+
+- **Text only.** The layout (letterhead, ticket number, status, category table, ticket details, footer) stays in `api/_mailer.js`. Typed text is escaped, so it can never break an e-mail or inject HTML.
+- **One concern per ticket.** The default wording is written for the form as it is now ("Please expect an update based on the processing time below"). A ticket that still lists several concerns gets the plural wording instead, for as long as the text is left at a default; words typed in the editor are always used as they are.
+- **Placeholders** such as `{{student}}`, `{{first_name}}`, `{{ticket_id}}`, `{{concern}}`, `{{program}}` and `{{message}}` are replaced per ticket; the page lists them and inserts them on click. A placeholder that is not recognised stays visible, so a typo shows in the preview.
 - **Storage:** one record per template in the database collection `concerns_templates` (`cc_records` in Supabase). It is not part of the browser's cloud sync, so the dashboard's own save cannot overwrite it. If the database cannot be reached, the default text is sent.
 - **Access:** the tab is part of Student Concerns, so it is shown to the same people (super admins, or admins whose menu permissions include Student Concerns). Every save and reset is written to the audit log.
 - **Endpoints:** `GET`, `PUT` and `DELETE /api/concerns/templates`, `POST /api/concerns/templates/preview`.

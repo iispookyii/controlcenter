@@ -1,9 +1,9 @@
 /* ==========================================================================
    CONTROL CENTER — Student Concerns: e-mail templates
-   The words of the three automatic e-mails. The layout stays in
-   api/_mailer.js; this route only stores and previews the text.
+   The words of the automatic e-mails to students and staff. The layout stays
+   in api/_mailer.js; this route only stores and previews the text.
 
-     GET    /api/concerns/templates           -> the three templates
+     GET    /api/concerns/templates           -> the six templates
      PUT    /api/concerns/templates           -> { id, template } saves one
      DELETE /api/concerns/templates?id=<id>   -> back to the default text
      POST   /api/concerns/templates/preview   -> { id, template } renders it
@@ -14,7 +14,7 @@
    { id, template, updatedAt, updatedBy }.
    ========================================================================== */
 
-const store = require("./store");
+const store = require("./_store");
 const { json, preflight, requireSession, readJson, logAudit } = require("./_lib");
 const mailer = require("./_mailer");
 const concerns = require("./concerns");
@@ -24,15 +24,27 @@ const COLLECTION = mailer.COLLECTION;
 const INFO = {
   acknowledgment: {
     label: "Received",
-    description: "Sent automatically when a new answer in the form becomes a ticket."
+    description: "Sent to the student when a new answer in the form becomes a ticket."
+  },
+  pending: {
+    label: "Pending",
+    description: "Sent when the e-mail of a ticket that is still Pending is resent."
   },
   needs_more: {
     label: "Needs more info",
     description: "Sent when staff asks for more details or proof. Carries the upload link."
   },
+  on_process: {
+    label: "On-Process",
+    description: "Sent when staff marks the ticket On-Process."
+  },
   resolved: {
     label: "Resolved",
     description: "Sent when staff marks the ticket as resolved."
+  },
+  new_ticket: {
+    label: "Staff notice",
+    description: "Sent to the staff assigned to the concerns when a new ticket arrives. Needs an Email column in the sheet's Staff tab."
   }
 };
 
@@ -45,6 +57,7 @@ async function entry(id) {
     label: INFO[id].label,
     description: INFO[id].description,
     template: await mailer.getTemplate(id), // the stored text when it is valid, otherwise the default
+    fields: mailer.fieldsFor(id),           // the form the editor shows
     isDefault: !record,
     updatedAt: record ? String(record.updatedAt || "") : "",
     updatedBy: record ? String(record.updatedBy || "") : ""
@@ -67,7 +80,7 @@ module.exports = async (req, res) => {
   catch (_) { url = new URL("/api/concerns/templates", "http://localhost"); }
   const isPreview = /\/preview\/?$/.test(url.pathname);
 
-  // ---- GET: the three templates ----
+  // ---- GET: the templates, with the fields of each one ----
   if (req.method === "GET" && !isPreview) {
     try {
       const templates = [];

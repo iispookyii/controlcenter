@@ -9,11 +9,43 @@
    sessions stay server-managed.
    ========================================================================== */
 
-const store = require("./store");
-const supa = require("./supabase");
-const { json, preflight, readJson, requireSession } = require("./_lib");
+const store = require("./_store");
+const supa = require("./_supabase");
+const { json, preflight, readJson, requireSession, SUPER_ADMINS } = require("./_lib");
 
-const SYNCABLE = new Set(["vouchers","cashflow","payroll","blogs","invoices","leaves","overtime","tasks","audit","employees","notifications","studentRequests","balanceAdjustments"]);
+const SYNCABLE = new Set(["vouchers","cashflow","payroll","blogs","leaves","overtime","tasks","audit","employees","notifications","balanceAdjustments","removedStaff"]);
+
+const isSuperAdmin = user => SUPER_ADMINS.includes(String(user && user.email || "").toLowerCase());
+const STAFF_ONLY = "Only a Super Admin can edit or delete staff";
+
+/* Who a staff row is. A sync that changes one of these, or that adds or
+   removes a row, is an edit or a delete of the staff list. */
+const IDENTITY_FIELDS = ["name", "email", "designation", "contactNumber", "status", "joinDate", "contractStartDate", "permanentDate", "type"];
+const sameText = (a, b) => String(a === undefined || a === null ? "" : a) === String(b === undefined || b === null ? "" : b);
+
+/* "" when the records only move leave balances (what a Manager approval
+   saves), otherwise what the sync tried to do to the staff list. */
+async function staffListChange(collection, incoming) {
+  const stored = await store.list(collection);
+  const byId = new Map(stored.map(row => [String(row.id), row]));
+  if (collection === "removedStaff") {
+    // an entry on this list takes a staff member off the roster
+    const same = stored.length === incoming.length && incoming.every(row => {
+      const old = byId.get(String(row.id));
+      return old && sameText(old.email, row.email);
+    });
+    return same ? "" : "changing the list of removed staff";
+  }
+  const seen = new Set();
+  for (const row of incoming) {
+    const old = byId.get(String(row.id));
+    if (!old) return "adding a staff member";
+    seen.add(String(row.id));
+    if (IDENTITY_FIELDS.some(field => !sameText(old[field], row[field]))) return "editing a staff member";
+  }
+  if (stored.some(row => !seen.has(String(row.id)))) return "deleting a staff member";
+  return "";
+}
 
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, OPTIONS");
@@ -54,6 +86,13 @@ module.exports = async (req, res) => {
       .filter(item => item && typeof item === "object" && !Array.isArray(item) && item.id != null)
       .map(item => ({ ...item, id: String(item.id) }));
     try {
+      // The staff list is a Super Admin matter: nobody else adds, removes or
+      // renames a staff member, not even through a full sync. Only the leave
+      // balance of the existing rows may still be saved (Manager approvals).
+      if (!isSuperAdmin(check.user) && (name === "employees" || name === "removedStaff")) {
+        const change = await staffListChange(name, records);
+        if (change) { results[name] = { ok: false, error: `${STAFF_ONLY} (${change})` }; continue; }
+      }
       await store.replace(name, records);
       results[name] = { ok: true, count: records.length };
     } catch (e) {

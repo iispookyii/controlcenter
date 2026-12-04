@@ -28,7 +28,7 @@
      CONCERNS_GVIZ_BASE       internal: overrides the Google host (tests)
    ========================================================================== */
 
-const store = require("./store");
+const store = require("./_store");
 const { json, preflight, requireSession, readJson, logAudit, SUPER_ADMINS } = require("./_lib");
 const google = require("./_google");
 const lock = require("./_lock");
@@ -60,23 +60,10 @@ const PROCESS_LEASE_MS = 120 * 1000;   // one instance at a time creates tickets
 /* Used only when the "Staff" / "Concern Categories" tabs cannot be read, so
    the KPI still lists the whole team. Override with CONCERNS_STAFF. */
 const DEFAULT_STAFF = ["Abi", "Sarah", "Eds", "Sir Jun", "Ten", "Mon", "Isa", "Anj", "Pat", "Ma'am Cham"];
-const DEFAULT_HANDLERS = [
-  { test: /enroll/i, handlers: ["Abi", "Sarah", "Eds", "Sir Jun"] },
-  { test: /payment|balance/i, handlers: ["Sir Jun", "Abi", "Sarah", "Eds"] },
-  { test: /group\s*chat/i, handlers: ["Ten", "Mon", "Eds"] },
-  { test: /\blms\b/i, handlers: ["Ten", "Sarah", "Eds", "Sir Jun"] },
-  { test: /gmeet|google\s*meet/i, handlers: ["Ten", "Abi", "Sarah"] },
-  { test: /class|exam/i, handlers: ["Ten", "Mon", "Sarah"] },
-  { test: /certificate/i, handlers: ["Mon", "Eds", "Abi"] },
-  { test: /student\s*id/i, handlers: ["Isa", "Mon", "Sarah"] },
-  { test: /renewal/i, handlers: ["Mon", "Eds", "Abi"] },
-  { test: /track|courier/i, handlers: ["Sarah", "Abi", "Mon", "Isa"] }
-];
-const OTHER_HANDLERS = ["Anj", "Pat", "Ma'am Cham"];
-
 const RESPONSE_HEADERS = ["ticket id", "concern category", "category"];
 const STAFF_HEADERS = ["staff name", "name"];
 const CATEGORY_HEADERS = ["concern category", "category"];
+const STAFF_EMAIL_HEADERS = ["email", "email address", "staff email", "e-mail"];
 const CATEGORY_ADMIN_HEADERS = ["assigned admin", "assigned staff", "assigned to", "handlers", "handler", "admin", "staff", "assigned"];
 
 /* Warm serverless instances reuse these */
@@ -439,25 +426,28 @@ function readCategories(sheet) {
 
 function readStaff(sheet, categories) {
   const names = [];
+  const emails = {}; // normKey(name) -> e-mail, when the Staff tab lists one
   const add = (name) => {
     if (name && !names.some(existing => normKey(existing) === normKey(name))) names.push(name);
   };
   if (sheet) {
-    const cName = lib.findCol(buildHeaderMap(sheet.headers).byName, STAFF_HEADERS);
+    const hm = buildHeaderMap(sheet.headers);
+    const cName = lib.findCol(hm.byName, STAFF_HEADERS);
+    const cEmail = lib.findCol(hm.byName, STAFF_EMAIL_HEADERS);
     if (cName >= 0) {
-      sheet.rows.forEach(values => add(text(at(values, cName))));
-      if (names.length) return { names, source: "sheet" };
+      sheet.rows.forEach(values => {
+        const name = text(at(values, cName));
+        add(name);
+        const email = cEmail >= 0 ? text(at(values, cEmail)) : "";
+        if (name && lib.isEmail(email)) emails[normKey(name)] = email;
+      });
+      if (names.length) return { names, source: "sheet", emails };
     }
   }
   Object.keys(categories).forEach(key => categories[key].adminNames.forEach(add));
-  if (names.length) return { names, source: "sheet" };
+  if (names.length) return { names, source: "sheet", emails };
   splitList(process.env.CONCERNS_STAFF || DEFAULT_STAFF.join(",")).forEach(add);
-  return { names, source: "default" };
-}
-
-function defaultHandlers(category) {
-  for (const rule of DEFAULT_HANDLERS) if (rule.test.test(category)) return rule.handlers;
-  return OTHER_HANDLERS;
+  return { names, source: "default", emails };
 }
 
 /* ---------- KPI ---------- */
@@ -499,8 +489,11 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
   const map = buildHeaderMap(resp.headers);
   const col = {};
   MANAGED_COLUMNS.forEach(name => { col[camel(name)] = map.byName[norm(name)] !== undefined ? map.byName[norm(name)] : -1; });
-  const form = {};
-  Object.keys(FORM_FIELDS).forEach(key => { form[key] = lib.findCol(map.byName, FORM_FIELDS[key]); });
+  // the form's own questions, found by their header (never by position)
+  const formCols = lib.formColumns(resp.headers);
+  const field = (values, key) => (formCols.base[key] >= 0 ? text(at(values, formCols.base[key])) : "");
+  // the timestamp may arrive as a Sheets serial number, which must stay a number
+  const rawField = (values, key) => (formCols.base[key] >= 0 ? at(values, formCols.base[key]) : "");
   const mailCols = emailCols(map);
 
   const categories = readCategories(catSheet);
@@ -517,7 +510,7 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
         const entry = categories[normKey(category)];
         if (entry) add(entry.adminNames);
       } else {
-        add(defaultHandlers(category));
+        add(lib.defaultHandlers(category));
       }
     });
     return names.join(" / ");
@@ -537,9 +530,10 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
     }
     const status = text(at(values, col.status)) || STATUS_PENDING;
     const targetDate = toDate(at(values, col.targetDate));
-    const submitted = toDate(at(values, form.timestamp));
+    const submitted = toDate(rawField(values, "timestamp"));
     const resolvedAt = toDate(at(values, col.resolvedAt));
-    const concerns = text(at(values, form.category));
+    const concerns = field(values, "category");
+    const form = lib.formAnswers(values, formCols);
     const endOfTarget = targetDate ? new Date(targetDate.getTime()) : null;
     if (endOfTarget) endOfTarget.setUTCHours(23, 59, 59, 999);
     const lastEmailSent = toDate(at(values, col.lastEmailSent));
@@ -548,14 +542,16 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
       ticketId,
       status,
       submitted: fmtDateTime(submitted),
-      student: text(at(values, form.fullName)),
+      student: field(values, "fullName"),
       email,
-      phone: text(at(values, form.phone)),
-      program: text(at(values, form.program)),
-      batch: text(at(values, form.batch)),
+      phone: field(values, "phone"),
+      program: field(values, "program"),
+      batch: field(values, "batch"),
       concerns,
-      description: text(at(values, form.description)),
-      attachments: urls(at(values, form.upload)),
+      description: form.description,
+      subCategories: form.subCategories,
+      answers: form.answers,
+      attachments: urls(field(values, "upload")),
       processingTime: text(at(values, col.processingTime)),
       targetDate: targetDate ? fmtDate(targetDate) : (status === STATUS_NEEDS_INFO ? "Waiting for proof" : ""),
       overdue: status !== STATUS_RESOLVED && !!targetDate && targetDate.getTime() < todayStart.getTime(),
@@ -640,6 +636,7 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
     responseSheet: responseSheetName,
     handlersSource,
     staffSource: staff.source,
+    staffEmails: Object.keys(staff.emails).length,
     fetchedAt: new Date().toISOString()
   };
 }
@@ -680,29 +677,84 @@ async function checkForm(refresh) {
 
 /* ---------- writing: tickets from new form answers ---------- */
 
-async function readCategorySla() {
+/* The "Concern Categories" tab through the service account: the processing
+   time and SLA of every category, and who is assigned to it when the tab
+   lists handlers. Anything missing falls back to the built-in table. */
+async function readCategoryInfo() {
+  const info = { sla: {}, handlers: {} };
   try {
     const grid = await lib.readGrid("Concern Categories");
     const catCol = lib.findCol(grid.index, CATEGORY_HEADERS);
-    if (catCol < 0) return {};
+    if (catCol < 0) return info;
     const procCol = lib.findCol(grid.index, ["processing time", "processing"]);
     const slaCol = lib.findCol(grid.index, ["sla", "days", "target days"]);
-    const map = {};
+    const adminCol = lib.findCol(grid.index, CATEGORY_ADMIN_HEADERS);
     grid.rows.forEach(row => {
       const category = text(at(row.cells, catCol));
       if (!category) return;
       const fallback = lib.SLA_RULES.find(r => r.test.test(category)) || lib.SLA_DEFAULT;
       const days = Number(text(at(row.cells, slaCol)));
       const processing = procCol >= 0 ? text(at(row.cells, procCol)) : "";
-      map[normKey(category)] = {
+      info.sla[normKey(category)] = {
         processing: processing || fallback.processing,
         days: Number.isFinite(days) && days > 0 ? days : fallback.days
       };
+      const names = adminCol >= 0 ? splitList(at(row.cells, adminCol)) : [];
+      if (names.length) info.handlers[normKey(category)] = names;
     });
-    return map;
   } catch (_) {
-    return {}; // the built-in SLA list is used instead
+    // the built-in table is used instead
   }
+  return info;
+}
+
+/* The "Staff" tab through the service account: normKey(name) -> e-mail.
+   Without addresses nobody can be notified about a new ticket. */
+async function readStaffEmails() {
+  const map = {};
+  try {
+    const grid = await lib.readGrid("Staff");
+    const nameCol = lib.findCol(grid.index, STAFF_HEADERS);
+    const emailCol = lib.findCol(grid.index, STAFF_EMAIL_HEADERS);
+    if (nameCol < 0 || emailCol < 0) return map;
+    grid.rows.forEach(row => {
+      const name = text(at(row.cells, nameCol));
+      const email = text(at(row.cells, emailCol));
+      if (name && lib.isEmail(email)) map[normKey(name)] = email;
+    });
+  } catch (_) {
+    // no staff notice without addresses
+  }
+  return map;
+}
+
+/* The id of a tab, for a link that opens it. "" when it cannot be resolved. */
+async function tabGid(title) {
+  try {
+    const sheets = await google.sheetsMeta(SHEET_ID) || [];
+    const found = sheets.find(s => s && (s.title === title || (s.properties && s.properties.title === title)));
+    const id = found ? (found.sheetId !== undefined ? found.sheetId : found.properties && found.properties.sheetId) : undefined;
+    return id === undefined || id === null ? "" : String(id);
+  } catch (_) {
+    return "";
+  }
+}
+
+function sheetRowUrl(rowNumber, gid) {
+  const anchor = gid ? `gid=${gid}&range=A${rowNumber}` : `range=A${rowNumber}`;
+  return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#${anchor}`;
+}
+
+/* Who is told about a new ticket: the staff assigned to its concerns, when
+   the sheet knows their address (an address written in the "Assigned admin"
+   column is used as it is). */
+function noticeRecipients(rows, staffEmails) {
+  const out = [];
+  rows.forEach(row => (row.handlers || []).forEach(name => {
+    const email = lib.isEmail(name) ? name : staffEmails[normKey(name)];
+    if (email && !out.some(p => p.email.toLowerCase() === email.toLowerCase())) out.push({ email, name: lib.isEmail(name) ? "" : name });
+  }));
+  return out;
 }
 
 /* Ticket IDs already used anywhere in the spreadsheet, so the numbering keeps
@@ -755,7 +807,7 @@ async function processSheet({ title }) {
   const lease = await lock.acquire("concerns-process", PROCESS_LEASE_MS);
   if (!lease.ok) return { skipped: "busy" };
 
-  const result = { created: [], notified: [], errors: [] };
+  const result = { created: [], notified: [], staffNotified: [], errors: [] };
   try {
     const grid = await lib.readGrid(title);
     await lib.ensureColumns(title, grid, MANAGED_COLUMNS);
@@ -784,7 +836,8 @@ async function processSheet({ title }) {
 
     // New answers -> tickets
     const ids = await allTicketIds(title, grid);
-    const slaMap = await readCategorySla();
+    const info = await readCategoryInfo();
+    const createdRows = [];
     const now = lib.nowWall();
     for (const row of grid.rows) {
       if (result.created.length >= 25) break;
@@ -794,7 +847,7 @@ async function processSheet({ title }) {
       const student = text(lib.pick(row, idx, FORM_FIELDS.fullName));
       if (!submitted || (!email && !student)) continue; // an empty row
       const concerns = text(lib.pick(row, idx, FORM_FIELDS.category));
-      const sla = lib.slaFor(concerns, slaMap);
+      const sla = lib.slaFor(concerns, info.sla);
       const ticketId = lib.nextTicketId(ids, submitted.getUTCFullYear());
       ids.push(ticketId);
       const updates = {
@@ -807,6 +860,7 @@ async function processSheet({ title }) {
       await lib.writeCells(title, idx, row.rowNumber, updates);
       apply(row, updates);
       result.created.push(ticketId);
+      createdRows.push({ row, ticketId });
       await logAudit(null, "concern_ticket_created", ticketId, `New concern from ${email || student}`);
     }
 
@@ -819,7 +873,8 @@ async function processSheet({ title }) {
         result.errors.push({ ticketId, error: "The ticket has no student e-mail address." });
         continue;
       }
-      const sent = await mailer.sendMail({ to: ticket.email, toName: ticket.student, ...(await mailer.acknowledgmentMail(ticket)) });
+      const concernRows = lib.categoryRows(ticket.concerns, info, ticket.subCategories);
+      const sent = await mailer.sendMail({ to: ticket.email, toName: ticket.student, ...(await mailer.acknowledgmentMail({ ...ticket, concernRows })) });
       if (!sent.ok) {
         const failure = { ticketId, error: sent.error };
         if (sent.code) failure.code = sent.code;
@@ -831,6 +886,29 @@ async function processSheet({ title }) {
       apply(row, updates);
       result.notified.push(ticketId);
       await logAudit(null, "concern_email_sent", ticketId, "Acknowledgment e-mail sent");
+    }
+
+    // The staff assigned to a new ticket are told about it, when the sheet
+    // knows their e-mail address.
+    if (createdRows.length) {
+      const staffEmails = await readStaffEmails();
+      const gid = Object.keys(staffEmails).length ? await tabGid(title) : "";
+      for (const item of createdRows) {
+        const ticket = lib.ticketFromRow(item.row, grid);
+        const rows = lib.categoryRows(ticket.concerns, info, ticket.subCategories);
+        for (const person of noticeRecipients(rows, staffEmails).slice(0, 10)) {
+          const mail = await mailer.newTicketMail({ ...ticket, concernRows: rows }, sheetRowUrl(item.row.rowNumber, gid));
+          const sent = await mailer.sendMail({ to: person.email, toName: person.name, ...mail });
+          if (!sent.ok) {
+            const failure = { ticketId: item.ticketId, error: `Staff notice: ${sent.error}` };
+            if (sent.code) failure.code = sent.code;
+            result.errors.push(failure);
+            break; // one failed address is enough to report for this ticket
+          }
+          result.staffNotified.push(person.email);
+          await logAudit(null, "concern_email_sent", item.ticketId, `New ticket notice sent to ${person.email}`);
+        }
+      }
     }
   } finally {
     await lease.release();
@@ -865,7 +943,10 @@ async function mailForStatus(ticket, baseUrl) {
     }
     return { mail: await mailer.resolvedMail(ticket, attachments.length > 0), attachments };
   }
-  return { mail: await mailer.acknowledgmentMail(ticket), attachments: [] };
+  if (ticket.status === STATUS_ON_PROCESS) {
+    return { mail: await mailer.onProcessMail(ticket, ticket.message), attachments: [] };
+  }
+  return { mail: await mailer.pendingMail(ticket, ticket.message), attachments: [] };
 }
 
 async function handleAction(req, res, user) {
@@ -905,6 +986,7 @@ async function handleAction(req, res, user) {
   const row = lib.findTicketRow(grid, ticketId);
   if (!row) return json(res, 404, { error: "Ticket not found" });
   const ticket = lib.ticketFromRow(row, grid);
+  const concernRows = lib.categoryRows(ticket.concerns, await readCategoryInfo(), ticket.subCategories);
   const idx = grid.index;
   const stamp = fmtStamp(lib.nowWall());
 
@@ -915,7 +997,10 @@ async function handleAction(req, res, user) {
   if (action === "on_process") {
     if (ticket.status === STATUS_RESOLVED) return json(res, 409, { error: "This ticket is already resolved." });
     if (ticket.status === STATUS_ON_PROCESS) return json(res, 200, { ok: true, ticketId, status: ticket.status, email: { sent: false, skipped: true } });
-    updates = { "Status": STATUS_ON_PROCESS, "Status Updated": stamp, "Last Notified Status": STATUS_ON_PROCESS };
+    const message = text(body.message).slice(0, 2000);
+    updates = { "Status": STATUS_ON_PROCESS, "Status Updated": stamp };
+    if (message) updates["Message to Student"] = message;
+    mail = await mailer.onProcessMail({ ...ticket, concernRows }, message);
   } else if (action === "needs_more") {
     if (ticket.status === STATUS_RESOLVED) return json(res, 409, { error: "This ticket is already resolved." });
     const message = text(body.message).slice(0, 2000);
@@ -925,7 +1010,7 @@ async function handleAction(req, res, user) {
     updates = { "Status": STATUS_NEEDS_INFO, "Message to Student": message, "Status Updated": stamp };
     // the countdown stops while the student is asked for more proof
     if (!text(lib.cellOf(row, idx, SLA_PAUSED))) updates[SLA_PAUSED] = stamp;
-    mail = await mailer.needsMoreMail({ ...ticket, message }, url);
+    mail = await mailer.needsMoreMail({ ...ticket, message, concernRows }, url);
   } else if (action === "resolve") {
     if (ticket.status === STATUS_RESOLVED) return json(res, 409, { error: "This ticket is already resolved." });
     const resolvedBy = text(body.resolvedBy).slice(0, 80);
@@ -959,9 +1044,9 @@ async function handleAction(req, res, user) {
     };
     if (message) updates["Message to Student"] = message;
     if (attachmentUrl) updates[RESOLUTION_ATTACHMENT] = attachmentUrl;
-    mail = await mailer.resolvedMail({ ...ticket, message, resolvedBy, complexity }, attachments.length > 0);
+    mail = await mailer.resolvedMail({ ...ticket, message, resolvedBy, complexity, concernRows }, attachments.length > 0);
   } else if (action === "resend") {
-    const picked = await mailForStatus(ticket, baseUrl);
+    const picked = await mailForStatus({ ...ticket, concernRows }, baseUrl);
     if (picked.error) return json(res, 503, { error: picked.error });
     mail = picked.mail;
     attachments = picked.attachments;

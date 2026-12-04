@@ -181,14 +181,16 @@ async function sheetsRead(spreadsheetId, title, range = "A1:ZZ") {
   return Array.isArray(data.values) ? data.values : [];
 }
 
-/* data: [{ range: "'Tab'!K5", values: [[...]] }] — written the way a user would type them */
-async function sheetsBatchWrite(spreadsheetId, data) {
+/* data: [{ range: "'Tab'!K5", values: [[...]] }] — written the way a user would
+   type them (dates and formulas are understood). Pass "RAW" as the third
+   argument to store the values exactly as they are, without parsing. */
+async function sheetsBatchWrite(spreadsheetId, data, valueInputOption = "USER_ENTERED") {
   return call(`/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
     method: "POST",
     scopes: [SCOPES.sheets],
     base: SHEETS_BASE,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ valueInputOption: "USER_ENTERED", data })
+    body: JSON.stringify({ valueInputOption, data })
   });
 }
 
