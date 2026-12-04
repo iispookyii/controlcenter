@@ -87,7 +87,8 @@ With the service account connected (see the next section) staff can also **updat
    - **On-Process** — the ticket is being handled. The student gets an "On-Process" e-mail, with an optional message (for example which concerns are still in progress).
    - **Needs More Proof** — staff write what is needed; the student gets an e-mail with that message and a private link (`upload.html`) where they can upload a photo, video or PDF (up to 3 MB) or paste a link. The upload goes to the Drive proofs folder and shows on the ticket. The target date pauses while the system waits; when the proof arrives the ticket goes back to On-Process and the target date is counted from that day, with the business days that were left. The e-mail says so: "Processing time will start after the additional uploads." 
    - **Resolve** — staff pick who resolved it and the complexity (Low / Medium / High). The student gets a "Resolved" e-mail, optionally with a picture attached (the picture is also kept in the proofs folder).
-   - **Resend e-mail** — sends the notice for the current status again (Pending, Needs More Proof, On-Process or Resolved).
+   - Each of the three buttons first asks **"Are you sure?" Yes / No**. "Yes" opens the form for that status, "No" closes it again; nothing is sent until the form's own button is clicked.
+   - There is no "Resend e-mail" button in the Manage window. (The server still answers `action: "resend"`, which sends the notice for the ticket's current status again.)
 4. New answers are picked up whenever the dashboard is opened or refreshed, and by a daily cron job (`/api/concerns/cron`). A lease makes sure the same answer never becomes two tickets.
 
 **E-mail** is sent through the Gmail API as `management@actinst.com` with the display name "ACTI Student Support Team" (`CONCERNS_FROM_NAME` changes it). The footer asks the student to reply with the ticket number; replies go to the sender unless `CONCERNS_REPLY_TO` is set.
@@ -161,6 +162,8 @@ The e-mail is sent by `management@actinst.com` itself through a user OAuth refre
 
 If sending later fails with "Google access has expired or was revoked" (for example after a password change), repeat steps 4–5.
 
+If sending fails with **"Client is unauthorized to retrieve access tokens using this method, or client not authorized for any of the scopes requested"**, Google does not let the OAuth client get a token at all. Check that `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are the **Web application** client created in step 2 (same Google Cloud project, redirect URI exactly `https://controlcenter.acti.ph/api/google/callback`), set them for Production as well, then repeat steps 4–5. When the service account is configured too, the system then tries it (domain-wide delegation) and, if Google refuses that as well, the message names both.
+
 <details>
 <summary>Legacy alternative: service account + domain-wide delegation (rollback)</summary>
 
@@ -169,6 +172,8 @@ When `GOOGLE_OAUTH_REFRESH_TOKEN` is not set, the system sends through the servi
 1. In the service account's **Advanced settings**, turn on **Domain-wide delegation**.
 2. A Google Workspace super admin for `actinst.com` opens [admin.google.com](https://admin.google.com) → **Security → Access and data control → API controls → Domain-wide delegation → Manage domain-wide delegation → Add new**.
 3. Client ID: the service account's client ID. OAuth scope: `https://www.googleapis.com/auth/gmail.send`.
+
+If Google answers `unauthorized_client` here, the service account's Client ID with that scope is not (or no longer) listed under Domain-wide delegation; the status is still saved in the sheet and the message says what to add.
 
 </details>
 

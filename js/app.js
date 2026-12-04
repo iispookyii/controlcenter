@@ -5611,12 +5611,18 @@ function concernsActionsHtml(r, d) {
     <div class="concerns-actions" id="concernsActions">
       <div class="concerns-action-buttons">
         ${resolved ? "" : `
-        <button class="btn-sm" onclick="appConcernsShowForm('on_process')">On-Process</button>
-        <button class="btn-sm" onclick="appConcernsShowForm('needs_more')">Needs More Proof</button>
-        <button class="btn-sm teal" onclick="appConcernsShowForm('resolve')">Resolve</button>`}
-        <button class="btn-sm" data-ticket="${id}" onclick="${call("resend")}">Resend e-mail</button>
+        <button class="btn-sm" onclick="appConcernsConfirm('on_process')">On-Process</button>
+        <button class="btn-sm" onclick="appConcernsConfirm('needs_more')">Needs More Proof</button>
+        <button class="btn-sm teal" onclick="appConcernsConfirm('resolve')">Resolve</button>`}
       </div>
       ${resolved ? "" : `
+      <div class="concerns-confirm" id="concernsConfirm" hidden>
+        <p class="concerns-confirm-text"><strong>Are you sure?</strong> <span id="concernsConfirmText"></span></p>
+        <div class="concerns-action-buttons">
+          <button class="btn-sm teal" onclick="appConcernsConfirmAnswer(true)">Yes</button>
+          <button class="btn-sm" onclick="appConcernsConfirmAnswer(false)">No</button>
+        </div>
+      </div>
       <div class="concerns-action-form" id="concernsFormOnProcess" hidden>
         <div class="field">
           <label>Message to the student (optional)</label>
@@ -5670,6 +5676,31 @@ function concernsActionsHtml(r, d) {
       </div>`}
       <div class="concerns-action-status" id="concernsActionStatus"></div>
     </div>`;
+}
+
+/* The three status buttons ask first: "Are you sure?" Yes / No.
+   "Yes" opens the form for that status, "No" closes everything again.
+   Nothing reaches the server until the form's own button is clicked. */
+const CONCERNS_ACTION_NAMES = { on_process: "On-Process", needs_more: "Needs More Proof", resolve: "Resolve" };
+let concernsPendingAction = "";
+
+function appConcernsConfirm(which) {
+  if (concernsBusy || !CONCERNS_ACTION_NAMES[which]) return;
+  const box = $q("#concernsConfirm");
+  if (!box) return;
+  concernsPendingAction = which;
+  const text = $q("#concernsConfirmText");
+  if (text) text.textContent = `This ticket will be set to “${CONCERNS_ACTION_NAMES[which]}” and the student will be e-mailed.`;
+  box.hidden = false;
+  appConcernsShowForm(""); // the forms wait for "Yes"
+}
+
+function appConcernsConfirmAnswer(yes) {
+  const which = concernsPendingAction;
+  concernsPendingAction = "";
+  const box = $q("#concernsConfirm");
+  if (box) box.hidden = true;
+  appConcernsShowForm(yes ? which : "");
 }
 
 function appConcernsShowForm(which) {
@@ -6438,6 +6469,8 @@ Object.assign(window, {
   appResetEmailTemplate,
   appConcernsDetail,
   appConcernsAction,
+  appConcernsConfirm,
+  appConcernsConfirmAnswer,
   appConcernsShowForm,
   appConcernsResolverChange,
   appSwitchTaskFilter,

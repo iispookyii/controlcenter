@@ -95,6 +95,8 @@ function googleError(what, status, data) {
   const err = new Error(`${what}: ${message}`);
   err.status = status;
   err.googleMessage = message; // what Google itself said, without the request path
+  // the code of the token endpoint itself (invalid_client, unauthorized_client, ...)
+  err.googleError = data && typeof data === "object" && typeof data.error === "string" ? data.error : "";
   return err;
 }
 
@@ -112,7 +114,20 @@ async function getAccessToken(scopes, subject) {
     }).toString()
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.access_token) throw googleError("Google sign-in", res.status, data);
+  if (!res.ok || !data.access_token) {
+    const err = googleError("Google sign-in", res.status, data);
+    // "unauthorized_client" while acting as a mailbox: the service account is
+    // not (or no longer) allowed to send Gmail as that mailbox.
+    if (err.googleError === "unauthorized_client" && subject) {
+      err.code = "gmail_unauthorized";
+      err.message =
+        `Google sign-in: the service account is not allowed to send e-mail as ${subject}. ` +
+        "In admin.google.com → Security → Access and data control → API controls → Domain-wide delegation, " +
+        `add the service account's Client ID with the scope ${scopes.join(" ")}. ` +
+        `Google said: ${err.googleMessage}`;
+    }
+    throw err;
+  }
   tokens.set(key, { token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 });
   return data.access_token;
 }
@@ -380,6 +395,16 @@ async function getUserAccessToken(force) {
       throw googleError("Google sign-in (check GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET)", res.status, data);
     }
     if (data.error === "invalid_grant" || res.status === 401) throw new GmailReauthRequired(REAUTH_HINT);
+    if (data.error === "unauthorized_client") {
+      // Google does not let this OAuth client get a token at all
+      const err = googleError("Google sign-in", res.status, data);
+      err.code = "gmail_unauthorized";
+      err.message =
+        "Google sign-in: Google does not allow this OAuth client to get a token. " +
+        "Check GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET (the web client of the Google Cloud project). " +
+        `Google said: ${err.googleMessage}`;
+      throw err;
+    }
     throw googleError("Google sign-in", res.status, data);
   }
   userTokens.set(key, { token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 });
@@ -423,17 +448,8 @@ async function gmailSendAsUser(raw, sender) {
   return { id: result.data && result.data.id };
 }
 
-/* raw: the whole MIME message, base64url encoded */
-async function gmailSend(raw) {
-  const sender = senderEmail();
-  if (!sender) throw new GmailNotConfiguredError("GOOGLE_SENDER_EMAIL is not set");
-  if (oauthClient()) return gmailSendAsUser(raw, sender);
-  if (!isConfigured()) {
-    throw new GmailNotConfiguredError(
-      "Gmail is not configured: set GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET and " +
-      "GOOGLE_OAUTH_REFRESH_TOKEN, or the legacy service-account variables."
-    );
-  }
+/* Sends as the service account acting as the mailbox (domain-wide delegation) */
+async function gmailSendAsServiceAccount(raw, sender) {
   const data = await call("/gmail/v1/users/me/messages/send", {
     method: "POST",
     scopes: [SCOPES.gmail],
@@ -442,6 +458,36 @@ async function gmailSend(raw) {
     body: JSON.stringify({ raw })
   });
   return { id: data.id };
+}
+
+/* raw: the whole MIME message, base64url encoded */
+async function gmailSend(raw) {
+  const sender = senderEmail();
+  if (!sender) throw new GmailNotConfiguredError("GOOGLE_SENDER_EMAIL is not set");
+  const primary = gmailMode();
+  if (primary === "none") {
+    throw new GmailNotConfiguredError(
+      "Gmail is not configured: set GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET and " +
+      "GOOGLE_OAUTH_REFRESH_TOKEN, or the legacy service-account variables."
+    );
+  }
+  try {
+    return primary === "oauth" ? await gmailSendAsUser(raw, sender) : await gmailSendAsServiceAccount(raw, sender);
+  } catch (e) {
+    // "unauthorized_client": Google does not let this OAuth client get a token
+    // at all. The service account (domain-wide delegation), when it is
+    // configured, may still be allowed.
+    if (!e || e.code !== "gmail_unauthorized" || primary !== "oauth" || !isConfigured()) throw e;
+    console.warn("[gmail] The OAuth sign-in was refused by Google; trying the service account.");
+    try {
+      return await gmailSendAsServiceAccount(raw, sender);
+    } catch (e2) {
+      const both = new Error(`${e.message} The service-account sign-in was refused as well: ${e2.message}`);
+      both.code = e2 && e2.code ? e2.code : e.code;
+      both.googleMessage = (e2 && e2.googleMessage) || (e && e.googleMessage) || "";
+      throw both;
+    }
+  }
 }
 
 module.exports = {
