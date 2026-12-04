@@ -197,6 +197,23 @@ export class ApiClient {
     return apiFetch("/api/concerns", { method: "POST", body: JSON.stringify(payload) });
   }
 
+  /* Student Concerns: the text of the automatic e-mails */
+  async concernsTemplates() {
+    return apiFetch("/api/concerns/templates");
+  }
+
+  async saveConcernsTemplate(id, template) {
+    return apiFetch("/api/concerns/templates", { method: "PUT", body: JSON.stringify({ id, template }) });
+  }
+
+  async resetConcernsTemplate(id) {
+    return apiFetch("/api/concerns/templates?id=" + encodeURIComponent(id), { method: "DELETE" });
+  }
+
+  async previewConcernsTemplate(id, template) {
+    return apiFetch("/api/concerns/templates/preview", { method: "POST", body: JSON.stringify({ id, template }) });
+  }
+
   /* ---------- Admins ---------- */
   async listAdmins() {
     const res = await this._call("GET", "/api/admins");

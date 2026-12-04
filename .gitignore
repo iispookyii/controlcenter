@@ -1,6 +1,7 @@
 node_modules
 .vercel
 db.json
+/email-templates/
 .DS_Store
 .env
 .env.*
