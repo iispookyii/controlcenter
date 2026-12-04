@@ -61,11 +61,18 @@ module.exports = async (req, res) => {
         permissions: Array.isArray(body.permissions) ? body.permissions : [],
         createdAt: new Date().toISOString()
       };
+      // The admin record comes first. Two clicks can arrive together, and both
+      // pass the check above; a unique index on the e-mail (cc_records) makes
+      // the database refuse the second record, which is answered like the check.
+      try { await store.create("admins", admin); }
+      catch (e) {
+        if (/\b409\b/.test(String(e && e.message))) return json(res, 409, { error: "Admin already exists" });
+        throw e;
+      }
       // also ensure a user record exists
       if (!(await store.find("users", u => sameEmail(u.email, gmail)))) {
         await store.create("users", { id: uid("u"), email: gmail, name: admin.name, role: "admin", status: "active", createdAt: admin.createdAt });
       }
-      await store.create("admins", admin);
       await logAudit(user, "admin_added", gmail, `${user.name} added admin ${admin.name}`);
       return json(res, 200, { ok: true, admin });
     }
@@ -92,7 +99,12 @@ module.exports = async (req, res) => {
       if (body.name) updates.name = body.name;
       if (Array.isArray(body.permissions)) updates.permissions = body.permissions;
 
-      const updated = await store.update("admins", id, updates);
+      let updated;
+      try { updated = await store.update("admins", id, updates); }
+      catch (e) {
+        if (/\b409\b/.test(String(e && e.message))) return json(res, 409, { error: "Email already in use" });
+        throw e;
+      }
       // sync user record
       const linked = await store.find("users", u => sameEmail(u.email, updated.email));
       if (linked && body.name) await store.update("users", linked.id, { name: body.name });

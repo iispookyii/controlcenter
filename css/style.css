@@ -985,6 +985,13 @@ th { background: #f8fafc; font-weight: 500; color: #64748b; font-size: 0.68rem; 
 strong { font-weight: 550; }
 tr:last-child td { border-bottom: none; }
 
+/* A wide table scrolls sideways instead of squeezing its last column */
+.table-scroll { overflow-x: auto; }
+/* Admin Controls: Block / Edit Perms / Delete stay on one line */
+.admin-actions { white-space: nowrap; }
+.admin-actions-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+.admin-actions-row .btn-sm { flex: none; }
+
 .badge {
   display: inline-flex; align-items: center;
   padding: 2px 7px;
@@ -2069,10 +2076,47 @@ a.btn-sm {
 .concerns-action-form[hidden] { display: none; }
 .concerns-action-status { margin-top: 8px; min-height: 1em; font-size: 0.75rem; color: var(--ink-dim); }
 .concerns-action-status.error { color: var(--error); }
+/* Program / Batch, Concern Category and Attachment filters above a list */
+.concerns-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.concerns-select {
+  height: 30px;
+  max-width: 230px;
+  padding: 5px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.74rem;
+  outline: none;
+}
+.concerns-select:focus { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(14, 144, 162, 0.15); }
+.concerns-count { margin: 0 0 8px; }
+
+/* Summary Report: the date range, the section titles and the totals row */
+.concerns-report-range { flex-wrap: wrap; gap: 6px; }
+.concerns-range-label { font-size: 0.72rem; color: var(--ink-dim); }
+.concerns-date {
+  height: 30px;
+  padding: 4px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.74rem;
+  outline: none;
+}
+.concerns-date:focus { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(14, 144, 162, 0.15); }
+.concerns-report-section { margin: 18px 0 8px; font-size: 0.82rem; font-weight: 600; color: var(--ink); }
+.concerns-report-note { margin: 6px 0 0; }
+.concerns-report-total td { font-weight: 600; background: var(--surface-2); }
 
 @media (max-width: 768px) {
   .concerns-search { min-width: 0; width: 100%; }
+  .concerns-select { max-width: none; width: 100%; }
   .concerns-desc { max-width: 220px; }
+  .concerns-report-range { width: 100%; }
 }
 
 /* ==========================================================================
