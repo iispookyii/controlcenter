@@ -59,7 +59,7 @@ const MANAGED = [
   "Ticket ID", "Status", "Processing Time", "Target Date", "Message to Student",
   "Status Updated", "Last Email Sent", "Last Notified Status", "Resolved By",
   "Resolved At", "Complexity", "Additional Proof", "Proof Received",
-  "Resolution Attachment", "SLA Paused At"
+  "Resolution Attachment", "SLA Paused At", "Message from Student"
 ];
 const FORM = ["Timestamp", "Email Address", "Full Name", "Phone", "Program", "Batch", "Concern Category", "Concern Description", "Upload"];
 const HEADERS = FORM.concat(MANAGED);
@@ -375,7 +375,7 @@ test("nothing to send, a bad link, a wrong file type and a file that is too larg
   const m = load();
   const token = m.lib.signUploadToken(TICKET);
   const cases = [
-    [{}, /Choose a file or paste a link/],
+    [{}, /Choose a file, paste a link, or write a message/],
     [{ link: "drive.google.com/file/d/x/view" }, /must start with http/],
     [{ file: file("notes.txt", "text/plain", "hello") }, /Only photos, videos and PDF/],
     [{ file: { name: "x.png", type: "image/png", data: "data:image/png;base64,***" } }, /could not be read/],
@@ -416,10 +416,91 @@ test("when Drive refuses the file nothing is written to the ticket", async () =>
   const res = await studentRequest(m, "POST", "", { ticket: TICKET, token: m.lib.signUploadToken(TICKET), file: file("receipt.png", "image/png", "a picture") });
   assert.equal(res.status, 502);
   assert.match(res.body.error, /could not be uploaded/);
+  assert.match(res.body.error, /Insufficient permissions/, "the reason Google gave is shown");
   const row = rowOf(TICKET);
   assert.equal(cell(row, "Additional Proof"), "");
   assert.equal(cell(row, "Proof Received"), "");
   assert.equal(cell(row, "Status"), "Needs More Proof/Details");
+});
+
+test("a message for the staff is kept on the ticket, and the ticket keeps waiting for the proof", async () => {
+  const m = load();
+  const res = await studentRequest(m, "POST", "", {
+    ticket: TICKET,
+    token: m.lib.signUploadToken(TICKET),
+    message: "I will send the receipt tomorrow.\nThank you."
+  });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.files, []);
+  assert.equal(res.body.message, true);
+  assert.equal(uploadCalls().length, 0, "nothing is uploaded for a message");
+
+  const row = rowOf(TICKET);
+  assert.match(cell(row, "Message from Student"), /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] I will send the receipt tomorrow\.\nThank you\.$/);
+  assert.equal(cell(row, "Status"), "Needs More Proof/Details", "a message alone does not end the wait");
+  assert.equal(cell(row, "Additional Proof"), "");
+  assert.equal(cell(row, "Proof Received"), "");
+  assert.equal(cell(row, "SLA Paused At"), "2026-12-03 19:16:00");
+  assert.equal(cell(row, "Target Date"), "2026-12-10");
+
+  const audit = await m.store.list("audit");
+  assert.equal(audit[0].action, "concern_student_message");
+  assert.equal(audit[0].target, TICKET);
+  assert.match(audit[0].meta, /I will send the receipt tomorrow/);
+});
+
+test("a message can come with the proof, and several messages are all kept", async () => {
+  const m = load();
+  const token = m.lib.signUploadToken(TICKET);
+  const first = await studentRequest(m, "POST", "", { ticket: TICKET, token, message: "Here is my receipt." });
+  assert.equal(first.status, 200);
+
+  const second = await studentRequest(m, "POST", "", {
+    ticket: TICKET,
+    token,
+    file: file("receipt.png", "image/png", "a picture of the receipt"),
+    message: "The second page is the ID."
+  });
+  assert.equal(second.status, 200);
+  assert.deepEqual(second.body.files, ["https://drive.google.com/file/d/file-1/view"]);
+
+  const row = rowOf(TICKET);
+  const replies = cell(row, "Message from Student").split("\n");
+  assert.equal(replies.length, 2, "two messages, one line each");
+  assert.match(replies[0], /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] Here is my receipt\.$/);
+  assert.match(replies[1], /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] The second page is the ID\.$/);
+  assert.equal(cell(row, "Status"), "On-Process", "the proof ends the wait");
+  assert.equal(cell(row, "Additional Proof"), "https://drive.google.com/file/d/file-1/view");
+});
+
+test("a message is cut to 1,000 characters and a ticket is not flooded with messages", async () => {
+  const m = load();
+  const token = m.lib.signUploadToken(TICKET);
+  const long = "x".repeat(1500);
+  const res = await studentRequest(m, "POST", "", { ticket: TICKET, token, message: long });
+  assert.equal(res.status, 200);
+  const stored = cell(rowOf(TICKET), "Message from Student").replace(/^\[[^\]]*\] /, "");
+  assert.equal(stored.length, 1000);
+
+  const many = Array.from({ length: 10 }, (_, i) => `[2026-12-03 10:0${i}:00] message ${i}`).join("\n");
+  sheet[TAB][1] = answerRow({ "Message from Student": many });
+  const flooded = await studentRequest(m, "POST", "", { ticket: TICKET, token, message: "one more" });
+  assert.equal(flooded.status, 429);
+  assert.match(flooded.body.error, /already sent several messages/);
+  assert.equal(cell(rowOf(TICKET), "Message from Student"), many);
+
+  // a proof can still be sent when the messages are used up
+  const proof = await studentRequest(m, "POST", "", { ticket: TICKET, token, link: "https://example.com/proof" });
+  assert.equal(proof.status, 200);
+});
+
+test("the proof page offers the message field and sends it", () => {
+  const html = fs.readFileSync(path.join(ROOT, "upload.html"), "utf8");
+  assert.match(html, /<textarea id="note" rows="4" maxlength="1000"/);
+  assert.match(html, /<label for="note">Message for our staff \(optional\)<\/label>/);
+  assert.match(html, /message: note/);
+  assert.match(html, /Choose a file, paste a link, or write a message\./);
 });
 
 test("a ticket that already has many proofs is not flooded", async () => {

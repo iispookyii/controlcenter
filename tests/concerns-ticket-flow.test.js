@@ -523,7 +523,7 @@ test("staff action: Needs More Proof updates the sheet and e-mails a signed uplo
 test("staff action: the last managed columns are added when the tab ends at its last column", async () => {
   const m = load({ ...BASE_ENV, ...OAUTH });
   // The live sheet: the form's answers and the first managed columns fill the
-  // grid, and two managed columns are still missing. Google refuses a header
+  // grid, and three managed columns are still missing. Google refuses a header
   // written past the last column ("exceeds grid limits").
   const form = ["Timestamp", "Email Address", "Full Name", "Phone", "Program", "Batch", "Concern Category", "Concern Description", "Upload"];
   const managed = ["Ticket ID", "Status", "Processing Time", "Target Date", "Message to Student", "Status Updated", "Last Email Sent", "Last Notified Status", "Resolved By", "Resolved At", "Complexity", "Additional Proof", "Proof Received"];
@@ -546,9 +546,10 @@ test("staff action: the last managed columns are added when the tab ends at its 
   assert.equal(res.statusCode, 200, res.body);
   assert.equal(JSON.parse(res.body).status, "Needs More Proof/Details");
 
-  assert.equal(limits[TAB].columns, width + 2, "the grid was made two columns larger before the headers were written");
+  assert.equal(limits[TAB].columns, width + 3, "the grid was made three columns larger before the headers were written");
   assert.equal(sheet[TAB][0][width], "Resolution Attachment");
   assert.equal(sheet[TAB][0][width + 1], "SLA Paused At");
+  assert.equal(sheet[TAB][0][width + 2], "Message from Student");
   const row = rowOf("TKT-2026-0008");
   assert.equal(cell(row, "Status"), "Needs More Proof/Details");
   assert.match(cell(row, "SLA Paused At"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);

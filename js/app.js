@@ -5232,11 +5232,21 @@ function concernsCategoryCell(r) {
 
 /* What the student wrote, or a clear note when the form was submitted without
    a description, followed by the other questions they answered */
+/* The newest thing the student wrote on the proof page, without its timestamp */
+function concernsLastStudentReply(value) {
+  const lines = String(value || "").split("\n");
+  const last = lines.filter(line => /^\[\d{4}-\d{2}-\d{2} /.test(line)).pop() || "";
+  const body = last.replace(/^\[[^\]]*\]\s*/, "").trim();
+  return body.length > 140 ? body.slice(0, 140) + "…" : body;
+}
+
 function concernsDescriptionCell(r) {
   const description = String(r.description || "").trim();
+  const reply = concernsLastStudentReply(r.studentReply);
   return (description
     ? escapeHtml(description)
-    : `<span class="concerns-none">No description given</span>`) + concernsAnswersHtml(r);
+    : `<span class="concerns-none">No description given</span>`) + concernsAnswersHtml(r) +
+    (reply ? `<div class="concerns-sub"><strong>Student message:</strong> ${escapeHtml(reply)}</div>` : "");
 }
 
 /* The button at the end of every row: opens the ticket window, where the
@@ -5567,6 +5577,7 @@ function appConcernsDetail(ticketId) {
           ${row("Status Updated", r.statusUpdated ? escapeHtml(r.statusUpdated) : "")}
           ${row("Last Email Sent", r.lastEmailSent ? escapeHtml(r.lastEmailSent) : "")}
           ${row("Message to Student", r.message ? escapeHtml(r.message) : "", true)}
+          ${row("Message from Student", r.studentReply ? escapeHtml(r.studentReply) : "", true)}
           ${row("Additional Proof", r.additionalProof && r.additionalProof.length ? concernsLinks(r.additionalProof) : "")}
           ${row("Proof Received", r.proofReceived ? escapeHtml(r.proofReceived) : "")}
           ${row("Resolved By", r.resolvedBy ? escapeHtml(r.resolvedBy) : "")}
