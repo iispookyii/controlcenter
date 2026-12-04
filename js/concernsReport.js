@@ -10,6 +10,9 @@
    - KPI per staff: every ticket resolved in the period adds its complexity
      points and its urgency points (Low = 1, Medium = 2, High = 3). The
      "KPI indicator" is the total; "Demands" is the number of tickets resolved.
+   - Urgency is decided by the system, not by staff: words in what the student
+     wrote ("urgent", "exam", "quiz", ...) make it High and "not urgent",
+     "no rush", ... make it Low; otherwise the category's processing time does.
    - The resolved concerns of the period (by the date they were resolved).
    - The pending, on-process and needs-more-proof concerns submitted in the
      period, with the category's "Can be handled by" as the admin.
@@ -33,16 +36,26 @@ var ConcernsReport = (function () {
     RESOLVED: "Resolved"
   };
 
-  /* The "Level of Urgency" answers of the form. The form itself cannot be read
-     from here (it asks for a Google sign-in), so an answer is matched by its
-     wording: the whole answer first, then a part of it. "Not urgent" is listed
-     before "urgent" on purpose. Add the exact answers here when the form
-     changes; an answer that matches nothing counts as Medium and is flagged. */
-  var URGENCY_WORDS = [
-    { level: "Low", words: ["not urgent", "non urgent", "low", "low urgency", "minor", "least urgent", "can wait", "no rush"] },
-    { level: "Medium", words: ["moderately urgent", "moderate", "medium", "normal", "regular", "standard", "average", "soon"] },
-    { level: "High", words: ["very urgent", "extremely urgent", "urgent", "high", "high urgency", "critical", "emergency", "asap", "immediately", "severe"] }
+  /* ---------- urgency: the system decides, staff do not ---------- */
+
+  /* Words in what the student wrote (the sub-categories ticked, the
+     description, the other answers) that show time pressure or a blocker.
+     One of these makes the concern High. */
+  var URGENT_WORDS = [
+    "urgent", "asap", "emergency", "emergencies", "immediately", "right now", "today", "tonight", "deadline", "due today",
+    "exam", "quiz", "quizzes", "assessment", "board exam", "graduating",
+    "cannot access", "cant access", "no access", "locked out", "account locked", "locked",
+    "refund", "overpaid", "overpayment", "charged twice", "double charged", "double charge", "unauthorized", "scam", "fraud",
+    "ngayon", "kailangan ko ngayon", "kailangan agad", "agad"
   ];
+  /* Words that say there is no rush. One of these makes the concern Low. */
+  var CALM_WORDS = [
+    "not urgent", "no rush", "no hurry", "can wait", "whenever", "not an emergency", "no emergency",
+    "just asking", "just a question", "question lang", "tanong lang", "inquiry", "feedback", "suggestion",
+    "hindi urgent", "hindi naman urgent", "walang rush", "pwedeng hintayin"
+  ];
+  /* A word right after one of these does not count ("not urgent", "hindi urgent") */
+  var NEGATIONS = ["not", "no", "never", "hindi", "walang", "none"];
 
   var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   var MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -62,38 +75,108 @@ var ConcernsReport = (function () {
     return { level: DEFAULT_LEVEL, points: POINTS[DEFAULT_LEVEL], known: false, missing: !raw, raw: raw };
   }
 
-  function urgencyLevel(value) {
-    var raw = text(value);
-    var words = raw.toLowerCase().replace(/[\s\-_/]+/g, " ").replace(/[^a-z0-9 ]+/g, "").replace(/\s+/g, " ").trim();
-    if (!words) return { level: DEFAULT_LEVEL, points: POINTS[DEFAULT_LEVEL], known: true, missing: true, raw: raw };
-    var i, j;
-    for (i = 0; i < URGENCY_WORDS.length; i++) {
-      for (j = 0; j < URGENCY_WORDS[i].words.length; j++) {
-        if (URGENCY_WORDS[i].words[j] === words) return { level: URGENCY_WORDS[i].level, points: POINTS[URGENCY_WORDS[i].level], known: true, missing: false, raw: raw };
-      }
-    }
-    // "not so urgent", "less urgent": a negation before the word
-    if (/\b(not|no|non|never|least|less)\b/.test(words) && /\b(urgent|priority|important|serious)\b/.test(words)) {
-      return { level: "Low", points: POINTS.Low, known: true, missing: false, raw: raw };
-    }
-    for (i = 0; i < URGENCY_WORDS.length; i++) {
-      for (j = 0; j < URGENCY_WORDS[i].words.length; j++) {
-        if (words.indexOf(URGENCY_WORDS[i].words[j]) !== -1) return { level: URGENCY_WORDS[i].level, points: POINTS[URGENCY_WORDS[i].level], known: true, missing: false, raw: raw };
-      }
-    }
-    return { level: DEFAULT_LEVEL, points: POINTS[DEFAULT_LEVEL], known: false, missing: false, raw: raw };
+  /* "Can't access!" -> "cant access" */
+  function words(value) {
+    return text(value).toLowerCase().replace(/['’`]/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
   }
 
-  /* The student's answer to "Level of Urgency" (an "answers" entry of the ticket) */
-  function urgencyValue(ticket) {
-    if (!ticket) return "";
-    if (ticket.urgency !== undefined && ticket.urgency !== null) return String(ticket.urgency);
+  /* Everything the student wrote about the concern: the sub-categories, the
+     description and the other answers. The category is left out on purpose:
+     its processing time (below) already speaks for it, and the wording of a
+     question ("Quiz number/Module/Video") says nothing about the concern. */
+  function concernText(ticket) {
+    var parts = [];
+    var subs = ticket.subCategories;
+    if (Array.isArray(subs)) parts.push(subs.join(" "));
+    else if (subs) parts.push(String(subs));
+    parts.push(text(ticket.description));
     var answers = Array.isArray(ticket.answers) ? ticket.answers : [];
-    for (var i = 0; i < answers.length; i++) {
-      var a = answers[i] || {};
-      if (/urgency/i.test(String(a.label || ""))) return a.value === null || a.value === undefined ? "" : String(a.value);
+    for (var i = 0; i < answers.length; i++) parts.push(text((answers[i] || {}).value));
+    if (ticket.urgency !== undefined && ticket.urgency !== null) parts.push(String(ticket.urgency));
+    return words(parts.join(" "));
+  }
+
+  /* The first word of the list that occurs as whole words in `hay`. A word
+     right after a negation ("not urgent") does not count. "" when none is found. */
+  function findWord(hay, list) {
+    var padded = " " + hay + " ";
+    for (var i = 0; i < list.length; i++) {
+      var word = list[i];
+      var forms = word.indexOf(" ") === -1 ? [word, word + "s", word + "es"] : [word];
+      for (var f = 0; f < forms.length; f++) {
+        var from = 0;
+        for (;;) {
+          var at = padded.indexOf(" " + forms[f] + " ", from);
+          if (at < 0) break;
+          var before = padded.slice(0, at).trim().split(" ").slice(-2);
+          var negated = false;
+          for (var b = 0; b < before.length; b++) if (NEGATIONS.indexOf(before[b]) !== -1) negated = true;
+          if (!negated) return word;
+          from = at + 1;
+        }
+      }
     }
     return "";
+  }
+
+  /* "within 24 hours" -> 1, "within 48 hours" -> 2, "2-3 days" -> 3, "3-6 weeks" -> 42 */
+  function processingDays(value) {
+    var raw = text(value).toLowerCase();
+    if (!raw) return null;
+    var m = /(\d+)\s*(?:-|–|to)?\s*(\d+)?\s*(hour|day|week|month)s?/.exec(raw);
+    if (!m) return null;
+    var amount = m[2] ? Number(m[2]) : Number(m[1]); // "2-3 days": the longer end
+    var perDay = { hour: 1 / 24, day: 1, week: 7, month: 30 }[m[3]];
+    return amount * perDay;
+  }
+
+  /* The processing time the system gave the category: a day or less is High,
+     a week or more is Low, anything in between is Medium. */
+  function urgencyFromDays(days) {
+    if (days === null || isNaN(days)) return "";
+    if (days <= 1.01) return "High";
+    if (days >= 7) return "Low";
+    return "Medium";
+  }
+
+  /* The urgency of a ticket, as the system decides it:
+       1. an urgent word in the concern -> High; a calm word -> Low;
+       2. otherwise the processing time of the category;
+       3. nothing known -> Medium.
+     why: "word" | "time" | "default" */
+  function urgencyOf(ticket) {
+    var t = ticket || {};
+    var hay = concernText(t);
+    var urgent = findWord(hay, URGENT_WORDS);
+    var calm = urgent ? "" : findWord(hay, CALM_WORDS);
+    var time = text(t.processingTime);
+    var days = processingDays(time);
+    var base = urgencyFromDays(days);
+    var level = urgent ? "High" : calm ? "Low" : base || DEFAULT_LEVEL;
+    var why = urgent || calm ? "word" : base ? "time" : "default";
+    return {
+      level: level,
+      points: POINTS[level],
+      why: why,
+      word: urgent || calm,
+      time: time,
+      days: days,
+      base: base,
+      known: why !== "default"
+    };
+  }
+
+  /* "High = 3" for the tables */
+  function urgencyLabel(row) {
+    return row.urgency + " = " + row.urgencyPoints;
+  }
+
+  /* Why the system chose that level, in a few words */
+  function urgencyReason(row) {
+    var why = row.urgencyWhy || row.why;
+    if (why === "word") return "word \"" + (row.urgencyWord || row.word) + "\"";
+    if (why === "time") return "processing time \"" + (row.urgencyTime || row.time) + "\"";
+    return "no word, no processing time";
   }
 
   /* ---------- dates ---------- */
@@ -156,7 +239,7 @@ var ConcernsReport = (function () {
 
   function describe(ticket, isResolved, when) {
     var c = complexityLevel(ticket.complexity);
-    var u = urgencyLevel(urgencyValue(ticket));
+    var u = urgencyOf(ticket);
     return {
       ticketId: text(ticket.ticketId),
       status: text(ticket.status) || STATUS.PENDING,
@@ -176,10 +259,11 @@ var ConcernsReport = (function () {
       complexityKnown: c.known,
       complexityPoints: c.points,
       urgency: u.level,
-      urgencyRaw: u.raw,
-      urgencyKnown: u.known,
-      urgencyMissing: u.missing,
       urgencyPoints: u.points,
+      urgencyWhy: u.why,
+      urgencyWord: u.word,
+      urgencyTime: u.time,
+      urgencyKnown: u.known,
       points: c.points + u.points,
       onTime: ticket.onTime === null || ticket.onTime === undefined ? null : !!ticket.onTime
     };
@@ -196,8 +280,8 @@ var ConcernsReport = (function () {
     var to = dateOf(range && range.to);
 
     var groups = { resolved: [], onProcess: [], needsInfo: [], pending: [], otherOpen: [] };
-    var notes = { assumedComplexity: 0, missingUrgency: 0, unknownUrgency: 0, noResolver: 0, resolvedWithoutDate: 0, datedByFallback: 0 };
-    var urgencySeen = {};
+    var notes = { assumedComplexity: 0, defaultUrgency: 0, noResolver: 0, resolvedWithoutDate: 0, datedByFallback: 0 };
+    var urgencyLevels = { Low: 0, Medium: 0, High: 0 };
     var kpi = {};
 
     // "Charmaine Mallillin" and "CHARMAINE MALLILLIN" are one person
@@ -233,8 +317,7 @@ var ConcernsReport = (function () {
         groups.resolved.push(row);
 
         if (!row.complexityKnown) notes.assumedComplexity++;
-        if (row.urgencyMissing) notes.missingUrgency++;
-        else if (!row.urgencyKnown) notes.unknownUrgency++;
+        if (row.urgencyWhy === "default") notes.defaultUrgency++;
         if (!row.resolvedBy) notes.noResolver++;
 
         var k = rowFor(row.resolvedBy);
@@ -244,11 +327,7 @@ var ConcernsReport = (function () {
         k.indicator += row.points;
         k.levels[row.complexity]++;
 
-        var seenKey = row.urgencyMissing ? " missing" : row.urgencyRaw.toLowerCase();
-        if (!urgencySeen[seenKey]) {
-          urgencySeen[seenKey] = { value: row.urgencyMissing ? "No answer" : row.urgencyRaw, level: row.urgency, points: row.urgencyPoints, known: row.urgencyKnown || row.urgencyMissing, missing: row.urgencyMissing, count: 0 };
-        }
-        urgencySeen[seenKey].count++;
+        urgencyLevels[row.urgency]++;
         return;
       }
       var submitted = dateOf(ticket.submitted);
@@ -286,12 +365,6 @@ var ConcernsReport = (function () {
       return sum;
     }, { resolved: 0, complexity: 0, urgency: 0, indicator: 0 });
 
-    var seen = Object.keys(urgencySeen).map(function (key) { return urgencySeen[key]; });
-    seen.sort(function (a, b) {
-      if (b.points !== a.points) return b.points - a.points;
-      return a.value.localeCompare(b.value);
-    });
-
     var counts = {
       resolved: groups.resolved.length,
       onProcess: groups.onProcess.length,
@@ -307,7 +380,7 @@ var ConcernsReport = (function () {
       kpi: rows,
       totals: totals,
       groups: groups,
-      urgencySeen: seen,
+      urgencyLevels: urgencyLevels,
       notes: notes
     };
   }
@@ -315,17 +388,19 @@ var ConcernsReport = (function () {
   /* The lines that explain how the numbers were counted */
   function methodLines(report) {
     var lines = [
-      "KPI indicator = complexity points + urgency points of every ticket resolved in the period. Low = 1, Medium = 2, High = 3. Demands = tickets resolved in the period."
+      "KPI indicator = complexity points + urgency points of every ticket resolved in the period. Low = 1, Medium = 2, High = 3. Demands = tickets resolved in the period.",
+      "Urgency is set by the system, not by staff. Words in the concern (\"urgent\", \"exam\", \"quiz\", \"refund\", \"cannot access\", ...) make it High; \"not urgent\", \"no rush\", \"inquiry\", ... make it Low. Otherwise the processing time of the category decides: within 24 hours = High, 2-3 days = Medium, 3-6 weeks = Low."
     ];
-    if (report.urgencySeen.length) {
-      lines.push("Urgency answers counted: " + report.urgencySeen.map(function (u) {
-        return u.missing ? "no answer = " + u.points + " (Medium) ×" + u.count
-          : "\"" + u.value + "\" = " + u.points + " (" + u.level + (u.known ? "" : ", not in the list") + ") ×" + u.count;
+    var levels = report.urgencyLevels || {};
+    var counted = ["High", "Medium", "Low"].filter(function (level) { return levels[level]; });
+    if (counted.length) {
+      lines.push("Urgency levels counted: " + counted.map(function (level) {
+        return level + " = " + POINTS[level] + " ×" + levels[level];
       }).join("; ") + ".");
     }
     var n = report.notes;
     if (n.assumedComplexity) lines.push(n.assumedComplexity + " resolved ticket(s) have no Complexity in the sheet and were counted as Medium.");
-    if (n.unknownUrgency) lines.push(n.unknownUrgency + " urgency answer(s) are not in the list and were counted as Medium.");
+    if (n.defaultUrgency) lines.push(n.defaultUrgency + " resolved ticket(s) have no urgency word and no processing time and were counted as Medium.");
     if (n.noResolver) lines.push(n.noResolver + " resolved ticket(s) have no Resolved By and are listed under \"" + NOT_RECORDED + "\".");
     if (n.datedByFallback) lines.push(n.datedByFallback + " resolved ticket(s) have no Resolved At date and are counted on the date they were last updated or submitted.");
     if (n.resolvedWithoutDate) lines.push(n.resolvedWithoutDate + " resolved ticket(s) have no date at all and are not in this report.");
@@ -390,7 +465,7 @@ var ConcernsReport = (function () {
     });
     doc.y += 6;
 
-    var urgencyCell = function (r) { return (r.urgencyMissing ? "No answer" : r.urgencyRaw) + " = " + r.urgencyPoints; };
+    var urgencyCell = function (r) { return urgencyLabel(r); };
     var complexityCell = function (r) { return r.complexity + " = " + r.complexityPoints; };
 
     doc.heading("Resolved concerns (" + c.resolved + ")");
@@ -442,10 +517,13 @@ var ConcernsReport = (function () {
     POINTS: POINTS,
     STATUS: STATUS,
     NOT_RECORDED: NOT_RECORDED,
-    URGENCY_WORDS: URGENCY_WORDS,
+    URGENT_WORDS: URGENT_WORDS,
+    CALM_WORDS: CALM_WORDS,
     complexityLevel: complexityLevel,
-    urgencyLevel: urgencyLevel,
-    urgencyValue: urgencyValue,
+    urgencyOf: urgencyOf,
+    urgencyLabel: urgencyLabel,
+    urgencyReason: urgencyReason,
+    processingDays: processingDays,
     dateOf: dateOf,
     inRange: inRange,
     monthRange: monthRange,

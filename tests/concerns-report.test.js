@@ -7,7 +7,6 @@ const assert = require("node:assert/strict");
 const MiniPDF = require("../js/pdf.js");
 const Report = require("../js/concernsReport.js");
 
-const urgency = (value) => [{ label: "Level of Urgency", value }, { label: "Enrollment Status ", value: "Enrolled" }];
 const ticket = (over) => Object.assign({
   ticketId: "TKT-2026-0001", status: "Pending", submitted: "2026-12-01 09:00", student: "Juan Dela Cruz",
   concerns: "Learning Management System (LMS)", handlers: "Ten / Sarah", answers: [], attachments: [],
@@ -64,37 +63,60 @@ test("complexity: an empty or unknown cell is Medium, and says so", () => {
   assert.equal(other.missing, false);
 });
 
-test("urgency: the wording of the answer gives the level", () => {
-  assert.equal(Report.urgencyLevel("Urgent").level, "High");
-  assert.equal(Report.urgencyLevel("Urgent").points, 3);
-  assert.equal(Report.urgencyLevel("Very urgent").level, "High");
-  assert.equal(Report.urgencyLevel("High").level, "High");
-  assert.equal(Report.urgencyLevel("Moderately urgent").level, "Medium");
-  assert.equal(Report.urgencyLevel("Moderate").points, 2);
-  assert.equal(Report.urgencyLevel("Not urgent").level, "Low");
-  assert.equal(Report.urgencyLevel("not urgent").points, 1);
-  assert.equal(Report.urgencyLevel("Low").level, "Low");
-  assert.equal(Report.urgencyLevel("not so urgent").level, "Low", "a negation wins over the word");
-  assert.equal(Report.urgencyLevel("  URGENT!! ").level, "High");
+test("urgency: the processing time of the category gives the level", () => {
+  assert.equal(Report.processingDays("within 24 hours"), 1);
+  assert.equal(Report.processingDays("24 hours"), 1);
+  assert.equal(Report.processingDays("within 48 hours"), 2);
+  assert.equal(Report.processingDays("2-3 days"), 3);
+  assert.equal(Report.processingDays("3-6 weeks"), 42);
+  assert.equal(Report.processingDays(""), null);
+  assert.equal(Report.processingDays("as soon as possible"), null);
+  const level = (processingTime) => Report.urgencyOf(ticket({ processingTime }));
+  assert.deepEqual([level("within 24 hours").level, level("within 48 hours").level, level("2-3 days").level, level("3-6 weeks").level],
+    ["High", "Medium", "Medium", "Low"]);
+  const high = level("within 24 hours");
+  assert.deepEqual({ points: high.points, why: high.why, time: high.time }, { points: 3, why: "time", time: "within 24 hours" });
 });
 
-test("urgency: no answer is Medium; an answer outside the list is Medium and is flagged", () => {
-  const none = Report.urgencyLevel("");
-  assert.equal(none.level, "Medium");
-  assert.equal(none.missing, true);
-  assert.equal(none.known, true);
-  const odd = Report.urgencyLevel("When the registrar is back");
-  assert.equal(odd.level, "Medium");
-  assert.equal(odd.known, false);
-  assert.equal(odd.missing, false);
-  assert.equal(odd.raw, "When the registrar is back");
+test("urgency: words in what the student wrote make it High or Low", () => {
+  const level = (over) => Report.urgencyOf(ticket(over));
+  // time pressure, exams, blockers, money at risk — in English and in Tagalog
+  for (const description of ["I need this today", "ASAP po", "I cannot access the quiz", "can't access my account", "my account is locked",
+    "refund not received", "I was charged twice", "board exam next week", "kailangan ko ngayon", "kailangan agad"]) {
+    const u = level({ description, processingTime: "2-3 days" });
+    assert.equal(u.level, "High", description);
+    assert.equal(u.why, "word", description);
+  }
+  for (const description of ["Not urgent, just asking", "no rush", "inquiry about the schedule", "feedback on the video", "hindi naman urgent", "pwedeng hintayin"]) {
+    const u = level({ description, processingTime: "within 24 hours" });
+    assert.equal(u.level, "Low", description);
+    assert.equal(u.why, "word", description);
+  }
+  // the sub-categories ticked and the other answers count too
+  assert.equal(level({ subCategories: ["Cannot access quiz"], processingTime: "2-3 days" }).level, "High");
+  assert.equal(level({ answers: [{ label: "Level of Urgency", value: "Urgent" }] }).level, "High");
+  assert.equal(level({ answers: [{ label: "Level of Urgency", value: "Not urgent" }] }).level, "Low");
+  // ... but the wording of a question does not: "Quiz number/Module/Video" is not a quiz concern
+  assert.equal(level({ answers: [{ label: "Quiz number/Module/Video", value: "Module 3" }], processingTime: "2-3 days" }).level, "Medium");
+  // ... and neither is the name of the category: its processing time already speaks for it
+  assert.equal(level({ concerns: "Class/Exam", processingTime: "within 48 hours" }).level, "Medium");
+  // an urgent word wins over a calm one; a negated urgent word does not count
+  assert.equal(level({ description: "not urgent but I cannot access the quiz" }).level, "High");
+  assert.equal(level({ description: "hindi naman urgent" }).level, "Low");
+  // the word that decided is reported
+  assert.equal(level({ description: "I cannot access the quiz" }).word, "quiz");
+  assert.equal(level({ description: "no rush" }).word, "no rush");
 });
 
-test("urgency is read from the form answer \"Level of Urgency\"", () => {
-  assert.equal(Report.urgencyValue(ticket({ answers: urgency("Urgent") })), "Urgent");
-  assert.equal(Report.urgencyValue(ticket({ answers: [{ label: "Enrollment Status ", value: "Enrolled" }] })), "");
-  assert.equal(Report.urgencyValue(ticket({})), "");
-  assert.equal(Report.urgencyValue(ticket({ answers: [{ label: "level of urgency", value: "Urgent" }] })), "Urgent");
+test("urgency: nothing known is Medium, and says so", () => {
+  const none = Report.urgencyOf(ticket({}));
+  assert.deepEqual({ level: none.level, points: none.points, why: none.why, known: none.known }, { level: "Medium", points: 2, why: "default", known: false });
+  // the wording alone ("High", "Low") is not a word of the rules
+  assert.equal(Report.urgencyOf(ticket({ answers: [{ label: "Level of Urgency", value: "High" }] })).why, "default");
+  assert.equal(Report.urgencyLabel({ urgency: "High", urgencyPoints: 3 }), "High = 3");
+  assert.equal(Report.urgencyReason({ urgencyWhy: "word", urgencyWord: "quiz" }), "word \"quiz\"");
+  assert.equal(Report.urgencyReason({ urgencyWhy: "time", urgencyTime: "within 24 hours" }), "processing time \"within 24 hours\"");
+  assert.equal(Report.urgencyReason({ urgencyWhy: "default" }), "no word, no processing time");
 });
 
 /* ---------- dates ---------- */
@@ -127,27 +149,27 @@ test("the default period is the month of today", () => {
 /* ---------- the report ---------- */
 
 const sample = () => [
-  ticket({ ticketId: "TKT-2026-0001", status: "Resolved", resolvedBy: "Ten", resolvedAt: "2026-12-02 10:00", complexity: "High", answers: urgency("Urgent") }),
-  ticket({ ticketId: "TKT-2026-0002", status: "Resolved", resolvedBy: "ten", resolvedAt: "2026-12-03 10:00", complexity: "Low", answers: urgency("Not urgent") }),
-  ticket({ ticketId: "TKT-2026-0003", status: "Resolved", resolvedBy: "Sarah", resolvedAt: "2026-12-03 15:00", complexity: "", answers: urgency("") }),
-  ticket({ ticketId: "TKT-2026-0004", status: "Resolved", resolvedBy: "", resolvedAt: "2026-12-04 15:00", complexity: "Medium", answers: urgency("When the registrar is back") }),
-  ticket({ ticketId: "TKT-2026-0005", status: "Resolved", resolvedBy: "Sarah", resolvedAt: "2026-11-20 10:00", complexity: "High", answers: urgency("Urgent") }),
+  ticket({ ticketId: "TKT-2026-0001", status: "Resolved", resolvedBy: "Ten", resolvedAt: "2026-12-02 10:00", complexity: "High", processingTime: "within 24 hours" }),
+  ticket({ ticketId: "TKT-2026-0002", status: "Resolved", resolvedBy: "ten", resolvedAt: "2026-12-03 10:00", complexity: "Low", processingTime: "2-3 days", description: "Not urgent, just asking" }),
+  ticket({ ticketId: "TKT-2026-0003", status: "Resolved", resolvedBy: "Sarah", resolvedAt: "2026-12-03 15:00", complexity: "", processingTime: "" }),
+  ticket({ ticketId: "TKT-2026-0004", status: "Resolved", resolvedBy: "", resolvedAt: "2026-12-04 15:00", complexity: "Medium", processingTime: "3-6 weeks" }),
+  ticket({ ticketId: "TKT-2026-0005", status: "Resolved", resolvedBy: "Sarah", resolvedAt: "2026-11-20 10:00", complexity: "High", processingTime: "within 48 hours" }),
   ticket({ ticketId: "TKT-2026-0006", status: "Pending", submitted: "2026-12-04 14:48" }),
   ticket({ ticketId: "TKT-2026-0007", status: "On-Process", submitted: "2026-12-02 09:00", concerns: "Certificate" }),
   ticket({ ticketId: "TKT-2026-0008", status: "Needs More Proof/Details", submitted: "2026-12-03 09:00" }),
   ticket({ ticketId: "TKT-2026-0009", status: "Pending", submitted: "2026-11-15 09:00", concerns: "Refund" }),
-  ticket({ ticketId: "TKT-2026-0010", status: "Resolved", resolvedBy: "Ten", complexity: "High" })
+  ticket({ ticketId: "TKT-2026-0010", status: "Resolved", resolvedBy: "Ten", complexity: "High", processingTime: "within 48 hours", description: "I cannot access the quiz" })
 ];
 
 test("the KPI per staff adds complexity points and urgency points of the tickets resolved in the period", () => {
   const report = Report.build(sample(), ["Ten", "Sarah", "Eds"], { from: "2026-12-01", to: "2026-12-31" });
-  // Ten: High 3 + Urgent 3, Low 1 + Not urgent 1, and the ticket without a Resolved At
-  // date (High 3 + no urgency answer 2), counted on the day it was submitted
+  // Ten: High 3 + High 3 (within 24 hours), Low 1 + Low 1 ("not urgent"), and the ticket
+  // without a Resolved At date (High 3 + High 3 for "cannot access"), counted on the day it was submitted
   const ten = report.kpi.find(r => r.name === "Ten");
   assert.deepEqual({ resolved: ten.resolved, complexity: ten.complexity, urgency: ten.urgency, indicator: ten.indicator },
-    { resolved: 3, complexity: 7, urgency: 6, indicator: 13 });
+    { resolved: 3, complexity: 7, urgency: 7, indicator: 14 });
   assert.deepEqual(ten.levels, { Low: 1, Medium: 0, High: 2 });
-  // Sarah: no Complexity (Medium 2) + no answer (Medium 2)
+  // Sarah: no Complexity (Medium 2) + nothing known (Medium 2)
   const sarah = report.kpi.find(r => r.name === "Sarah");
   assert.deepEqual({ resolved: sarah.resolved, indicator: sarah.indicator }, { resolved: 1, indicator: 4 });
   // a staff member without a resolved ticket is still listed
@@ -157,7 +179,7 @@ test("the KPI per staff adds complexity points and urgency points of the tickets
   assert.equal(second.resolvedBy, "Ten");
   assert.equal(second.admin, "Ten");
   // sorted by indicator; the ticket without a resolver has its own row
-  assert.deepEqual(report.kpi.map(r => r.name), ["Ten", "Not recorded", "Sarah", "Eds"]);
+  assert.deepEqual(report.kpi.map(r => r.name), ["Ten", "Sarah", "Not recorded", "Eds"]);
   assert.deepEqual(report.totals, { resolved: 5, complexity: 11, urgency: 10, indicator: 21 });
   assert.equal(report.kpi.reduce((n, r) => n + r.indicator, 0), report.totals.indicator);
 });
@@ -185,14 +207,15 @@ test("the admin of an open concern is the category's \"Can be handled by\"", () 
 
 test("the notes say what was assumed", () => {
   const report = Report.build(sample(), [], { from: "2026-12-01", to: "2026-12-31" });
-  assert.deepEqual(report.notes, { assumedComplexity: 1, missingUrgency: 2, unknownUrgency: 1, noResolver: 1, resolvedWithoutDate: 0, datedByFallback: 1 });
+  assert.deepEqual(report.notes, { assumedComplexity: 1, defaultUrgency: 1, noResolver: 1, resolvedWithoutDate: 0, datedByFallback: 1 });
+  assert.deepEqual(report.urgencyLevels, { Low: 2, Medium: 1, High: 2 });
   const lines = Report.methodLines(report);
   assert.match(lines[0], /KPI indicator = complexity points \+ urgency points/);
-  assert.match(lines[1], /"Urgent" = 3 \(High\) ×1/);
-  assert.match(lines[1], /no answer = 2 \(Medium\) ×2/);
-  assert.match(lines[1], /"When the registrar is back" = 2 \(Medium, not in the list\) ×1/);
+  assert.match(lines[1], /Urgency is set by the system/);
+  assert.match(lines[2], /Urgency levels counted: High = 3 ×2; Medium = 2 ×1; Low = 1 ×2\./);
+  assert.equal(lines.length, 7, "KPI, the urgency rule, the levels counted and four notes");
   assert.ok(lines.some(l => /1 resolved ticket\(s\) have no Complexity/.test(l)));
-  assert.ok(lines.some(l => /1 urgency answer\(s\) are not in the list/.test(l)));
+  assert.ok(lines.some(l => /1 resolved ticket\(s\) have no urgency word and no processing time/.test(l)));
   assert.ok(lines.some(l => /no Resolved By/.test(l)));
   assert.ok(lines.some(l => /1 resolved ticket\(s\) have no Resolved At date and are counted on the date they were last updated or submitted/.test(l)));
   assert.ok(!lines.some(l => /no date at all/.test(l)));
@@ -329,7 +352,7 @@ test("the report PDF holds the period, the KPI, the three lists and the admins",
   assert.ok(text.includes("(Not recorded) Tj"));
   // complexity and urgency with their points
   assert.ok(text.includes("(High = 3) Tj") && text.includes("(Low = 1) Tj") && text.includes("(Medium = 2) Tj"));
-  assert.ok(text.includes("(Urgent = 3) Tj") && text.includes("(Not urgent = 1) Tj") && text.includes("(No answer = 2) Tj"));
+  assert.ok(text.includes("(Urgency is set by the system, not by staff."), "the PDF says how urgency was decided");
   assert.ok(text.includes("(ACTI Control Center - prepared by Charmaine M. Mallillin) Tj"));
   assert.ok(text.includes("/Title (Student Concerns Report - December 1, 2026 to December 31, 2026)"));
   assert.ok(text.includes("x" + "1000") === false && text.includes("(KPI indicator = complexity points + urgency points"));

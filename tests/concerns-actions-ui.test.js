@@ -119,6 +119,7 @@ function loadApp(reply, actionFails) {
   dom.app = context.__exports;
   dom.app.setConcernsData(DATA);
   dom.timers = timers;
+  dom.window = context;
   return dom;
 }
 
@@ -302,6 +303,19 @@ test("A failed e-mail is still reported after the ticket was saved", async () =>
   assert.equal(notice.error, true);
   assert.match(notice.text, /TKT-2026-0002 is now Needs More Proof\/Details\. Saved in the sheet, but the e-mail failed: /);
   assert.match(notice.text, /not allowed to send e-mail as management@actinst\.com/);
+});
+
+test("the ticket window shows the urgency the system decided, and why", () => {
+  const dom = loadApp();
+  dom.window.ConcernsReport = require("../js/concernsReport.js");
+  dom.app.setConcernsData({ ...DATA, tickets: [{ ...TICKET, processingTime: "within 24 hours", description: "I cannot access the quiz" }] });
+  dom.app.appConcernsDetail(TICKET.ticketId);
+  const html = dom.node("modals").children[0].innerHTML;
+  assert.match(html, /<label>Urgency \(system\)<\/label><div class="concerns-detail-value">High = 3 pts — word (?:&quot;|")quiz(?:&quot;|")<\/div>/);
+
+  dom.app.setConcernsData({ ...DATA, tickets: [{ ...TICKET, processingTime: "3-6 weeks" }] });
+  dom.app.appConcernsDetail(TICKET.ticketId);
+  assert.match(dom.node("modals").children[1].innerHTML, /Urgency \(system\)<\/label><div class="concerns-detail-value">Low = 1 pt — processing time (?:&quot;|")3-6 weeks(?:&quot;|")/);
 });
 
 /* ---------- attachments inside the ticket window ---------- */

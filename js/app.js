@@ -4925,6 +4925,14 @@ function concernsProcessingLabel(value) {
   return m ? `within ${m[1]} ${m[1] === "1" ? "hour" : "hours"}` : String(value || "");
 }
 
+/* The urgency the system gives a ticket, and why (js/concernsReport.js) */
+function concernsUrgencyText(r) {
+  const R = window.ConcernsReport;
+  if (!R || !R.urgencyOf) return "";
+  const u = R.urgencyOf(r);
+  return `${u.level} = ${u.points} pt${u.points === 1 ? "" : "s"} — ${R.urgencyReason(u)}`;
+}
+
 function paintConcerns() {
   const tabs = $q("#concernsTabs");
   const content = $q("#concernsContent");
@@ -5550,7 +5558,7 @@ function concernsReportBodyHtml() {
             <td><strong>${escapeHtml(r.student || "—")}</strong></td>
             <td>${escapeHtml(r.category || "—")}</td>
             <td>${escapeHtml(r.complexity)} = ${r.complexityPoints}</td>
-            <td>${escapeHtml(r.urgencyMissing ? "No answer" : r.urgencyRaw)} = ${r.urgencyPoints}</td>
+            <td>${escapeHtml(R.urgencyLabel(r))}<div class="concerns-sub">${escapeHtml(R.urgencyReason(r))}</div></td>
             <td>${escapeHtml(r.resolvedBy || R.NOT_RECORDED)}</td>
             <td><strong>${r.points}</strong></td>
           </tr>`).join("")}
@@ -5640,6 +5648,7 @@ function appConcernsDetail(ticketId) {
           ${row("Submitted", escapeHtml(r.submitted || "—"))}
           ${row("Target Date", escapeHtml((r.targetDate || "—") + (r.overdue ? " (overdue)" : "")))}
           ${row("Processing Time", escapeHtml(r.processingTime ? concernsProcessingLabel(r.processingTime) : "—"))}
+          ${row("Urgency (system)", escapeHtml(concernsUrgencyText(r)))}
           ${row("Status Updated", r.statusUpdated ? escapeHtml(r.statusUpdated) : "")}
           ${row("Last Email Sent", r.lastEmailSent ? escapeHtml(r.lastEmailSent) : "")}
           ${row("Message to Student", r.message ? escapeHtml(r.message) : "", true)}
