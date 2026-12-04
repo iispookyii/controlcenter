@@ -31,6 +31,7 @@ const ENV_KEYS = [
   "GOOGLE_SENDER_EMAIL", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET",
   "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_OAUTH_REDIRECT_URI", "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "GOOGLE_SHEETS_BASE",
   "CONCERNS_RESPONSE_SHEET", "CONCERNS_SHEET_ID", "CONCERNS_PUBLIC_URL", "CONCERNS_LINK_SECRET",
+  "CONCERNS_STAFF_EMAIL", "CONCERNS_FROM_NAME", "CONCERNS_REPLY_TO", "CONCERNS_LOGO_URL",
   "CONCERNS_GVIZ_BASE", "CONCERNS_TIMEZONE", "CRON_SECRET", "CONCERNS_CRON_SECRET"
 ];
 
@@ -148,6 +149,7 @@ function writeRange(tab, a, values) {
 
 function googleDefault(req, entry) {
   if (req.url === "/token") return { body: { access_token: "sa-token", expires_in: 3600 } };
+  if (req.url === "/gmail/v1/users/me/messages/send") return { body: { id: `msg-${calls.filter(c => c.url === req.url).length}` } };
 
   const parsed = new URL(req.url, "http://x");
   const pathname = decodeURIComponent(parsed.pathname);
@@ -276,6 +278,23 @@ const rowOf = (ticketId) => sheet[TAB].find(row => row[HEADERS.indexOf("Ticket I
 const cell = (row, name) => row[HEADERS.indexOf(name)];
 const uploadCalls = () => calls.filter(c => /^\/upload\/drive\/v3\/files/.test(c.url));
 const permissionCalls = () => calls.filter(c => /^\/drive\/v3\/files\/[^/]+\/permissions/.test(c.url));
+const sendCalls = () => calls.filter(c => c.url === "/gmail/v1/users/me/messages/send");
+
+/* Headers + the decoded text of every MIME part */
+function sentMail(entry) {
+  const mime = Buffer.from(JSON.parse(entry.body).raw, "base64url").toString("utf8");
+  const parts = [...mime.matchAll(/\r\n\r\n([A-Za-z0-9+/=\r\n]+)\r\n--/g)]
+    .map(m => Buffer.from(m[1].replace(/\r\n/g, ""), "base64").toString("utf8"));
+  return { mime, text: parts.join("\n") };
+}
+
+/* The Subject header, decoded (it is base64 when it is not plain ASCII) */
+function subjectOf(mime) {
+  const line = /^Subject: (.*)$/m.exec(mime);
+  const raw = line ? line[1].trim() : "";
+  const encoded = /^=\?UTF-8\?B\?(.*)\?=$/.exec(raw);
+  return encoded ? Buffer.from(encoded[1], "base64").toString("utf8") : raw;
+}
 const link = (m, ticketId) => `?ticket=${encodeURIComponent(ticketId)}&token=${encodeURIComponent(m.lib.signUploadToken(ticketId))}`;
 const file = (name, type, text) => ({ name, type, data: `data:${type};base64,${Buffer.from(text, "utf8").toString("base64")}` });
 
@@ -511,4 +530,89 @@ test("a ticket that already has many proofs is not flooded", async () => {
   assert.equal(res.status, 429);
   assert.match(res.body.error, /already sent several proofs/);
   assert.equal(cell(rowOf(TICKET), "Additional Proof"), many);
+});
+
+/* ---------- the office is told when a student replies ---------- */
+
+test("a message for the staff is sent to the office at once", async () => {
+  const m = load();
+  const res = await studentRequest(m, "POST", "", {
+    ticket: TICKET,
+    token: m.lib.signUploadToken(TICKET),
+    message: "I will send the receipt tomorrow.\nThank you."
+  });
+  assert.equal(res.status, 200);
+  assert.equal(sendCalls().length, 1, "one notice");
+  const mail = sentMail(sendCalls()[0]);
+  assert.match(mail.mime, /^To: management@actinst\.com$/m);
+  assert.equal(subjectOf(mail.mime), `Ticket #${TICKET} – New message from the student`);
+  // the ticket, the student and the message itself
+  assert.match(mail.text, /Juan Dela Cruz sent a reply/);
+  assert.match(mail.text, /Ticket number: TKT-2026-0008/);
+  assert.match(mail.text, /Status: Needs More Proof\/Details/, "a message alone leaves the ticket as it was");
+  assert.match(mail.text, /Message\nI will send the receipt tomorrow\.\nThank you\./);
+  assert.match(mail.text, /Email: student@example\.com/);
+  assert.match(mail.text, /Concern: Certificate Requests and Concerns/);
+  assert.match(mail.text, /Open the dashboard: https:\/\/controlcenter\.acti\.ph\/dashboard\.html#\/studentconcerns/);
+  assert.equal(uploadCalls().length, 0);
+});
+
+test("a proof is announced with its link, and a proof with a message is one notice", async () => {
+  const m = load();
+  const token = m.lib.signUploadToken(TICKET);
+  const proof = await studentRequest(m, "POST", "", { ticket: TICKET, token, file: file("receipt.png", "image/png", "a picture") });
+  assert.equal(proof.status, 200);
+  assert.equal(sendCalls().length, 1);
+  let mail = sentMail(sendCalls()[0]);
+  assert.equal(subjectOf(mail.mime), `Ticket #${TICKET} – New proof from the student`);
+  assert.match(mail.text, /Proof: https:\/\/drive\.google\.com\/file\/d\/file-1\/view/);
+  assert.match(mail.text, /Status: On-Process/, "the ticket is back with the staff");
+  assert.doesNotMatch(mail.text, /Message\n/);
+
+  const both = await studentRequest(m, "POST", "", { ticket: TICKET, token, link: "https://drive.google.com/file/d/student-link/view", message: "Here is the second page." });
+  assert.equal(both.status, 200);
+  assert.equal(sendCalls().length, 2);
+  mail = sentMail(sendCalls()[1]);
+  assert.equal(subjectOf(mail.mime), `Ticket #${TICKET} – New proof and message from the student`);
+  assert.match(mail.text, /Proof: https:\/\/drive\.google\.com\/file\/d\/student-link\/view/);
+  assert.match(mail.text, /Message\nHere is the second page\./);
+});
+
+test("nothing is announced when nothing was saved", async () => {
+  const m = load();
+  const token = m.lib.signUploadToken(TICKET);
+  await studentRequest(m, "POST", "", { ticket: TICKET, token });
+  await studentRequest(m, "POST", "", { ticket: TICKET, token: "not-a-token", message: "hello" });
+  await studentRequest(m, "POST", "", { ticket: "TKT-2026-9999", token: m.lib.signUploadToken("TKT-2026-9999"), message: "hello" });
+  driveMode = "fail";
+  await studentRequest(m, "POST", "", { ticket: TICKET, token, file: file("receipt.png", "image/png", "a picture") });
+  assert.equal(sendCalls().length, 0);
+});
+
+test("the student's answer is kept when the office cannot be told", async () => {
+  const m = load();
+  respond = (req, entry) => req.url === "/gmail/v1/users/me/messages/send"
+    ? { status: 500, body: { error: { message: "Backend Error" } } }
+    : googleDefault(req, entry);
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => { errors.push(args.map(String).join(" ")); };
+  let res;
+  try {
+    res = await studentRequest(m, "POST", "", { ticket: TICKET, token: m.lib.signUploadToken(TICKET), file: file("receipt.png", "image/png", "a picture") });
+  } finally { console.error = original; }
+  assert.equal(res.status, 200, "the student is not asked to send it again");
+  assert.deepEqual(res.body.files, ["https://drive.google.com/file/d/file-1/view"]);
+  assert.equal(cell(rowOf(TICKET), "Status"), "On-Process");
+  assert.ok(errors.some(line => /staff notice for TKT-2026-0008 was not sent/.test(line)), errors.join("\n"));
+});
+
+test("the notice goes to CONCERNS_STAFF_EMAIL when it is set", async () => {
+  const m = load();
+  process.env.CONCERNS_STAFF_EMAIL = "office@example.com";
+  try {
+    const res = await studentRequest(m, "POST", "", { ticket: TICKET, token: m.lib.signUploadToken(TICKET), message: "hello" });
+    assert.equal(res.status, 200);
+    assert.match(sentMail(sendCalls()[0]).mime, /^To: office@example\.com$/m);
+  } finally { delete process.env.CONCERNS_STAFF_EMAIL; }
 });

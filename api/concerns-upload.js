@@ -18,6 +18,7 @@ const { json, preflight, readJson, logAudit } = require("./_lib");
 const google = require("./_google");
 const lib = require("./_concerns");
 const concerns = require("./concerns");
+const mailer = require("./_mailer");
 
 const MAX_PROOFS_PER_TICKET = 10;
 const MAX_MESSAGES_PER_TICKET = 10;
@@ -150,6 +151,17 @@ module.exports = async (req, res) => {
 
   if (parts.length) await logAudit(null, "concern_proof_received", ticketId, parts.join(" "));
   if (message) await logAudit(null, "concern_student_message", ticketId, message);
+
+  // The office is told at once, so nobody has to keep the dashboard open. The
+  // student's answer is already saved: a notice that cannot be sent is only logged.
+  try {
+    const ticket = lib.ticketFromRow(row, grid);
+    const notice = mailer.staffReplyMail(ticket, { files: parts, message, status: updates["Status"] || ticket.status });
+    const sent = await mailer.sendMail({ to: notice.to, subject: notice.subject, text: notice.text, html: notice.html });
+    if (!sent.ok) console.error(`[concerns-upload] The staff notice for ${ticketId} was not sent: ${sent.error}`);
+  } catch (e) {
+    console.error(`[concerns-upload] The staff notice for ${ticketId} could not be prepared: ${e && e.stack ? e.stack : e}`);
+  }
   return json(res, 200, { ok: true, files: parts, message: !!message });
 };
 
