@@ -159,10 +159,40 @@ function colLetter(index) {
 
 async function sheetsMeta(spreadsheetId) {
   const data = await call(
-    `/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title)`,
+    `/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))`,
     { scopes: [SCOPES.sheets], base: SHEETS_BASE }
   );
-  return (data.sheets || []).map(s => ({ sheetId: s.properties.sheetId, title: s.properties.title }));
+  return (data.sheets || []).map(s => ({
+    sheetId: s.properties.sheetId,
+    title: s.properties.title,
+    rowCount: s.properties.gridProperties ? s.properties.gridProperties.rowCount : undefined,
+    columnCount: s.properties.gridProperties ? s.properties.gridProperties.columnCount : undefined
+  }));
+}
+
+/* Makes room for `count` columns: the grid of the tab grows when it has fewer.
+   Returns true when it was enlarged. A values write beyond the last column is
+   refused by Google ("exceeds grid limits"), which is why this comes first. */
+async function sheetsEnsureColumns(spreadsheetId, title, count) {
+  const sheets = await sheetsMeta(spreadsheetId);
+  const sheet = sheets.find(s => String(s.title) === String(title));
+  const have = sheet ? Number(sheet.columnCount) || 0 : 0;
+  if (!sheet || !have || have >= count) return false;
+  await call(`/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
+    method: "POST",
+    scopes: [SCOPES.sheets],
+    base: SHEETS_BASE,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      requests: [{
+        updateSheetProperties: {
+          properties: { sheetId: sheet.sheetId, gridProperties: { columnCount: count } },
+          fields: "gridProperties.columnCount"
+        }
+      }]
+    })
+  });
+  return true;
 }
 
 /* The range goes into the URL: the tab name is percent-encoded, but the "!"
@@ -432,6 +462,7 @@ module.exports = {
   sheetsMeta,
   sheetsRead,
   sheetsBatchWrite,
+  sheetsEnsureColumns,
   driveUpload,
   driveMakePublic,
   driveDownload,

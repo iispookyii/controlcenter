@@ -450,7 +450,12 @@ async function ensureColumns(title, grid, names) {
   if (!missing.length) return grid;
   let lastUsed = -1;
   grid.headers.forEach((h, i) => { if (norm(h)) lastUsed = i; });
-  await google.sheetsBatchWrite(SHEET_ID, [{ range: google.a1(title, `${google.colLetter(lastUsed + 1)}1`), values: [missing] }]);
+  const first = lastUsed + 1;
+  // The tab can end right at its last used column (the live sheet did, after
+  // the first columns were added): Google refuses a header written past the
+  // grid ("exceeds grid limits"), so the grid is made larger first.
+  await google.sheetsEnsureColumns(SHEET_ID, title, first + missing.length);
+  await google.sheetsBatchWrite(SHEET_ID, [{ range: google.a1(title, `${google.colLetter(first)}1`), values: [missing] }]);
   grid.headers = grid.headers.concat(missing);
   grid.index = headerIndex(grid.headers);
   grid.cols = formColumns(grid.headers);

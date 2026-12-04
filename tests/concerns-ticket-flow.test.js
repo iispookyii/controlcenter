@@ -71,6 +71,7 @@ let gvizMode;   // "signin" (the sheet is restricted) | "public" (anyone with th
 let sheetsMode; // "ok" | "forbidden" (the service account has no access)
 let tokenMode;  // "ok" | "invalid" (Google rejects the service account key)
 let driveMode;  // "ok" | "disabled" (the Drive API cannot be asked what is visible)
+let limits;     // the size of every tab, as Google reports it
 
 function newSheet() {
   return {
@@ -92,6 +93,18 @@ function newSheet() {
       ["Payment", "2-3 days", 3]
     ],
     "Staff": [["Staff Name"], ["Abi"], ["Sarah"]]
+  };
+}
+
+/* The grid of every tab. A write past it is refused the way Google refuses
+   it ("exceeds grid limits"), unless the grid was made larger first. The
+   response tab has no room for the fifteen managed columns. */
+function newLimits() {
+  return {
+    [TAB]: { rows: 102, columns: 18 },
+    "Form Responses 1": { rows: 101, columns: 12 },
+    "Concern Categories": { rows: 100, columns: 3 },
+    "Staff": { rows: 100, columns: 2 }
   };
 }
 
@@ -196,8 +209,22 @@ function googleDefault(req, entry) {
     if (sheetsMode === "missing") return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
     const rest = pathname.slice(prefix.length);
     if (rest.endsWith("/values:batchUpdate")) {
+      const data = (entry.json && entry.json.data) || [];
+      for (let i = 0; i < data.length; i++) {
+        const { title, a1 } = splitRange(data[i].range);
+        const limit = limits[title];
+        if (!limit) continue;
+        const rows = data[i].values.length;
+        const cols = Math.max(...data[i].values.map(row => row.length));
+        const lastRow = (a1.r2 === null ? a1.r1 : a1.r2) + rows - 1;
+        const lastCol = (a1.c2 === null ? a1.c1 : a1.c2) + cols - 1;
+        if (lastRow >= limit.rows || lastCol >= limit.columns) {
+          const message = `Invalid data[${i}]: Range (${data[i].range}) exceeds grid limits. Max rows: ${limit.rows}, max columns: ${limit.columns}`;
+          return { status: 400, body: { error: { code: 400, message } } };
+        }
+      }
       let updated = 0;
-      (entry.json && entry.json.data || []).forEach(item => {
+      data.forEach(item => {
         const { title, a1 } = splitRange(item.range);
         if (!sheet[title]) throw new Error(`no such tab: ${title}`);
         writeRange(sheet[title], a1, item.values);
@@ -205,13 +232,26 @@ function googleDefault(req, entry) {
       });
       return { body: { spreadsheetId: "sheet", totalUpdatedCells: updated } };
     }
+    // spreadsheets.batchUpdate: the only request the app makes is a larger grid
+    if (rest.endsWith(":batchUpdate")) {
+      ((entry.json && entry.json.requests) || []).forEach(request => {
+        const props = request.updateSheetProperties && request.updateSheetProperties.properties;
+        const title = props ? Object.keys(sheet)[props.sheetId] : "";
+        if (!title || !limits[title]) throw new Error("unknown sheet in batchUpdate");
+        if (props.gridProperties && props.gridProperties.columnCount) limits[title].columns = props.gridProperties.columnCount;
+        if (props.gridProperties && props.gridProperties.rowCount) limits[title].rows = props.gridProperties.rowCount;
+      });
+      return { body: { spreadsheetId: "sheet", replies: [{}] } };
+    }
     const read = /^(.+)\/values\/(.+)$/.exec(rest);
     if (read) {
       const { title, a1 } = splitRange(read[2]);
       if (!sheet[title]) return { status: 400, body: { error: { code: 400, message: `Unable to parse range: ${read[2]}` } } };
       return { body: { range: read[2], majorDimension: "ROWS", values: readRange(sheet[title], a1) } };
     }
-    return { body: { sheets: Object.keys(sheet).map((title, i) => ({ properties: { sheetId: i, title } })) } };
+    return { body: { sheets: Object.keys(sheet).map((title, i) => ({
+      properties: { sheetId: i, title, gridProperties: { rowCount: limits[title].rows, columnCount: limits[title].columns } }
+    })) } };
   }
   return { status: 404, body: { error: { message: "not found" } } };
 }
@@ -258,6 +298,7 @@ beforeEach(() => {
   calls = [];
   respond = googleDefault;
   sheet = newSheet();
+  limits = newLimits();
   gvizMode = "signin";
   sheetsMode = "ok";
   tokenMode = "ok";
@@ -477,6 +518,47 @@ test("staff action: Needs More Proof updates the sheet and e-mails a signed uplo
   const token = decodeURIComponent(link[1]);
   assert.equal(m.lib.verifyUploadToken("TKT-2026-0008", token), true);
   assert.equal(m.lib.verifyUploadToken("TKT-2026-0009", token), false, "the link is bound to its ticket");
+});
+
+test("staff action: the last managed columns are added when the tab ends at its last column", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  // The live sheet: the form's answers and the first managed columns fill the
+  // grid, and two managed columns are still missing. Google refuses a header
+  // written past the last column ("exceeds grid limits").
+  const form = ["Timestamp", "Email Address", "Full Name", "Phone", "Program", "Batch", "Concern Category", "Concern Description", "Upload"];
+  const managed = ["Ticket ID", "Status", "Processing Time", "Target Date", "Message to Student", "Status Updated", "Last Email Sent", "Last Notified Status", "Resolved By", "Resolved At", "Complexity", "Additional Proof", "Proof Received"];
+  const headers = form.concat(managed);
+  const answer = headers.map(() => "");
+  const put = (name, value) => { answer[headers.indexOf(name)] = value; };
+  put("Timestamp", "2026-12-04 06:48:25");
+  put("Email Address", "student@example.com");
+  put("Full Name", "Juan Dela Cruz");
+  put("Concern Category", "Certificate");
+  put("Ticket ID", "TKT-2026-0008");
+  put("Status", "Pending");
+  put("Processing Time", "3-6 weeks");
+  put("Target Date", "2026-12-10");
+  const width = headers.length; // the fake writes into this array: keep the size from before
+  sheet[TAB] = [headers, answer];
+  limits[TAB] = { rows: 102, columns: width };
+
+  const res = await staffRequest(m, { action: "needs_more", ticketId: "TKT-2026-0008", message: "Please upload your receipt." });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(JSON.parse(res.body).status, "Needs More Proof/Details");
+
+  assert.equal(limits[TAB].columns, width + 2, "the grid was made two columns larger before the headers were written");
+  assert.equal(sheet[TAB][0][width], "Resolution Attachment");
+  assert.equal(sheet[TAB][0][width + 1], "SLA Paused At");
+  const row = rowOf("TKT-2026-0008");
+  assert.equal(cell(row, "Status"), "Needs More Proof/Details");
+  assert.match(cell(row, "SLA Paused At"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  assert.equal(sendCalls().length, 1, "the student was e-mailed");
+
+  // a second action finds every column and does not touch the grid
+  calls = [];
+  const again = await staffRequest(m, { action: "on_process", ticketId: "TKT-2026-0008" });
+  assert.equal(again.statusCode, 200, again.body);
+  assert.equal(calls.filter(c => c.url.endsWith(":batchUpdate") && !c.url.endsWith("/values:batchUpdate")).length, 0);
 });
 
 test("a new ticket is announced to the staff assigned to its concerns", async () => {
