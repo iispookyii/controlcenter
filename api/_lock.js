@@ -10,7 +10,7 @@
    local runs.
    ========================================================================== */
 
-const supa = require("./supabase");
+const supa = require("./_supabase");
 
 const COLLECTION = "concerns_locks";
 const memory = new Map(); // name -> { owner, at }

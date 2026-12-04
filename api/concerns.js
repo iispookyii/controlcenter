@@ -28,7 +28,7 @@
      CONCERNS_GVIZ_BASE       internal: overrides the Google host (tests)
    ========================================================================== */
 
-const store = require("./store");
+const store = require("./_store");
 const { json, preflight, requireSession, readJson, logAudit, SUPER_ADMINS } = require("./_lib");
 const google = require("./_google");
 const lock = require("./_lock");

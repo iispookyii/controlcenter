@@ -7,7 +7,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const supa = require("./supabase");
+const supa = require("./_supabase");
 
 const DB_PATH = path.join(process.cwd(), "db.json");
 

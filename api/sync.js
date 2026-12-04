@@ -9,8 +9,8 @@
    sessions stay server-managed.
    ========================================================================== */
 
-const store = require("./store");
-const supa = require("./supabase");
+const store = require("./_store");
+const supa = require("./_supabase");
 const { json, preflight, readJson, requireSession } = require("./_lib");
 
 const SYNCABLE = new Set(["vouchers","cashflow","payroll","blogs","leaves","overtime","tasks","audit","employees","notifications","balanceAdjustments","removedStaff"]);

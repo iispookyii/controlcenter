@@ -14,7 +14,7 @@
    { id, template, updatedAt, updatedBy }.
    ========================================================================== */
 
-const store = require("./store");
+const store = require("./_store");
 const { json, preflight, requireSession, readJson, logAudit } = require("./_lib");
 const mailer = require("./_mailer");
 const concerns = require("./concerns");

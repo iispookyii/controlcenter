@@ -20,7 +20,7 @@ const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cc-templates-test-"));
 process.chdir(WORK_DIR);
 
 const FILES = [
-  "api/supabase.js", "api/store.js", "api/_lib.js", "api/_google.js",
+  "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/_google.js",
   "api/_mailer.js", "api/_concerns.js", "api/concerns.js", "api/concerns-templates.js"
 ].map(p => path.join(ROOT, p));
 
@@ -42,7 +42,7 @@ function load() {
   return {
     mailer: require(path.join(ROOT, "api/_mailer.js")),
     lib: require(path.join(ROOT, "api/_concerns.js")),
-    store: require(path.join(ROOT, "api/store.js")),
+    store: require(path.join(ROOT, "api/_store.js")),
     route: require(path.join(ROOT, "api/concerns-templates.js"))
   };
 }

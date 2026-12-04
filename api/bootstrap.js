@@ -17,7 +17,7 @@
    treats the same way as a failed /api/data/:collection call.
    ========================================================================== */
 
-const store = require("./store");
+const store = require("./_store");
 const { SUPER_ADMINS, json, preflight, getSessionUser } = require("./_lib");
 
 // Keep in sync with ALLOWED in api/data.js

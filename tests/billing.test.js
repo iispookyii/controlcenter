@@ -24,7 +24,7 @@ const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cc-billing-test-"));
 process.chdir(WORK_DIR);
 
 const FILES = [
-  "api/supabase.js", "api/store.js", "api/_lib.js", "api/_google.js", "api/_billing.js", "api/billing.js"
+  "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/_google.js", "api/_billing.js", "api/billing.js"
 ].map(p => path.join(ROOT, p));
 const ENV_KEYS = [
   "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE",
@@ -414,7 +414,7 @@ function load(env) {
     BILLING_SHEET_ID: SHEET_ID
   }, env || {});
   return {
-    store: require(path.join(ROOT, "api/store.js")),
+    store: require(path.join(ROOT, "api/_store.js")),
     billing: require(path.join(ROOT, "api/billing.js"))
   };
 }

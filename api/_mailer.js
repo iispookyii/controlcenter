@@ -33,7 +33,7 @@
 
 const crypto = require("crypto");
 const google = require("./_google");
-const store = require("./store");
+const store = require("./_store");
 const lib = require("./_concerns");
 
 const FROM_NAME = String(process.env.CONCERNS_FROM_NAME || "ACTI Student Support Team").trim();

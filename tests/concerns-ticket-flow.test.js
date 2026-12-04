@@ -24,7 +24,7 @@ const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cc-concerns-test-"));
 process.chdir(WORK_DIR);
 
 const FILES = [
-  "api/supabase.js", "api/store.js", "api/_lock.js", "api/_lib.js", "api/_google.js",
+  "api/_supabase.js", "api/_store.js", "api/_lock.js", "api/_lib.js", "api/_google.js",
   "api/_mailer.js", "api/_concerns.js", "api/concerns.js", "api/concerns-cron.js"
 ].map(p => path.join(ROOT, p));
 const ENV_KEYS = [
@@ -282,7 +282,7 @@ function load(env) {
     google: require(path.join(ROOT, "api/_google.js")),
     mailer: require(path.join(ROOT, "api/_mailer.js")),
     lib: require(path.join(ROOT, "api/_concerns.js")),
-    store: require(path.join(ROOT, "api/store.js")),
+    store: require(path.join(ROOT, "api/_store.js")),
     concerns: require(path.join(ROOT, "api/concerns.js")),
     cron: require(path.join(ROOT, "api/concerns-cron.js"))
   };

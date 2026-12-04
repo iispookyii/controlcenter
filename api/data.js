@@ -12,7 +12,7 @@
    (sessions are deliberately NOT exposed here — they hold sign-in tokens)
    ========================================================================== */
 
-const store = require("./store");
+const store = require("./_store");
 const { json, preflight, uid, readJson, requireSession, logAudit } = require("./_lib");
 
 const ALLOWED = new Set(["users","vouchers","cashflow","payroll","blogs","leaves","overtime","tasks","audit","employees","notifications","soaUploads","balanceAdjustments","removedStaff"]);

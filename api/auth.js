@@ -8,7 +8,7 @@
    survive serverless restarts and work across instances.
    ========================================================================== */
 
-const store = require("./store");
+const store = require("./_store");
 const {
   SUPER_ADMINS,
   SUPER_ADMIN_NAMES,

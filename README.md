@@ -14,8 +14,8 @@ Office management system with **backend API + database** (Vercel serverless func
 ## Backend (Vercel Serverless)
 | File | Purpose |
 |------|---------|
-| `api/store.js` | Database layer: Supabase when configured, `db.json` on localhost, in-memory fallback on serverless |
-| `api/supabase.js` | Zero-dependency Supabase (PostgREST) client |
+| `api/_store.js` | Database layer: Supabase when configured, `db.json` on localhost, in-memory fallback on serverless |
+| `api/_supabase.js` | Zero-dependency Supabase (PostgREST) client |
 | `api/auth.js` | Google-only login / session / logout (main admin restricted) |
 | `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
 | `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, leaves, overtime, tasks, audit |
