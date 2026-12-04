@@ -2158,7 +2158,8 @@ function renderLeaveTabBody() {
   } else if (leaveActiveTab === "staff") {
     const pendingAdj = (state.balanceAdjustments || []).filter(a => a.status === "pending");
     const roster = staffRoster();
-    const canManage = isAdmin();
+    const canManage = isAdmin();           // may enroll a new staff member
+    const canEditStaff = isSuperAdmin();   // only a Super Admin edits or deletes a staff row
 
     container.innerHTML = `
       <div class="card">
@@ -2170,7 +2171,7 @@ function renderLeaveTabBody() {
           </div>
         </div>
         <div class="card-body">
-          <p class="hint" style="margin-bottom:10px;">Every staff member is entitled to ${LEAVE_DAYS_PER_YEAR} leave days per year. The remaining balance starts at 0: the Super Admin gives it with <strong>Balance</strong>, a Supervisor proposes it and the Manager approves.</p>
+          <p class="hint" style="margin-bottom:10px;">Every staff member is entitled to ${LEAVE_DAYS_PER_YEAR} leave days per year. The remaining balance starts at 0: the Super Admin gives it with <strong>Balance</strong>, a Supervisor proposes it and the Manager approves. Only a Super Admin can <strong>edit</strong> or <strong>delete</strong> a staff member.</p>
           <table>
             <thead>
               <tr>
@@ -2203,7 +2204,7 @@ function renderLeaveTabBody() {
                     <td>
                       <div style="display:flex;align-items:center;gap:6px;">
                         ${balanceBtn}
-                        ${canManage ? `
+                        ${canEditStaff ? `
                           <button class="btn-sm" onclick="appEditStaff('${emp.id}')" style="padding:3px 6px;font-size:0.72rem;">Edit</button>
                           <button class="btn-sm" onclick="appDeleteStaff('${emp.id}')" style="padding:3px 6px;font-size:0.72rem;color:var(--error);">Delete</button>
                         ` : `<span style="font-size:0.75rem;color:var(--ink-dim);">View only</span>`}
@@ -2525,6 +2526,7 @@ function appDisapproveLeaveModal(id) {
 }
 
 function appAdjustLeaveBalanceSuperAdmin(empId) {
+  if (!isSuperAdmin()) { alert("Only a Super Admin can adjust the leave balance."); return; }
   const emp = state.employees.find(e => e.id === empId);
   if (!emp) return;
   const newBal = prompt(`[Super Admin Control]\nAdjust remaining leave balance for ${emp.name} (Policy: 5 days/year, currently ${leaveBalanceOf(emp)} days):`, leaveBalanceOf(emp));
@@ -4395,10 +4397,14 @@ function refreshStaffList() {
   else if (leaveActiveTab === "file") refreshPaperStaffPicker();
 }
 
+/* Only a Super Admin may open the window of an existing staff member. */
 function appOpenStaffModal(empId) {
+  if (empId && !isSuperAdmin()) { alert("Only a Super Admin can edit a staff member."); return; }
   const existing = empId ? state.employees.find(e => e.id === empId) : null;
   const today = new Date().toISOString().split("T")[0];
   const status = existing && STAFF_STATUSES.includes(existing.status) ? existing.status : "Regular";
+  // A new staff member starts at 0 days; only a Super Admin may give a balance.
+  const balanceLocked = !existing && !isSuperAdmin();
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
   mod.innerHTML = `
@@ -4436,7 +4442,7 @@ function appOpenStaffModal(empId) {
           </div>
           <div class="field">
             <label>Leave Balance (days, starts at 0)</label>
-            <input type="number" id="staffLeave" value="${leaveBalanceOf(existing)}" min="0" max="${LEAVE_DAYS_PER_YEAR}">
+            <input type="number" id="staffLeave" value="${balanceLocked ? 0 : leaveBalanceOf(existing)}" min="0" max="${LEAVE_DAYS_PER_YEAR}"${balanceLocked ? " disabled title=\"Only a Super Admin can give a leave balance\"" : ""}>
           </div>
         </div>
       </div>
@@ -4450,6 +4456,8 @@ function appOpenStaffModal(empId) {
 }
 
 async function appSaveStaff(empId) {
+  // Editing a staff member is a Super Admin action, whoever calls the function.
+  if (empId && !isSuperAdmin()) { alert("Only a Super Admin can edit a staff member."); return; }
   const name = $q("#staffName").value.trim();
   const email = $q("#staffEmail").value.trim();
   const designation = ($q("#staffDesignation") ? $q("#staffDesignation").value.trim() : "") || "Admin Staff";
@@ -4460,7 +4468,8 @@ async function appSaveStaff(empId) {
   const joinEl = $q("#staffJoinDate");
   const joinDate = (joinEl && joinEl.value) || new Date().toISOString().split("T")[0];
   const leaveTyped = Number($q("#staffLeave").value);
-  const leaveBalance = Number.isFinite(leaveTyped) && leaveTyped > 0 ? leaveTyped : 0;
+  // Only a Super Admin may give a leave balance; for anyone else it stays 0.
+  const leaveBalance = isSuperAdmin() && Number.isFinite(leaveTyped) && leaveTyped > 0 ? leaveTyped : 0;
   if (!name || !email) { alert("Fill name and email"); return; }
   // The built-in admin accounts are not staff, so a staff row may carry the
   // address of one of them (Charmaine M. Mallillin uses actinst.admin@gmail.com).
@@ -4513,10 +4522,12 @@ async function appSaveStaff(empId) {
 }
 
 async function appEditStaff(id) {
+  if (!isSuperAdmin()) { alert("Only a Super Admin can edit a staff member."); return; }
   appOpenStaffModal(id);
 }
 
 async function appDeleteStaff(id) {
+  if (!isSuperAdmin()) { alert("Only a Super Admin can delete a staff member."); return; }
   const emp = state.employees.find(e => e.id === id);
   if (!emp) { alert("Staff not found"); return; }
   if (isBuiltInAdmin(emp)) { alert("The built-in admin accounts cannot be removed here."); return; }

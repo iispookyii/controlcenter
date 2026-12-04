@@ -10,12 +10,28 @@
    overtime, tasks, audit, employees, notifications, soaUploads,
    balanceAdjustments, removedStaff
    (sessions are deliberately NOT exposed here — they hold sign-in tokens)
+   employees: only a Super Admin may update or delete a record;
+   removedStaff: only a Super Admin may write.
    ========================================================================== */
 
 const store = require("./_store");
-const { json, preflight, uid, readJson, requireSession, logAudit } = require("./_lib");
+const { json, preflight, uid, readJson, requireSession, logAudit, SUPER_ADMINS } = require("./_lib");
 
 const ALLOWED = new Set(["users","vouchers","cashflow","payroll","blogs","leaves","overtime","tasks","audit","employees","notifications","soaUploads","balanceAdjustments","removedStaff"]);
+
+const isSuperAdmin = user => SUPER_ADMINS.includes(String(user && user.email || "").toLowerCase());
+const STAFF_ONLY = "Only a Super Admin can edit or delete staff";
+
+/* The staff list behind "Total Leave per Employee" belongs to the Super
+   Admins: editing or deleting an employee record, and the list of staff taken
+   off the roster, is refused for every other account. (Enrolling a new staff
+   member stays open, and so does reading.) */
+function staffWriteRefused(collection, method, user) {
+  if (isSuperAdmin(user)) return false;
+  if (collection === "employees") return method === "PUT" || method === "DELETE";
+  if (collection === "removedStaff") return method !== "GET";
+  return false;
+}
 
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, PUT, DELETE, OPTIONS");
@@ -30,6 +46,10 @@ module.exports = async (req, res) => {
   const check = await requireSession(req);
   if (!check.ok) return json(res, check.status, { error: check.error, detail: check.detail });
   const user = check.user;
+
+  if (staffWriteRefused(collection, req.method, user)) {
+    return json(res, 403, { error: STAFF_ONLY });
+  }
 
   try {
     // ---- GET list ----

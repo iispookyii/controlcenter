@@ -1853,31 +1853,8 @@ tr:last-child td { border-bottom: none; }
   flex-wrap: wrap;
   gap: 4px 8px;
 }
-.app-footer-links {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
-}
-.app-footer-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 12px;
-  background: var(--surface-2);
-  color: var(--ink);
-  text-decoration: none;
-  font-weight: 500;
-  font-size: 0.75rem;
-  border: 1px solid var(--line);
-  transition: all 0.2s ease;
-}
-.app-footer-pill:hover {
-  background: var(--teal-pale);
-  color: var(--teal-dark);
-  border-color: var(--teal);
-}
+/* The footer carries no links any more: the request forms are reached from
+   their own modules, not from a pill at the bottom of every page. */
 
 
 
