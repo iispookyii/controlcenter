@@ -68,7 +68,6 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Invoices** | Create/track client invoices |
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |
 | **Student Concerns** | In-system dashboard of the student concern tickets: open and resolved concerns, summary counts, weekly / monthly / yearly / all-time KPI per staff, and the student form. Staff can mark a ticket On-Process, ask for more proof (the student gets an e-mail with an upload link) or resolve it (the student gets an e-mail, optionally with a picture). Data is read live from the Google Sheet. |
-| **Email Templates** | Edit the text of the three automatic Student Concerns e-mails (Received, Needs more info, Resolved) with a preview of the real e-mail. Shown to everyone who may open Student Concerns. |
 | **Audit Logs** | Every action recorded |
 | **Admins** | Add / edit / block-unblock / delete admin accounts; menu permissions (including Student Concerns) |
 
@@ -100,12 +99,12 @@ With the service account connected (see the next section) staff can also **updat
 - **Optional settings:** `CONCERNS_SHEET_ID`, `CONCERNS_RESPONSE_SHEET`, `CONCERNS_RESPONSE_GID`, `CONCERNS_TIMEZONE`, `CONCERNS_STAFF`, `CONCERNS_FORM_ID` (see `.env.example`).
 
 ### Email templates
-The words of the three automatic e-mails ("We received your concern", "Action needed: more details", "Resolved") are edited in **Email Templates** in the menu. The preview is rendered by the server, so it is the e-mail the student would receive. **Save** applies to every e-mail sent from then on; **Reset to default** brings the original text back.
+The words of the three automatic e-mails ("We received your concern", "Action needed: more details", "Resolved") are edited in the **E-mail Templates** tab of Student Concerns. The preview is rendered by the server, so it is the e-mail the student would receive. **Save** applies to every e-mail sent from then on; **Reset to default** brings the original text back.
 
 - **Text only.** The layout (teal header, ticket details table, "do not reply" footer) stays in `api/_mailer.js`. Typed text is escaped, so it can never break an e-mail or inject HTML.
 - **Placeholders** such as `{{student}}`, `{{ticket_id}}`, `{{concern}}` and `{{message}}` are replaced per ticket; the page lists them and inserts them on click. A placeholder that is not recognised stays visible, so a typo shows in the preview.
 - **Storage:** one record per template in the database collection `concerns_templates` (`cc_records` in Supabase). It is not part of the browser's cloud sync, so the dashboard's own save cannot overwrite it. If the database cannot be reached, the default text is sent.
-- **Access:** the same people who may open Student Concerns (super admins, or admins whose menu permissions include Student Concerns). Every save and reset is written to the audit log.
+- **Access:** the tab is part of Student Concerns, so it is shown to the same people (super admins, or admins whose menu permissions include Student Concerns). Every save and reset is written to the audit log.
 - **Endpoints:** `GET`, `PUT` and `DELETE /api/concerns/templates`, `POST /api/concerns/templates/preview`.
 
 ### Student Concerns: e-mail and status updates

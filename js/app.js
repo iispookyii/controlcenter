@@ -28,7 +28,6 @@ const ICONS = {
   form: '<svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   sheet: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="3" y1="9" x2="21" y2="9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><line x1="3" y1="15" x2="21" y2="15" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><line x1="9" y1="3" x2="9" y2="21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
   folder: '<svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  mail: '<svg viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 012 2v12a2 2 0 01-2 2H4a2 2 0 01-2-2V6a2 2 0 012-2z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="22,6 12,13 2,6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 };
 
 /* ---------------- Storage helpers (localStorage fallback) ---------------- */
@@ -619,8 +618,6 @@ const MODULES = [
   { key: "overtime", label: "Overtime", hash: "#/overtime", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><polyline points="12 6 12 12 16 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "invoice", label: "Student Invoices & Refunds", hash: "#/invoice", svg: '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="13" x2="8" y2="13" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="17" x2="8" y2="17" stroke="currentColor" stroke-width="2.2"/><polyline points="10 9 9 9 8 9" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "studentconcerns", label: "Student Concerns", hash: "#/studentconcerns", svg: ICONS.concerns },
-  // "access": who may open it — the same people who may open Student Concerns
-  { key: "emailtemplates", label: "Email Templates", hash: "#/emailtemplates", svg: ICONS.mail, access: "studentconcerns" },
   { key: "tasks", label: "Staff Daily Tasks", hash: "#/tasks", svg: '<svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "staff", label: "Staff Enrollment", hash: "#/staff", svg: '<svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="9" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "controls", label: "Controls Checklist", hash: "#/controls", svg: '<svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
@@ -634,7 +631,7 @@ function renderSidebar() {
 
   list.innerHTML = "";
   MODULES.forEach(m => {
-    if (!hasModuleAccess(m.access || m.key)) return;
+    if (!hasModuleAccess(m.key)) return;
     const li = document.createElement("li");
     li.className = "nav-item";
     const link = document.createElement("a");
@@ -683,8 +680,7 @@ function setActiveNav(key) {
 }
 
 function renderModule(key) {
-  const mod = MODULES.find(m => m.key === key);
-  if (!hasModuleAccess(mod && mod.access ? mod.access : key)) {
+  if (!hasModuleAccess(key)) {
     const content = $q("#appContent");
     if (content) {
       content.innerHTML = `
@@ -709,7 +705,6 @@ function renderModule(key) {
     overtime: "Overtime / Offset",
     invoice: "Student Invoices & Refunds",
     studentconcerns: "Student Concerns",
-    emailtemplates: "Email Templates",
     tasks: "Staff Daily Tasks",
     staff: "Staff Enrollment",
     controls: "Controls Checklist",
@@ -730,7 +725,6 @@ function renderModule(key) {
   else if (key === "overtime") renderOvertime(content);
   else if (key === "invoice") renderInvoice(content);
   else if (key === "studentconcerns") renderConcerns(content);
-  else if (key === "emailtemplates") renderEmailTemplates(content);
   else if (key === "tasks") renderTasks(content);
   else if (key === "staff") renderStaff(content);
   else if (key === "controls") renderControls(content);
@@ -4229,7 +4223,7 @@ function appOpenAdminModal() {
 
         <div class="acti-sheet-section-title" style="margin-top:14px;">Allowed Menus / Module Access</div>
         <div class="permission-matrix">
-          ${MODULES.filter(m => !m.access).map(m => `
+          ${MODULES.map(m => `
             <label class="perm-check-item">
               <input type="checkbox" name="admPerm" value="${m.key}" checked>
               <span>${m.label}</span>
@@ -4249,7 +4243,7 @@ function appOpenAdminModal() {
 function appEditAdminModal(id) {
   const admin = (state.admins || []).find(a => a.id === id);
   if (!admin) return;
-  const currentPerms = admin.permissions || MODULES.filter(m => !m.access).map(m => m.key);
+  const currentPerms = admin.permissions || MODULES.map(m => m.key);
 
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
@@ -4270,7 +4264,7 @@ function appEditAdminModal(id) {
 
         <div class="acti-sheet-section-title" style="margin-top:14px;">Menu Access Checkboxes</div>
         <div class="permission-matrix">
-          ${MODULES.filter(m => !m.access).map(m => `
+          ${MODULES.map(m => `
             <label class="perm-check-item">
               <input type="checkbox" name="editAdmPerm" value="${m.key}" ${currentPerms.includes(m.key) || currentPerms.includes("*") ? 'checked' : ''}>
               <span>${m.label}</span>
@@ -4705,7 +4699,7 @@ function appClearNotifications() {
    Needs More Proof/Details (e-mail with an upload link) and Resolve (e-mail,
    optional picture). The sheet stays the record of every change.
    ========================================================================== */
-let concernsTab = "open";        // 'open' | 'resolved' | 'week' | 'month' | 'year' | 'all' | 'form'
+let concernsTab = "open";        // 'open' | 'resolved' | 'week' | 'month' | 'year' | 'all' | 'form' | 'templates'
 let concernsData = null;
 let concernsError = "";
 let concernsLoading = false;
@@ -4721,7 +4715,8 @@ const CONCERNS_TABS = [
   ["month", "KPI: This Month"],
   ["year", "KPI: This Year"],
   ["all", "KPI: All-Time"],
-  ["form", "Submit a Concern"]
+  ["form", "Submit a Concern"],
+  ["templates", "E-mail Templates"]
 ];
 const CONCERNS_EMBED_TABS = ["form"];
 
@@ -4776,6 +4771,7 @@ async function renderConcerns(el) {
     <div class="module-tabs" id="concernsTabs"></div>
     <div id="concernsContent"></div>
   `;
+  emailTplMounted = false;
   await loadConcerns(false);
 }
 
@@ -4816,6 +4812,20 @@ function paintConcerns() {
       return `<button class="tab-btn ${concernsTab === key ? "active" : ""}" onclick="appSwitchConcernsTab('${key}')">${text}</button>`;
     }).join("");
   }
+
+  // The e-mail templates do not come from the sheet: the editor stays on
+  // screen whatever happens to the concerns data, and is mounted only once.
+  const refreshBtn = $q("#concernsRefreshBtn");
+  if (refreshBtn) refreshBtn.style.display = concernsTab === "templates" ? "none" : "";
+  if (concernsTab === "templates") {
+    if (!emailTplMounted) {
+      emailTplMounted = true;
+      renderEmailTemplates(content);
+    }
+    return;
+  }
+  emailTplMounted = false;
+
   if (concernsLoading) {
     content.innerHTML = `<div class="empty-state"><p>Loading concerns from Google Sheets…</p></div>`;
     return;
@@ -5248,7 +5258,13 @@ async function appConcernsAction(ticketId, action) {
   }
 }
 
-function appSwitchConcernsTab(tab) { concernsTab = tab; concernsNotice = null; paintConcerns(); }
+function appSwitchConcernsTab(tab) {
+  if (tab === concernsTab) return;
+  if (concernsTab === "templates" && emailTplDirty && !confirm("Discard the unsaved changes to this e-mail template?")) return;
+  concernsTab = tab;
+  concernsNotice = null;
+  paintConcerns();
+}
 function appRefreshConcerns() { loadConcerns(true); }
 function appConcernsSearch(value) {
   concernsSearch = value;
@@ -5258,6 +5274,7 @@ function appConcernsSearch(value) {
 
 /* ==========================================================================
    EMAIL TEMPLATES — the words of the three automatic Student Concerns e-mails
+   (the "E-mail Templates" tab of Student Concerns)
    Saved on the server (/api/concerns/templates) and used for every e-mail sent
    after saving. The layout stays in api/_mailer.js; only text is edited here.
    ========================================================================== */
@@ -5274,6 +5291,7 @@ let emailTplBusy = false;
 let emailTplLastField = "body";
 let emailTplPreviewTimer = null;
 let emailTplPreviewSeq = 0;
+let emailTplMounted = false;     // the editor is on screen (Student Concerns tab)
 
 /* [field, label, kind, only for this template] — same fields as api/_mailer.js */
 const EMAIL_TPL_FIELDS = [
@@ -5289,16 +5307,19 @@ const EMAIL_TPL_FIELDS = [
 
 function emailTplEntry() { return emailTplList.find(t => t.id === emailTplActive) || null; }
 
+/* The "E-mail Templates" tab of Student Concerns. */
 async function renderEmailTemplates(el) {
   el.innerHTML = `
-    <div class="module-header">
-      <div>
-        <h2>Email Templates</h2>
-        <div class="sub">Text of the automatic e-mails to students. Saving applies to every e-mail sent from then on.</div>
+    <div class="card">
+      <div class="card-header">
+        <h3>E-mail templates</h3>
+        <div class="card-actions">
+          <button class="btn-sm teal" id="emailTplSaveBtn" onclick="appSaveEmailTemplate()">Save</button>
+          <button class="btn-sm" id="emailTplResetBtn" onclick="appResetEmailTemplate()">Reset to default</button>
+        </div>
       </div>
-      <div class="card-actions">
-        <button class="btn-sm teal" id="emailTplSaveBtn" onclick="appSaveEmailTemplate()">Save</button>
-        <button class="btn-sm" id="emailTplResetBtn" onclick="appResetEmailTemplate()">Reset to default</button>
+      <div class="card-body">
+        <p class="hint">Text of the automatic e-mails to students. Saving applies to every e-mail sent from then on.</p>
       </div>
     </div>
     <div class="module-tabs" id="emailTplTabs"></div>
@@ -5553,7 +5574,6 @@ const HASH_TO_MODULE = {
   "#/invoice": "invoice",
   "#/studentrefund": "invoice",
   "#/studentconcerns": "studentconcerns",
-  "#/emailtemplates": "emailtemplates",
   "#/tasks": "tasks",
   "#/staff": "staff",
   "#/controls": "controls",
@@ -5570,7 +5590,6 @@ const MODULE_TO_HASH = {
   "overtime": "#/overtime",
   "invoice": "#/invoice",
   "studentconcerns": "#/studentconcerns",
-  "emailtemplates": "#/emailtemplates",
   "tasks": "#/tasks",
   "staff": "#/staff",
   "controls": "#/controls",
