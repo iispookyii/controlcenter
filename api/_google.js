@@ -211,6 +211,18 @@ async function driveUpload({ folderId, name, mimeType, content }) {
   return { id: data.id, name: data.name || name, url: data.webViewLink || `https://drive.google.com/file/d/${data.id}/view` };
 }
 
+/* Files the service account can see. The Sheets API answers 404 both for a
+   wrong spreadsheet id and for a file that is not shared with the account;
+   this list tells the two apart. */
+async function driveList(query, fields = "files(id,name)") {
+  const data = await call(
+    `/drive/v3/files?q=${encodeURIComponent(query)}&fields=${encodeURIComponent(fields)}` +
+      "&pageSize=50&supportsAllDrives=true&includeItemsFromAllDrives=true",
+    { scopes: [SCOPES.drive] }
+  );
+  return Array.isArray(data.files) ? data.files : [];
+}
+
 /* "Anyone with the link can view" — the same access the form's uploads have */
 async function driveMakePublic(fileId) {
   return call(`/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`, {
@@ -413,5 +425,6 @@ module.exports = {
   driveUpload,
   driveMakePublic,
   driveDownload,
+  driveList,
   gmailSend
 };
