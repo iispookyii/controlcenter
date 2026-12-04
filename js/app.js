@@ -4989,6 +4989,32 @@ function concernsAnswersHtml(r) {
     .join("");
 }
 
+/* The same answers in two columns, for the ticket window */
+function concernsAnswersGridHtml(r) {
+  const list = concernsAnswers(r);
+  if (!list.length) return "";
+  return `<div class="concerns-answers">${list.map(a =>
+    `<div class="concerns-answer"><span class="concerns-answer-label">${escapeHtml(a.label || "")}</span><span class="concerns-answer-value">${concernsAnswerValue(a.value)}</span></div>`
+  ).join("")}</div>`;
+}
+
+/* "CFAS - CERTIFIED FUNDAMENTAL ACCOUNTING SPECIALIST" -> "CFAS" (the whole
+   text when the program has no code) */
+function concernsProgramCode(program) {
+  const value = String(program || "").trim();
+  const m = /^([A-Za-z0-9][A-Za-z0-9-]*)\s+-\s+\S/.exec(value);
+  return m ? m[1] : value;
+}
+
+/* "2026-12-04 14:48" -> "Dec 4, 14:48" for the list */
+function concernsShortWhen(value) {
+  const text = String(value || "").trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(text);
+  if (!m) return text;
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${months[Number(m[2]) - 1]} ${Number(m[3])}${m[4] ? ", " + m[4] : ""}`;
+}
+
 function concernsCategoryCell(r) {
   const subs = concernsSubCategories(r);
   return `<strong>${escapeHtml(r.concerns || "—")}</strong>` +
@@ -5044,13 +5070,13 @@ function concernsOpenTable() {
       <tbody>
         ${rows.map(r => `
           <tr>
-            <td><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(r.submitted || "—")}</div></td>
+            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(concernsShortWhen(r.submitted) || "—")}</div></td>
             <td><strong>${escapeHtml(r.student || "—")}</strong>${r.phone ? `<div class="concerns-sub">${escapeHtml(r.phone)}</div>` : ""}${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
-            <td>${escapeHtml(r.program || "—")}${r.batch ? `<div class="concerns-sub">Batch ${escapeHtml(r.batch)}</div>` : ""}</td>
+            <td class="concerns-nowrap" title="${escapeAttr(r.program || "")}">${escapeHtml(concernsProgramCode(r.program) || "—")}${r.batch ? `<div class="concerns-sub">Batch ${escapeHtml(r.batch)}</div>` : ""}</td>
             <td>${concernsCategoryCell(r)}</td>
             <td class="concerns-desc">${r.description || concernsAnswers(r).length ? escapeHtml(r.description || "") : "—"}${concernsAnswersHtml(r)}</td>
             <td>${concernsLinks(r.attachments)}</td>
-            <td class="${r.overdue ? "concerns-overdue" : ""}">${escapeHtml(r.targetDate || "—")}${r.overdue ? " (overdue)" : ""}${r.processingTime ? `<div class="concerns-sub">${escapeHtml(concernsProcessingLabel(r.processingTime))}</div>` : ""}</td>
+            <td class="concerns-nowrap ${r.overdue ? "concerns-overdue" : ""}">${escapeHtml(concernsShortWhen(r.targetDate) || "—")}${r.overdue ? " (overdue)" : ""}${r.processingTime ? `<div class="concerns-sub">${escapeHtml(concernsProcessingLabel(r.processingTime))}</div>` : ""}</td>
             <td><span class="badge ${concernsStatusClass(r.status)}">${escapeHtml(r.status)}</span></td>
             <td>${escapeHtml(r.handlers || "—")}</td>
           </tr>`).join("")}
@@ -5073,11 +5099,11 @@ function concernsResolvedTable() {
       <tbody>
         ${rows.map(r => `
           <tr>
-            <td><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(r.submitted || "—")}</div></td>
+            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(concernsShortWhen(r.submitted) || "—")}</div></td>
             <td><strong>${escapeHtml(r.student || "—")}</strong>${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
             <td>${concernsCategoryCell(r)}</td>
             <td>${escapeHtml(r.resolvedBy || "—")}</td>
-            <td>${escapeHtml(r.resolvedAt || "—")}</td>
+            <td class="concerns-nowrap">${escapeHtml(concernsShortWhen(r.resolvedAt) || "—")}</td>
             <td>${escapeHtml(r.complexity || "—")}</td>
             <td>${r.onTime === null ? "—" : r.onTime ? "Yes" : "No"}</td>
             <td>${r.daysToResolve === null ? "—" : escapeHtml(r.daysToResolve)}</td>
@@ -5112,36 +5138,38 @@ function appConcernsDetail(ticketId) {
   const d = concernsData;
   const r = d && d.tickets.find(t => t.ticketId === ticketId);
   if (!r) return;
-  const row = (label, value) => value ? `<div class="field"><label>${label}</label><div class="concerns-detail-value">${value}</div></div>` : "";
+  const row = (label, value, wide) => value ? `<div class="field${wide ? " wide" : ""}"><label>${label}</label><div class="concerns-detail-value">${value}</div></div>` : "";
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
   mod.innerHTML = `
-    <div class="modal" style="max-width:640px;">
-      <div class="modal-header"><h3>${escapeHtml(r.ticketId)}</h3><button class="btn-close" onclick="this.closest('.modal-overlay').remove()">&times;</button></div>
+    <div class="modal concerns-modal">
+      <div class="modal-header">
+        <div class="concerns-modal-title"><h3>${escapeHtml(r.ticketId)}</h3><span class="badge ${concernsStatusClass(r.status)}">${escapeHtml(r.status)}</span></div>
+        <button class="btn-close" onclick="this.closest('.modal-overlay').remove()">&times;</button>
+      </div>
       <div class="modal-body">
-        <div class="form-grid">
-          ${row("Status", `<span class="badge ${concernsStatusClass(r.status)}">${escapeHtml(r.status)}</span>`)}
-          ${row("Submitted", escapeHtml(r.submitted || "—"))}
+        <div class="concerns-detail-grid">
+          ${row("Concern Category", escapeHtml(r.concerns || "—"))}
+          ${row("Sub-category", escapeHtml(concernsSubCategories(r).join(" · ")))}
+          ${row("Description", escapeHtml(r.description || "—"), true)}
+          ${row("Other details from the form", concernsAnswersGridHtml(r), true)}
+          ${row("Attachment", concernsLinks(r.attachments))}
+          ${row("Can be handled by", escapeHtml(r.handlers || "—"))}
           ${row("Student", escapeHtml(r.student || "—"))}
           ${row("Email", escapeHtml(r.email || "—"))}
           ${row("Phone", escapeHtml(r.phone || "—"))}
           ${row("Program / Batch", escapeHtml([r.program, r.batch ? "Batch " + r.batch : ""].filter(Boolean).join(" · ") || "—"))}
-          ${row("Concern Category", escapeHtml(r.concerns || "—"))}
-          ${row("Sub-category", escapeHtml(concernsSubCategories(r).join(" · ")))}
-          ${row("Can be handled by", escapeHtml(r.handlers || "—"))}
-          ${row("Processing Time", escapeHtml(r.processingTime ? concernsProcessingLabel(r.processingTime) : "—"))}
+          ${row("Submitted", escapeHtml(r.submitted || "—"))}
           ${row("Target Date", escapeHtml((r.targetDate || "—") + (r.overdue ? " (overdue)" : "")))}
-          ${row("Description", escapeHtml(r.description || "—"))}
-          ${row("Other details from the form", concernsAnswersHtml(r))}
-          ${row("Attachment", concernsLinks(r.attachments))}
-          ${row("Message to Student", escapeHtml(r.message || "—"))}
-          ${row("Status Updated", escapeHtml(r.statusUpdated || "—"))}
-          ${row("Last Email Sent", escapeHtml(r.lastEmailSent || "—"))}
-          ${row("Additional Proof", concernsLinks(r.additionalProof))}
-          ${row("Proof Received", escapeHtml(r.proofReceived || "—"))}
-          ${row("Resolved By", escapeHtml(r.resolvedBy || "—"))}
-          ${row("Resolved At", escapeHtml(r.resolvedAt || "—"))}
-          ${row("Complexity", escapeHtml(r.complexity || "—"))}
+          ${row("Processing Time", escapeHtml(r.processingTime ? concernsProcessingLabel(r.processingTime) : "—"))}
+          ${row("Status Updated", r.statusUpdated ? escapeHtml(r.statusUpdated) : "")}
+          ${row("Last Email Sent", r.lastEmailSent ? escapeHtml(r.lastEmailSent) : "")}
+          ${row("Message to Student", r.message ? escapeHtml(r.message) : "", true)}
+          ${row("Additional Proof", r.additionalProof && r.additionalProof.length ? concernsLinks(r.additionalProof) : "")}
+          ${row("Proof Received", r.proofReceived ? escapeHtml(r.proofReceived) : "")}
+          ${row("Resolved By", r.resolvedBy ? escapeHtml(r.resolvedBy) : "")}
+          ${row("Resolved At", r.resolvedAt ? escapeHtml(r.resolvedAt) : "")}
+          ${row("Complexity", r.complexity ? escapeHtml(r.complexity) : "")}
           ${row("On time", r.onTime === null ? "" : r.onTime ? "Yes" : "No")}
           ${row("Days to resolve", r.daysToResolve === null ? "" : escapeHtml(r.daysToResolve))}
         </div>
