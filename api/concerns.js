@@ -231,6 +231,21 @@ function tableFromValues(values) {
   };
 }
 
+/* Which account was asked, and for which spreadsheet: named in the errors, so
+   a wrong service account or a wrong CONCERNS_SHEET_ID can be told apart
+   without opening the Vercel settings. */
+function serviceAccountLabel() {
+  try {
+    const cred = google.credentials();
+    return cred && cred.email ? cred.email : "the service account";
+  } catch (_) { return "the service account"; }
+}
+
+function shortId(id) {
+  const s = String(id || "");
+  return s.length > 14 ? s.slice(0, 6) + "…" + s.slice(-4) : s;
+}
+
 /* One tab by name or gid, read with the service account.
    Returns null when the tab does not exist (gviz answers the same way). */
 async function readTabWithServiceAccount(target) {
@@ -246,8 +261,18 @@ async function readTabWithServiceAccount(target) {
   } catch (e) {
     const message = String(e && e.message ? e.message : e);
     if (/unable to parse range|does not exist/i.test(message)) return null; // the tab does not exist
-    if (e && (e.status === 401 || e.status === 403)) throw fail("sheet_not_accessible");
-    if (e && e.status === 404) throw fail("sheet_not_found"); // the spreadsheet itself
+    if (/^Google sign-in/i.test(message)) throw e;                         // the key itself, not the sheet
+    if (e && (e.status === 401 || e.status === 403)) {
+      const googleSays = String((e && e.googleMessage) || message).trim();
+      throw fail("sheet_not_accessible",
+        "The service account " + serviceAccountLabel() + " cannot read the spreadsheet " + shortId(SHEET_ID) +
+        ". Share the sheet with the service account as Editor, or check CONCERNS_SHEET_ID. Google says: " + googleSays);
+    }
+    if (e && e.status === 404) { // the spreadsheet itself: wrong id, or no access for this account
+      throw fail("sheet_not_found",
+        "The spreadsheet " + shortId(SHEET_ID) + " was not found for the service account " + serviceAccountLabel() +
+        ". Check CONCERNS_SHEET_ID: it must be the ID from the spreadsheet link, and that account must be an Editor on that sheet.");
+    }
     throw e;
   }
 }
@@ -964,6 +989,8 @@ async function canView(user) {
 
 function describe(err) {
   const code = err && err.code;
+  // "not found" / "not accessible" carry the account and the spreadsheet they mean
+  if ((code === "sheet_not_accessible" || code === "sheet_not_found") && err.message) return err.message;
   if (code === "sheet_not_shared") {
     return "The Google Sheet could not be read. Share it as \"Anyone with the link can view\" (or check CONCERNS_SHEET_ID).";
   }
