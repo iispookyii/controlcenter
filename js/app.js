@@ -4961,8 +4961,38 @@ function concernsFiltered(list) {
   if (!q) return list;
   return list.filter(r =>
     [r.ticketId, r.student, r.email, r.phone, r.program, r.batch, r.concerns, r.description, r.handlers, r.status, r.resolvedBy]
+      .concat(concernsSubCategories(r), (r.answers || []).map(a => `${a && a.label ? a.label : ""} ${a && a.value ? a.value : ""}`))
       .some(v => String(v || "").toLowerCase().includes(q))
   );
+}
+
+/* What the student ticked under the category ("Cannot access quiz") */
+function concernsSubCategories(r) {
+  return (r.subCategories || []).map(v => String(v || "").trim()).filter(Boolean);
+}
+
+/* The other questions of the form that were answered: [{ label, value }] */
+function concernsAnswers(r) {
+  return (r.answers || []).filter(a => a && String(a.value || "").trim());
+}
+
+function concernsAnswerValue(value) {
+  const v = String(value || "").trim();
+  return /^https?:\/\/\S+$/i.test(v)
+    ? `<a href="${escapeAttr(v)}" target="_blank" rel="noopener noreferrer">${escapeHtml(v)}</a>`
+    : escapeHtml(v);
+}
+
+function concernsAnswersHtml(r) {
+  return concernsAnswers(r)
+    .map(a => `<div class="concerns-sub">${escapeHtml(a.label || "")}: ${concernsAnswerValue(a.value)}</div>`)
+    .join("");
+}
+
+function concernsCategoryCell(r) {
+  const subs = concernsSubCategories(r);
+  return `<strong>${escapeHtml(r.concerns || "—")}</strong>` +
+    subs.map(s => `<div class="concerns-sub">› ${escapeHtml(s)}</div>`).join("");
 }
 
 function concernsOpenCard() {
@@ -5017,8 +5047,8 @@ function concernsOpenTable() {
             <td><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(r.submitted || "—")}</div></td>
             <td><strong>${escapeHtml(r.student || "—")}</strong>${r.phone ? `<div class="concerns-sub">${escapeHtml(r.phone)}</div>` : ""}${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
             <td>${escapeHtml(r.program || "—")}${r.batch ? `<div class="concerns-sub">Batch ${escapeHtml(r.batch)}</div>` : ""}</td>
-            <td><strong>${escapeHtml(r.concerns || "—")}</strong></td>
-            <td class="concerns-desc">${escapeHtml(r.description || "—")}</td>
+            <td>${concernsCategoryCell(r)}</td>
+            <td class="concerns-desc">${r.description || concernsAnswers(r).length ? escapeHtml(r.description || "") : "—"}${concernsAnswersHtml(r)}</td>
             <td>${concernsLinks(r.attachments)}</td>
             <td class="${r.overdue ? "concerns-overdue" : ""}">${escapeHtml(r.targetDate || "—")}${r.overdue ? " (overdue)" : ""}${r.processingTime ? `<div class="concerns-sub">${escapeHtml(concernsProcessingLabel(r.processingTime))}</div>` : ""}</td>
             <td><span class="badge ${concernsStatusClass(r.status)}">${escapeHtml(r.status)}</span></td>
@@ -5045,7 +5075,7 @@ function concernsResolvedTable() {
           <tr>
             <td><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(r.submitted || "—")}</div></td>
             <td><strong>${escapeHtml(r.student || "—")}</strong>${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
-            <td>${escapeHtml(r.concerns || "—")}</td>
+            <td>${concernsCategoryCell(r)}</td>
             <td>${escapeHtml(r.resolvedBy || "—")}</td>
             <td>${escapeHtml(r.resolvedAt || "—")}</td>
             <td>${escapeHtml(r.complexity || "—")}</td>
@@ -5097,10 +5127,12 @@ function appConcernsDetail(ticketId) {
           ${row("Phone", escapeHtml(r.phone || "—"))}
           ${row("Program / Batch", escapeHtml([r.program, r.batch ? "Batch " + r.batch : ""].filter(Boolean).join(" · ") || "—"))}
           ${row("Concern Category", escapeHtml(r.concerns || "—"))}
+          ${row("Sub-category", escapeHtml(concernsSubCategories(r).join(" · ")))}
           ${row("Can be handled by", escapeHtml(r.handlers || "—"))}
           ${row("Processing Time", escapeHtml(r.processingTime ? concernsProcessingLabel(r.processingTime) : "—"))}
           ${row("Target Date", escapeHtml((r.targetDate || "—") + (r.overdue ? " (overdue)" : "")))}
           ${row("Description", escapeHtml(r.description || "—"))}
+          ${row("Other details from the form", concernsAnswersHtml(r))}
           ${row("Attachment", concernsLinks(r.attachments))}
           ${row("Message to Student", escapeHtml(r.message || "—"))}
           ${row("Status Updated", escapeHtml(r.statusUpdated || "—"))}

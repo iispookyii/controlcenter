@@ -15,6 +15,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { Readable } = require("node:stream");
+const { HEADERS: NEW_FORM_HEADERS, row: newFormRow } = require("./new-form-fixture");
 
 const ROOT = path.join(__dirname, "..");
 
@@ -505,6 +506,56 @@ test("a new ticket is announced to the staff assigned to its concerns", async ()
   assert.deepEqual(again.created, []);
   assert.deepEqual(again.staffNotified, []);
   assert.equal(sendCalls().length, 0);
+});
+
+test("an answer of the current form: its sub-category and details reach the student, the staff and the dashboard", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  sheet.Staff = [["Staff Name", "Email"], ["Ten", "ten@acti.ph"], ["Sarah", "sarah@acti.ph"], ["Eds", "eds@acti.ph"]];
+  sheet[TAB] = [
+    NEW_FORM_HEADERS,
+    newFormRow({
+      A: "12/4/2026 14:48:25", B: "student@example.com", C: "Juan Dela Cruz", D: "09171234567",
+      E: "CFAS - CERTIFIED FUNDAMENTAL ACCOUNTING SPECIALIST", F: "Learning Management System (LMS)", G: "11",
+      I: "https://drive.google.com/open?id=1kw_0nb8MOApsLSD78UdAHsMrprf0RGfb",
+      M: "Cannot access quiz", N: "juan.lms", O: "Quiz 3", AD: "Urgent"
+    })
+  ];
+
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(result.created, ["TKT-2026-0008"]);
+  assert.deepEqual(result.notified, ["TKT-2026-0008"]);
+  assert.deepEqual(result.staffNotified.slice().sort(), ["eds@acti.ph", "sarah@acti.ph", "ten@acti.ph"]);
+  assert.deepEqual(result.errors, []);
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Processing Time"), "within 24 hours");
+
+  assert.equal(sendCalls().length, 4, "the student, then the three staff members");
+  const student = sentMail(sendCalls()[0]);
+  assert.match(student.text, /Learning Management System \(LMS\) \u203a Cannot access quiz \u2014 within 24 hours/);
+  assert.match(student.text, /Details you submitted\nLMS username\/Full Name\/Email: juan\.lms\nQuiz number\/Module\/Video: Quiz 3\nLevel of Urgency: Urgent/);
+  assert.ok(!student.text.includes("Your concern (as submitted)"), "the description was left blank");
+
+  for (const entry of sendCalls().slice(1)) {
+    const mail = sentMail(entry);
+    assert.equal(subjectOf(mail.mime), "[New ticket TKT-2026-0008] Learning Management System (LMS) \u203a Cannot access quiz - Juan Dela Cruz");
+    assert.match(mail.text, /Learning Management System \(LMS\) \u203a Cannot access quiz \u2014 within 24 hours \u2014 assigned to Ten \/ Sarah \/ Eds \/ Sir Jun/);
+    assert.match(mail.text, /Details from the form\nLMS username\/Full Name\/Email: juan\.lms\nQuiz number\/Module\/Video: Quiz 3\nLevel of Urgency: Urgent/);
+    assert.match(mail.text, /Attachment: https:\/\/drive\.google\.com\/open\?id=1kw_0nb8MOApsLSD78UdAHsMrprf0RGfb/);
+  }
+
+  // the dashboard shows what the form answered
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 200);
+  const ticket = JSON.parse(res.body).data.tickets.find(t => t.ticketId === "TKT-2026-0008");
+  assert.equal(ticket.concerns, "Learning Management System (LMS)");
+  assert.deepEqual(ticket.subCategories, ["Cannot access quiz"]);
+  assert.equal(ticket.description, "");
+  assert.deepEqual(ticket.answers, [
+    { label: "LMS username/Full Name/Email", value: "juan.lms" },
+    { label: "Quiz number/Module/Video", value: "Quiz 3" },
+    { label: "Level of Urgency", value: "Urgent" }
+  ]);
+  assert.equal(ticket.handlers, "Ten / Sarah / Eds / Sir Jun");
+  assert.deepEqual(ticket.attachments, ["https://drive.google.com/open?id=1kw_0nb8MOApsLSD78UdAHsMrprf0RGfb"]);
 });
 
 test("staff action: On-Process e-mails the student, with the optional message", async () => {

@@ -1983,8 +1983,8 @@ a.btn-sm {
 .concerns-table-wrap { overflow-x: auto; }
 .concerns-table { min-width: 1040px; }
 .concerns-table td { vertical-align: top; }
-.concerns-sub { font-size: 0.68rem; color: var(--ink-dim); margin-top: 2px; }
-.concerns-desc { white-space: pre-wrap; max-width: 320px; }
+.concerns-sub { font-size: 0.68rem; color: var(--ink-dim); margin-top: 2px; overflow-wrap: anywhere; }
+.concerns-desc { white-space: pre-wrap; max-width: 320px; overflow-wrap: anywhere; }
 .concerns-overdue { color: var(--error); font-weight: 600; }
 .concerns-period { font-weight: 400; color: var(--ink-dim); font-size: 0.72rem; margin-left: 6px; }
 .concerns-meta { margin-top: 10px; }

@@ -8,7 +8,8 @@
 
    Six notices, laid out like the approved sample: seal, company name, teal
    rule, greeting, heading, the ticket number, the status, the message, the
-   concerns with their processing times, the ticket details and the footer.
+   concerns with their sub-categories and processing times, the ticket
+   details and the footer.
 
      acknowledgment  student   a new answer became a ticket
      pending         student   status update: Pending
@@ -214,14 +215,38 @@ function paragraphHtml(value, extra = "") {
   return `<p style="margin:0 0 12px;${extra}">${esc(value).replace(/\n/g, "<br>")}</p>`;
 }
 
-/* Concern | Processing time (| Assigned admin) — one row per concern. */
+/* The sub-categories a student ticked under a concern ("Cannot access quiz") */
+function subCategoriesOf(row) {
+  return (Array.isArray(row && row.subCategories) ? row.subCategories : []).map(text).filter(Boolean);
+}
+
+/* Concern | Processing time (| Assigned admin) — one row per concern, with
+   the sub-categories listed under the concern. */
 function concernsTableHtml(rows, withHandlers) {
   const cell = (value, extra = "") => `<td style="padding:8px 12px;border-bottom:1px solid ${HAIRLINE};vertical-align:top;color:${TEXT};${extra}">${value}</td>`;
   const head = `<tr style="background:${HEAD_BG};"><th style="text-align:left;padding:8px 12px;color:${DEEP};">Concern</th><th style="text-align:left;padding:8px 12px;color:${DEEP};">Processing time</th>${withHandlers ? `<th style="text-align:left;padding:8px 12px;color:${DEEP};">Assigned admin</th>` : ""}</tr>`;
-  const body = rows.map(r =>
-    `<tr>${cell(esc(r.category))}${cell(`<b>${esc(lib.processingLabel(r.processing))}</b>`, "white-space:nowrap;")}${withHandlers ? cell(esc((r.handlers || []).join(" / "))) : ""}</tr>`
-  ).join("");
+  const body = rows.map(r => {
+    const subs = subCategoriesOf(r)
+      .map(s => `<div style="color:${MUTED};font-size:13px;">\u203a ${esc(s)}</div>`).join("");
+    return `<tr>${cell(esc(r.category) + subs)}${cell(`<b>${esc(lib.processingLabel(r.processing))}</b>`, "white-space:nowrap;")}${withHandlers ? cell(esc((r.handlers || []).join(" / "))) : ""}</tr>`;
+  }).join("");
   return `<table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-family:${FONT};font-size:14px;margin:8px 0 16px;">${head}${body}</table>`;
+}
+
+/* The same row as plain text: "Category › Sub-category — 3-6 weeks" */
+function concernLine(row, withHandlers) {
+  const subs = subCategoriesOf(row);
+  return text(row.category) + (subs.length ? ` \u203a ${subs.join(", ")}` : "") +
+    ` \u2014 ${lib.processingLabel(row.processing)}` +
+    (withHandlers ? ` \u2014 assigned to ${(row.handlers || []).join(" / ")}` : "");
+}
+
+/* An answer of the form: a link stays a link, anything else is plain text */
+function answerHtml(value) {
+  const raw = text(value);
+  return /^https?:\/\/\S+$/i.test(raw)
+    ? `<a href="${esc(raw)}" style="color:${TEAL};">${esc(raw)}</a>`
+    : esc(raw).replace(/\n/g, "<br>");
 }
 
 /* rows: [label, html, plain text] */
@@ -288,14 +313,54 @@ const COLLECTION = "concerns_templates";
 
 const FOOTER = "This is an automated message from the Student Support Team. Please keep your ticket number for reference. To follow up, reply to this email and include your ticket number.";
 
+/* The default wording is written for the form as it is now: one concern per
+   ticket. A ticket that still lists several concerns gets the plural wording
+   instead, for as long as the text has not been edited (see wording()). */
+const DEFAULT_TEXT = {
+  acknowledgment: {
+    body: "Please expect an update based on the processing time below:",
+    afterTable: "Please keep Ticket #{{ticket_id}} in the subject line if you need to reply with additional details."
+  },
+  pending: {
+    body: "Your concern is in the queue and will be picked up by the assigned staff within the processing time listed below."
+  },
+  on_process: {
+    body: "Our team has started working on your concern. We will update you again as soon as it is resolved."
+  }
+};
+/* The same fields for a ticket with several concerns. These are also what the
+   fields said before one concern per ticket, so stored text that still holds
+   them counts as unedited. */
+const PLURAL_TEXT = {
+  acknowledgment: {
+    body: "Because different requests are handled by different teams, please expect updates based on the processing times below:",
+    afterTable: "You may receive separate updates as each concern is resolved. Please keep Ticket #{{ticket_id}} in the subject line if you need to reply with additional details."
+  },
+  pending: {
+    body: "Your concern is in the queue and will be picked up by the assigned staff within the processing times listed below."
+  },
+  on_process: {
+    body: "Our team has started working on your concern. If only some of your concerns are finished, the message below will say which ones are still in progress."
+  }
+};
+
+/* The text of one field for a ticket with one concern or with several. Words
+   typed in the editor are always used as they are. */
+function wording(id, field, value, many) {
+  const single = DEFAULT_TEXT[id] && DEFAULT_TEXT[id][field];
+  if (single === undefined) return value;
+  if (value !== single && value !== PLURAL_TEXT[id][field]) return value;
+  return many ? PLURAL_TEXT[id][field] : single;
+}
+
 const DEFAULT_TEMPLATES = {
   acknowledgment: {
     subject: "Student Concern Received \u2013 Ticket #{{ticket_id}}",
     greeting: "Hi {{first_name}}!",
     heading: "We received your concern",
     intro: "Thank you for reaching out to us. We have logged your submission for {{program}} under Ticket #{{ticket_id}}.",
-    body: "Because different requests are handled by different teams, please expect updates based on the processing times below:",
-    afterTable: "You may receive separate updates as each concern is resolved. Please keep Ticket #{{ticket_id}} in the subject line if you need to reply with additional details.",
+    body: DEFAULT_TEXT.acknowledgment.body,
+    afterTable: DEFAULT_TEXT.acknowledgment.afterTable,
     closing: "Best regards,\nStudent Support Team",
     footer: FOOTER,
     showDetails: true
@@ -305,7 +370,7 @@ const DEFAULT_TEMPLATES = {
     greeting: "Hi {{first_name}}!",
     heading: "Your concern is pending review",
     intro: "This is an update on your concern.",
-    body: "Your concern is in the queue and will be picked up by the assigned staff within the processing times listed below.",
+    body: DEFAULT_TEXT.pending.body,
     closing: "Best regards,\nStudent Support Team",
     footer: FOOTER,
     showDetails: true
@@ -327,7 +392,7 @@ const DEFAULT_TEMPLATES = {
     greeting: "Hi {{first_name}}!",
     heading: "Your concern is being processed",
     intro: "This is an update on your concern.",
-    body: "Our team has started working on your concern. If only some of your concerns are finished, the message below will say which ones are still in progress.",
+    body: DEFAULT_TEXT.on_process.body,
     closing: "Best regards,\nStudent Support Team",
     footer: FOOTER,
     showDetails: true
@@ -499,12 +564,12 @@ function paragraphs(value) {
 
 /* The order of the parts of each notice. */
 const SECTIONS = {
-  acknowledgment: ["greeting", "heading", "intro", "ticket", "body", "concerns", "afterTable", "concernText", "details", "closing"],
+  acknowledgment: ["greeting", "heading", "intro", "ticket", "body", "concerns", "afterTable", "concernText", "answers", "details", "closing"],
   pending: ["greeting", "heading", "intro", "ticket", "pill", "body", "message", "concerns", "details", "closing"],
   needs_more: ["greeting", "heading", "intro", "ticket", "pill", "body", "message", "button", "hint", "concerns", "details", "closing"],
   on_process: ["greeting", "heading", "intro", "ticket", "pill", "body", "message", "concerns", "details", "closing"],
   resolved: ["greeting", "heading", "intro", "ticket", "pill", "body", "message", "note", "concerns", "details", "closing"],
-  new_ticket: ["heading", "intro", "ticket", "concerns", "details", "concernText", "button", "note"]
+  new_ticket: ["heading", "intro", "ticket", "concerns", "concernText", "answers", "details", "button", "note"]
 };
 const MESSAGE_LABEL = {
   pending: "Message",
@@ -519,6 +584,14 @@ const CONCERNS_LABEL = {
   on_process: "Concerns covered by this ticket",
   resolved: "Concerns covered by this ticket",
   new_ticket: "Concerns and processing times"
+};
+/* The same heading for a ticket with a single concern (the form as it is now) */
+const CONCERNS_LABEL_ONE = {
+  pending: "Your concern",
+  needs_more: "Your concern",
+  on_process: "Your concern",
+  resolved: "Your concern",
+  new_ticket: "Concern and processing time"
 };
 const NO_MESSAGE = "No additional message was provided.";
 
@@ -559,7 +632,8 @@ function adminDetails(ticket) {
 
 function concernSummary(rows) {
   if (!rows.length) return "";
-  return rows[0].category + (rows.length > 1 ? ` +${rows.length - 1} more` : "");
+  const subs = subCategoriesOf(rows[0]);
+  return rows[0].category + (subs.length ? ` \u203a ${subs[0]}` : "") + (rows.length > 1 ? ` +${rows.length - 1} more` : "");
 }
 
 /* Builds { subject, text, html } for one ticket. Every value is escaped here,
@@ -570,7 +644,11 @@ function render(id, ticket, template, extra = {}) {
   const tpl = template || base;
   const isStaff = id === "new_ticket";
   const status = text(extra.status) || text(ticket.status);
-  const rows = Array.isArray(extra.concernRows) ? extra.concernRows : lib.categoryRows(ticket.concerns);
+  const rows = Array.isArray(extra.concernRows) ? extra.concernRows : lib.categoryRows(ticket.concerns, null, ticket.subCategories);
+  const many = rows.length > 1;
+  const answers = (Array.isArray(ticket.answers) ? ticket.answers : [])
+    .filter(a => a && text(a.value))
+    .map(a => ({ label: text(a.label), value: text(a.value) }));
   const program = text(ticket.program);
   const vars = {
     student: ticket.student,
@@ -597,8 +675,8 @@ function render(id, ticket, template, extra = {}) {
   const greeting = fill(tpl.greeting, vars).trim() || fill(base.greeting, vars);
   const heading = fill(tpl.heading, vars).trim() || fill(base.heading, vars);
   const intro = paragraphs(fill(introText, vars));
-  const body = paragraphs(fill(tpl.body, vars));
-  const afterTable = paragraphs(fill(tpl.afterTable, vars));
+  const body = paragraphs(fill(wording(id, "body", tpl.body, many), vars));
+  const afterTable = paragraphs(fill(wording(id, "afterTable", tpl.afterTable, many), vars));
   const buttonLabel = fill(tpl.buttonLabel, vars).trim();
   const buttonUrl = isStaff ? vars.sheet_url : vars.upload_url;
   const button = buttonLabel && buttonUrl ? { label: buttonLabel, url: buttonUrl, margin: isStaff ? "22px 0" : "20px 0" } : null;
@@ -644,10 +722,9 @@ function render(id, ticket, template, extra = {}) {
       add(note ? `<div style="font-size:12px;color:${MUTED};">${esc(note)}</div>` : "", note);
     } else if (section === "concerns") {
       if (!rows.length) continue;
-      if (CONCERNS_LABEL[id]) add(labelHtml(CONCERNS_LABEL[id]), CONCERNS_LABEL[id]);
-      add(concernsTableHtml(rows, isStaff), rows.map(r =>
-        `${r.category} \u2014 ${lib.processingLabel(r.processing)}` + (isStaff ? ` \u2014 assigned to ${(r.handlers || []).join(" / ")}` : "")
-      ).join("\n"));
+      const label = many ? CONCERNS_LABEL[id] : (CONCERNS_LABEL_ONE[id] || CONCERNS_LABEL[id]);
+      if (label) add(labelHtml(label), label);
+      add(concernsTableHtml(rows, isStaff), rows.map(r => concernLine(r, isStaff)).join("\n"));
     } else if (section === "afterTable") {
       afterTable.forEach(p => add(
         `<p style="margin:0 0 12px;">${emphasize(esc(p), text(ticket.ticketId), "", false).replace(/\n/g, "<br>")}</p>`,
@@ -658,6 +735,13 @@ function render(id, ticket, template, extra = {}) {
       if (!description) continue;
       const label = isStaff ? "Concern" : "Your concern (as submitted)";
       add(labelHtml(label) + boxHtml(description), `${label}\n${description}`);
+    } else if (section === "answers") {
+      if (!answers.length) continue;
+      const label = isStaff ? "Details from the form" : "Details you submitted";
+      add(
+        labelHtml(label) + detailsTableHtml(answers.map(a => [a.label, answerHtml(a.value)])),
+        `${label}\n` + answers.map(a => `${a.label}: ${a.value}`).join("\n")
+      );
     } else if (section === "details") {
       if (!details.length) continue;
       if (!isStaff) add(labelHtml("Ticket details"), "Ticket details");
@@ -705,7 +789,8 @@ async function newTicketMail(ticket, sheetUrl, template) {
   return render("new_ticket", ticket, template || await getTemplate("new_ticket"), { sheetUrl, concernRows: ticket.concernRows });
 }
 
-/* What the editor shows: the same renderer, with a sample ticket. */
+/* What the editor shows: the same renderer, with a sample ticket shaped like
+   an answer of the current form (one concern, a sub-category, extra details). */
 const SAMPLE_TICKET = {
   ticketId: "TKT-2026-0001",
   student: "Ana Reyes",
@@ -713,11 +798,17 @@ const SAMPLE_TICKET = {
   phone: "0917 123 4567",
   program: "BSIT",
   batch: "12",
-  concerns: "Learning Management System (LMS), Certificate Requests and Concerns",
-  description: "I cannot open the LMS, and I also need a certificate of enrollment.\nReference number: OR-9988",
+  concerns: "Learning Management System (LMS)",
+  subCategories: ["Cannot access quiz"],
+  description: "I cannot open the quiz for Module 3.\nReference number: OR-9988",
+  answers: [
+    { label: "LMS username/Full Name/Email", value: "ana.reyes" },
+    { label: "Quiz number/Module/Video", value: "Quiz 3 / Module 3" },
+    { label: "Level of Urgency", value: "Urgent" }
+  ],
   submitted: "2026-12-03 10:30",
-  processingTime: "3-6 weeks",
-  targetDate: "2026-12-24",
+  processingTime: "within 24 hours",
+  targetDate: "2026-12-04",
   statusUpdated: "2026-12-03 15:24",
   attachments: ["https://drive.google.com/file/d/abc"]
 };
@@ -741,7 +832,7 @@ const SAMPLE_EXTRA = {
 };
 
 function previewMail(id, template) {
-  return render(id, SAMPLE_TICKET, template, { ...SAMPLE_EXTRA[id], concernRows: lib.categoryRows(SAMPLE_TICKET.concerns) });
+  return render(id, SAMPLE_TICKET, template, { ...SAMPLE_EXTRA[id], concernRows: lib.categoryRows(SAMPLE_TICKET.concerns, null, SAMPLE_TICKET.subCategories) });
 }
 
 module.exports = {

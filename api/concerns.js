@@ -489,8 +489,11 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
   const map = buildHeaderMap(resp.headers);
   const col = {};
   MANAGED_COLUMNS.forEach(name => { col[camel(name)] = map.byName[norm(name)] !== undefined ? map.byName[norm(name)] : -1; });
-  const form = {};
-  Object.keys(FORM_FIELDS).forEach(key => { form[key] = lib.findCol(map.byName, FORM_FIELDS[key]); });
+  // the form's own questions, found by their header (never by position)
+  const formCols = lib.formColumns(resp.headers);
+  const field = (values, key) => (formCols.base[key] >= 0 ? text(at(values, formCols.base[key])) : "");
+  // the timestamp may arrive as a Sheets serial number, which must stay a number
+  const rawField = (values, key) => (formCols.base[key] >= 0 ? at(values, formCols.base[key]) : "");
   const mailCols = emailCols(map);
 
   const categories = readCategories(catSheet);
@@ -527,9 +530,10 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
     }
     const status = text(at(values, col.status)) || STATUS_PENDING;
     const targetDate = toDate(at(values, col.targetDate));
-    const submitted = toDate(at(values, form.timestamp));
+    const submitted = toDate(rawField(values, "timestamp"));
     const resolvedAt = toDate(at(values, col.resolvedAt));
-    const concerns = text(at(values, form.category));
+    const concerns = field(values, "category");
+    const form = lib.formAnswers(values, formCols);
     const endOfTarget = targetDate ? new Date(targetDate.getTime()) : null;
     if (endOfTarget) endOfTarget.setUTCHours(23, 59, 59, 999);
     const lastEmailSent = toDate(at(values, col.lastEmailSent));
@@ -538,14 +542,16 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
       ticketId,
       status,
       submitted: fmtDateTime(submitted),
-      student: text(at(values, form.fullName)),
+      student: field(values, "fullName"),
       email,
-      phone: text(at(values, form.phone)),
-      program: text(at(values, form.program)),
-      batch: text(at(values, form.batch)),
+      phone: field(values, "phone"),
+      program: field(values, "program"),
+      batch: field(values, "batch"),
       concerns,
-      description: text(at(values, form.description)),
-      attachments: urls(at(values, form.upload)),
+      description: form.description,
+      subCategories: form.subCategories,
+      answers: form.answers,
+      attachments: urls(field(values, "upload")),
       processingTime: text(at(values, col.processingTime)),
       targetDate: targetDate ? fmtDate(targetDate) : (status === STATUS_NEEDS_INFO ? "Waiting for proof" : ""),
       overdue: status !== STATUS_RESOLVED && !!targetDate && targetDate.getTime() < todayStart.getTime(),
@@ -867,7 +873,7 @@ async function processSheet({ title }) {
         result.errors.push({ ticketId, error: "The ticket has no student e-mail address." });
         continue;
       }
-      const concernRows = lib.categoryRows(ticket.concerns, info);
+      const concernRows = lib.categoryRows(ticket.concerns, info, ticket.subCategories);
       const sent = await mailer.sendMail({ to: ticket.email, toName: ticket.student, ...(await mailer.acknowledgmentMail({ ...ticket, concernRows })) });
       if (!sent.ok) {
         const failure = { ticketId, error: sent.error };
@@ -889,7 +895,7 @@ async function processSheet({ title }) {
       const gid = Object.keys(staffEmails).length ? await tabGid(title) : "";
       for (const item of createdRows) {
         const ticket = lib.ticketFromRow(item.row, grid);
-        const rows = lib.categoryRows(ticket.concerns, info);
+        const rows = lib.categoryRows(ticket.concerns, info, ticket.subCategories);
         for (const person of noticeRecipients(rows, staffEmails).slice(0, 10)) {
           const mail = await mailer.newTicketMail({ ...ticket, concernRows: rows }, sheetRowUrl(item.row.rowNumber, gid));
           const sent = await mailer.sendMail({ to: person.email, toName: person.name, ...mail });
@@ -980,7 +986,7 @@ async function handleAction(req, res, user) {
   const row = lib.findTicketRow(grid, ticketId);
   if (!row) return json(res, 404, { error: "Ticket not found" });
   const ticket = lib.ticketFromRow(row, grid);
-  const concernRows = lib.categoryRows(ticket.concerns, await readCategoryInfo());
+  const concernRows = lib.categoryRows(ticket.concerns, await readCategoryInfo(), ticket.subCategories);
   const idx = grid.index;
   const stamp = fmtStamp(lib.nowWall());
 

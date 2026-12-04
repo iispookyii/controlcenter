@@ -98,9 +98,9 @@ test("the default templates send the six notices", async () => {
     "We received your concern",
     "Thank you for reaching out to us. We have logged your submission under Ticket #TKT-2026-0001.",
     "Ticket number: TKT-2026-0001",
-    "Because different requests are handled by different teams, please expect updates based on the processing times below:",
+    "Please expect an update based on the processing time below:",
     "Certificate \u2014 3-6 weeks",
-    "You may receive separate updates as each concern is resolved. Please keep Ticket #TKT-2026-0001 in the subject line if you need to reply with additional details.",
+    "Please keep Ticket #TKT-2026-0001 in the subject line if you need to reply with additional details.",
     "Ticket details",
     ["Ticket number: TKT-2026-0001", "Date submitted: Dec 3, 2026, 10:00 AM", "Current status: Pending"].join("\n"),
     "Best regards,\nStudent Support Team",
@@ -132,7 +132,7 @@ test("the default templates send the six notices", async () => {
     "Send your ID.",
     `Upload your proof: ${UPLOAD_URL}`,
     "You may upload a photo, video or PDF (up to 3 MB), or paste a link to a file.",
-    "Concerns covered by this ticket",
+    "Your concern",
     "Certificate \u2014 3-6 weeks",
     "Ticket details",
     ["Ticket number: TKT-2026-0001", "Date submitted: Dec 3, 2026, 10:00 AM", "Current status: Needs More Proof/Details"].join("\n"),
@@ -158,7 +158,7 @@ test("the default templates send the six notices", async () => {
     "New ticket for your attention",
     "A new student concern needs your attention.",
     "Ticket number: TKT-2026-0001",
-    "Concerns and processing times",
+    "Concern and processing time",
     "Certificate \u2014 3-6 weeks \u2014 assigned to Mon / Eds / Abi",
     ["Ticket number: TKT-2026-0001", "Student: Juan Dela Cruz", "Target date: Dec 31, 2026", "Submitted: Dec 3, 2026, 10:00 AM"].join("\n"),
     `Open in Google Sheets: ${SHEET_URL}`,
@@ -223,6 +223,10 @@ test("every concern carries its processing time and the staff assigned to it", (
   assert.deepEqual(m.lib.categoryRows("Enrollment", sheet), [
     { category: "Enrollment", processing: "24 hours", days: 2, handlers: ["Ana"] }
   ]);
+  // the form asks for one concern per ticket: its sub-categories belong to that row
+  const withSubs = m.lib.categoryRows("Learning Management System (LMS)", null, ["Cannot access quiz", " Video not loading "]);
+  assert.deepEqual(withSubs[0].subCategories, ["Cannot access quiz", "Video not loading"]);
+  assert.equal(m.lib.categoryRows("Learning Management System (LMS), Renewal", null, ["Cannot access quiz"])[0].subCategories, undefined);
   // and its shorthand is written the way the approved table reads
   assert.equal(m.lib.processingLabel("24 hours"), "within 24 hours");
   assert.equal(m.lib.processingLabel("48 hours"), "within 48 hours");
@@ -242,6 +246,82 @@ test("the concerns table of a notice lists every concern of the ticket", async (
   const staff = await m.mailer.newTicketMail(ticket, SHEET_URL);
   assert.equal(staff.subject, "[New ticket TKT-2026-0001] Learning Management System (LMS) +1 more - Juan Dela Cruz");
   assert.match(staff.text, /Learning Management System \(LMS\) \u2014 within 24 hours \u2014 assigned to Ten \/ Sarah \/ Eds \/ Sir Jun\nCertificate Requests and Concerns \u2014 3-6 weeks \u2014 assigned to Mon \/ Eds \/ Abi/);
+  // several concerns keep the plural headings
+  assert.match(staff.text, /Concerns and processing times/);
+  assert.match((await m.mailer.pendingMail(ticket, "")).text, /Concerns covered by this ticket/);
+});
+
+test("a notice shows the sub-categories and the other answers of the form", async () => {
+  const m = load();
+  const ticket = {
+    ...TICKET,
+    concerns: "Learning Management System (LMS)",
+    subCategories: ["Cannot access quiz", "Video not loading"],
+    description: "I cannot open the quiz.",
+    answers: [
+      { label: "LMS username/Full Name/Email", value: "juan.delacruz" },
+      { label: "Level of Urgency", value: "Urgent" },
+      { label: "Facebook Link, Number, And Address", value: "https://facebook.com/juan" }
+    ]
+  };
+
+  const ack = await m.mailer.acknowledgmentMail(ticket);
+  assert.match(ack.text, /Learning Management System \(LMS\) \u203a Cannot access quiz, Video not loading \u2014 within 24 hours/);
+  assert.match(ack.text, /Your concern \(as submitted\)\nI cannot open the quiz\./);
+  assert.match(ack.text, /Details you submitted\nLMS username\/Full Name\/Email: juan\.delacruz\nLevel of Urgency: Urgent\nFacebook Link, Number, And Address: https:\/\/facebook\.com\/juan/);
+  assert.match(ack.html, /Learning Management System \(LMS\)<div style="color:#64748b;font-size:13px;">\u203a Cannot access quiz<\/div>/);
+  assert.match(ack.html, /<a href="https:\/\/facebook\.com\/juan" style="color:#0a879e;">https:\/\/facebook\.com\/juan<\/a>/);
+
+  const staff = await m.mailer.newTicketMail(ticket, SHEET_URL);
+  assert.equal(staff.subject, "[New ticket TKT-2026-0001] Learning Management System (LMS) \u203a Cannot access quiz - Juan Dela Cruz");
+  assert.match(staff.text, /Learning Management System \(LMS\) \u203a Cannot access quiz, Video not loading \u2014 within 24 hours \u2014 assigned to Ten \/ Sarah \/ Eds \/ Sir Jun/);
+  assert.match(staff.text, /Concern\nI cannot open the quiz\.\n\nDetails from the form\n/);
+  assert.ok(staff.text.indexOf("Details from the form") < staff.text.indexOf("Ticket number: TKT-2026-0001\nStudent:"), "what was submitted comes before the ticket details");
+
+  // every status notice names the sub-category; only the first repeats the answers
+  const pending = await m.mailer.pendingMail(ticket, "");
+  assert.match(pending.text, /Learning Management System \(LMS\) \u203a Cannot access quiz, Video not loading \u2014 within 24 hours/);
+  assert.ok(!pending.text.includes("Details you submitted"));
+
+  // nothing to show: no empty block
+  const plain = await m.mailer.acknowledgmentMail(TICKET);
+  assert.ok(!plain.text.includes("Details you submitted"));
+  assert.ok(!plain.text.includes("\u203a"));
+});
+
+test("the default wording follows the number of concerns; typed words are kept", async () => {
+  const m = load();
+  const two = { ...TICKET, concerns: "Learning Management System (LMS), Certificate Requests and Concerns" };
+
+  const one = await m.mailer.acknowledgmentMail(TICKET);
+  assert.match(one.text, /Please expect an update based on the processing time below:/);
+  assert.match(one.text, /Please keep Ticket #TKT-2026-0001 in the subject line/);
+  const both = await m.mailer.acknowledgmentMail(two);
+  assert.match(both.text, /Because different requests are handled by different teams, please expect updates based on the processing times below:/);
+  assert.match(both.text, /You may receive separate updates as each concern is resolved\./);
+
+  assert.match((await m.mailer.pendingMail(TICKET, "")).text, /within the processing time listed below\./);
+  assert.match((await m.mailer.pendingMail(two, "")).text, /within the processing times listed below\./);
+  assert.match((await m.mailer.onProcessMail(TICKET, "")).text, /We will update you again as soon as it is resolved\./);
+  assert.match((await m.mailer.onProcessMail(two, "")).text, /If only some of your concerns are finished/);
+
+  // stored text that still holds the earlier default has not been edited
+  await m.store.create("concerns_templates", {
+    id: "acknowledgment",
+    template: {
+      ...m.mailer.DEFAULT_TEMPLATES.acknowledgment,
+      body: "Because different requests are handled by different teams, please expect updates based on the processing times below:"
+    }
+  });
+  assert.match((await m.mailer.acknowledgmentMail(TICKET)).text, /Please expect an update based on the processing time below:/);
+
+  // words typed in the editor are used as they are
+  await m.store.update("concerns_templates", "acknowledgment", {
+    template: { ...m.mailer.DEFAULT_TEMPLATES.acknowledgment, body: "Our team will reply soon." }
+  });
+  const custom = await m.mailer.acknowledgmentMail(two);
+  assert.match(custom.text, /Our team will reply soon\./);
+  assert.ok(!custom.text.includes("processing times below"));
 });
 
 /* ---------- the stored text ---------- */
@@ -516,7 +596,7 @@ test("the preview renders the typed text with a sample ticket and saves nothing"
   // the staff notice previews with the assigned admins and the sheet link
   const staff = await call(m, "POST", "/api/concerns/templates/preview", { id: "new_ticket", template: m.mailer.DEFAULT_TEMPLATES.new_ticket });
   assert.equal(staff.status, 200);
-  assert.equal(staff.data.preview.subject, "[New ticket TKT-2026-0001] Learning Management System (LMS) +1 more - Ana Reyes");
+  assert.equal(staff.data.preview.subject, "[New ticket TKT-2026-0001] Learning Management System (LMS) \u203a Cannot access quiz - Ana Reyes");
   assert.match(staff.data.preview.html, />Open in Google Sheets<\/a>/);
 
   // a half-filled form still previews, with the default for what is missing

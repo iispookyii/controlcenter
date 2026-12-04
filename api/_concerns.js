@@ -41,10 +41,19 @@ const FORM_FIELDS = {
   phone: ["phone"],
   program: ["program"],
   batch: ["batch"],
-  description: ["concern description", "description"],
+  /* The wording of this question changed with the form. Every column that
+     asks it is a description column; the first one that is filled is used. */
+  description: ["concern description", "description", "please explain your concern", "explain your concern"],
   upload: ["upload"],
-  category: ["concern category", "category"]
+  category: ["concern category", "category"],
+  /* One of these per category section of the form:
+     "Please select all concerns that apply, or specify your issue under
+     \"Other\"". A section's preamble may come first, so the text may only be
+     contained in the header. */
+  subCategory: ["please select all concerns", "select all concerns", "sub-category", "sub category", "specific concern"]
 };
+/* The questions that are read by name, not by a list of columns */
+const BASE_FIELDS = ["timestamp", "fullName", "phone", "program", "batch", "category", "upload"];
 
 /* Category -> processing time and SLA, used when the sheet's
    "Concern Categories" tab has no SLA column. Same targets as the Apps
@@ -223,11 +232,13 @@ function defaultHandlers(category) {
    "Assigned admin" column: [{ category, processing, days, handlers }].
    sheet (optional): { sla: { key: { processing, days } }, handlers: { key: [names] } }
    as read from the "Concern Categories" tab; what it does not list falls back
-   to the built-in table above. */
-function categoryRows(categoryText, sheet) {
+   to the built-in table above.
+   subCategories (optional): what the student ticked under the category. The
+   form asks for one concern per ticket, so they belong to that one row. */
+function categoryRows(categoryText, sheet, subCategories) {
   const sla = (sheet && sheet.sla) || {};
   const handlers = (sheet && sheet.handlers) || {};
-  return text(categoryText).split(",").map(text).filter(Boolean).map(category => {
+  const rows = text(categoryText).split(",").map(text).filter(Boolean).map(category => {
     const key = normKey(category);
     const rule = SLA_RULES.find(r => r.test.test(category)) || SLA_DEFAULT;
     const fromSheet = sla[key];
@@ -239,6 +250,9 @@ function categoryRows(categoryText, sheet) {
       handlers: names.slice()
     };
   });
+  const subs = (Array.isArray(subCategories) ? subCategories : []).map(text).filter(Boolean);
+  if (rows.length === 1 && subs.length) rows[0].subCategories = subs;
+  return rows;
 }
 
 /* How a processing time is written to students and staff: the sheet's
@@ -266,11 +280,24 @@ function headerIndex(headers) {
   return map;
 }
 
+/* norm(header) -> every column with that header, in sheet order. The form
+   repeats some questions (one per section), and each copy is its own column. */
+function headerIndexAll(headers) {
+  const all = {};
+  headers.forEach((h, i) => {
+    const k = norm(h);
+    if (!k) return;
+    if (!all[k]) all[k] = [];
+    all[k].push(i);
+  });
+  return all;
+}
+
 async function readGrid(title) {
   const values = await google.sheetsRead(SHEET_ID, title);
   const headers = (values[0] || []).map(v => text(v));
   const rows = values.slice(1).map((cells, i) => ({ rowNumber: i + 2, cells: Array.isArray(cells) ? cells : [] }));
-  return { title, headers, index: headerIndex(headers), rows };
+  return { title, headers, index: headerIndex(headers), cols: formColumns(headers), rows };
 }
 
 function cellOf(row, index, name) {
@@ -291,9 +318,88 @@ function findCol(index, candidates) {
   return -1;
 }
 
+/* Every column that matches one of the candidates, in sheet order.
+   Exact header names first, then headers that start with a candidate; with
+   { contains: true } also headers that only contain one. all: headerIndexAll */
+function findCols(all, candidates, options = {}) {
+  const keys = candidates.map(norm);
+  const found = [];
+  const add = (list) => (list || []).forEach(i => { if (found.indexOf(i) === -1) found.push(i); });
+  keys.forEach(key => { if (all[key]) add(all[key]); });
+  if (!found.length) keys.forEach(key => { for (const header in all) if (header.indexOf(key) === 0) add(all[header]); });
+  if (options.contains) keys.forEach(key => { for (const header in all) if (header.indexOf(key) !== -1) add(all[header]); });
+  return found.sort((a, b) => a - b);
+}
+
 function pick(row, index, candidates) {
   const col = findCol(index, candidates);
   return col < 0 ? "" : at(row.cells, col);
+}
+
+/* A form question as a short label for the dashboard and the e-mails:
+   "Please Indicate your LMS username/Full Name/Email" -> "LMS username/Full
+   Name/Email"; "For Refund, please provide the ff. ..." -> "Refund". */
+function answerLabel(header) {
+  const full = text(header).replace(/\s+/g, " ");
+  let label = full
+    .replace(/[,;:]?\s*p?please\s+provide\s+the\s+ff\b.*$/i, "")
+    .replace(/\s+for\s+faster\s+transaction\b.*$/i, "")
+    .replace(/^please\s+/i, "")
+    .replace(/^(?:indicate|provide|choose|select|specify|enter|write|state|type|give|list|describe|explain|upload|attach|send|share)\s+(?:all\s+)?(?:your\s+|the\s+|what\s+|which\s+)?/i, "")
+    .replace(/^for\s+/i, "")
+    .replace(/[\s:;,.]+$/, "")
+    .trim();
+  if (label.length < 4) label = full; // "Please Choose One" keeps its question
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+/* The columns of a response tab that hold the form's answers, resolved once
+   per header row. Nothing depends on the position of a column: a question the
+   form adds later is picked up by its header, and a question it repeats in
+   several sections is read from every copy.
+     base:        { timestamp, fullName, phone, program, batch, category, upload }
+     description: every column that asks for the description
+     subCategory: every "select all concerns that apply" column
+     others:      [{ index, label }] — the remaining questions */
+function formColumns(headers) {
+  const list = Array.isArray(headers) ? headers : [];
+  const index = headerIndex(list);
+  const all = headerIndexAll(list);
+  const base = {};
+  BASE_FIELDS.forEach(key => { base[key] = findCol(index, FORM_FIELDS[key]); });
+  const description = findCols(all, FORM_FIELDS.description);
+  const subCategory = findCols(all, FORM_FIELDS.subCategory, { contains: true });
+  const taken = new Set(description.concat(subCategory));
+  BASE_FIELDS.forEach(key => { if (base[key] >= 0) taken.add(base[key]); });
+  // the student's own address, and the columns this system manages
+  list.forEach((h, i) => { const k = norm(h); if (k === "email address" || k === "email") taken.add(i); });
+  MANAGED_COLUMNS.forEach(name => (all[norm(name)] || []).forEach(i => taken.add(i)));
+  const others = [];
+  list.forEach((h, i) => { if (norm(h) && !taken.has(i)) others.push({ index: i, label: answerLabel(h) }); });
+  return { base, description, subCategory, others };
+}
+
+/* What one row of answers says: the description (the first description column
+   that is filled), the sub-categories ticked, and every other question that
+   was answered, each with its label. */
+function formAnswers(cells, cols) {
+  const values = Array.isArray(cells) ? cells : [];
+  let description = "";
+  for (const i of cols.description) {
+    const value = text(at(values, i));
+    if (value) { description = value; break; }
+  }
+  const subCategories = [];
+  cols.subCategory.forEach(i => {
+    const value = text(at(values, i));
+    if (value && subCategories.indexOf(value) === -1) subCategories.push(value);
+  });
+  const answers = [];
+  cols.others.forEach(o => {
+    const value = text(at(values, o.index));
+    if (value) answers.push({ label: o.label, value });
+  });
+  return { description, subCategories, answers };
 }
 
 function setCell(row, index, name, value) {
@@ -347,6 +453,7 @@ async function ensureColumns(title, grid, names) {
   await google.sheetsBatchWrite(SHEET_ID, [{ range: google.a1(title, `${google.colLetter(lastUsed + 1)}1`), values: [missing] }]);
   grid.headers = grid.headers.concat(missing);
   grid.index = headerIndex(grid.headers);
+  grid.cols = formColumns(grid.headers);
   return grid;
 }
 
@@ -380,21 +487,27 @@ function studentEmail(row, grid) {
 /* The parts of a row the e-mails and the upload page need */
 function ticketFromRow(row, grid) {
   const index = grid.index;
-  const submitted = toDate(pick(row, index, FORM_FIELDS.timestamp));
+  const cols = grid.cols || formColumns(grid.headers || []);
+  const field = (key) => (cols.base[key] >= 0 ? text(at(row.cells, cols.base[key])) : "");
+  const form = formAnswers(row.cells, cols);
+  // the timestamp may arrive as a Sheets serial number, which must stay a number
+  const submitted = toDate(cols.base.timestamp >= 0 ? at(row.cells, cols.base.timestamp) : "");
   const target = toDate(cellOf(row, index, "Target Date"));
   return {
     ticketId: text(cellOf(row, index, "Ticket ID")),
     status: text(cellOf(row, index, "Status")) || STATUS_PENDING,
     submitted: fmtDateTime(submitted),
     submittedAt: submitted,
-    student: text(pick(row, index, FORM_FIELDS.fullName)),
+    student: field("fullName"),
     email: studentEmail(row, grid),
-    phone: text(pick(row, index, FORM_FIELDS.phone)),
-    program: text(pick(row, index, FORM_FIELDS.program)),
-    batch: text(pick(row, index, FORM_FIELDS.batch)),
-    concerns: text(pick(row, index, FORM_FIELDS.category)),
-    description: text(pick(row, index, FORM_FIELDS.description)),
-    attachments: urls(pick(row, index, FORM_FIELDS.upload)),
+    phone: field("phone"),
+    program: field("program"),
+    batch: field("batch"),
+    concerns: field("category"),
+    description: form.description,
+    subCategories: form.subCategories,
+    answers: form.answers,
+    attachments: urls(field("upload")),
     processingTime: text(cellOf(row, index, "Processing Time")),
     targetDate: target ? fmtDate(target) : "",
     message: text(cellOf(row, index, "Message to Student")),
@@ -525,9 +638,14 @@ module.exports = {
   slaFor,
   nextTicketId,
   headerIndex,
+  headerIndexAll,
   readGrid,
   cellOf,
   findCol,
+  findCols,
+  answerLabel,
+  formColumns,
+  formAnswers,
   pick,
   setCell,
   safeText,
