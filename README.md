@@ -33,6 +33,8 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/_lock.js` | Short-lived lease, so two requests never create the same ticket twice |
 | `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |
 | `js/apiClient.js` | API fetch client with localStorage fallback (works offline) |
+| `js/concernsReport.js` | Student Concerns **Report** tab: KPI per staff (complexity + urgency points), the lists for a date range, and the PDF |
+| `js/pdf.js` | Minimal PDF writer with no dependencies: headings, paragraphs, summary cards and tables that break across pages |
 | `vercel.json` | Routes `/api/*` to serverless functions |
 
 ### Tests
@@ -42,7 +44,7 @@ Office management system with **backend API + database** (Vercel serverless func
 The API stores all records in **Supabase (Postgres)** when the environment variables below are set. Without them it falls back to `db.json` (localhost) or memory (serverless), and the dashboard footer shows **"No database — connect Supabase"**.
 
 ### Setup
-1. Create a Supabase project → **SQL Editor** → paste and run [`supabase/schema.sql`](supabase/schema.sql) (creates `public.cc_records`).
+1. Create a Supabase project → **SQL Editor** → paste and run [`supabase/schema.sql`](supabase/schema.sql) (creates `public.cc_records`). Running it again on an existing table adds what is new, for example the unique index on the e-mail address of `admins` and `users`. A database that already holds two records of the same e-mail needs those removed first: the `delete … using …` statement in the schema file keeps the oldest record of each address.
 2. Vercel → **Project → Settings → Environment Variables** → add for Production, Preview and Development:
    - `SUPABASE_URL` — Project Settings → Data API → Project URL
    - `SUPABASE_SERVICE_ROLE_KEY` — Project Settings → API Keys → `service_role` (server-only; never put it in the frontend)
@@ -68,9 +70,9 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Overtime** | OT / offset requests |
 | **Student Invoices & Refunds** | Two tabs, **INVOICE** and **REFUND**, read live from the Google Sheet **REFUND AND INVOICE REQUEST**: the requests of the forms and the tracking tabs of the staff. A request can be given a status, encoded into the tracking tab (the REFUND tab computes 5%, convenience fee and refund amount) and edited; every change is written back to the sheet |
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |
-| **Student Concerns** | In-system dashboard of the student concern tickets: open and resolved concerns, summary counts, weekly / monthly / yearly / all-time KPI per staff, and the student form. Staff can mark a ticket On-Process, ask for more proof (the student gets an e-mail with an upload link) or resolve it (the student gets an e-mail, optionally with a picture); each of these e-mails the student. Data is read live from the Google Sheet. |
+| **Student Concerns** | In-system dashboard of the student concern tickets: open and resolved concerns (each with Program / Batch, Concern Category and Attachment filters), summary counts, weekly / monthly / yearly / all-time KPI per staff, a **Report** tab (KPI per staff for a chosen date range, downloadable as PDF), and the student form. Staff can mark a ticket On-Process, ask for more proof (the student gets an e-mail with an upload link) or resolve it (the student gets an e-mail, optionally with a picture); each of these e-mails the student. Data is read live from the Google Sheet. |
 | **Audit Logs** | Every action recorded |
-| **Admins** | Add / edit / block-unblock / delete admin accounts; menu permissions (including Student Concerns) |
+| **Admins** | Add / edit / block-unblock / delete admin accounts; menu permissions (including Student Concerns). The Add Admin and Edit Permissions windows have a **Select all** / **Deselect all** button above the menu checkboxes. The table shows one row per e-mail address, with Block, Edit Perms and Delete on one line; Delete and Block reach every record of that e-mail |
 
 ### Student Concerns
 The dashboard is part of this system and reads the Google Sheet live. Reading needs no Google account: the sheet is read through Google's public visualization endpoint, so the dashboard works while the sheet is shared as "Anyone with the link can view".
@@ -105,7 +107,9 @@ The layout is the ACTI letterhead: the seal, "ACTI, INC.", the institute name an
 **The upload link** needs no sign-in. It carries a signature of the ticket number and an expiry date (30 days), so nobody can guess a link for another ticket, and it stops working after it expires.
 
 - **Data source:** the Google Sheet, read by `api/concerns.js` (server-side, so the sheet link is never exposed to the browser). The newest `Form Responses N` tab that has a `Concern Category` column is used.
-- **Shown:** total / pending / needs-proof / on-process / resolved / overdue counts, the open concerns queue, the resolved list, a detail view per ticket with the staff actions, and KPI per staff (resolved, Low / Medium / High, points, on time, average days) for this week, this month, this year and all time.
+- **Shown:** total / pending / needs-proof / on-process / resolved / overdue counts, the open concerns queue, the resolved list, a detail view per ticket with the staff actions, and KPI per staff (resolved, Low / Medium / High, complexity points, on time, average days) for this week, this month, this year and all time. Both lists can be narrowed by **Program / Batch**, **Concern Category** and **Attachment**; the attachment links say "View" and the button of a row says "Manage".
+
+**Report tab.** Pick a date range (this month by default) and press **Download PDF**. The PDF holds the summary counts, the KPI per staff and the lists of resolved, on-process, needs-more-proof and pending concerns with their admins. The **KPI indicator** of a staff member is the total of the complexity points and the urgency points of the tickets they resolved in the period (Low = 1, Medium = 2, High = 3); **Demands** is the number of tickets they resolved. A resolved concern belongs to the period when it was resolved, an open concern when it was submitted; open concerns submitted outside the period are listed at the end, so nothing is hidden. The admin of an open concern is the category's "Can be handled by"; the admin of a resolved concern is who resolved it. Urgency is the student's answer to "Level of Urgency": its wording gives the level ("Urgent" = High, "Moderately urgent" = Medium, "Not urgent" = Low, …). An answer outside the list, or no answer, counts as Medium, and the PDF says so. The report is made in the browser by `js/concernsReport.js` and `js/pdf.js`; no file is sent anywhere.
 - **Student form:** the **Submit a Concern** tab shows the Google Form inside the system as soon as the form answers without a Google sign-in (Google refuses to show its sign-in page inside a frame). Until then the tab explains what to change in Google Forms and links to the form. Answers always land in the sheet's `Form Responses` tab.
 - **Sharing:** when the sheet is shared as **"Anyone with the link can view"**, the dashboard reads it through the public link (no Google credentials needed). When the sheet is **restricted**, the service account reads it instead, so the sheet can stay private as long as the service account is an **Editor** on it. Without either, the dashboard shows "The Google Sheet is not shared".
 - **Access:** super admins, or admins whose menu permissions include Student Concerns.

@@ -23,6 +23,18 @@ function sameEmail(a, b) {
   return String(a || "").toLowerCase() === String(b || "").toLowerCase();
 }
 
+/* The database refuses a second record with the same e-mail (unique index) */
+function isConflict(e) {
+  return !!e && (e.status === 409 || /\b409\b/.test(String(e.message || "")));
+}
+
+/* Every record of a collection with an e-mail. A double click once created two
+   admin rows, so an action on one of them must reach the other too. */
+async function allWithEmail(collection, email) {
+  const items = await store.list(collection);
+  return items.filter(item => sameEmail(item.email, email));
+}
+
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, PUT, DELETE, PATCH, OPTIONS");
 
@@ -61,11 +73,22 @@ module.exports = async (req, res) => {
         permissions: Array.isArray(body.permissions) ? body.permissions : [],
         createdAt: new Date().toISOString()
       };
+      // The admin record comes first. Two clicks can arrive together, and both
+      // pass the check above; a unique index on the e-mail (cc_records) makes
+      // the database refuse the second record, which is answered like the check.
+      try { await store.create("admins", admin); }
+      catch (e) {
+        if (isConflict(e)) return json(res, 409, { error: "Admin already exists" });
+        throw e;
+      }
       // also ensure a user record exists
       if (!(await store.find("users", u => sameEmail(u.email, gmail)))) {
-        await store.create("users", { id: uid("u"), email: gmail, name: admin.name, role: "admin", status: "active", createdAt: admin.createdAt });
+        try {
+          await store.create("users", { id: uid("u"), email: gmail, name: admin.name, role: "admin", status: "active", createdAt: admin.createdAt });
+        } catch (e) {
+          if (!isConflict(e)) throw e; // the user record is already there
+        }
       }
-      await store.create("admins", admin);
       await logAudit(user, "admin_added", gmail, `${user.name} added admin ${admin.name}`);
       return json(res, 200, { ok: true, admin });
     }
@@ -92,7 +115,12 @@ module.exports = async (req, res) => {
       if (body.name) updates.name = body.name;
       if (Array.isArray(body.permissions)) updates.permissions = body.permissions;
 
-      const updated = await store.update("admins", id, updates);
+      let updated;
+      try { updated = await store.update("admins", id, updates); }
+      catch (e) {
+        if (isConflict(e)) return json(res, 409, { error: "Email already in use" });
+        throw e;
+      }
       // sync user record
       const linked = await store.find("users", u => sameEmail(u.email, updated.email));
       if (linked && body.name) await store.update("users", linked.id, { name: body.name });
@@ -109,9 +137,13 @@ module.exports = async (req, res) => {
       if (SUPER_ADMINS.includes(String(admin.email || "").toLowerCase())) {
         return json(res, 403, { error: "Cannot delete a super admin owner" });
       }
-      await store.remove("admins", id);
+      // Every record of this e-mail goes: a duplicate left behind would show up
+      // again as a row, and so would the account it was added with.
+      const rows = await allWithEmail("admins", admin.email);
+      for (const row of rows) await store.remove("admins", row.id);
+      for (const row of await allWithEmail("users", admin.email)) await store.remove("users", row.id);
       await logAudit(user, "admin_deleted", admin.email, `${user.name} deleted admin ${admin.name}`);
-      return json(res, 200, { ok: true });
+      return json(res, 200, { ok: true, removed: rows.length });
     }
 
     // ---- PATCH /api/admins/:id/block ----
@@ -128,9 +160,12 @@ module.exports = async (req, res) => {
       }
       const status = body.blocked === true ? "blocked" : "active";
       const updated = await store.update("admins", id, { status });
-      // also block the user record
-      const linked = await store.find("users", u => sameEmail(u.email, admin.email));
-      if (linked) await store.update("users", linked.id, { status });
+      // the other admin records of the same e-mail, when a double click made two
+      for (const row of await allWithEmail("admins", admin.email)) {
+        if (String(row.id) !== String(id)) await store.update("admins", row.id, { status });
+      }
+      // also block the user record(s)
+      for (const row of await allWithEmail("users", admin.email)) await store.update("users", row.id, { status });
 
       await logAudit(user, status === "blocked" ? "admin_blocked" : "admin_unblocked", admin.email, `${user.name} ${status === "blocked" ? "blocked" : "unblocked"} ${admin.name}`);
       return json(res, 200, { ok: true, admin: updated });

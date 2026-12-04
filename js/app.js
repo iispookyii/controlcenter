@@ -4048,7 +4048,7 @@ function renderAdmin(el) {
 
     <div class="card">
       <div class="card-header"><h3>Registered Admins &amp; Assigned Permissions</h3></div>
-      <div class="card-body">
+      <div class="card-body table-scroll">
         <table>
           <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Joined</th><th>Role</th><th>Allowed Menus</th><th>Actions</th></tr></thead>
           <tbody id="adminList"></tbody>
@@ -4057,7 +4057,15 @@ function renderAdmin(el) {
     </div>
   `;
   const t = $q("#adminList");
-  const admins = (state.admins && state.admins.length) ? state.admins : state.users.filter(u => u.role === "admin");
+  const listed = (state.admins && state.admins.length) ? state.admins : state.users.filter(u => u.role === "admin");
+  // One row per e-mail address, whatever the records say
+  const seen = new Set();
+  const admins = listed.filter(a => {
+    const key = String(a.email || "").trim().toLowerCase() || String(a.id);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   t.innerHTML = admins.map(a => {
     const isSuper = SUPER_ADMINS.includes(a.email.toLowerCase());
     const blocked = a.status === "blocked";
@@ -4070,24 +4078,54 @@ function renderAdmin(el) {
       <td>${fmtDate(a.createdAt)}</td>
       <td>${isSuper ? "Super Admin" : "Staff Admin"}</td>
       <td><span style="font-size:0.75rem;color:#475569;">${escapeHtml(permSummary)}</span></td>
-      <td>
+      <td class="admin-actions">
         ${isSuper ? "<span style='font-size:0.75rem;color:var(--ink-dim);'>Owner</span>" : `
-          <button class="btn-sm" onclick="appBlockAdmin('${a.id}', ${!blocked})" style="padding:3px 6px;font-size:0.72rem;">${blocked ? "Unblock" : "Block"}</button>
-          <button class="btn-sm" onclick="appEditAdminModal('${a.id}')" style="padding:3px 6px;font-size:0.72rem;">Edit Perms</button>
-          <button class="btn-sm" onclick="appDeleteAdmin('${a.id}')" style="padding:3px 6px;font-size:0.72rem;color:var(--error);">Delete</button>
+          <div class="admin-actions-row">
+            <button class="btn-sm" onclick="appBlockAdmin('${a.id}', ${!blocked})" style="padding:3px 6px;font-size:0.72rem;">${blocked ? "Unblock" : "Block"}</button>
+            <button class="btn-sm" onclick="appEditAdminModal('${a.id}')" style="padding:3px 6px;font-size:0.72rem;">Edit Perms</button>
+            <button class="btn-sm" onclick="appDeleteAdmin('${a.id}')" style="padding:3px 6px;font-size:0.72rem;color:var(--error);">Delete</button>
+          </div>
         `}
       </td>
     </tr>`;
   }).join("");
 }
 
+/* One admin action at a time. A second click while the first is still being
+   saved used to add the same admin twice. */
+let adminBusy = false;
+
 async function appBlockAdmin(id, blocked) {
+  if (adminBusy) return;
+  adminBusy = true;
   try {
     const admin = await api.blockAdmin(id, blocked);
     audit(admin.status === "blocked" ? "admin_blocked" : "admin_unblocked", admin.email, `${admin.name} ${blocked ? "blocked" : "unblocked"}`);
     notif(currentUser ? currentUser.id : "all", `Admin ${admin.name} ${blocked ? "blocked" : "unblocked"}`, "admin");
-  } catch (errMsg) { alert(errMsg); return; }
+  } catch (errMsg) { alert(adminErrorText(errMsg)); return; }
+  finally { adminBusy = false; }
   renderAdmin($q("#appContent"));
+}
+
+function adminErrorText(err) {
+  return String((err && err.message) || err || "The action failed.");
+}
+
+/* "Select all" / "Deselect all" above the menu checkboxes. The two lists are
+   the Add Admin window (admPerm) and the Edit Permissions window (editAdmPerm). */
+const PERM_LISTS = ["admPerm", "editAdmPerm"];
+
+function permToggleButtons(name) {
+  return `
+          <div class="perm-toggles">
+            <button type="button" class="perm-toggle" onclick="appSetAllPerms('${name}', true)">Select all</button>
+            <button type="button" class="perm-toggle" onclick="appSetAllPerms('${name}', false)">Deselect all</button>
+          </div>`;
+}
+
+function appSetAllPerms(name, checked) {
+  if (!PERM_LISTS.includes(name)) return;
+  $all(`input[name="${name}"]`).forEach(cb => { cb.checked = !!checked; });
 }
 
 function appOpenAdminModal() {
@@ -4108,7 +4146,9 @@ function appOpenAdminModal() {
           </div>
         </div>
 
-        <div class="acti-sheet-section-title" style="margin-top:14px;">Allowed Menus / Module Access</div>
+        <div class="perm-header">
+          <div class="acti-sheet-section-title">Allowed Menus / Module Access</div>${permToggleButtons("admPerm")}
+        </div>
         <div class="permission-matrix">
           ${MODULES.map(m => `
             <label class="perm-check-item">
@@ -4120,7 +4160,7 @@ function appOpenAdminModal() {
       </div>
       <div class="modal-footer">
         <button class="btn-sm" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
-        <button class="btn-sm teal" onclick="appSaveNewAdmin()">Add Admin</button>
+        <button class="btn-sm teal" id="admSaveBtn" onclick="appSaveNewAdmin()">Add Admin</button>
       </div>
     </div>
   `;
@@ -4132,6 +4172,7 @@ function appEditAdminModal(id) {
   if (!admin) return;
   // Staff Enrollment is now part of File Leave: an admin who had "staff" keeps the page
   const currentPerms = (admin.permissions || MODULES.map(m => m.key)).map(k => (k === "staff" ? "leave" : k));
+  const isChecked = (key) => currentPerms.includes(key) || currentPerms.includes("*");
 
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
@@ -4150,11 +4191,13 @@ function appEditAdminModal(id) {
           </div>
         </div>
 
-        <div class="acti-sheet-section-title" style="margin-top:14px;">Menu Access Checkboxes</div>
+        <div class="perm-header">
+          <div class="acti-sheet-section-title">Menu Access Checkboxes</div>${permToggleButtons("editAdmPerm")}
+        </div>
         <div class="permission-matrix">
           ${MODULES.map(m => `
             <label class="perm-check-item">
-              <input type="checkbox" name="editAdmPerm" value="${m.key}" ${currentPerms.includes(m.key) || currentPerms.includes("*") ? 'checked' : ''}>
+              <input type="checkbox" name="editAdmPerm" value="${m.key}" ${isChecked(m.key) ? 'checked' : ''}>
               <span>${m.label}</span>
             </label>
           `).join("")}
@@ -4170,24 +4213,36 @@ function appEditAdminModal(id) {
 }
 
 async function appSaveNewAdmin() {
+  if (adminBusy) return; // the first click is still being saved
   const name = $q("#admName").value.trim();
   const email = $q("#admEmail").value.trim();
   if (!name || !email) { alert("Fill name and email"); return; }
   const checkedBoxes = $all('input[name="admPerm"]:checked');
   const perms = checkedBoxes.map(cb => cb.value);
 
+  const saveBtn = $q("#admSaveBtn");
+  adminBusy = true;
+  if (saveBtn) saveBtn.disabled = true;
   try {
     const admin = await api.addAdmin(email, name);
     admin.permissions = perms;
     try { await api.editAdmin(admin.id, { permissions: perms }); } catch (_) {}
-    const existing = (state.admins || []).find(a => a.email.toLowerCase() === email.toLowerCase());
-    if (existing) existing.permissions = perms;
+    // The list is what the server holds, so the new admin is there at once
+    try { state.admins = await api.listAdminsStrict(); }
+    catch (_) {
+      const existing = (state.admins || []).find(a => a.email.toLowerCase() === email.toLowerCase());
+      if (existing) existing.permissions = perms;
+      else (state.admins = state.admins || []).unshift(admin);
+    }
     audit("admin_added", admin.email, `${admin.name} added with ${perms.length} menu permissions`);
     notif(currentUser ? currentUser.id : "all", `New admin added: ${admin.name}`, "admin");
     persist();
   } catch (errMsg) {
-    alert(errMsg);
+    alert(adminErrorText(errMsg));
     return;
+  } finally {
+    adminBusy = false;
+    if (saveBtn) saveBtn.disabled = false;
   }
   const mod = $q(".modal-overlay");
   if (mod) mod.remove();
@@ -4196,6 +4251,7 @@ async function appSaveNewAdmin() {
 }
 
 async function appSaveAdminPerms(id) {
+  if (adminBusy) return;
   const admin = (state.admins || []).find(a => a.id === id);
   if (!admin) return;
   const name = $q("#editAdmName") ? $q("#editAdmName").value.trim() : admin.name;
@@ -4203,12 +4259,17 @@ async function appSaveAdminPerms(id) {
   const checkedBoxes = $all('input[name="editAdmPerm"]:checked');
   const perms = checkedBoxes.map(cb => cb.value);
 
+  // The server first: when it refuses (an e-mail already in use) nothing changes here
+  adminBusy = true;
+  try { await api.editAdmin(id, { name, email, permissions: perms }); }
+  catch (errMsg) { alert(adminErrorText(errMsg)); return; }
+  finally { adminBusy = false; }
+
   admin.name = name;
   admin.email = email;
   admin.permissions = perms;
   audit("admin_permissions_updated", admin.email, `Updated permissions: ${perms.join(", ")}`);
   persist();
-  try { await api.editAdmin(id, { name, email, permissions: perms }); } catch (_) {}
 
   const mod = $q(".modal-overlay");
   if (mod) mod.remove();
@@ -4217,17 +4278,23 @@ async function appSaveAdminPerms(id) {
 }
 
 async function appDeleteAdmin(id) {
+  if (adminBusy) return;
   const admin = (state.admins || []).find(a => a.id === id) || state.users.find(u => u.id === id);
   if (!admin) { alert("Admin not found"); return; }
   if (SUPER_ADMINS.includes(admin.email.toLowerCase())) { alert("Cannot delete a super admin owner."); return; }
   if (!confirm(`Delete admin ${admin.name} (${admin.email})?`)) return;
+  adminBusy = true;
   try {
     await api.deleteAdmin(id);
-    state.admins = (state.admins || []).filter(a => a.id !== id);
+    // every record of the same e-mail: a duplicate left behind would come back as a row
+    const email = String(admin.email || "").toLowerCase();
+    state.admins = (state.admins || []).filter(a => a.id !== id && String(a.email || "").toLowerCase() !== email);
+    state.users = (state.users || []).filter(u => String(u.email || "").toLowerCase() !== email);
     audit("admin_deleted", admin.email, `deleted admin ${admin.name}`);
     notif(currentUser ? currentUser.id : "all", `Admin deleted: ${admin.name}`, "admin");
     persist();
-  } catch (errMsg) { alert(errMsg); return; }
+  } catch (errMsg) { alert(adminErrorText(errMsg)); return; }
+  finally { adminBusy = false; }
   renderAdmin($q("#appContent"));
 }
 
@@ -4754,9 +4821,11 @@ let concernsData = null;
 let concernsError = "";
 let concernsLoading = false;
 let concernsSearch = "";
+let concernsFilters = { program: "", category: "", attachment: "" }; // Program / Batch, Concern Category, Attachment
 let concernsRequestId = 0;
 let concernsBusy = false;        // a staff action is running
 let concernsNotice = null;       // { text, error } shown after an action
+let concernsReportRange = null;  // { from, to } of the Report tab: this month until changed
 
 const CONCERNS_TABS = [
   ["open", "Open Concerns"],
@@ -4765,6 +4834,7 @@ const CONCERNS_TABS = [
   ["month", "KPI: This Month"],
   ["year", "KPI: This Year"],
   ["all", "KPI: All-Time"],
+  ["report", "Report"],
   ["form", "Submit a Concern"],
   ["templates", "E-mail Templates"]
 ];
@@ -4811,7 +4881,7 @@ async function renderConcerns(el) {
     <div class="module-header">
       <div>
         <h2>Student Concern Dashboard</h2>
-        <div class="sub">Live from the Google Sheet. Open a ticket to update it and e-mail the student.</div>
+        <div class="sub">Live from the Google Sheet. Manage a ticket to update it and e-mail the student.</div>
       </div>
       <div class="card-actions">
         <button class="btn-sm teal" id="concernsRefreshBtn" onclick="appRefreshConcerns()">Refresh</button>
@@ -4927,11 +4997,12 @@ function paintConcerns() {
     : "";
   const body = concernsTab === "open" ? concernsOpenCard()
     : concernsTab === "resolved" ? concernsResolvedCard()
+    : concernsTab === "report" ? concernsReportCard()
     : concernsTab === "form" ? concernsFormCard()
     : concernsKpiCard(concernsTab);
   content.innerHTML = `
     ${notice}
-    ${embedTab ? "" : `
+    ${embedTab || concernsTab === "report" ? "" : `
     <div class="kpi-row">
       ${cards.map(([label, value, cls]) => `
         <div class="kpi ${cls ? "kpi-" + cls : ""}">
@@ -4998,14 +5069,110 @@ function concernsSearchBox() {
   return `<input type="search" class="concerns-search" id="concernsSearch" placeholder="Search ticket, student, concern…" value="${escapeAttr(concernsSearch)}" oninput="appConcernsSearch(this.value)">`;
 }
 
+/* ---------- the three filters of the lists: Program / Batch, Concern Category, Attachment ---------- */
+
+/* The value of the "Program / Batch" cell: "CFAS · Batch 11" */
+function concernsProgramBatch(r) {
+  const code = concernsProgramCode(r.program);
+  const batch = String(r.batch || "").trim();
+  return [code, batch ? "Batch " + batch : ""].filter(Boolean).join(" · ");
+}
+
+/* A ticket can name more than one category ("LMS, Certificate") */
+function concernsCategories(r) {
+  return String(r.concerns || "").split(",").map(v => v.trim()).filter(Boolean);
+}
+
+function concernsHasAttachment(r) {
+  return !!(r.attachments && r.attachments.length);
+}
+
+function concernsFiltersActive() {
+  return !!(concernsFilters.program || concernsFilters.category || concernsFilters.attachment);
+}
+
+/* What the three lists offer: every program (all its batches, then each
+   batch), every category, and the attachment yes / no. Taken from all the
+   tickets, so the choices are the same on the Open and the Resolved tab. */
+function concernsFilterChoices() {
+  const tickets = (concernsData && concernsData.tickets) || [];
+  const programs = new Map(); // code -> Set of batches
+  const categories = new Set();
+  tickets.forEach(r => {
+    const code = concernsProgramCode(r.program);
+    const batch = String(r.batch || "").trim();
+    if (code) {
+      if (!programs.has(code)) programs.set(code, new Set());
+      if (batch) programs.get(code).add(batch);
+    }
+    concernsCategories(r).forEach(c => categories.add(c));
+  });
+  return { programs, categories: Array.from(categories).sort((a, b) => a.localeCompare(b)) };
+}
+
+function concernsMatchesFilters(r) {
+  const f = concernsFilters;
+  if (f.program) {
+    const code = concernsProgramCode(r.program);
+    const batch = String(r.batch || "").trim();
+    if (f.program.indexOf("pb:") === 0) {
+      const rest = f.program.slice(3);
+      const cut = rest.indexOf("|");
+      if (code !== rest.slice(0, cut) || batch !== rest.slice(cut + 1)) return false;
+    } else if (code !== f.program.slice(2)) return false;
+  }
+  if (f.category && concernsCategories(r).indexOf(f.category) === -1) return false;
+  if (f.attachment === "with" && !concernsHasAttachment(r)) return false;
+  if (f.attachment === "without" && concernsHasAttachment(r)) return false;
+  return true;
+}
+
+function concernsFilterBar() {
+  const { programs, categories } = concernsFilterChoices();
+  const f = concernsFilters;
+  const programOptions = [];
+  programs.forEach((batches, code) => {
+    const all = "p:" + code;
+    programOptions.push(`<option value="${escapeAttr(all)}"${f.program === all ? " selected" : ""}>${escapeHtml(code)} (all batches)</option>`);
+    Array.from(batches).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).forEach(batch => {
+      const value = `pb:${code}|${batch}`;
+      programOptions.push(`<option value="${escapeAttr(value)}"${f.program === value ? " selected" : ""}>${escapeHtml(code + " · Batch " + batch)}</option>`);
+    });
+  });
+  const option = (value, label) => `<option value="${escapeAttr(value)}"${f.attachment === value ? " selected" : ""}>${label}</option>`;
+  return `
+    <div class="concerns-filters">
+      <select class="concerns-select" id="concernsFilterProgram" aria-label="Filter by program or batch" onchange="appConcernsFilter('program', this.value)">
+        <option value="">Program / Batch: all</option>
+        ${programOptions.join("")}
+      </select>
+      <select class="concerns-select" id="concernsFilterCategory" aria-label="Filter by concern category" onchange="appConcernsFilter('category', this.value)">
+        <option value="">Concern Category: all</option>
+        ${categories.map(c => `<option value="${escapeAttr(c)}"${f.category === c ? " selected" : ""}>${escapeHtml(c)}</option>`).join("")}
+      </select>
+      <select class="concerns-select" id="concernsFilterAttachment" aria-label="Filter by attachment" onchange="appConcernsFilter('attachment', this.value)">
+        <option value="">Attachment: all</option>
+        ${option("with", "With attachment")}
+        ${option("without", "Without attachment")}
+      </select>
+      ${concernsFiltersActive() ? `<button type="button" class="btn-sm" onclick="appConcernsClearFilters()">Clear filters</button>` : ""}
+    </div>`;
+}
+
 function concernsFiltered(list) {
   const q = concernsSearch.trim().toLowerCase();
-  if (!q) return list;
-  return list.filter(r =>
-    [r.ticketId, r.student, r.email, r.phone, r.program, r.batch, r.concerns, r.description, r.handlers, r.status, r.resolvedBy]
+  return list.filter(r => {
+    if (!concernsMatchesFilters(r)) return false;
+    if (!q) return true;
+    return [r.ticketId, r.student, r.email, r.phone, r.program, r.batch, r.concerns, r.description, r.handlers, r.status, r.resolvedBy]
       .concat(concernsSubCategories(r), (r.answers || []).map(a => `${a && a.label ? a.label : ""} ${a && a.value ? a.value : ""}`))
-      .some(v => String(v || "").toLowerCase().includes(q))
-  );
+      .some(v => String(v || "").toLowerCase().includes(q));
+  });
+}
+
+/* "Showing 3 of 12 open concerns." — only when a filter or the search narrows the list */
+function concernsCountNote(rows, all, label) {
+  return rows.length < all.length ? `<p class="hint concerns-count">Showing ${rows.length} of ${all.length} ${label}.</p>` : "";
 }
 
 /* What the student ticked under the category ("Cannot access quiz") */
@@ -5075,7 +5242,7 @@ function concernsDescriptionCell(r) {
 /* The button at the end of every row: opens the ticket window, where the
    staff actions are */
 function concernsOpenButton(r) {
-  return `<button type="button" class="btn-sm" onclick="appConcernsDetail('${escapeAttr(r.ticketId)}')">Open</button>`;
+  return `<button type="button" class="btn-sm" onclick="appConcernsDetail('${escapeAttr(r.ticketId)}')">Manage</button>`;
 }
 
 function concernsOpenCard() {
@@ -5085,7 +5252,10 @@ function concernsOpenCard() {
         <h3>Open Concerns</h3>
         <div class="card-actions">${concernsSearchBox()}</div>
       </div>
-      <div class="card-body concerns-table-wrap" id="concernsList">${concernsOpenTable()}</div>
+      <div class="card-body concerns-table-wrap">
+        <div id="concernsFilters">${concernsFilterBar()}</div>
+        <div id="concernsList">${concernsOpenTable()}</div>
+      </div>
     </div>`;
 }
 
@@ -5096,7 +5266,10 @@ function concernsResolvedCard() {
         <h3>Resolved Concerns</h3>
         <div class="card-actions">${concernsSearchBox()}</div>
       </div>
-      <div class="card-body concerns-table-wrap" id="concernsList">${concernsResolvedTable()}</div>
+      <div class="card-body concerns-table-wrap">
+        <div id="concernsFilters">${concernsFilterBar()}</div>
+        <div id="concernsList">${concernsResolvedTable()}</div>
+      </div>
     </div>`;
 }
 
@@ -5104,7 +5277,7 @@ function concernsLinks(list) {
   const safe = (list || []).filter(u => /^https?:\/\//i.test(String(u || "")));
   if (!safe.length) return `<span class="concerns-sub">None</span>`;
   return safe.map((u, i) =>
-    `<a href="${escapeAttr(u)}" target="_blank" rel="noopener noreferrer">Open${safe.length > 1 ? " " + (i + 1) : ""}</a>`
+    `<a href="${escapeAttr(u)}" target="_blank" rel="noopener noreferrer">View${safe.length > 1 ? " " + (i + 1) : ""}</a>`
   ).join("<br>");
 }
 
@@ -5116,9 +5289,10 @@ function concernsOpenTable() {
   const all = concernsOpenTickets();
   const rows = concernsFiltered(all);
   if (!rows.length) {
-    return `<p class="hint">${all.length ? "No open concern matches the search." : "No open concerns."}</p>`;
+    return `<p class="hint">${all.length ? (concernsFiltersActive() ? "No open concern matches the filters." : "No open concern matches the search.") : "No open concerns."}</p>`;
   }
   return `
+    ${concernsCountNote(rows, all, "open concerns")}
     <table class="concerns-table">
       <thead><tr>
         <th>Ticket</th><th>Student &amp; Contact</th><th>Program / Batch</th><th>Concern Category</th>
@@ -5146,9 +5320,10 @@ function concernsResolvedTable() {
   const all = concernsResolvedTickets();
   const rows = concernsFiltered(all);
   if (!rows.length) {
-    return `<p class="hint">${all.length ? "No resolved concern matches the search." : "No resolved concerns yet."}</p>`;
+    return `<p class="hint">${all.length ? (concernsFiltersActive() ? "No resolved concern matches the filters." : "No resolved concern matches the search.") : "No resolved concerns yet."}</p>`;
   }
   return `
+    ${concernsCountNote(rows, all, "resolved concerns")}
     <table class="concerns-table">
       <thead><tr>
         <th>Ticket</th><th>Student</th><th>Concern Category</th><th>Resolved By</th>
@@ -5183,14 +5358,182 @@ function concernsKpiCard(tab) {
       <div class="card-body concerns-table-wrap">
         ${rows.length ? `
         <table>
-          <thead><tr><th>Staff</th><th>Resolved</th><th>Low</th><th>Medium</th><th>High</th><th>Points</th><th>On time</th><th>Avg. days</th></tr></thead>
+          <thead><tr><th>Staff</th><th>Resolved</th><th>Low</th><th>Medium</th><th>High</th><th>Complexity pts</th><th>On time</th><th>Avg. days</th></tr></thead>
           <tbody>
             ${rows.map(r => `<tr><td><strong>${escapeHtml(r[0])}</strong></td>${r.slice(1).map(c => `<td>${escapeHtml(c === "" || c === null ? "—" : c)}</td>`).join("")}</tr>`).join("")}
           </tbody>
         </table>` : `<p class="hint">No staff listed yet.</p>`}
-        <p class="hint" style="margin-top:10px;">Points: Low = 1, Medium = 2, High = 3. A ticket counts in the period when it was resolved.</p>
+        <p class="hint" style="margin-top:10px;">Complexity points: Low = 1, Medium = 2, High = 3. A ticket counts in the period when it was resolved. For urgency points and a date range, open the Report tab.</p>
       </div>
     </div>`;
+}
+
+/* ---------- Report: the KPI per staff and a PDF summary for a chosen period ----------
+   The numbers come from js/concernsReport.js, which also writes the PDF
+   (js/pdf.js). A resolved ticket counts in the period when it was resolved;
+   an open ticket when it was submitted. */
+
+function concernsReportRangeNow() {
+  if (!concernsReportRange) concernsReportRange = window.ConcernsReport.monthRange(new Date());
+  return concernsReportRange;
+}
+
+function concernsReportRangeValid() {
+  const r = concernsReportRangeNow();
+  return !(r.from && r.to && r.from > r.to);
+}
+
+function concernsReportModel() {
+  const d = concernsData || {};
+  return window.ConcernsReport.build(d.tickets || [], d.staff || [], concernsReportRangeNow());
+}
+
+function concernsReportFileName(range) {
+  const part = [range.from, range.to].filter(Boolean).join("_to_") || "all-dates";
+  return `ACTI-Student-Concerns-Report_${part}.pdf`;
+}
+
+function concernsReportCard() {
+  const r = concernsReportRangeNow();
+  const R = window.ConcernsReport;
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3>Summary Report<span class="concerns-period" id="concernsReportPeriod">${escapeHtml(R.rangeLabel(r.from, r.to))}</span></h3>
+        <div class="card-actions concerns-report-range">
+          <label class="concerns-range-label" for="concernsReportFrom">From</label>
+          <input type="date" class="concerns-date" id="concernsReportFrom" value="${escapeAttr(r.from)}" onchange="appConcernsReportRange('from', this.value)">
+          <label class="concerns-range-label" for="concernsReportTo">To</label>
+          <input type="date" class="concerns-date" id="concernsReportTo" value="${escapeAttr(r.to)}" onchange="appConcernsReportRange('to', this.value)">
+          <button type="button" class="btn-sm" onclick="appConcernsReportMonth()">This month</button>
+          <button type="button" class="btn-sm teal" id="concernsReportPdf" onclick="appConcernsDownloadReport()"${concernsReportRangeValid() ? "" : " disabled"}>Download PDF</button>
+        </div>
+      </div>
+      <div class="card-body concerns-table-wrap" id="concernsReportBody">${concernsReportBodyHtml()}</div>
+    </div>`;
+}
+
+function concernsReportBodyHtml() {
+  if (!concernsReportRangeValid()) {
+    return `<p class="hint">The start date is after the end date. Choose the dates again.</p>`;
+  }
+  const R = window.ConcernsReport;
+  const report = concernsReportModel();
+  const c = report.counts;
+  const tiles = [
+    ["Resolved", c.resolved], ["On-Process", c.onProcess], ["Needs proof", c.needsInfo], ["Pending", c.pending], ["Total", c.total]
+  ];
+  const openTable = rows => !rows.length ? `<p class="hint">None.</p>` : `
+    <table class="concerns-table">
+      <thead><tr><th>Ticket</th><th>Submitted</th><th>Student</th><th>Concern Category</th><th>Admin (can be handled by)</th></tr></thead>
+      <tbody>
+        ${rows.map(r => `
+          <tr>
+            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong></td>
+            <td class="concerns-nowrap">${escapeHtml(R.shortDate(r.submitted, true) || "—")}</td>
+            <td><strong>${escapeHtml(r.student || "—")}</strong></td>
+            <td>${escapeHtml(r.category || "—")}</td>
+            <td>${escapeHtml(r.admin || "Not set")}</td>
+          </tr>`).join("")}
+      </tbody>
+    </table>`;
+  const section = (title, html) => `<h4 class="concerns-report-section">${escapeHtml(title)}</h4>${html}`;
+  const resolved = report.groups.resolved;
+  return `
+    <div class="kpi-row">
+      ${tiles.map(([label, value]) => `
+        <div class="kpi">
+          <div class="kpi-label">${label}</div>
+          <div class="kpi-value">${value}</div>
+        </div>`).join("")}
+    </div>
+    ${section("KPI per staff", `
+    <table class="concerns-table">
+      <thead><tr><th>Staff</th><th>Demands</th><th>Complexity pts</th><th>Urgency pts</th><th>KPI indicator</th></tr></thead>
+      <tbody>
+        ${report.kpi.map(r => `
+          <tr>
+            <td><strong>${escapeHtml(r.name)}</strong></td>
+            <td>${r.resolved}</td><td>${r.complexity}</td><td>${r.urgency}</td><td><strong>${r.indicator}</strong></td>
+          </tr>`).join("")}
+        <tr class="concerns-report-total">
+          <td><strong>Total</strong></td>
+          <td>${report.totals.resolved}</td><td>${report.totals.complexity}</td><td>${report.totals.urgency}</td><td><strong>${report.totals.indicator}</strong></td>
+        </tr>
+      </tbody>
+    </table>
+    ${R.methodLines(report).map(line => `<p class="hint concerns-report-note">${escapeHtml(line)}</p>`).join("")}`)}
+    ${section(`Resolved concerns (${c.resolved})`, !resolved.length ? `<p class="hint">No concern was resolved in this period.</p>` : `
+    <table class="concerns-table">
+      <thead><tr><th>Ticket</th><th>Resolved</th><th>Student</th><th>Concern Category</th><th>Complexity</th><th>Urgency</th><th>Admin</th><th>Pts</th></tr></thead>
+      <tbody>
+        ${resolved.map(r => `
+          <tr>
+            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong></td>
+            <td class="concerns-nowrap">${escapeHtml(R.shortDate(r.resolvedAt, true) || "—")}</td>
+            <td><strong>${escapeHtml(r.student || "—")}</strong></td>
+            <td>${escapeHtml(r.category || "—")}</td>
+            <td>${escapeHtml(r.complexity)} = ${r.complexityPoints}</td>
+            <td>${escapeHtml(r.urgencyMissing ? "No answer" : r.urgencyRaw)} = ${r.urgencyPoints}</td>
+            <td>${escapeHtml(r.resolvedBy || R.NOT_RECORDED)}</td>
+            <td><strong>${r.points}</strong></td>
+          </tr>`).join("")}
+      </tbody>
+    </table>`)}
+    ${section(`On-Process concerns (${c.onProcess})`, openTable(report.groups.onProcess))}
+    ${section(`Needs More Proof / Details (${c.needsInfo})`, openTable(report.groups.needsInfo))}
+    ${section(`Pending concerns (${c.pending})`, openTable(report.groups.pending))}
+    ${c.otherOpen ? section(`Open concerns submitted outside this period (${c.otherOpen})`, openTable(report.groups.otherOpen)) : ""}
+    <p class="hint concerns-meta">A resolved concern counts in the period when it was resolved; an open concern when it was submitted. The admin of an open concern is the category's “Can be handled by”.</p>`;
+}
+
+/* Only the tables are redrawn: the date boxes keep the keyboard focus */
+function repaintConcernsReport() {
+  const R = window.ConcernsReport;
+  const r = concernsReportRangeNow();
+  const body = $q("#concernsReportBody");
+  if (body) body.innerHTML = concernsReportBodyHtml();
+  const label = $q("#concernsReportPeriod");
+  if (label) label.textContent = R.rangeLabel(r.from, r.to);
+  const btn = $q("#concernsReportPdf");
+  if (btn) btn.disabled = !concernsReportRangeValid();
+}
+
+function appConcernsReportRange(which, value) {
+  if (which !== "from" && which !== "to") return;
+  concernsReportRangeNow()[which] = /^\d{4}-\d{2}-\d{2}$/.test(String(value || "")) ? String(value) : "";
+  repaintConcernsReport();
+}
+
+function appConcernsReportMonth() {
+  concernsReportRange = window.ConcernsReport.monthRange(new Date());
+  const from = $q("#concernsReportFrom");
+  const to = $q("#concernsReportTo");
+  if (from) from.value = concernsReportRange.from;
+  if (to) to.value = concernsReportRange.to;
+  repaintConcernsReport();
+}
+
+function appConcernsDownloadReport() {
+  if (!concernsReportRangeValid()) return;
+  try {
+    const report = concernsReportModel();
+    const who = currentUser && currentUser.name ? currentUser.name : "";
+    const bytes = window.ConcernsReport.toPdf(report, window.MiniPDF, { preparedBy: who });
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    const name = concernsReportFileName(report.range);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    concernsNotice = { text: `Report downloaded: ${name}`, error: false };
+  } catch (e) {
+    concernsNotice = { text: `Could not create the PDF: ${(e && e.message) || e}`, error: true };
+  }
+  paintConcerns();
 }
 
 function appConcernsDetail(ticketId) {
@@ -5417,10 +5760,29 @@ function appSwitchConcernsTab(tab) {
   paintConcerns();
 }
 function appRefreshConcerns() { loadConcerns(true); }
-function appConcernsSearch(value) {
-  concernsSearch = value;
+
+/* The rows of the list on screen. The filter lists are redrawn only when a
+   filter changes: typing in the search box must not take the focus away. */
+function repaintConcernsList(withFilters) {
+  if (withFilters) {
+    const bar = $q("#concernsFilters");
+    if (bar) bar.innerHTML = concernsFilterBar();
+  }
   const box = $q("#concernsList");
   if (box) box.innerHTML = concernsTab === "resolved" ? concernsResolvedTable() : concernsOpenTable();
+}
+function appConcernsSearch(value) {
+  concernsSearch = value;
+  repaintConcernsList(false);
+}
+function appConcernsFilter(key, value) {
+  if (!Object.prototype.hasOwnProperty.call(concernsFilters, key)) return;
+  concernsFilters[key] = value;
+  repaintConcernsList(true);
+}
+function appConcernsClearFilters() {
+  concernsFilters = { program: "", category: "", attachment: "" };
+  repaintConcernsList(true);
 }
 
 /* ==========================================================================
@@ -6062,6 +6424,11 @@ Object.assign(window, {
   appSwitchConcernsTab,
   appRefreshConcerns,
   appConcernsSearch,
+  appConcernsFilter,
+  appConcernsClearFilters,
+  appConcernsReportRange,
+  appConcernsReportMonth,
+  appConcernsDownloadReport,
   appReloadEmailTemplates,
   appSwitchEmailTemplate,
   appEmailTemplateFocus,
@@ -6082,6 +6449,7 @@ Object.assign(window, {
   appClearAudit,
   appOpenAdminModal,
   appEditAdminModal,
+  appSetAllPerms,
   appSaveNewAdmin,
   appSaveAdminPerms,
   appBlockAdmin,

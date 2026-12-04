@@ -18,6 +18,21 @@ create table if not exists public.cc_records (
 create index if not exists cc_records_collection_seq_idx
   on public.cc_records (collection, seq);
 
+-- One admin per e-mail address, and one account per e-mail address. The app
+-- checks "does this e-mail exist?" before it writes, but two requests that
+-- arrive together both pass that check; the database refuses the second one
+-- (HTTP 409, which /api/admins answers with "Admin already exists").
+-- Remove the rows that are already doubled before this runs, keeping the
+-- oldest record of each e-mail:
+--   delete from public.cc_records a using public.cc_records b
+--    where a.collection in ('admins', 'users')
+--      and b.collection = a.collection
+--      and lower(a.data->>'email') = lower(b.data->>'email')
+--      and (a.created_at, a.id) > (b.created_at, b.id);
+create unique index if not exists cc_records_unique_email_idx
+  on public.cc_records (collection, lower(data->>'email'))
+  where collection in ('admins', 'users');
+
 -- The table is only reached from the Vercel serverless API using the
 -- service_role key. Row Level Security with no public policies keeps the
 -- anon / publishable key from reading or writing the data.

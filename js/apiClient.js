@@ -224,7 +224,22 @@ export class ApiClient {
     return apiFetch("/api/concerns/templates/preview", { method: "POST", body: JSON.stringify({ id, template }) });
   }
 
-  /* ---------- Admins ---------- */
+  /* ---------- Admins ----------
+     Only a network failure falls back to this device. An answer from the
+     server ("Admin already exists", "Email already in use") is passed on:
+     falling back would add the admin a second time, on this device only. */
+  async _callAdmin(method, path, body) {
+    try {
+      const res = await apiFetch(path, { method, body: body ? JSON.stringify(body) : undefined });
+      this.useApi = true;
+      return res;
+    } catch (e) {
+      if (e.message !== "OFFLINE") throw e;
+      this.useApi = false;
+      return null;
+    }
+  }
+
   async listAdmins() {
     const res = await this._call("GET", "/api/admins");
     if (res && res.ok) { this.useApi = true; return res.admins; }
@@ -232,8 +247,8 @@ export class ApiClient {
   }
 
   async addAdmin(email, name) {
-    const res = await this._call("POST", "/api/admins", { email, name });
-    if (res && res.ok) { this.useApi = true; return res.admin; }
+    const res = await this._callAdmin("POST", "/api/admins", { email, name });
+    if (res && res.ok) return res.admin;
     const state = lsState();
     const gmail = String(email||"").trim().toLowerCase();
     if (state.admins.find(a => a.email.toLowerCase() === gmail)) throw new Error("Admin already exists");
@@ -245,29 +260,34 @@ export class ApiClient {
   }
 
   async editAdmin(id, updates) {
-    const res = await this._call("PUT", `/api/admins/${id}`, updates);
-    if (res && res.ok) { this.useApi = true; return res.admin; }
+    const res = await this._callAdmin("PUT", `/api/admins/${id}`, updates);
+    if (res && res.ok) return res.admin;
     const state = lsState();
     const admin = state.admins.find(a => a.id === id);
     if (!admin) throw new Error("Admin not found");
     if (updates.email) admin.email = updates.email.trim().toLowerCase();
     if (updates.name) admin.name = updates.name;
+    if (Array.isArray(updates.permissions)) admin.permissions = updates.permissions;
     lsPersist();
     return admin;
   }
 
   async deleteAdmin(id) {
-    const res = await this._call("DELETE", `/api/admins/${id}`);
-    if (res && res.ok) { this.useApi = true; return true; }
+    const res = await this._callAdmin("DELETE", `/api/admins/${id}`);
+    if (res && res.ok) return true;
     const state = lsState();
-    state.admins = state.admins.filter(a => a.id !== id);
+    // every record of the same e-mail: a duplicate left behind would come back
+    const admin = state.admins.find(a => a.id === id);
+    const email = admin ? String(admin.email || "").toLowerCase() : "";
+    state.admins = state.admins.filter(a => a.id !== id && (!email || String(a.email || "").toLowerCase() !== email));
+    if (email) state.users = (state.users || []).filter(u => String(u.email || "").toLowerCase() !== email);
     lsPersist();
     return true;
   }
 
   async blockAdmin(id, blocked) {
-    const res = await this._call("PATCH", `/api/admins/${id}/block`, { blocked });
-    if (res && res.ok) { this.useApi = true; return res.admin; }
+    const res = await this._callAdmin("PATCH", `/api/admins/${id}/block`, { blocked });
+    if (res && res.ok) return res.admin;
     const state = lsState();
     const admin = state.admins.find(a => a.id === id);
     if (!admin) throw new Error("Admin not found");
