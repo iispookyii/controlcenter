@@ -171,6 +171,14 @@ async function init() {
   return loaded;
 }
 
+/* Leave policy: 5 days per year is the cap, and the remaining balance of
+   every staff member starts at 0 (it is given with the Balance button). */
+const LEAVE_DAYS_PER_YEAR = 5;
+function leaveBalanceOf(emp) {
+  const n = Number(emp && emp.leaveBalance);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
 function seedIfEmpty() {
   if (!state.users || state.users.length === 0) {
     state.users = [
@@ -197,24 +205,22 @@ function seedIfEmpty() {
     ];
   }
 
-  // 5 Leave Days per Year default policy
+  // 5 Leave Days per Year default policy; every balance starts at 0
   if (!state.employees || state.employees.length === 0) {
     state.employees = [
-      { id: "e0", name: "ACTI Admin", email: "actinst.admin@gmail.com", designation: "Super Admin", type: "super_admin", status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", contactNumber: "09171234567", salary: 50000, annualEntitlement: 5, leaveBalance: 5, enrolled: true },
-      { id: "e1", name: "Angelina A. Aquino", email: "actianj@gmail.com", designation: "Supervisor", type: "supervisor", status: "Active", joinDate: "2022-01-15", contractStartDate: "2022-01-15", permanentDate: "2022-01-15", contactNumber: "09175550101", salary: 38000, annualEntitlement: 5, leaveBalance: 4, enrolled: true },
-      { id: "e2", name: "Danica R. Tuliao", email: "actitrish0303@gmail.com", designation: "Admin Staff", type: "staff", status: "Active", joinDate: "2022-10-03", contractStartDate: "2022-10-03", permanentDate: "2022-10-03", contactNumber: "09185550202", salary: 28000, annualEntitlement: 5, leaveBalance: 5, enrolled: true },
-      { id: "e3", name: "Charmaine Mallillin", email: "charmaine.mallillin@gmail.com", designation: "Regular Staff", type: "regular", status: "Active", joinDate: "2022-10-03", contractStartDate: "2022-10-03", permanentDate: "2022-10-03", contactNumber: "09195550303", salary: 28000, annualEntitlement: 5, leaveBalance: 5, enrolled: true },
-      { id: "e4", name: "Maria Santos", email: "maria@office.local", designation: "Admin Assistant", type: "permanent", status: "Active", joinDate: "2023-01-15", contractStartDate: "2023-01-15", permanentDate: "2023-01-15", contactNumber: "09205550404", salary: 28000, annualEntitlement: 5, leaveBalance: 5, enrolled: true },
-      { id: "e5", name: "John Reyes", email: "john@office.local", designation: "Accounting Clerk", type: "permanent", status: "Active", joinDate: "2022-06-10", contractStartDate: "2022-06-10", permanentDate: "2022-06-10", contactNumber: "09215550505", salary: 32000, annualEntitlement: 5, leaveBalance: 5, enrolled: true },
-      { id: "e6", name: "Chamie D.", email: "dcchamie25@gmail.com", designation: "Manager / Super Admin", type: "super_admin", status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", contactNumber: "09179998877", salary: 50000, annualEntitlement: 5, leaveBalance: 5, enrolled: true }
+      { id: "e0", name: "ACTI Admin", email: "actinst.admin@gmail.com", designation: "Super Admin", type: "super_admin", status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", contactNumber: "09171234567", salary: 50000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
+      { id: "e1", name: "Angelina A. Aquino", email: "actianj@gmail.com", designation: "Supervisor", type: "supervisor", status: "Active", joinDate: "2022-01-15", contractStartDate: "2022-01-15", permanentDate: "2022-01-15", contactNumber: "09175550101", salary: 38000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
+      { id: "e2", name: "Danica R. Tuliao", email: "actitrish0303@gmail.com", designation: "Admin Staff", type: "staff", status: "Active", joinDate: "2022-10-03", contractStartDate: "2022-10-03", permanentDate: "2022-10-03", contactNumber: "09185550202", salary: 28000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
+      { id: "e3", name: "Charmaine Mallillin", email: "charmaine.mallillin@gmail.com", designation: "Regular Staff", type: "regular", status: "Active", joinDate: "2022-10-03", contractStartDate: "2022-10-03", permanentDate: "2022-10-03", contactNumber: "09195550303", salary: 28000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
+      { id: "e4", name: "Maria Santos", email: "maria@office.local", designation: "Admin Assistant", type: "permanent", status: "Active", joinDate: "2023-01-15", contractStartDate: "2023-01-15", permanentDate: "2023-01-15", contactNumber: "09205550404", salary: 28000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
+      { id: "e5", name: "John Reyes", email: "john@office.local", designation: "Accounting Clerk", type: "permanent", status: "Active", joinDate: "2022-06-10", contractStartDate: "2022-06-10", permanentDate: "2022-06-10", contactNumber: "09215550505", salary: 32000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
+      { id: "e6", name: "Chamie D.", email: "dcchamie25@gmail.com", designation: "Manager / Super Admin", type: "super_admin", status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", contactNumber: "09179998877", salary: 50000, annualEntitlement: 5, leaveBalance: 0, enrolled: true }
     ];
   } else {
-    // Ensure all existing employees adhere to 5 days policy if not yet set
+    // Every employee follows the 5-day policy; a missing balance is 0
     state.employees.forEach(emp => {
-      emp.annualEntitlement = 5;
-      if (emp.leaveBalance == null || emp.leaveBalance > 5) {
-        emp.leaveBalance = 5;
-      }
+      emp.annualEntitlement = LEAVE_DAYS_PER_YEAR;
+      emp.leaveBalance = Math.min(LEAVE_DAYS_PER_YEAR, leaveBalanceOf(emp));
     });
     SUPER_ADMINS.forEach((admEmail, idx) => {
       if (!state.employees.find(e => e.email.toLowerCase() === admEmail.toLowerCase())) {
@@ -231,7 +237,7 @@ function seedIfEmpty() {
           contactNumber: "09171234567",
           salary: 50000,
           annualEntitlement: 5,
-          leaveBalance: 5,
+          leaveBalance: 0,
           enrolled: true
         });
       }
@@ -1896,7 +1902,7 @@ function renderLeaveTabBody() {
   const defaultEmpName = myEmp ? myEmp.name : (currentUser ? currentUser.name : "Edlene G. Lobendino");
   const defaultDesignation = myEmp ? (myEmp.designation || myEmp.type) : "Admin Staff";
   const defaultContact = myEmp ? (myEmp.contactNumber || "9693195520") : "9693195520";
-  const defaultBalance = myEmp ? (myEmp.leaveBalance != null ? myEmp.leaveBalance : 5) : 5;
+  const defaultBalance = leaveBalanceOf(myEmp);
 
   if (leaveActiveTab === "file") {
     // Exact Authentic Paper Sheet Replica of image-24.png with all editable fields!
@@ -2258,7 +2264,7 @@ function renderLeaveTabBody() {
                     <td>${escapeHtml(emp.contactNumber || 'N/A')}</td>
                     <td><span class="badge ${emp.status === 'Active' ? 'badge-bg' : 'badge-error'}">${escapeHtml(emp.status)}</span></td>
                     <td title="${escapeHtml(dates)}">${fmtDate(emp.joinDate)}</td>
-                    <td><strong style="color:var(--teal-dark);">${emp.leaveBalance != null ? emp.leaveBalance : 5}</strong> / 5 days</td>
+                    <td><strong style="color:var(--teal-dark);">${leaveBalanceOf(emp)}</strong> / ${LEAVE_DAYS_PER_YEAR} days</td>
                     <td>
                       <div style="display:flex;align-items:center;gap:6px;">
                         ${balanceBtn}
@@ -2481,7 +2487,7 @@ function appSubmitPaperLeave() {
 
   state.leaves.unshift(newLeave);
   if (status === "approved" && emp) {
-    emp.leaveBalance = Math.max(0, (emp.leaveBalance != null ? emp.leaveBalance : 5) - daysNum);
+    emp.leaveBalance = Math.max(0, leaveBalanceOf(emp) - daysNum);
   }
   audit("leave_filed_paper", `${leaveType} (${daysNum} days)`, `Filed for ${empName}`);
   notif(currentUser ? currentUser.id : "all", `Official Leave Application filed: ${empName} (${leaveType})`, "leave");
@@ -2551,9 +2557,9 @@ function appLeaveAction(id, status) {
   const emp = state.employees.find(e => e.email.toLowerCase() === (l.employeeEmail || "").toLowerCase());
 
   if (status === "approved" && oldStatus !== "approved") {
-    if (emp) emp.leaveBalance = Math.max(0, (emp.leaveBalance != null ? emp.leaveBalance : 5) - Number(l.days || 1));
+    if (emp) emp.leaveBalance = Math.max(0, leaveBalanceOf(emp) - Number(l.days || 1));
   } else if (status !== "approved" && oldStatus === "approved") {
-    if (emp) emp.leaveBalance = Math.min(5, (emp.leaveBalance != null ? emp.leaveBalance : 5) + Number(l.days || 1));
+    if (emp) emp.leaveBalance = Math.min(LEAVE_DAYS_PER_YEAR, leaveBalanceOf(emp) + Number(l.days || 1));
   }
 
   audit("leave_" + status, l.id, `${l.type} for ${l.employeeName}`);
@@ -2572,7 +2578,7 @@ function appDisapproveLeaveModal(id) {
   l.approvedBy = currentUser ? (currentUser.name || currentUser.email) : "CHAMIE D.";
   const emp = state.employees.find(e => e.email.toLowerCase() === (l.employeeEmail || "").toLowerCase());
   if (emp && l.status !== "approved") {
-    emp.leaveBalance = Math.min(5, (emp.leaveBalance != null ? emp.leaveBalance : 5));
+    emp.leaveBalance = Math.min(LEAVE_DAYS_PER_YEAR, leaveBalanceOf(emp));
   }
   audit("leave_disapproved", l.id, `Disapproved: ${reason}`);
   persist();
@@ -2583,7 +2589,7 @@ function appDisapproveLeaveModal(id) {
 function appAdjustLeaveBalanceSuperAdmin(empId) {
   const emp = state.employees.find(e => e.id === empId);
   if (!emp) return;
-  const newBal = prompt(`[Super Admin Control]\nAdjust remaining leave balance for ${emp.name} (Policy: 5 days/year, currently ${emp.leaveBalance != null ? emp.leaveBalance : 5} days):`, emp.leaveBalance != null ? emp.leaveBalance : 5);
+  const newBal = prompt(`[Super Admin Control]\nAdjust remaining leave balance for ${emp.name} (Policy: 5 days/year, currently ${leaveBalanceOf(emp)} days):`, leaveBalanceOf(emp));
   if (newBal === null) return;
   const num = Number(newBal);
   if (isNaN(num) || num < 0) { alert("Enter a valid number"); return; }
@@ -2597,7 +2603,7 @@ function appAdjustLeaveBalanceSuperAdmin(empId) {
 function appProposeLeaveBalanceSupervisor(empId) {
   const emp = state.employees.find(e => e.id === empId);
   if (!emp) return;
-  const newBal = prompt(`[Supervisor Adjustment Proposal]\nEnter proposed leave balance for ${emp.name} (currently ${emp.leaveBalance != null ? emp.leaveBalance : 5} days):`, emp.leaveBalance != null ? emp.leaveBalance : 5);
+  const newBal = prompt(`[Supervisor Adjustment Proposal]\nEnter proposed leave balance for ${emp.name} (currently ${leaveBalanceOf(emp)} days):`, leaveBalanceOf(emp));
   if (newBal === null) return;
   const num = Number(newBal);
   if (isNaN(num) || num < 0) { alert("Enter a valid number"); return; }
@@ -2608,7 +2614,7 @@ function appProposeLeaveBalanceSupervisor(empId) {
     id: "adj_" + Date.now(),
     employeeId: emp.id,
     employeeName: emp.name,
-    currentBalance: emp.leaveBalance != null ? emp.leaveBalance : 5,
+    currentBalance: leaveBalanceOf(emp),
     requestedBalance: num,
     reason: reason || "Supervisor proposed adjustment",
     requestedBy: currentUser ? (currentUser.name || currentUser.email) : "Supervisor",
@@ -4422,8 +4428,8 @@ function appOpenStaffModal(empId) {
             <select id="staffType">${['staff','supervisor','manager','regular','contractual','permanent'].map(t => `<option ${existing && existing.type === t ? 'selected' : ''}>${t}</option>`).join("")}</select>
           </div>
           <div class="field">
-            <label>Leave Balance (days, default 5)</label>
-            <input type="number" id="staffLeave" value="${existing && existing.leaveBalance != null ? existing.leaveBalance : 5}" min="0" max="5">
+            <label>Leave Balance (days, starts at 0)</label>
+            <input type="number" id="staffLeave" value="${leaveBalanceOf(existing)}" min="0" max="${LEAVE_DAYS_PER_YEAR}">
           </div>
         </div>
       </div>
@@ -4442,7 +4448,8 @@ async function appSaveStaff(empId) {
   const designation = ($q("#staffDesignation") ? $q("#staffDesignation").value.trim() : "") || "Admin Staff";
   const contactNumber = $q("#staffContact") ? $q("#staffContact").value.trim() : "";
   const type = $q("#staffType").value;
-  const leaveBalance = Number($q("#staffLeave").value || 5);
+  const leaveTyped = Number($q("#staffLeave").value);
+  const leaveBalance = Number.isFinite(leaveTyped) && leaveTyped > 0 ? leaveTyped : 0;
   if (!name || !email) { alert("Fill name and email"); return; }
   try {
     if (empId) {
@@ -4800,6 +4807,12 @@ async function loadConcerns(refresh) {
   if (signedOut) goSignIn();
 }
 
+/* The sheet's shorthand "24 hours" reads as "within 24 hours", as in the e-mails */
+function concernsProcessingLabel(value) {
+  const m = /^\s*(\d+)\s*hours?\s*$/i.exec(String(value || ""));
+  return m ? `within ${m[1]} ${m[1] === "1" ? "hour" : "hours"}` : String(value || "");
+}
+
 function paintConcerns() {
   const tabs = $q("#concernsTabs");
   const content = $q("#concernsContent");
@@ -4863,6 +4876,9 @@ function paintConcerns() {
   const mode = cfg.actions
     ? (cfg.email ? `E-mail is sent from ${cfg.sender}` : "E-mail is not connected (GOOGLE_SENDER_EMAIL is missing)")
     : "View only — connect the Google service account to update tickets from here";
+  const staffNotices = d.staffEmails > 0
+    ? "New-ticket notices to assigned staff: on"
+    : "New-ticket notices to assigned staff: off (the Staff tab has no Email column)";
   const problems = d.processing && Array.isArray(d.processing.errors) ? d.processing.errors : [];
   const notice = concernsNotice
     ? `<div class="concerns-notice ${concernsNotice.error ? "error" : ""}">${escapeHtml(concernsNotice.text)}</div>`
@@ -4883,7 +4899,7 @@ function paintConcerns() {
     </div>`}
     ${body}
     ${problems.length ? `<p class="hint concerns-meta concerns-problem">Could not e-mail ${problems.length} ticket(s): ${escapeHtml(problems.map(p => `${p.ticketId} (${p.error})`).join("; "))}</p>` : ""}
-    <p class="hint concerns-meta">Source: Google Sheet, tab “${escapeHtml(d.responseSheet || "")}” · Last updated ${escapeHtml(concernsWhen(d.fetchedAt))} · ${escapeHtml(mode)}${notes.length ? ` · Default ${notes.join(" and ")} (the sheet's Staff / Concern Categories tabs could not be read)` : ""}</p>
+    <p class="hint concerns-meta">Source: Google Sheet, tab “${escapeHtml(d.responseSheet || "")}” · Last updated ${escapeHtml(concernsWhen(d.fetchedAt))} · ${escapeHtml(mode)} · ${escapeHtml(staffNotices)}${notes.length ? ` · Default ${notes.join(" and ")} (the sheet's Staff / Concern Categories tabs could not be read)` : ""}</p>
   `;
 }
 
@@ -5004,7 +5020,7 @@ function concernsOpenTable() {
             <td><strong>${escapeHtml(r.concerns || "—")}</strong></td>
             <td class="concerns-desc">${escapeHtml(r.description || "—")}</td>
             <td>${concernsLinks(r.attachments)}</td>
-            <td class="${r.overdue ? "concerns-overdue" : ""}">${escapeHtml(r.targetDate || "—")}${r.overdue ? " (overdue)" : ""}${r.processingTime ? `<div class="concerns-sub">${escapeHtml(r.processingTime)}</div>` : ""}</td>
+            <td class="${r.overdue ? "concerns-overdue" : ""}">${escapeHtml(r.targetDate || "—")}${r.overdue ? " (overdue)" : ""}${r.processingTime ? `<div class="concerns-sub">${escapeHtml(concernsProcessingLabel(r.processingTime))}</div>` : ""}</td>
             <td><span class="badge ${concernsStatusClass(r.status)}">${escapeHtml(r.status)}</span></td>
             <td>${escapeHtml(r.handlers || "—")}</td>
           </tr>`).join("")}
@@ -5082,7 +5098,7 @@ function appConcernsDetail(ticketId) {
           ${row("Program / Batch", escapeHtml([r.program, r.batch ? "Batch " + r.batch : ""].filter(Boolean).join(" · ") || "—"))}
           ${row("Concern Category", escapeHtml(r.concerns || "—"))}
           ${row("Can be handled by", escapeHtml(r.handlers || "—"))}
-          ${row("Processing Time", escapeHtml(r.processingTime || "—"))}
+          ${row("Processing Time", escapeHtml(r.processingTime ? concernsProcessingLabel(r.processingTime) : "—"))}
           ${row("Target Date", escapeHtml((r.targetDate || "—") + (r.overdue ? " (overdue)" : "")))}
           ${row("Description", escapeHtml(r.description || "—"))}
           ${row("Attachment", concernsLinks(r.attachments))}
@@ -5133,12 +5149,22 @@ function concernsActionsHtml(r, d) {
     <div class="concerns-actions" id="concernsActions">
       <div class="concerns-action-buttons">
         ${resolved ? "" : `
-        <button class="btn-sm" data-ticket="${id}" onclick="${call("on_process")}">On-Process</button>
+        <button class="btn-sm" onclick="appConcernsShowForm('on_process')">On-Process</button>
         <button class="btn-sm" onclick="appConcernsShowForm('needs_more')">Needs More Proof</button>
         <button class="btn-sm teal" onclick="appConcernsShowForm('resolve')">Resolve</button>`}
         <button class="btn-sm" data-ticket="${id}" onclick="${call("resend")}">Resend e-mail</button>
       </div>
       ${resolved ? "" : `
+      <div class="concerns-action-form" id="concernsFormOnProcess" hidden>
+        <div class="field">
+          <label>Message to the student (optional)</label>
+          <textarea id="concernsOnProcessMessage" placeholder="e.g. Your LMS access is fixed. The certificate request is still in progress."></textarea>
+        </div>
+        <p class="hint">The student gets an “On-Process” e-mail with this message. Leave it empty to send the update without one.</p>
+        <div class="concerns-action-buttons">
+          <button class="btn-sm teal" data-ticket="${id}" onclick="${call("on_process")}">Mark On-Process and send e-mail</button>
+        </div>
+      </div>
       <div class="concerns-action-form" id="concernsFormNeeds" hidden>
         <div class="field">
           <label>What does the student need to send?</label>
@@ -5185,10 +5211,12 @@ function concernsActionsHtml(r, d) {
 }
 
 function appConcernsShowForm(which) {
+  const onProcess = $q("#concernsFormOnProcess");
   const needs = $q("#concernsFormNeeds");
   const resolve = $q("#concernsFormResolve");
   const status = $q("#concernsActionStatus");
   if (status) status.textContent = "";
+  if (onProcess) onProcess.hidden = which !== "on_process";
   if (needs) needs.hidden = which !== "needs_more";
   if (resolve) resolve.hidden = which !== "resolve";
 }
@@ -5218,6 +5246,9 @@ async function appConcernsAction(ticketId, action) {
   const value = (sel) => { const node = $q(sel); return node ? node.value : ""; };
 
   const payload = { action, ticketId };
+  if (action === "on_process") {
+    payload.message = value("#concernsOnProcessMessage").trim(); // optional
+  }
   if (action === "needs_more") {
     payload.message = value("#concernsNeedsMessage").trim();
     if (!payload.message) { setStatus("Write what the student needs to send.", true); return; }
@@ -5238,7 +5269,7 @@ async function appConcernsAction(ticketId, action) {
   }
 
   concernsBusy = true;
-  setStatus(action === "on_process" ? "Updating the sheet…" : "Updating the sheet and sending the e-mail…");
+  setStatus("Updating the sheet and sending the e-mail…");
   document.querySelectorAll("#concernsActions button").forEach(b => { b.disabled = true; });
   try {
     const res = await api.concernsAction(payload);
@@ -5294,7 +5325,8 @@ let emailTplPreviewTimer = null;
 let emailTplPreviewSeq = 0;
 let emailTplMounted = false;     // the editor is on screen (Student Concerns tab)
 
-/* [field, label, kind, only for this template] — same fields as api/_mailer.js */
+/* [field, label, kind, only for this template] — used only when the server
+   does not send the fields of a template (entry.fields) */
 const EMAIL_TPL_FIELDS = [
   ["subject", "Subject", "input"],
   ["greeting", "Greeting", "input"],
@@ -5320,7 +5352,7 @@ async function renderEmailTemplates(el) {
         </div>
       </div>
       <div class="card-body">
-        <p class="hint">Text of the automatic e-mails to students. Saving applies to every e-mail sent from then on.</p>
+        <p class="hint">Text of the automatic e-mails to students and staff. Saving applies to every e-mail sent from then on. Fields marked * cannot be empty.</p>
       </div>
     </div>
     <div class="module-tabs" id="emailTplTabs"></div>
@@ -5399,11 +5431,14 @@ function paintEmailTemplates() {
   const noDatabase = emailTplStorage && emailTplStorage !== "supabase"
     ? `<div class="concerns-notice error">No database is connected, so saved text is lost when the server restarts. Connect Supabase first.</div>`
     : "";
-  const fields = EMAIL_TPL_FIELDS.filter(([, , , only]) => !only || only === entry.id).map(([key, label, kind]) => `
+  const formFields = Array.isArray(entry.fields) && entry.fields.length
+    ? entry.fields
+    : EMAIL_TPL_FIELDS.filter(([, , , only]) => !only || only === entry.id).map(([key, label, kind]) => ({ key, label, kind, required: false }));
+  const fields = formFields.filter(f => f.kind !== "checkbox").map(({ key, label, kind, required }) => `
           <div class="field">
-            <label for="emailTpl_${key}">${escapeHtml(label)}</label>
+            <label for="emailTpl_${key}">${escapeHtml(label)}${required ? " *" : ""}</label>
             ${kind === "textarea"
-              ? `<textarea id="emailTpl_${key}" rows="10" onfocus="appEmailTemplateFocus('${key}')" oninput="appEmailTemplateInput('${key}', this.value)">${escapeHtml(d[key] || "")}</textarea>`
+              ? `<textarea id="emailTpl_${key}" rows="${key === "body" ? 10 : key === "closing" ? 2 : key === "footer" ? 3 : 4}" onfocus="appEmailTemplateFocus('${key}')" oninput="appEmailTemplateInput('${key}', this.value)">${escapeHtml(d[key] || "")}</textarea>`
               : `<input type="text" id="emailTpl_${key}" value="${escapeAttr(d[key] || "")}" onfocus="appEmailTemplateFocus('${key}')" oninput="appEmailTemplateInput('${key}', this.value)">`}
           </div>`).join("");
   const saved = entry.isDefault
@@ -5425,7 +5460,7 @@ function paintEmailTemplates() {
             ${fields}
             <label class="perm-check-item">
               <input type="checkbox" id="emailTpl_showDetails" ${d.showDetails ? "checked" : ""} onchange="appEmailTemplateInput('showDetails', this.checked)">
-              <span>Show the ticket details table (Ticket ID, concern, dates)</span>
+              <span>Show the ticket details table (ticket number, dates, status)</span>
             </label>
           </div>
           <div class="email-tpl-placeholders">

@@ -2,9 +2,10 @@
    (Sheets + Gmail + token endpoint).  Run with:  node --test tests/*.test.js
 
    Covers the parts the Gmail OAuth change touches: a new answer becomes a
-   Pending ticket and is e-mailed, a revoked grant is reported and retried,
-   the legacy service-account sender still works, staff actions still write
-   the sheet and sign the upload link, and the cron route still guards. */
+   Pending ticket and is e-mailed, the assigned staff are told about it, a
+   revoked grant is reported and retried, the legacy service-account sender
+   still works, staff actions still write the sheet and sign the upload link,
+   and the cron route still guards. */
 
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
@@ -313,6 +314,14 @@ function sentMail(entry) {
   return { mime, text: parts.join("\n") };
 }
 
+/* The Subject header, decoded (it is base64 when it is not plain ASCII) */
+function subjectOf(mime) {
+  const line = /^Subject: (.*)$/m.exec(mime);
+  const raw = line ? line[1].trim() : "";
+  const encoded = /^=\?UTF-8\?B\?(.*)\?=$/.exec(raw);
+  return encoded ? Buffer.from(encoded[1], "base64").toString("utf8") : raw;
+}
+
 /* A signed-in super admin (u0 = actinst.admin@gmail.com is in the seed) */
 async function staffRequest(m, body) {
   await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
@@ -343,6 +352,7 @@ test("a new answer becomes a Pending ticket and the student is e-mailed through 
 
   assert.deepEqual(result.created, ["TKT-2026-0008"], "numbering continues from the highest ID in every Form Responses tab");
   assert.deepEqual(result.notified, ["TKT-2026-0008"]);
+  assert.deepEqual(result.staffNotified, [], "the Staff tab lists no e-mail address");
   assert.deepEqual(result.errors, []);
 
   const row = rowOf("TKT-2026-0008");
@@ -362,8 +372,10 @@ test("a new answer becomes a Pending ticket and the student is e-mailed through 
   const mail = sentMail(sendCalls()[0]);
   assert.match(mail.mime, /^From: .*<management@actinst\.com>/m);
   assert.match(mail.mime, /^To: .*<student@example\.com>/m);
-  assert.match(mail.mime, /^Subject: We received your concern \(TKT-2026-0008\)/m);
-  assert.match(mail.text, /Juan Dela Cruz/);
+  assert.equal(subjectOf(mail.mime), "Student Concern Received \u2013 Ticket #TKT-2026-0008");
+  assert.match(mail.text, /Hi Juan!/);
+  assert.match(mail.text, /I need my certificate\./);
+  assert.match(mail.text, /Certificate \u2014 3-6 weeks/);
 
   // Sheets went through the service account
   assert.ok(calls.some(c => c.url === "/token" && c.form.grant_type.includes("jwt-bearer")));
@@ -458,12 +470,84 @@ test("staff action: Needs More Proof updates the sheet and e-mails a signed uplo
 
   assert.equal(sendCalls().length, 1);
   const mail = sentMail(sendCalls()[0]);
-  assert.match(mail.mime, /^Subject: Action needed: more details for TKT-2026-0008/m);
+  assert.equal(subjectOf(mail.mime), "Ticket #TKT-2026-0008 \u2013 Action needed: more details required");
   const link = /https:\/\/controlcenter\.acti\.ph\/upload\.html\?ticket=TKT-2026-0008&token=([^\s"]+)/.exec(mail.text);
   assert.ok(link, "the e-mail carries the upload link");
   const token = decodeURIComponent(link[1]);
   assert.equal(m.lib.verifyUploadToken("TKT-2026-0008", token), true);
   assert.equal(m.lib.verifyUploadToken("TKT-2026-0009", token), false, "the link is bound to its ticket");
+});
+
+test("a new ticket is announced to the staff assigned to its concerns", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  // Certificate is handled by Mon / Eds / Abi; only two of them have an address
+  sheet.Staff = [["Staff Name", "Email"], ["Abi", "abi@acti.ph"], ["Sarah", "sarah@acti.ph"], ["Mon", "mon@acti.ph"]];
+
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(result.created, ["TKT-2026-0008"]);
+  assert.deepEqual(result.notified, ["TKT-2026-0008"]);
+  assert.deepEqual(result.staffNotified.slice().sort(), ["abi@acti.ph", "mon@acti.ph"]);
+  assert.deepEqual(result.errors, []);
+
+  assert.equal(sendCalls().length, 3, "the student, then the two staff members");
+  const staff = sendCalls().slice(1).map(sentMail);
+  for (const mail of staff) {
+    assert.equal(subjectOf(mail.mime), "[New ticket TKT-2026-0008] Certificate - Juan Dela Cruz");
+    assert.match(mail.text, /Certificate \u2014 3-6 weeks \u2014 assigned to Mon \/ Eds \/ Abi/);
+    assert.match(mail.text, /Student: Juan Dela Cruz/);
+    assert.match(mail.text, /Open in Google Sheets: https:\/\/docs\.google\.com\/spreadsheets\/d\/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M\/edit#gid=0&range=A3/);
+  }
+  assert.deepEqual(staff.map(mail => /^To: (.*)$/m.exec(mail.mime)[1]).sort(), ["Abi <abi@acti.ph>", "Mon <mon@acti.ph>"]);
+
+  // a second run does not announce it again
+  calls = [];
+  const again = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(again.created, []);
+  assert.deepEqual(again.staffNotified, []);
+  assert.equal(sendCalls().length, 0);
+});
+
+test("staff action: On-Process e-mails the student, with the optional message", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+
+  const res = await staffRequest(m, { action: "on_process", ticketId: "TKT-2026-0008", message: "Your LMS access is fixed." });
+  assert.equal(res.statusCode, 200);
+  const data = JSON.parse(res.body);
+  assert.equal(data.status, "On-Process");
+  assert.equal(data.email.sent, true);
+
+  const row = rowOf("TKT-2026-0008");
+  assert.equal(cell(row, "Status"), "On-Process");
+  assert.equal(cell(row, "Message to Student"), "Your LMS access is fixed.");
+  assert.equal(cell(row, "Last Notified Status"), "On-Process");
+
+  assert.equal(sendCalls().length, 1);
+  const mail = sentMail(sendCalls()[0]);
+  assert.equal(subjectOf(mail.mime), "Ticket #TKT-2026-0008 \u2013 Your concern is now being processed");
+  assert.match(mail.text, /Message\n\nYour LMS access is fixed\./);
+  assert.match(mail.text, /Certificate \u2014 3-6 weeks/);
+
+  // already On-Process: nothing is written and nothing is sent
+  calls = [];
+  const again = await staffRequest(m, { action: "on_process", ticketId: "TKT-2026-0008" });
+  assert.equal(JSON.parse(again.body).email.skipped, true);
+  assert.equal(sendCalls().length, 0);
+});
+
+test("staff action: resend on a Pending ticket sends the pending notice", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+
+  const res = await staffRequest(m, { action: "resend", ticketId: "TKT-2026-0008" });
+  assert.equal(res.statusCode, 200);
+  assert.equal(JSON.parse(res.body).email.sent, true);
+  assert.equal(sendCalls().length, 1);
+  const mail = sentMail(sendCalls()[0]);
+  assert.equal(subjectOf(mail.mime), "Ticket #TKT-2026-0008 \u2013 Your concern is pending review");
+  assert.match(mail.text, /Message\n\nNo additional message was provided\./);
 });
 
 test("staff action: with a revoked grant the sheet is still updated and the error names the fix", async () => {
@@ -479,7 +563,11 @@ test("staff action: with a revoked grant the sheet is still updated and the erro
 
   const res = await staffRequest(m, { action: "on_process", ticketId: "TKT-2026-0008" });
   assert.equal(res.statusCode, 200);
-  assert.equal(JSON.parse(res.body).email.skipped, true, "On-Process sends no e-mail");
+  const first = JSON.parse(res.body);
+  assert.equal(first.status, "On-Process");
+  assert.equal(first.email.sent, false, "On-Process e-mails the student, and that failed");
+  assert.equal(first.email.code, "gmail_reauth_required");
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Last Notified Status"), "Pending", "not marked as notified for On-Process, so it can be resent");
 
   const res2 = await staffRequest(m, { action: "resend", ticketId: "TKT-2026-0008" });
   assert.equal(res2.statusCode, 200);

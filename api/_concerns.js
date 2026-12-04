@@ -47,18 +47,36 @@ const FORM_FIELDS = {
 };
 
 /* Category -> processing time and SLA, used when the sheet's
-   "Concern Categories" tab has no SLA column. Same values as the Apps Script. */
+   "Concern Categories" tab has no SLA column. Same targets as the Apps
+   Script; the wording follows the approved category table. */
 const SLA_RULES = [
-  { test: /enroll/i, processing: "24 hours", days: 1 },
+  { test: /enroll/i, processing: "within 24 hours", days: 1 },
   { test: /payment|balance/i, processing: "2-3 days", days: 3 },
-  { test: /group\s*chat/i, processing: "24 hours", days: 1 },
-  { test: /\blms\b/i, processing: "24 hours", days: 1 },
-  { test: /gmeet|google\s*meet/i, processing: "24 hours", days: 1 },
-  { test: /class|exam/i, processing: "48 hours", days: 2 },
+  { test: /group\s*chat/i, processing: "within 24 hours", days: 1 },
+  { test: /\blms\b/i, processing: "within 24 hours", days: 1 },
+  { test: /gmeet|google\s*meet/i, processing: "within 24 hours", days: 1 },
+  { test: /class|exam/i, processing: "within 48 hours", days: 2 },
   { test: /certificate|student\s*id|renewal/i, processing: "3-6 weeks", days: 30 },
-  { test: /track|courier/i, processing: "48 hours", days: 2 }
+  { test: /track|courier/i, processing: "within 48 hours", days: 2 }
 ];
-const SLA_DEFAULT = { processing: "48 hours", days: 2 }; // "Other"
+const SLA_DEFAULT = { processing: "within 48 hours", days: 2 }; // "Other Concerns"
+
+/* Category -> the staff who can handle it (the "Assigned to" column of the
+   approved table). Used when the sheet's "Concern Categories" tab lists no
+   handlers, and by the staff notice. */
+const HANDLER_RULES = [
+  { test: /enroll/i, handlers: ["Abi", "Sarah", "Eds", "Sir Jun"] },
+  { test: /payment|balance/i, handlers: ["Sir Jun", "Abi", "Sarah", "Eds"] },
+  { test: /group\s*chat/i, handlers: ["Ten", "Mon", "Eds"] },
+  { test: /\blms\b/i, handlers: ["Ten", "Sarah", "Eds", "Sir Jun"] },
+  { test: /gmeet|google\s*meet/i, handlers: ["Ten", "Abi", "Sarah"] },
+  { test: /class|exam/i, handlers: ["Ten", "Mon", "Sarah"] },
+  { test: /certificate/i, handlers: ["Mon", "Eds", "Abi"] },
+  { test: /student\s*id/i, handlers: ["Isa", "Mon", "Sarah"] },
+  { test: /renewal/i, handlers: ["Mon", "Eds", "Abi"] },
+  { test: /track|courier/i, handlers: ["Sarah", "Abi", "Mon", "Isa"] }
+];
+const OTHER_HANDLERS = ["Anj", "Pat", "Ma'am Cham"];
 
 const UPLOAD_ALLOWED_TYPES = [
   "image/jpeg", "image/png", "image/gif", "image/webp", "image/heic",
@@ -194,6 +212,40 @@ function slaFor(categoryText, sheetMap) {
   });
   const picked = best || SLA_DEFAULT;
   return { processing: picked.processing, days: picked.days };
+}
+
+function defaultHandlers(category) {
+  for (const rule of HANDLER_RULES) if (rule.test.test(category)) return rule.handlers;
+  return OTHER_HANDLERS;
+}
+
+/* One row per concern of a ticket, for the table in the e-mails and for the
+   "Assigned admin" column: [{ category, processing, days, handlers }].
+   sheet (optional): { sla: { key: { processing, days } }, handlers: { key: [names] } }
+   as read from the "Concern Categories" tab; what it does not list falls back
+   to the built-in table above. */
+function categoryRows(categoryText, sheet) {
+  const sla = (sheet && sheet.sla) || {};
+  const handlers = (sheet && sheet.handlers) || {};
+  return text(categoryText).split(",").map(text).filter(Boolean).map(category => {
+    const key = normKey(category);
+    const rule = SLA_RULES.find(r => r.test.test(category)) || SLA_DEFAULT;
+    const fromSheet = sla[key];
+    const names = Array.isArray(handlers[key]) && handlers[key].length ? handlers[key] : defaultHandlers(category);
+    return {
+      category,
+      processing: (fromSheet && fromSheet.processing) || rule.processing,
+      days: (fromSheet && fromSheet.days) || rule.days,
+      handlers: names.slice()
+    };
+  });
+}
+
+/* How a processing time is written to students and staff: the sheet's
+   shorthand "24 hours" reads as "within 24 hours", as in the approved table. */
+function processingLabel(value) {
+  const m = /^(\d+)\s*hours?$/i.exec(text(value));
+  return m ? `within ${m[1]} ${m[1] === "1" ? "hour" : "hours"}` : text(value);
 }
 
 /* TKT-2026-0001, TKT-2026-0002, ... (per year, continuing from the highest one) */
@@ -337,11 +389,16 @@ function ticketFromRow(row, grid) {
     submittedAt: submitted,
     student: text(pick(row, index, FORM_FIELDS.fullName)),
     email: studentEmail(row, grid),
+    phone: text(pick(row, index, FORM_FIELDS.phone)),
+    program: text(pick(row, index, FORM_FIELDS.program)),
+    batch: text(pick(row, index, FORM_FIELDS.batch)),
     concerns: text(pick(row, index, FORM_FIELDS.category)),
     description: text(pick(row, index, FORM_FIELDS.description)),
+    attachments: urls(pick(row, index, FORM_FIELDS.upload)),
     processingTime: text(cellOf(row, index, "Processing Time")),
     targetDate: target ? fmtDate(target) : "",
     message: text(cellOf(row, index, "Message to Student")),
+    statusUpdated: fmtDateTime(toDate(cellOf(row, index, "Status Updated"))),
     resolvedBy: text(cellOf(row, index, "Resolved By")),
     complexity: text(cellOf(row, index, "Complexity")),
     resolutionAttachment: text(cellOf(row, index, RESOLUTION_ATTACHMENT))
@@ -437,6 +494,11 @@ module.exports = {
   FORM_FIELDS,
   SLA_RULES,
   SLA_DEFAULT,
+  HANDLER_RULES,
+  OTHER_HANDLERS,
+  defaultHandlers,
+  categoryRows,
+  processingLabel,
   UPLOAD_ALLOWED_TYPES,
   UPLOAD_MAX_BYTES,
   norm,
