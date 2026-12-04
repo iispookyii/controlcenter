@@ -101,7 +101,7 @@ function base64url(value) {
 }
 
 /* Returns { ok: true, id } or { ok: false, error, code? } — never throws.
-   code: "gmail_not_configured" | "gmail_reauth_required" | (none) */
+   code: "gmail_not_configured" | "gmail_reauth_required" | "gmail_unauthorized" | (none) */
 async function sendMail(message) {
   const from = google.senderEmail();
   if (!from) {
@@ -120,7 +120,7 @@ async function sendMail(message) {
     return { ok: true, id: sent.id };
   } catch (e) {
     const error = String(e && e.message ? e.message : e);
-    const code = e && (e.code === "gmail_reauth_required" || e.code === "gmail_not_configured") ? e.code : "";
+    const code = e && ["gmail_reauth_required", "gmail_not_configured", "gmail_unauthorized"].includes(e.code) ? e.code : "";
     return code ? { ok: false, error, code } : { ok: false, error };
   }
 }

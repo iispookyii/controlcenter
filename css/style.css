@@ -2100,6 +2100,15 @@ a.btn-sm {
 .concerns-action-form[hidden] { display: none; }
 .concerns-action-status { margin-top: 8px; min-height: 1em; font-size: 0.75rem; color: var(--ink-dim); }
 .concerns-action-status.error { color: var(--error); }
+/* "Are you sure?" Yes / No, shown when a status button is clicked */
+.concerns-confirm {
+  margin-top: 10px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  display: grid; gap: 8px;
+}
+.concerns-confirm[hidden] { display: none; }
+.concerns-confirm-text { margin: 0; font-size: 0.85rem; color: var(--ink); }
 /* Program / Batch, Concern Category and Attachment filters above a list */
 .concerns-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .concerns-select {

@@ -279,6 +279,86 @@ test("sendMail: without the OAuth token it falls back to the service account", a
   assert.equal(sendCalls()[0].auth, "Bearer sa-token");
 });
 
+/* ---------- one sign-in refused by Google ---------- */
+
+const BOTH_ENV = { ...GOOGLE_ENV, GOOGLE_SERVICE_ACCOUNT_JSON: SA_JSON };
+const REFUSED = {
+  status: 400,
+  body: {
+    error: "unauthorized_client",
+    error_description: "Client is unauthorized to retrieve access tokens using this method, or client not authorized for any of the scopes requested."
+  }
+};
+
+test("sendMail: a service account that may not act as the mailbox is reported with the fix", async () => {
+  const { mailer } = load({ GOOGLE_SENDER_EMAIL: SENDER, GOOGLE_SERVICE_ACCOUNT_JSON: SA_JSON });
+  respond = (req, entry) => (req.url === "/token" ? REFUSED : googleDefault(req, entry));
+
+  const sent = await mailer.sendMail(MAIL);
+  assert.equal(sent.ok, false);
+  assert.equal(sent.code, "gmail_unauthorized");
+  assert.match(sent.error, /not allowed to send e-mail as management@actinst\.com/);
+  assert.match(sent.error, /Domain-wide delegation/);
+  assert.match(sent.error, /gmail\.send/);
+  assert.match(sent.error, /Client is unauthorized/);
+  assert.equal(sendCalls().length, 0);
+  assert.equal(tokenCalls().length, 1, "no other sign-in is configured");
+});
+
+test("sendMail: an OAuth client Google refuses falls back to the service account", async () => {
+  const { mailer } = load(BOTH_ENV);
+  respond = (req, entry) => (req.url === "/token" && entry.form.grant_type === "refresh_token" ? REFUSED : googleDefault(req, entry));
+
+  const sent = await mailer.sendMail(MAIL);
+  assert.deepEqual([sent.ok, sent.id], [true, "msg-1"]);
+  assert.deepEqual(tokenCalls().map(c => c.form.grant_type), ["refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"]);
+  assert.equal(sendCalls().length, 1);
+  assert.equal(sendCalls()[0].auth, "Bearer sa-token");
+  const claims = JSON.parse(Buffer.from(tokenCalls()[1].form.assertion.split(".")[1], "base64url").toString("utf8"));
+  assert.equal(claims.sub, SENDER);
+});
+
+test("sendMail: when both sign-ins are refused the error names both", async () => {
+  const { mailer } = load(BOTH_ENV);
+  respond = (req, entry) => (req.url === "/token" ? REFUSED : googleDefault(req, entry));
+
+  const sent = await mailer.sendMail(MAIL);
+  assert.equal(sent.ok, false);
+  assert.equal(sent.code, "gmail_unauthorized");
+  assert.match(sent.error, /does not allow this OAuth client/);
+  assert.match(sent.error, /service-account sign-in was refused as well/);
+  assert.equal(sendCalls().length, 0);
+  assert.equal(tokenCalls().length, 2);
+});
+
+test("sendMail: a Gmail error is not retried through the service account", async () => {
+  const { mailer } = load(BOTH_ENV);
+  respond = (req, entry) => {
+    if (req.url === "/gmail/v1/users/me/messages/send") return { status: 403, body: { error: { code: 403, message: "Insufficient Permission" } } };
+    return googleDefault(req, entry);
+  };
+
+  const sent = await mailer.sendMail(MAIL);
+  assert.equal(sent.ok, false);
+  assert.equal(sent.code, undefined);
+  assert.match(sent.error, /Insufficient Permission/);
+  assert.equal(tokenCalls().length, 1);
+  assert.equal(sendCalls().length, 1);
+});
+
+test("sendMail: a wrong client secret is not hidden by the service account", async () => {
+  const { mailer } = load(BOTH_ENV);
+  respond = (req, entry) => req.url === "/token" && entry.form.grant_type === "refresh_token"
+    ? { status: 401, body: { error: "invalid_client", error_description: "The OAuth client was not found." } }
+    : googleDefault(req, entry);
+
+  const sent = await mailer.sendMail(MAIL);
+  assert.equal(sent.ok, false);
+  assert.match(sent.error, /GOOGLE_OAUTH_CLIENT_SECRET/);
+  assert.equal(tokenCalls().length, 1);
+  assert.equal(sendCalls().length, 0);
+});
+
 /* ---------- connect flow ---------- */
 
 test("connect: hidden without CRON_SECRET, 401 with the wrong key", async () => {
