@@ -28,7 +28,7 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/_concerns.js` | Shared helpers for the three endpoints: dates, ticket numbers, SLA, upload tokens |
 | `api/_google.js` | Google client (no dependencies): Sheets and Drive with the service account, Gmail with the OAuth refresh token (legacy: service account) |
 | `api/google.js` | One-time Gmail OAuth connect flow: mints the refresh token that sends the Student Concerns e-mail |
-| `api/_mailer.js` | No-reply e-mail: MIME builder and the layout of the three notices; their text is data, edited in the Email Templates menu |
+| `api/_mailer.js` | No-reply e-mail: MIME builder and the layout of the three notices; their text is data, edited in the E-mail Templates tab of Student Concerns |
 | `api/_lock.js` | Short-lived lease, so two requests never create the same ticket twice |
 | `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |
 | `js/apiClient.js` | API fetch client with localStorage fallback (works offline) |
