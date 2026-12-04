@@ -19,8 +19,9 @@
      resolved        student   status update: Resolved
      new_ticket      staff     a new ticket for the assigned staff
 
-   A seventh, fixed notice (staffReplyMail) tells the office when a student
-   sends proof or a message from the upload page.
+   Two more fixed notices: staffReplyMail tells the office when a student
+   sends proof or a message from the upload page, and overdueMail warns the
+   staff that a concern passed its target date.
 
    The words of every notice are data (DEFAULT_TEMPLATES below). The "E-mail
    Templates" tab edits them and stores the result in the database (collection
@@ -874,6 +875,59 @@ function staffReplyMail(ticket, info) {
   return { to: staffEmail(), subject, text: [...plain, footer].join("\n\n"), html: shell(html.join("\n"), footer) };
 }
 
+/* The fixed notice that a concern passed its target date.
+   ticket: as lib.ticketFromRow gives it. info: { targetDate, daysOverdue, handlers }.
+   Returns { subject, text, html }; the caller chooses the recipients. */
+function overdueMail(ticket, info) {
+  const t = ticket || {};
+  const i = info || {};
+  const ticketId = text(t.ticketId);
+  const days = Math.max(1, Math.round(Number(i.daysOverdue) || 1));
+  const handlers = (Array.isArray(i.handlers) ? i.handlers : []).map(text).filter(Boolean);
+  const subject = `Ticket #${ticketId} \u2013 Overdue by ${days} day${days === 1 ? "" : "s"}`;
+  const footer = "This is an automated notice from the ACTI Control Center. Open the ticket in the dashboard to update it.";
+  const detailRows = [
+    ["Student", text(t.student)],
+    ["Email", text(t.email)],
+    ["Phone", text(t.phone)],
+    ["Program / Batch", programBatch(t)],
+    ["Concern", text(t.concerns)],
+    ["Sub-category", (Array.isArray(t.subCategories) ? t.subCategories : []).map(text).filter(Boolean).join(", ")],
+    ["Description", text(t.description)],
+    ["Target date", niceDate(text(i.targetDate))],
+    ["Days overdue", `${days} day${days === 1 ? "" : "s"}`],
+    ["Can be handled by", handlers.join(" / ")]
+  ].filter(([, value]) => value);
+  const status = text(t.status);
+  const url = dashboardUrl();
+
+  const html = [];
+  const plain = [];
+  const add = (htmlPart, textPart) => {
+    if (htmlPart) html.push(htmlPart);
+    if (textPart) plain.push(textPart);
+  };
+
+  add(`<div style="font-size:18px;font-weight:bold;color:${TEAL};margin:0 0 14px;">This concern is overdue</div>`, "This concern is overdue");
+  add(paragraphHtml("The target date has passed and the concern is still open."), "The target date has passed and the concern is still open.");
+  add(ticketBoxHtml(ticketId), `Ticket number: ${ticketId}`);
+  if (status) add(`<div style="margin:0 0 14px;">${pillHtml(status)}</div>`, `Status: ${status}`);
+  if (detailRows.length) {
+    add(
+      labelHtml("Ticket details") + detailsTableHtml(detailRows.map(([label, value]) => [
+        label,
+        label === "Email"
+          ? `<a href="mailto:${esc(value)}?subject=${encodeURIComponent("Re: " + ticketId)}" style="color:${TEAL};">${esc(value)}</a>`
+          : esc(value)
+      ])),
+      "Ticket details\n" + detailRows.map(([label, value]) => `${label}: ${value}`).join("\n")
+    );
+  }
+  if (url) add(buttonHtml({ label: "Open the dashboard", url, margin: "22px 0" }), `Open the dashboard: ${url}`);
+
+  return { subject, text: [...plain, footer].join("\n\n"), html: shell(html.join("\n"), footer) };
+}
+
 /* What the editor shows: the same renderer, with a sample ticket shaped like
    an answer of the current form (one concern, a sub-category, extra details). */
 const SAMPLE_TICKET = {
@@ -944,5 +998,6 @@ module.exports = {
   resolvedMail,
   newTicketMail,
   staffEmail,
-  staffReplyMail
+  staffReplyMail,
+  overdueMail
 };

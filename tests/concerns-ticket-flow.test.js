@@ -79,7 +79,7 @@ function newSheet() {
       ["Timestamp", "Email Address", "Full Name", "Phone", "Program", "Batch", "Concern Category", "Concern Description", "Upload"],
       // an older ticket that the first run must adopt without e-mailing
       ["2026-12-01 09:15:00", "old@example.com", "Old Student", "", "", "", "Payment", "Old concern", "",
-        "TKT-2026-0005", "On-Process", "48 hours", "2026-12-05", "", "", "", ""],
+        "TKT-2026-0005", "On-Process", "48 hours", dayOffset(30), "", "", "", ""],
       // the new answer
       ["2026-12-03 10:00:00", "student@example.com", "Juan Dela Cruz", "09171234567", "BSA", "12", "Certificate", "I need my certificate.", ""]
     ],
@@ -98,7 +98,7 @@ function newSheet() {
 
 /* The grid of every tab. A write past it is refused the way Google refuses
    it ("exceeds grid limits"), unless the grid was made larger first. The
-   response tab has no room for the fifteen managed columns. */
+   response tab has no room for the seventeen managed columns. */
 function newLimits() {
   return {
     [TAB]: { rows: 102, columns: 18 },
@@ -348,6 +348,25 @@ const cell = (row, name) => {
 const rowOf = (ticketId) => sheet[TAB].find(row => cell(row, "Ticket ID") === ticketId);
 const sendCalls = () => calls.filter(c => c.url === "/gmail/v1/users/me/messages/send");
 
+/* A date as the sheet writes it (YYYY-MM-DD), `days` from today in the sheet's time zone */
+function dayOffset(days) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(new Date());
+  const get = (type) => Number(parts.find(p => p.type === type).value);
+  return new Date(Date.UTC(get("year"), get("month") - 1, get("day") + days)).toISOString().slice(0, 10);
+}
+/* The same day as the notices write it: "Dec 1, 2026" */
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const niceDay = (days) => {
+  const [y, m, d] = dayOffset(days).split("-").map(Number);
+  return `${MONTH_NAMES[m - 1]} ${d}, ${y}`;
+};
+
+/* The older ticket of the fixture, with one of its managed cells changed */
+const OLD_MANAGED = ["Ticket ID", "Status", "Processing Time", "Target Date", "Message to Student", "Status Updated", "Last Email Sent", "Last Notified Status"];
+const oldTicket = (name, value) => { sheet[TAB][1][9 + OLD_MANAGED.indexOf(name)] = value; };
+
 /* Headers + the decoded text of every MIME part */
 function sentMail(entry) {
   const mime = Buffer.from(JSON.parse(entry.body).raw, "base64url").toString("utf8");
@@ -523,7 +542,7 @@ test("staff action: Needs More Proof updates the sheet and e-mails a signed uplo
 test("staff action: the last managed columns are added when the tab ends at its last column", async () => {
   const m = load({ ...BASE_ENV, ...OAUTH });
   // The live sheet: the form's answers and the first managed columns fill the
-  // grid, and three managed columns are still missing. Google refuses a header
+  // grid, and four managed columns are still missing. Google refuses a header
   // written past the last column ("exceeds grid limits").
   const form = ["Timestamp", "Email Address", "Full Name", "Phone", "Program", "Batch", "Concern Category", "Concern Description", "Upload"];
   const managed = ["Ticket ID", "Status", "Processing Time", "Target Date", "Message to Student", "Status Updated", "Last Email Sent", "Last Notified Status", "Resolved By", "Resolved At", "Complexity", "Additional Proof", "Proof Received"];
@@ -546,10 +565,11 @@ test("staff action: the last managed columns are added when the tab ends at its 
   assert.equal(res.statusCode, 200, res.body);
   assert.equal(JSON.parse(res.body).status, "Needs More Proof/Details");
 
-  assert.equal(limits[TAB].columns, width + 3, "the grid was made three columns larger before the headers were written");
+  assert.equal(limits[TAB].columns, width + 4, "the grid was made four columns larger before the headers were written");
   assert.equal(sheet[TAB][0][width], "Resolution Attachment");
   assert.equal(sheet[TAB][0][width + 1], "SLA Paused At");
   assert.equal(sheet[TAB][0][width + 2], "Message from Student");
+  assert.equal(sheet[TAB][0][width + 3], "Overdue Notified At");
   const row = rowOf("TKT-2026-0008");
   assert.equal(cell(row, "Status"), "Needs More Proof/Details");
   assert.match(cell(row, "SLA Paused At"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
@@ -732,6 +752,138 @@ test("the cron route still requires the bearer secret", async () => {
   const ok = await run({ authorization: "Bearer s3cret" });
   assert.equal(ok.statusCode, 200);
   assert.deepEqual(JSON.parse(ok.body).result.created, ["TKT-2026-0008"]);
+  assert.deepEqual(JSON.parse(ok.body).overdue.notified, []);
+});
+
+/* ---------- overdue ---------- */
+
+test("overdue: an open concern past its target date is reported once to the office and its handlers", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  sheet.Staff = [["Staff Name", "Email"], ["Abi", "abi@acti.ph"], ["Sarah", "sarah@acti.ph"], ["Sir Jun", "jun@acti.ph"]];
+  oldTicket("Target Date", dayOffset(-3));
+  await m.concerns.processNewTickets({ headers: {} }); // the ticket is adopted first
+  calls = [];
+
+  const result = await m.concerns.processOverdue();
+  assert.deepEqual(result.notified, ["TKT-2026-0005"]);
+  assert.deepEqual(result.errors, []);
+
+  assert.equal(sendCalls().length, 1);
+  const mail = sentMail(sendCalls()[0]);
+  // Payment is handled by Sir Jun / Abi / Sarah / Eds; Eds has no address in the Staff tab
+  assert.equal(/^To: (.*)$/m.exec(mail.mime)[1], "management@actinst.com, jun@acti.ph, abi@acti.ph, sarah@acti.ph");
+  assert.equal(subjectOf(mail.mime), "Ticket #TKT-2026-0005 \u2013 Overdue by 3 days");
+  assert.match(mail.text, /^This concern is overdue/);
+  assert.match(mail.text, /Ticket number: TKT-2026-0005/);
+  assert.match(mail.text, /Status: On-Process/);
+  assert.match(mail.text, /Student: Old Student/);
+  assert.match(mail.text, /Email: old@example\.com/);
+  assert.match(mail.text, /Concern: Payment/);
+  assert.match(mail.text, /Description: Old concern/);
+  assert.match(mail.text, new RegExp(`Target date: ${niceDay(-3)}`));
+  assert.match(mail.text, /Days overdue: 3 days/);
+  assert.match(mail.text, /Can be handled by: Sir Jun \/ Abi \/ Sarah \/ Eds/);
+  assert.match(mail.text, /Open the dashboard: https:\/\/controlcenter\.acti\.ph\/dashboard\.html#\/studentconcerns/);
+  assert.match(cell(rowOf("TKT-2026-0005"), "Overdue Notified At"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+
+  // a second run does not warn again
+  calls = [];
+  const again = await m.concerns.processOverdue();
+  assert.deepEqual(again.notified, []);
+  assert.deepEqual(again.errors, []);
+  assert.equal(sendCalls().length, 0);
+});
+
+test("overdue: a resolved concern, and one whose target date is today or later, are not reported", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  oldTicket("Target Date", dayOffset(-5));
+  oldTicket("Status", "Resolved");
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+  assert.deepEqual((await m.concerns.processOverdue()).notified, []);
+  assert.equal(sendCalls().length, 0);
+
+  oldTicket("Status", "On-Process");
+  oldTicket("Target Date", dayOffset(0)); // due today: not overdue yet
+  assert.deepEqual((await m.concerns.processOverdue()).notified, []);
+  assert.equal(sendCalls().length, 0);
+
+  oldTicket("Target Date", dayOffset(-1));
+  assert.deepEqual((await m.concerns.processOverdue()).notified, ["TKT-2026-0005"]);
+  assert.equal(subjectOf(sentMail(sendCalls()[0]).mime), "Ticket #TKT-2026-0005 \u2013 Overdue by 1 day");
+});
+
+test("overdue: a warning that could not be sent is not stamped and is tried again", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  oldTicket("Target Date", dayOffset(-2));
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+  respond = (req, entry) => {
+    if (req.url === "/gmail/v1/users/me/messages/send") return { status: 403, body: { error: { code: 403, message: "Insufficient Permission" } } };
+    return googleDefault(req, entry);
+  };
+
+  const failed = await m.concerns.processOverdue();
+  assert.deepEqual(failed.notified, []);
+  assert.equal(failed.errors.length, 1);
+  assert.equal(failed.errors[0].ticketId, "TKT-2026-0005");
+  assert.match(failed.errors[0].error, /Insufficient Permission/);
+  assert.ok(!cell(rowOf("TKT-2026-0005"), "Overdue Notified At"), "no stamp: the ticket is still waiting for its warning");
+
+  respond = googleDefault;
+  const sent = await m.concerns.processOverdue();
+  assert.deepEqual(sent.notified, ["TKT-2026-0005"]);
+  assert.match(cell(rowOf("TKT-2026-0005"), "Overdue Notified At"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+});
+
+test("the cron also warns about overdue concerns", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  oldTicket("Target Date", dayOffset(-1));
+  const res = makeRes();
+  await m.cron({ method: "GET", url: "/api/concerns/cron", headers: { authorization: "Bearer s3cret" } }, res);
+  assert.equal(res.statusCode, 200);
+  const body = JSON.parse(res.body);
+  assert.deepEqual(body.result.created, ["TKT-2026-0008"]);
+  assert.deepEqual(body.overdue.notified, ["TKT-2026-0005"]);
+  assert.match(cell(rowOf("TKT-2026-0005"), "Overdue Notified At"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+});
+
+test("the cron still warns about overdue concerns when a ticket could not be created", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  oldTicket("Target Date", dayOffset(-1));
+  // the first read of the response tab fails: the ticket cannot be created
+  let refused = false;
+  respond = (req, entry) => {
+    const pathname = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (!refused && /\/values\/'Form Responses 2'/.test(pathname)) {
+      refused = true;
+      return { status: 500, body: { error: { code: 500, message: "Internal error encountered." } } };
+    }
+    return googleDefault(req, entry);
+  };
+
+  const res = makeRes();
+  await m.cron({ method: "GET", url: "/api/concerns/cron", headers: { authorization: "Bearer s3cret" } }, res);
+  assert.equal(res.statusCode, 500);
+  const body = JSON.parse(res.body);
+  assert.equal(body.error, "Processing failed");
+  assert.deepEqual(body.overdue.notified, ["TKT-2026-0005"]);
+  assert.equal(sendCalls().length, 1, "only the overdue warning went out");
+});
+
+test("dashboard: opening it warns about an overdue concern and shows when the warning went out", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  oldTicket("Target Date", dayOffset(-2));
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 200);
+  const { data } = JSON.parse(res.body);
+  const ticket = data.tickets.find(t => t.ticketId === "TKT-2026-0005");
+  assert.equal(ticket.overdue, true);
+  assert.match(ticket.overdueNotified, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.equal(data.summary.overdue, 1);
+  // the student is told about the new ticket, then the staff get the warning
+  assert.equal(sendCalls().length, 2);
+  assert.equal(subjectOf(sentMail(sendCalls()[1]).mime), "Ticket #TKT-2026-0005 \u2013 Overdue by 2 days");
 });
 
 /* ---------- reading the sheet ---------- */

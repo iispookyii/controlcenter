@@ -29,11 +29,12 @@ const DEFAULT_COMPLEXITY = "Medium";
 const RESOLUTION_ATTACHMENT = "Resolution Attachment";
 const SLA_PAUSED = "SLA Paused At";
 const STUDENT_REPLY = "Message from Student"; // what the student wrote on the proof page
+const OVERDUE_NOTIFIED = "Overdue Notified At"; // when the staff were warned that the target date passed
 const MANAGED_COLUMNS = [
   "Ticket ID", "Status", "Processing Time", "Target Date", "Message to Student",
   "Status Updated", "Last Email Sent", "Last Notified Status", "Resolved By",
   "Resolved At", "Complexity", "Additional Proof", "Proof Received",
-  RESOLUTION_ATTACHMENT, SLA_PAUSED, STUDENT_REPLY
+  RESOLUTION_ATTACHMENT, SLA_PAUSED, STUDENT_REPLY, OVERDUE_NOTIFIED
 ];
 
 const FORM_FIELDS = {
@@ -611,6 +612,7 @@ module.exports = {
   RESOLUTION_ATTACHMENT,
   SLA_PAUSED,
   STUDENT_REPLY,
+  OVERDUE_NOTIFIED,
   MANAGED_COLUMNS,
   FORM_FIELDS,
   SLA_RULES,
