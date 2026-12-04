@@ -19,7 +19,7 @@
      GOOGLE_OAUTH_CLIENT_ID        OAuth web client id (Gmail sending)
      GOOGLE_OAUTH_CLIENT_SECRET    OAuth web client secret
      GOOGLE_OAUTH_REFRESH_TOKEN    refresh token from /api/google/connect
-     GOOGLE_TOKEN_URL / GOOGLE_API_BASE   internal: test overrides
+     GOOGLE_TOKEN_URL / GOOGLE_API_BASE / GOOGLE_SHEETS_BASE   internal: test overrides
 
    One-time Google setup — see README → "Student Concerns: e-mail and status
    updates".
@@ -28,6 +28,11 @@
 const crypto = require("crypto");
 
 const API_BASE = String(process.env.GOOGLE_API_BASE || "https://www.googleapis.com").replace(/\/+$/, "");
+/* The Sheets API has its own host. https://www.googleapis.com/sheets/v4/... is
+   not routed: Google answers 404 there, exactly like a spreadsheet that does
+   not exist. Drive (/drive/v3) and Gmail (/gmail/v1) are served from
+   www.googleapis.com as usual. */
+const SHEETS_BASE = String(process.env.GOOGLE_SHEETS_BASE || "https://sheets.googleapis.com").replace(/\/+$/, "");
 const TOKEN_URL = String(process.env.GOOGLE_TOKEN_URL || "https://oauth2.googleapis.com/token").trim();
 const TIMEOUT_MS = 20000;
 const TOKEN_SKEW_MS = 60 * 1000;
@@ -112,12 +117,12 @@ async function getAccessToken(scopes, subject) {
   return data.access_token;
 }
 
-async function call(path, { method = "GET", scopes, subject, body, headers = {} } = {}) {
+async function call(path, { method = "GET", scopes, subject, body, headers = {}, base = API_BASE } = {}) {
   const token = await getAccessToken(scopes, subject);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(API_BASE + path, {
+    const res = await fetch(base + path, {
       method,
       signal: controller.signal,
       headers: { Authorization: `Bearer ${token}`, ...headers },
@@ -154,8 +159,8 @@ function colLetter(index) {
 
 async function sheetsMeta(spreadsheetId) {
   const data = await call(
-    `/sheets/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title)`,
-    { scopes: [SCOPES.sheets] }
+    `/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title)`,
+    { scopes: [SCOPES.sheets], base: SHEETS_BASE }
   );
   return (data.sheets || []).map(s => ({ sheetId: s.properties.sheetId, title: s.properties.title }));
 }
@@ -169,18 +174,19 @@ function encodeRange(title, range) {
 /* Values as the sheet stores them: dates come back as serial numbers. */
 async function sheetsRead(spreadsheetId, title, range = "A1:ZZ") {
   const data = await call(
-    `/sheets/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeRange(title, range)}` +
+    `/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeRange(title, range)}` +
       "?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&majorDimension=ROWS",
-    { scopes: [SCOPES.sheets] }
+    { scopes: [SCOPES.sheets], base: SHEETS_BASE }
   );
   return Array.isArray(data.values) ? data.values : [];
 }
 
 /* data: [{ range: "'Tab'!K5", values: [[...]] }] — written the way a user would type them */
 async function sheetsBatchWrite(spreadsheetId, data) {
-  return call(`/sheets/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
+  return call(`/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
     method: "POST",
     scopes: [SCOPES.sheets],
+    base: SHEETS_BASE,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ valueInputOption: "USER_ENTERED", data })
   });
@@ -408,6 +414,8 @@ async function gmailSend(raw) {
 
 module.exports = {
   SCOPES,
+  apiBase: API_BASE,
+  sheetsBase: SHEETS_BASE,
   GmailNotConfiguredError,
   GmailReauthRequired,
   credentials,

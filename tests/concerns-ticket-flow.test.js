@@ -29,7 +29,7 @@ const ENV_KEYS = [
   "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE",
   "GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SERVICE_ACCOUNT_EMAIL", "GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY",
   "GOOGLE_SENDER_EMAIL", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET",
-  "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_OAUTH_REDIRECT_URI", "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE",
+  "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_OAUTH_REDIRECT_URI", "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "GOOGLE_SHEETS_BASE",
   "CONCERNS_RESPONSE_SHEET", "CONCERNS_SHEET_ID", "CONCERNS_PUBLIC_URL", "CONCERNS_LINK_SECRET",
   "CONCERNS_GVIZ_BASE", "CONCERNS_TIMEZONE", "CRON_SECRET", "CONCERNS_CRON_SECRET"
 ];
@@ -188,7 +188,7 @@ function googleDefault(req, entry) {
     ] } };
   }
 
-  const prefix = "/sheets/v4/spreadsheets/";
+  const prefix = "/v4/spreadsheets/"; // sheets.googleapis.com (not www.googleapis.com/sheets/v4)
   if (pathname.startsWith(prefix)) {
     if (sheetsMode === "forbidden") return { status: 403, body: { error: { code: 403, message: "The caller does not have permission." } } };
     if (sheetsMode === "missing") return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
@@ -272,6 +272,7 @@ function load(env) {
   Object.assign(process.env, {
     GOOGLE_TOKEN_URL: `${base}/token`,
     GOOGLE_API_BASE: base,
+    GOOGLE_SHEETS_BASE: base,
     CONCERNS_GVIZ_BASE: base,
     CONCERNS_TIMEZONE: "Asia/Manila"
   }, env);
@@ -523,6 +524,26 @@ test("dashboard: a restricted sheet is read through the service account", async 
   assert.deepEqual(data.processing.created, ["TKT-2026-0008"]);
   assert.deepEqual(data.processing.notified, ["TKT-2026-0008"]);
   assert.equal(sendCalls().length, 1);
+  assert.ok(calls.some(c => c.url.startsWith("/v4/spreadsheets/")), "Sheets is called on its own host");
+  assert.ok(!calls.some(c => c.url.startsWith("/sheets/v4/")), "never on www.googleapis.com/sheets/v4 (404 there)");
+});
+
+test("google client: Sheets uses its own host, Drive and Gmail stay on www.googleapis.com", () => {
+  load({});
+  const file = path.join(ROOT, "api/_google.js");
+  const saved = { api: process.env.GOOGLE_API_BASE, sheets: process.env.GOOGLE_SHEETS_BASE };
+  delete process.env.GOOGLE_API_BASE;
+  delete process.env.GOOGLE_SHEETS_BASE;
+  delete require.cache[require.resolve(file)];
+  try {
+    const g = require(file);
+    assert.equal(g.apiBase, "https://www.googleapis.com");
+    assert.equal(g.sheetsBase, "https://sheets.googleapis.com");
+  } finally {
+    if (saved.api !== undefined) process.env.GOOGLE_API_BASE = saved.api;
+    if (saved.sheets !== undefined) process.env.GOOGLE_SHEETS_BASE = saved.sheets;
+    delete require.cache[require.resolve(file)];
+  }
 });
 
 test("dashboard: once the public link is known to be closed it is not asked again", async () => {
