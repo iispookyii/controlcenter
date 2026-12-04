@@ -379,6 +379,25 @@ test("a second run does not create or e-mail the ticket again", async () => {
   assert.equal(sendCalls().length, 0);
 });
 
+test("an edited template is the text of the ticket e-mail", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.store.create("concerns_templates", {
+    id: "acknowledgment",
+    template: {
+      ...m.mailer.DEFAULT_TEMPLATES.acknowledgment,
+      subject: "ACTI: ticket {{ticket_id}}",
+      body: "Hello {{student}},\n\nWe have your {{concern}} concern."
+    }
+  });
+
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(result.notified, ["TKT-2026-0008"]);
+  const mail = sentMail(sendCalls()[0]);
+  assert.match(mail.mime, /^Subject: ACTI: ticket TKT-2026-0008/m);
+  assert.match(mail.text, /Hello Juan Dela Cruz,/);
+  assert.match(mail.text, /We have your Certificate concern\./);
+});
+
 test("a revoked grant: the ticket is created, the failure is reported, and the e-mail is retried later", async () => {
   const m = load({ ...BASE_ENV, ...OAUTH });
   respond = (req, entry) => req.url === "/token" && entry.form.grant_type === "refresh_token"

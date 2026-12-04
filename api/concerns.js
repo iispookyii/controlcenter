@@ -819,7 +819,7 @@ async function processSheet({ title }) {
         result.errors.push({ ticketId, error: "The ticket has no student e-mail address." });
         continue;
       }
-      const sent = await mailer.sendMail({ to: ticket.email, toName: ticket.student, ...mailer.acknowledgmentMail(ticket) });
+      const sent = await mailer.sendMail({ to: ticket.email, toName: ticket.student, ...(await mailer.acknowledgmentMail(ticket)) });
       if (!sent.ok) {
         const failure = { ticketId, error: sent.error };
         if (sent.code) failure.code = sent.code;
@@ -852,7 +852,7 @@ async function mailForStatus(ticket, baseUrl) {
   if (ticket.status === STATUS_NEEDS_INFO) {
     const url = lib.uploadUrl(baseUrl, ticket.ticketId);
     if (!url) return { error: "Upload links are not configured (set CONCERNS_LINK_SECRET)." };
-    return { mail: mailer.needsMoreMail(ticket, url), attachments: [] };
+    return { mail: await mailer.needsMoreMail(ticket, url), attachments: [] };
   }
   if (ticket.status === STATUS_RESOLVED) {
     const attachments = [];
@@ -863,9 +863,9 @@ async function mailForStatus(ticket, baseUrl) {
         attachments.push({ name: `${ticket.ticketId}-resolved`, mimeType: guessMime(ticket.resolutionAttachment) || "image/jpeg", content });
       } catch (_) { /* send without the picture */ }
     }
-    return { mail: mailer.resolvedMail(ticket, attachments.length > 0), attachments };
+    return { mail: await mailer.resolvedMail(ticket, attachments.length > 0), attachments };
   }
-  return { mail: mailer.acknowledgmentMail(ticket), attachments: [] };
+  return { mail: await mailer.acknowledgmentMail(ticket), attachments: [] };
 }
 
 async function handleAction(req, res, user) {
@@ -925,7 +925,7 @@ async function handleAction(req, res, user) {
     updates = { "Status": STATUS_NEEDS_INFO, "Message to Student": message, "Status Updated": stamp };
     // the countdown stops while the student is asked for more proof
     if (!text(lib.cellOf(row, idx, SLA_PAUSED))) updates[SLA_PAUSED] = stamp;
-    mail = mailer.needsMoreMail({ ...ticket, message }, url);
+    mail = await mailer.needsMoreMail({ ...ticket, message }, url);
   } else if (action === "resolve") {
     if (ticket.status === STATUS_RESOLVED) return json(res, 409, { error: "This ticket is already resolved." });
     const resolvedBy = text(body.resolvedBy).slice(0, 80);
@@ -959,7 +959,7 @@ async function handleAction(req, res, user) {
     };
     if (message) updates["Message to Student"] = message;
     if (attachmentUrl) updates[RESOLUTION_ATTACHMENT] = attachmentUrl;
-    mail = mailer.resolvedMail({ ...ticket, message, resolvedBy, complexity }, attachments.length > 0);
+    mail = await mailer.resolvedMail({ ...ticket, message, resolvedBy, complexity }, attachments.length > 0);
   } else if (action === "resend") {
     const picked = await mailForStatus(ticket, baseUrl);
     if (picked.error) return json(res, 503, { error: picked.error });
@@ -1112,6 +1112,7 @@ module.exports = async (req, res) => {
 
 /* Used by the daily cron (api/concerns-cron.js) and the student upload link */
 module.exports.resolveWritableTab = resolveWritableTab;
+module.exports.canView = canView; // same rule as the menu, also used by /api/concerns/templates
 module.exports.processNewTickets = async (req) => {
   if (!google.isConfigured()) return { skipped: "not_configured" };
   const title = await resolveWritableTab();

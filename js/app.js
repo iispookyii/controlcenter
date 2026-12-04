@@ -27,7 +27,7 @@ const ICONS = {
   concerns: '<svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   form: '<svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   sheet: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="3" y1="9" x2="21" y2="9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><line x1="3" y1="15" x2="21" y2="15" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><line x1="9" y1="3" x2="9" y2="21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
-  folder: '<svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  folder: '<svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
 /* ---------------- Storage helpers (localStorage fallback) ---------------- */
@@ -4699,7 +4699,7 @@ function appClearNotifications() {
    Needs More Proof/Details (e-mail with an upload link) and Resolve (e-mail,
    optional picture). The sheet stays the record of every change.
    ========================================================================== */
-let concernsTab = "open";        // 'open' | 'resolved' | 'week' | 'month' | 'year' | 'all' | 'form'
+let concernsTab = "open";        // 'open' | 'resolved' | 'week' | 'month' | 'year' | 'all' | 'form' | 'templates'
 let concernsData = null;
 let concernsError = "";
 let concernsLoading = false;
@@ -4715,7 +4715,8 @@ const CONCERNS_TABS = [
   ["month", "KPI: This Month"],
   ["year", "KPI: This Year"],
   ["all", "KPI: All-Time"],
-  ["form", "Submit a Concern"]
+  ["form", "Submit a Concern"],
+  ["templates", "E-mail Templates"]
 ];
 const CONCERNS_EMBED_TABS = ["form"];
 
@@ -4770,6 +4771,7 @@ async function renderConcerns(el) {
     <div class="module-tabs" id="concernsTabs"></div>
     <div id="concernsContent"></div>
   `;
+  emailTplMounted = false;
   await loadConcerns(false);
 }
 
@@ -4810,6 +4812,20 @@ function paintConcerns() {
       return `<button class="tab-btn ${concernsTab === key ? "active" : ""}" onclick="appSwitchConcernsTab('${key}')">${text}</button>`;
     }).join("");
   }
+
+  // The e-mail templates do not come from the sheet: the editor stays on
+  // screen whatever happens to the concerns data, and is mounted only once.
+  const refreshBtn = $q("#concernsRefreshBtn");
+  if (refreshBtn) refreshBtn.style.display = concernsTab === "templates" ? "none" : "";
+  if (concernsTab === "templates") {
+    if (!emailTplMounted) {
+      emailTplMounted = true;
+      renderEmailTemplates(content);
+    }
+    return;
+  }
+  emailTplMounted = false;
+
   if (concernsLoading) {
     content.innerHTML = `<div class="empty-state"><p>Loading concerns from Google Sheets…</p></div>`;
     return;
@@ -5242,12 +5258,305 @@ async function appConcernsAction(ticketId, action) {
   }
 }
 
-function appSwitchConcernsTab(tab) { concernsTab = tab; concernsNotice = null; paintConcerns(); }
+function appSwitchConcernsTab(tab) {
+  if (tab === concernsTab) return;
+  if (concernsTab === "templates" && emailTplDirty && !confirm("Discard the unsaved changes to this e-mail template?")) return;
+  concernsTab = tab;
+  concernsNotice = null;
+  paintConcerns();
+}
 function appRefreshConcerns() { loadConcerns(true); }
 function appConcernsSearch(value) {
   concernsSearch = value;
   const box = $q("#concernsList");
   if (box) box.innerHTML = concernsTab === "resolved" ? concernsResolvedTable() : concernsOpenTable();
+}
+
+/* ==========================================================================
+   EMAIL TEMPLATES — the words of the three automatic Student Concerns e-mails
+   (the "E-mail Templates" tab of Student Concerns)
+   Saved on the server (/api/concerns/templates) and used for every e-mail sent
+   after saving. The layout stays in api/_mailer.js; only text is edited here.
+   ========================================================================== */
+let emailTplList = [];
+let emailTplPlaceholders = [];
+let emailTplStorage = "";       // "supabase" when the text is kept in the database
+let emailTplActive = "acknowledgment";
+let emailTplDraft = null;          // the text in the form
+let emailTplDirty = false;         // unsaved edits
+let emailTplLoading = false;
+let emailTplError = "";
+let emailTplNotice = null;         // { text, error }
+let emailTplBusy = false;
+let emailTplLastField = "body";
+let emailTplPreviewTimer = null;
+let emailTplPreviewSeq = 0;
+let emailTplMounted = false;     // the editor is on screen (Student Concerns tab)
+
+/* [field, label, kind, only for this template] — same fields as api/_mailer.js */
+const EMAIL_TPL_FIELDS = [
+  ["subject", "Subject", "input"],
+  ["heading", "Heading", "input"],
+  ["body", "Message", "textarea"],
+  ["buttonLabel", "Button label", "input", "needs_more"],
+  ["hint", "Note under the button", "input", "needs_more"],
+  ["attachmentNote", "Note when a picture is attached", "input", "resolved"],
+  ["closing", "Closing line", "input"],
+  ["footer", "Footer", "input"]
+];
+
+function emailTplEntry() { return emailTplList.find(t => t.id === emailTplActive) || null; }
+
+/* The "E-mail Templates" tab of Student Concerns. */
+async function renderEmailTemplates(el) {
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <h3>E-mail templates</h3>
+        <div class="card-actions">
+          <button class="btn-sm teal" id="emailTplSaveBtn" onclick="appSaveEmailTemplate()">Save</button>
+          <button class="btn-sm" id="emailTplResetBtn" onclick="appResetEmailTemplate()">Reset to default</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <p class="hint">Text of the automatic e-mails to students. Saving applies to every e-mail sent from then on.</p>
+      </div>
+    </div>
+    <div class="module-tabs" id="emailTplTabs"></div>
+    <div id="emailTplContent"></div>
+  `;
+  await loadEmailTemplates();
+}
+
+async function loadEmailTemplates() {
+  emailTplLoading = true;
+  emailTplError = "";
+  emailTplNotice = null;
+  paintEmailTemplates();
+  let signedOut = false;
+  try {
+    const res = await api.concernsTemplates();
+    emailTplList = res.templates || [];
+    emailTplPlaceholders = res.placeholders || [];
+    emailTplStorage = res.storage || "";
+    if (!emailTplList.find(t => t.id === emailTplActive)) {
+      emailTplActive = emailTplList.length ? emailTplList[0].id : "acknowledgment";
+    }
+    const entry = emailTplEntry();
+    emailTplDraft = entry ? { ...entry.template } : null;
+    emailTplDirty = false;
+  } catch (e) {
+    emailTplError = (e && e.message) || "Could not load the e-mail templates.";
+    signedOut = /Not signed in/i.test(emailTplError); // the session ended while the page was open
+  }
+  emailTplLoading = false;
+  paintEmailTemplates();
+  if (signedOut) goSignIn();
+}
+
+function emailTplButtons(disabled) {
+  ["#emailTplSaveBtn", "#emailTplResetBtn"].forEach(sel => {
+    const b = $q(sel);
+    if (b) b.disabled = disabled;
+  });
+}
+
+function paintEmailTemplates() {
+  const tabs = $q("#emailTplTabs");
+  const content = $q("#emailTplContent");
+  if (!content) return; // the user moved to another module
+
+  if (tabs) {
+    tabs.innerHTML = emailTplList.map(t =>
+      `<button class="tab-btn ${t.id === emailTplActive ? "active" : ""}" onclick="appSwitchEmailTemplate('${t.id}')">${escapeHtml(t.label)}${t.isDefault ? "" : " •"}</button>`
+    ).join("");
+  }
+  if (emailTplLoading) {
+    content.innerHTML = `<div class="empty-state"><p>Loading e-mail templates…</p></div>`;
+    return;
+  }
+  if (emailTplError) {
+    content.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">⚠️</div>
+        <h3>Could not load the e-mail templates</h3>
+        <p>${escapeHtml(emailTplError)}</p>
+        <button class="btn-sm teal" style="margin-top:14px;" onclick="appReloadEmailTemplates()">Try again</button>
+      </div>`;
+    return;
+  }
+  const entry = emailTplEntry();
+  if (!entry || !emailTplDraft) {
+    content.innerHTML = `<div class="empty-state"><p>No templates found.</p></div>`;
+    return;
+  }
+
+  const d = emailTplDraft;
+  const notice = emailTplNotice
+    ? `<div class="concerns-notice ${emailTplNotice.error ? "error" : ""}">${escapeHtml(emailTplNotice.text)}</div>`
+    : "";
+  const noDatabase = emailTplStorage && emailTplStorage !== "supabase"
+    ? `<div class="concerns-notice error">No database is connected, so saved text is lost when the server restarts. Connect Supabase first.</div>`
+    : "";
+  const fields = EMAIL_TPL_FIELDS.filter(([, , , only]) => !only || only === entry.id).map(([key, label, kind]) => `
+          <div class="field">
+            <label for="emailTpl_${key}">${escapeHtml(label)}</label>
+            ${kind === "textarea"
+              ? `<textarea id="emailTpl_${key}" rows="10" onfocus="appEmailTemplateFocus('${key}')" oninput="appEmailTemplateInput('${key}', this.value)">${escapeHtml(d[key] || "")}</textarea>`
+              : `<input type="text" id="emailTpl_${key}" value="${escapeAttr(d[key] || "")}" onfocus="appEmailTemplateFocus('${key}')" oninput="appEmailTemplateInput('${key}', this.value)">`}
+          </div>`).join("");
+  const saved = entry.isDefault
+    ? ""
+    : ` · Last saved ${escapeHtml(concernsWhen(entry.updatedAt))}${entry.updatedBy ? " by " + escapeHtml(entry.updatedBy) : ""}`;
+
+  content.innerHTML = `
+    ${notice}
+    ${noDatabase}
+    <div class="email-tpl-grid">
+      <div class="card">
+        <div class="card-header">
+          <h3>${escapeHtml(entry.label)}</h3>
+          <span class="badge ${entry.isDefault ? "badge-info" : "badge-warning"}">${entry.isDefault ? "Default text" : "Edited"}</span>
+        </div>
+        <div class="card-body">
+          <p class="hint" style="margin-bottom:10px;">${escapeHtml(entry.description)}${saved}</p>
+          <div class="form-grid">
+            ${fields}
+            <label class="perm-check-item">
+              <input type="checkbox" id="emailTpl_showDetails" ${d.showDetails ? "checked" : ""} onchange="appEmailTemplateInput('showDetails', this.checked)">
+              <span>Show the ticket details table (Ticket ID, concern, dates)</span>
+            </label>
+          </div>
+          <div class="email-tpl-placeholders">
+            <div class="hint">Placeholders — click one to insert it into the field you last clicked:</div>
+            <div class="email-tpl-chips">
+              ${emailTplPlaceholders.map(([token, meaning]) => `<button type="button" class="email-chip" title="${escapeAttr(meaning)}" onclick="appInsertEmailPlaceholder('${token}')">${escapeHtml(token)}</button>`).join("")}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h3>Preview</h3>
+          <span class="hint" id="emailTplPreviewState">Sample ticket</span>
+        </div>
+        <div class="card-body">
+          <div class="email-tpl-meta"><strong>Subject:</strong> <span id="emailTplPreviewSubject">—</span></div>
+          <iframe class="email-tpl-preview" id="emailTplPreview" sandbox title="E-mail preview"></iframe>
+          <p class="hint" style="margin-top:8px;">The preview uses sample values. The real e-mail carries the student's details.</p>
+        </div>
+      </div>
+    </div>
+  `;
+  emailTplButtons(emailTplBusy);
+  refreshEmailTemplatePreview();
+}
+
+function appReloadEmailTemplates() { loadEmailTemplates(); }
+
+function appSwitchEmailTemplate(id) {
+  if (emailTplBusy || id === emailTplActive) return;
+  if (emailTplDirty && !confirm("Discard the unsaved changes to this template?")) return;
+  emailTplActive = id;
+  const entry = emailTplEntry();
+  emailTplDraft = entry ? { ...entry.template } : null;
+  emailTplDirty = false;
+  emailTplNotice = null;
+  paintEmailTemplates();
+}
+
+function appEmailTemplateFocus(key) { emailTplLastField = key; }
+
+function appEmailTemplateInput(key, value) {
+  if (!emailTplDraft) return;
+  emailTplDraft[key] = value;
+  emailTplDirty = true;
+  if (emailTplNotice && !emailTplNotice.error) emailTplNotice = null;
+  const stateEl = $q("#emailTplPreviewState");
+  if (stateEl) stateEl.textContent = "Updating…"; // the preview on screen is out of date
+  clearTimeout(emailTplPreviewTimer);
+  emailTplPreviewTimer = setTimeout(refreshEmailTemplatePreview, 400);
+}
+
+function appInsertEmailPlaceholder(token) {
+  const key = emailTplLastField;
+  const node = $q("#emailTpl_" + key);
+  if (!node || node.type === "checkbox") return;
+  const start = node.selectionStart == null ? node.value.length : node.selectionStart;
+  const end = node.selectionEnd == null ? node.value.length : node.selectionEnd;
+  node.value = node.value.slice(0, start) + token + node.value.slice(end);
+  node.focus();
+  const caret = start + token.length;
+  try { node.setSelectionRange(caret, caret); } catch (_) { /* not every input supports it */ }
+  appEmailTemplateInput(key, node.value);
+}
+
+/* The server renders the preview, so it is exactly the e-mail that would be sent. */
+async function refreshEmailTemplatePreview() {
+  const frame = $q("#emailTplPreview");
+  const subjectEl = $q("#emailTplPreviewSubject");
+  const stateEl = $q("#emailTplPreviewState");
+  if (!frame || !emailTplDraft) return;
+  const seq = ++emailTplPreviewSeq;
+  if (stateEl) stateEl.textContent = "Updating…";
+  try {
+    const res = await api.previewConcernsTemplate(emailTplActive, emailTplDraft);
+    if (seq !== emailTplPreviewSeq) return; // a newer edit is on its way
+    const live = $q("#emailTplPreview");
+    if (!live) return; // the user moved to another module
+    live.srcdoc = res.preview.html;
+    const subj = $q("#emailTplPreviewSubject");
+    if (subj) subj.textContent = res.preview.subject;
+    const st = $q("#emailTplPreviewState");
+    if (st) st.textContent = "Sample ticket";
+  } catch (e) {
+    if (seq !== emailTplPreviewSeq) return;
+    const st = $q("#emailTplPreviewState");
+    if (st) st.textContent = (e && e.message) || "The preview failed.";
+  }
+}
+
+async function appSaveEmailTemplate() {
+  if (emailTplBusy || !emailTplDraft) return;
+  emailTplBusy = true;
+  emailTplNotice = null;
+  emailTplButtons(true);
+  try {
+    const res = await api.saveConcernsTemplate(emailTplActive, emailTplDraft);
+    const idx = emailTplList.findIndex(t => t.id === emailTplActive);
+    if (idx >= 0) emailTplList[idx] = res.template;
+    emailTplDraft = { ...res.template.template };
+    emailTplDirty = false;
+    emailTplNotice = { text: "Saved. E-mails sent from now on use this text." };
+  } catch (e) {
+    const message = (e && e.message) || "The template could not be saved.";
+    emailTplNotice = { text: message, error: true };
+    if (/Not signed in/i.test(message)) { emailTplBusy = false; goSignIn(); return; }
+  }
+  emailTplBusy = false;
+  paintEmailTemplates();
+}
+
+async function appResetEmailTemplate() {
+  if (emailTplBusy || !emailTplDraft) return;
+  if (!confirm("Reset this e-mail to the default text? Your edits will be removed.")) return;
+  emailTplBusy = true;
+  emailTplNotice = null;
+  emailTplButtons(true);
+  try {
+    const res = await api.resetConcernsTemplate(emailTplActive);
+    const idx = emailTplList.findIndex(t => t.id === emailTplActive);
+    if (idx >= 0) emailTplList[idx] = res.template;
+    emailTplDraft = { ...res.template.template };
+    emailTplDirty = false;
+    emailTplNotice = { text: "Back to the default text." };
+  } catch (e) {
+    const message = (e && e.message) || "The template could not be reset.";
+    emailTplNotice = { text: message, error: true };
+    if (/Not signed in/i.test(message)) { emailTplBusy = false; goSignIn(); return; }
+  }
+  emailTplBusy = false;
+  paintEmailTemplates();
 }
 
 /* ==========================================================================
@@ -5582,6 +5891,13 @@ Object.assign(window, {
   appSwitchConcernsTab,
   appRefreshConcerns,
   appConcernsSearch,
+  appReloadEmailTemplates,
+  appSwitchEmailTemplate,
+  appEmailTemplateFocus,
+  appEmailTemplateInput,
+  appInsertEmailPlaceholder,
+  appSaveEmailTemplate,
+  appResetEmailTemplate,
   appConcernsDetail,
   appConcernsAction,
   appConcernsShowForm,
