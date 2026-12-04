@@ -64,6 +64,8 @@ let base;
 let calls;
 let respond;
 let sheet;
+let gvizMode;   // "signin" (the sheet is restricted) | "public" (anyone with the link)
+let sheetsMode; // "ok" | "forbidden" (the service account has no access)
 
 function newSheet() {
   return {
@@ -135,6 +137,17 @@ function writeRange(tab, a, values) {
   }));
 }
 
+/* A tab as the public "Google Visualization" endpoint returns it */
+function gvizBody(values) {
+  const grid = Array.isArray(values) ? values : [];
+  const headers = (grid[0] || []).map(v => String(v === null || v === undefined ? "" : v));
+  const table = {
+    cols: headers.map(label => ({ id: "", label, type: "string" })),
+    rows: grid.slice(1).map(cells => ({ c: (Array.isArray(cells) ? cells : []).map(v => ({ v: v === undefined ? null : v })) }))
+  };
+  return `/*O_o*/\ngoogle.visualization.Query.setResponse(${JSON.stringify({ version: "0.6", status: "ok", table })});`;
+}
+
 function googleDefault(req, entry) {
   if (req.url === "/token") {
     if (entry.form.grant_type === "refresh_token") return { body: { access_token: "user-token-1", expires_in: 3600 } };
@@ -143,9 +156,27 @@ function googleDefault(req, entry) {
   if (req.url === "/gmail/v1/users/me/messages/send") return { body: { id: `msg-${calls.filter(c => c.url === req.url).length}` } };
   if (req.url === "/gmail/v1/users/me/profile") return { body: { emailAddress: SENDER } };
 
-  const pathname = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  const parsed = new URL(req.url, "http://x");
+  const pathname = decodeURIComponent(parsed.pathname);
+
+  // the public link the dashboard reads through
+  if (/\/gviz\/tq$/.test(pathname)) {
+    if (gvizMode !== "public") return { status: 200, html: "<html><body>Sign in to continue to Google Sheets</body></html>" };
+    const byName = parsed.searchParams.get("sheet");
+    const gid = parsed.searchParams.get("gid");
+    const title = byName || Object.keys(sheet)[Number(gid)];
+    if (!title || !sheet[title]) {
+      return { body: `/*O_o*/\ngoogle.visualization.Query.setResponse(${JSON.stringify({ version: "0.6", status: "error", errors: [{ reason: "not_found", message: `Sheet not found: ${byName || gid}` }] })});` };
+    }
+    return { body: gvizBody(sheet[title]) };
+  }
+  // the student form (public when it answers without a sign-in)
+  if (pathname === "/forms/d/test/viewform") return { status: 200, html: "<html><body>ACTI Student Concerns</body></html>" };
+
   const prefix = "/sheets/v4/spreadsheets/";
   if (pathname.startsWith(prefix)) {
+    if (sheetsMode === "forbidden") return { status: 403, body: { error: { code: 403, message: "The caller does not have permission." } } };
+    if (sheetsMode === "missing") return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
     const rest = pathname.slice(prefix.length);
     if (rest.endsWith("/values:batchUpdate")) {
       let updated = 0;
@@ -187,8 +218,14 @@ before(async () => {
       let reply;
       try { reply = respond(req, entry); }
       catch (e) { reply = { status: 500, body: { error: { message: String(e && e.message || e) } } }; }
+      if (reply.html !== undefined) {
+        res.writeHead(reply.status || 200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(reply.html);
+        return;
+      }
       res.writeHead(reply.status || 200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(reply.body === undefined ? {} : reply.body));
+      // a string body (the gviz payload) is sent as it is
+      res.end(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body === undefined ? {} : reply.body));
     });
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -204,6 +241,8 @@ beforeEach(() => {
   calls = [];
   respond = googleDefault;
   sheet = newSheet();
+  gvizMode = "signin";
+  sheetsMode = "ok";
   // every test starts with a fresh database (the store keeps db.json in WORK_DIR)
   fs.rmSync(path.join(WORK_DIR, "db.json"), { force: true });
 });
@@ -267,6 +306,16 @@ async function staffRequest(m, body) {
   await m.concerns(req, res);
   return res;
 }
+
+/* The dashboard of a signed-in super admin (u0 = actinst.admin@gmail.com) */
+async function dashboardRequest(m) {
+  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
+  const res = makeRes();
+  await m.concerns({ method: "GET", url: "/api/concerns?refresh=1", headers: { cookie: "cc_sid=s1", host: "controlcenter.acti.ph" } }, res);
+  return res;
+}
+const gvizCalls = () => calls.filter(c => /\/gviz\/tq/.test(c.url));
+const FORM_ENV = () => ({ CONCERNS_FORM_URL: `${base}/forms/d/test/viewform` });
 
 /* ---------- tests ---------- */
 
@@ -424,4 +473,92 @@ test("the cron route still requires the bearer secret", async () => {
   const ok = await run({ authorization: "Bearer s3cret" });
   assert.equal(ok.statusCode, 200);
   assert.deepEqual(JSON.parse(ok.body).result.created, ["TKT-2026-0008"]);
+});
+
+/* ---------- reading the sheet ---------- */
+
+test("dashboard: a restricted sheet is read through the service account", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  // the form's timestamp arrives as a Sheets serial number through the API
+  sheet[TAB][2][0] = 25569 + Date.UTC(2026, 11, 3, 10, 0, 0) / 86400000;
+
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 200);
+  const { data } = JSON.parse(res.body);
+
+  assert.equal(data.responseSheet, TAB);
+  assert.equal(data.summary.total, 2);
+  const fresh = data.tickets.find(t => t.ticketId === "TKT-2026-0008");
+  assert.ok(fresh, "the new answer became a ticket");
+  assert.equal(fresh.status, "Pending");
+  assert.equal(fresh.student, "Juan Dela Cruz");
+  assert.equal(fresh.email, "student@example.com");
+  assert.equal(fresh.submitted, "2026-12-03 10:00");
+  assert.equal(fresh.processingTime, "3-6 weeks");
+  assert.ok(data.tickets.some(t => t.ticketId === "TKT-2026-0005" && t.status === "On-Process"));
+
+  assert.deepEqual(data.staff, ["Abi", "Sarah"], "the Staff tab came through the service account too");
+  assert.equal(data.staffSource, "sheet");
+  assert.equal(data.form.public, true);
+  assert.equal(data.config.actions, true);
+  assert.equal(data.config.email, true);
+  assert.equal(data.config.emailMode, "oauth");
+  assert.deepEqual(data.processing.created, ["TKT-2026-0008"]);
+  assert.deepEqual(data.processing.notified, ["TKT-2026-0008"]);
+  assert.equal(sendCalls().length, 1);
+});
+
+test("dashboard: once the public link is known to be closed it is not asked again", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  await dashboardRequest(m);
+  const afterFirst = gvizCalls().length;
+  assert.ok(afterFirst > 0);
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 200);
+  assert.equal(gvizCalls().length, afterFirst, "the second load goes straight to the service account");
+});
+
+test("dashboard: a public sheet is still read through the public link", async () => {
+  gvizMode = "public";
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 200);
+  const { data } = JSON.parse(res.body);
+  assert.equal(data.summary.total, 2);
+  assert.equal(data.staffSource, "sheet");
+  assert.ok(gvizCalls().length > 0);
+  assert.equal(gvizCalls()[0].url.includes(`sheet=${encodeURIComponent(TAB)}`), true);
+});
+
+test("dashboard: restricted sheet and no service account -> 'not shared'", async () => {
+  const m = load({ CONCERNS_RESPONSE_SHEET: TAB, ...FORM_ENV() });
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 502);
+  assert.match(JSON.parse(res.body).detail, /Anyone with the link can view/);
+});
+
+test("dashboard: the service account has no access to the sheet -> say so", async () => {
+  sheetsMode = "forbidden";
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 502);
+  assert.match(JSON.parse(res.body).detail, /service account as Editor/);
+});
+
+test("dashboard: a wrong sheet id is reported as not found, not as a missing tab", async () => {
+  sheetsMode = "missing";
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 502);
+  assert.match(JSON.parse(res.body).detail, /CONCERNS_SHEET_ID/);
+});
+
+test("dashboard: a tab that does not exist is skipped for the next candidate", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV(), CONCERNS_RESPONSE_SHEET: "" });
+  // "Form Responses 9" does not exist: the Sheets API answers 400 for it
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 200);
+  const { data } = JSON.parse(res.body);
+  assert.equal(data.responseSheet, TAB, "the newest existing Form Responses tab is used");
+  assert.equal(data.summary.total, 2);
 });
