@@ -216,7 +216,7 @@ const DEFAULT_TEMPLATES = {
     greeting: "Hi {{student}}!",
     body: "{{message}}",
     buttonLabel: "Upload your proof",
-    hint: "You may upload a photo, video or PDF (up to 3 MB), or paste a link to a file.",
+    hint: "You may upload a photo, video or PDF (up to 3 MB), or paste a link to a file. Processing time will start after the additional uploads.",
     attachmentNote: "",
     closing: "",
     footer: "This is an automated message from ACTI, Inc. Please do not reply to this e-mail.",

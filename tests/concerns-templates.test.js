@@ -113,7 +113,7 @@ test("the default templates send the three notices", async () => {
     "Hi Juan Dela Cruz!",
     "Send your ID.",
     `Please send the needed proof using this link:\n${UPLOAD_URL}`,
-    "You may upload a photo, video or PDF (up to 3 MB), or paste a link to a file.",
+    "You may upload a photo, video or PDF (up to 3 MB), or paste a link to a file. Processing time will start after the additional uploads.",
     DETAILS,
     FOOTER
   ].join("\n\n"));

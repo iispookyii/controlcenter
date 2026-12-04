@@ -82,7 +82,7 @@ With the service account connected (see the next section) staff can also **updat
 2. The system gives it a ticket number (`TKT-YYYY-NNNN`), sets the status to **Pending**, computes the processing time and target date from the concern category, and e-mails the student: "We received your concern".
 3. Staff open the ticket in the dashboard and choose:
    - **On-Process** — the ticket is being handled. No e-mail.
-   - **Needs More Proof** — staff write what is needed; the student gets an e-mail with that message and a private link (`upload.html`) where they can upload a photo, video or PDF (up to 3 MB) or paste a link. The upload goes to the Drive proofs folder and shows on the ticket. The target date pauses while the system waits.
+   - **Needs More Proof** — staff write what is needed; the student gets an e-mail with that message and a private link (`upload.html`) where they can upload a photo, video or PDF (up to 3 MB) or paste a link. The upload goes to the Drive proofs folder and shows on the ticket. The target date pauses while the system waits; when the proof arrives the ticket goes back to On-Process and the target date is counted from that day, with the business days that were left. The e-mail says so: "Processing time will start after the additional uploads." 
    - **Resolve** — staff pick who resolved it and the complexity (Low / Medium / High). The student gets a "Resolved" e-mail, optionally with a picture attached (the picture is also kept in the proofs folder).
    - **Resend e-mail** — sends the notice for the current status again.
 4. New answers are picked up whenever the dashboard is opened or refreshed, and by a daily cron job (`/api/concerns/cron`). A lease makes sure the same answer never becomes two tickets.
