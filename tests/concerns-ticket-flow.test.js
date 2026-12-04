@@ -36,6 +36,7 @@ const ENV_KEYS = [
 
 const SENDER = "management@actinst.com";
 const TAB = "Form Responses 2";
+const SHEET = "1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M"; // the default CONCERNS_SHEET_ID
 const OAUTH = {
   GOOGLE_OAUTH_CLIENT_ID: "client-id.apps.googleusercontent.com",
   GOOGLE_OAUTH_CLIENT_SECRET: "client-secret",
@@ -67,6 +68,7 @@ let sheet;
 let gvizMode;   // "signin" (the sheet is restricted) | "public" (anyone with the link)
 let sheetsMode; // "ok" | "forbidden" (the service account has no access)
 let tokenMode;  // "ok" | "invalid" (Google rejects the service account key)
+let driveMode;  // "ok" | "disabled" (the Drive API cannot be asked what is visible)
 
 function newSheet() {
   return {
@@ -177,6 +179,15 @@ function googleDefault(req, entry) {
   // the student form (public when it answers without a sign-in)
   if (pathname === "/forms/d/test/viewform") return { status: 200, html: "<html><body>ACTI Student Concerns</body></html>" };
 
+  // what the service account can see (named in the "not found" message)
+  if (pathname === "/drive/v3/files") {
+    if (driveMode === "disabled") return { status: 403, body: { error: { code: 403, message: "Drive API has not been used in project 1 before or it is disabled." } } };
+    return { body: { files: [
+      { id: SHEET, name: "Student Concerns (Responses)" },
+      { id: "1FileResponsesSpreadsheetId000000000000", name: "Student Concerns (File responses)" }
+    ] } };
+  }
+
   const prefix = "/sheets/v4/spreadsheets/";
   if (pathname.startsWith(prefix)) {
     if (sheetsMode === "forbidden") return { status: 403, body: { error: { code: 403, message: "The caller does not have permission." } } };
@@ -248,6 +259,7 @@ beforeEach(() => {
   gvizMode = "signin";
   sheetsMode = "ok";
   tokenMode = "ok";
+  driveMode = "ok";
   // every test starts with a fresh database (the store keeps db.json in WORK_DIR)
   fs.rmSync(path.join(WORK_DIR, "db.json"), { force: true });
 });
@@ -562,6 +574,16 @@ test("dashboard: a wrong sheet id is reported as not found, not as a missing tab
   assert.match(detail, /CONCERNS_SHEET_ID/);
   assert.match(detail, /control-center@automatic-vent-516723-r1\.iam\.gserviceaccount\.com/);
   assert.match(detail, /1yMDup…QM7M/, "the spreadsheet that was asked for");
+  assert.match(detail, /Spreadsheets this account can see: Student Concerns \(Responses\) \(1yMDup…QM7M\)/);
+});
+
+test("dashboard: when Drive cannot be asked, the 'not found' message says so", async () => {
+  sheetsMode = "missing";
+  driveMode = "disabled";
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 502);
+  assert.match(JSON.parse(res.body).detail, /Spreadsheets this account can see: unknown \(Drive API has not been used/);
 });
 
 test("dashboard: a rejected service account key is not reported as a missing sheet", async () => {

@@ -246,6 +246,27 @@ function shortId(id) {
   return s.length > 14 ? s.slice(0, 6) + "…" + s.slice(-4) : s;
 }
 
+/* The spreadsheets the service account can actually see. A wrong id and a
+   missing share both answer 404 from the Sheets API; this tells them apart.
+   Best effort, and remembered for a minute: every tab candidate asks. */
+let visibleCache = { promise: null, at: 0 };
+
+async function listVisibleSpreadsheets() {
+  try {
+    const files = await google.driveList("mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+    if (!files.length) return "none";
+    return files.slice(0, 10).map(f => `${f.name} (${shortId(f.id)})`).join(", ");
+  } catch (e) {
+    return "unknown (" + String((e && e.googleMessage) || (e && e.message) || e) + ")";
+  }
+}
+
+function visibleSpreadsheets() {
+  if (visibleCache.promise && Date.now() - visibleCache.at < 60 * 1000) return visibleCache.promise;
+  visibleCache = { promise: listVisibleSpreadsheets(), at: Date.now() };
+  return visibleCache.promise;
+}
+
 /* One tab by name or gid, read with the service account.
    Returns null when the tab does not exist (gviz answers the same way). */
 async function readTabWithServiceAccount(target) {
@@ -269,9 +290,11 @@ async function readTabWithServiceAccount(target) {
         ". Share the sheet with the service account as Editor, or check CONCERNS_SHEET_ID. Google says: " + googleSays);
     }
     if (e && e.status === 404) { // the spreadsheet itself: wrong id, or no access for this account
+      const visible = await visibleSpreadsheets();
       throw fail("sheet_not_found",
         "The spreadsheet " + shortId(SHEET_ID) + " was not found for the service account " + serviceAccountLabel() +
-        ". Check CONCERNS_SHEET_ID: it must be the ID from the spreadsheet link, and that account must be an Editor on that sheet.");
+        ". Check CONCERNS_SHEET_ID: it must be the ID from the spreadsheet link, and that account must be an Editor on that sheet." +
+        " Spreadsheets this account can see: " + visible + ".");
     }
     throw e;
   }
