@@ -18,7 +18,8 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/supabase.js` | Zero-dependency Supabase (PostgREST) client |
 | `api/auth.js` | Google-only login / session / logout (main admin restricted) |
 | `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
-| `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, invoices, leaves, overtime, tasks, audit |
+| `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, leaves, overtime, tasks, audit |
+| `api/billing.js` | Reads and writes the REFUND AND INVOICE REQUEST sheet (Student Invoices & Refunds) |
 | `api/bootstrap.js` | One request for the signed-in user, the admins and every collection (what a page load needs) |
 | `api/sync.js` | Saves the browser's changes to the database; reports storage status |
 | `api/concerns.js` | Student Concerns: dashboard data, KPI, and the staff actions (On-Process, Needs More Proof/Details, Resolve, Resend) |
@@ -63,9 +64,9 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Cash Flow** | Money-in / money-out statement |
 | **Auto Payroll** | Auto-computes gross/deductions/net for permanent staff |
 | **Blogger** | Create/update/view posts + QR code per post |
-| **File Leave** | Online filing, requests for approval, and the **staff list** (enroll / edit / remove staff and their leave balance). Staff Enrollment is no longer a separate menu item: its roster is the "Staff List & Leave Balances" tab, and `#/staff` still opens that tab. The built-in admin accounts are not listed as staff. The remaining leave balance of every staff member **starts at 0**; the 5 days per year is the cap, and a balance is given with the **Balance** button |
+| **File Leave** | Online filing, requests for approval, and the **staff list** (enroll / edit / remove staff and their leave balance). Staff Enrollment is no longer a separate menu item: its roster is the "Staff List & Total Leave per Employee" tab, and `#/staff` still opens that tab. The staff list of ACTI is in `STAFF_LIST` (`js/app.js`); each person has a status (Regular / Probationary) and the date they joined. Changing the list in the code is what changes the roster everywhere. Removing someone with **Delete** keeps them removed on every device (the address is stored in the `removedStaff` collection); enrolling the same address again brings them back. The built-in admin accounts are not listed as staff. The remaining leave balance of every staff member **starts at 0**; the 5 days per year is the cap, and a balance is given with the **Balance** button |
 | **Overtime** | OT / offset requests |
-| **Invoices** | Create/track client invoices |
+| **Student Invoices & Refunds** | Two tabs, **INVOICE** and **REFUND**, read live from the Google Sheet **REFUND AND INVOICE REQUEST**: the requests of the forms and the tracking tabs of the staff. A request can be given a status, encoded into the tracking tab (the REFUND tab computes 5%, convenience fee and refund amount) and edited; every change is written back to the sheet |
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |
 | **Student Concerns** | In-system dashboard of the student concern tickets: open and resolved concerns, summary counts, weekly / monthly / yearly / all-time KPI per staff, and the student form. Staff can mark a ticket On-Process, ask for more proof (the student gets an e-mail with an upload link) or resolve it (the student gets an e-mail, optionally with a picture); each of these e-mails the student. Data is read live from the Google Sheet. |
 | **Audit Logs** | Every action recorded |
@@ -109,6 +110,14 @@ The layout is the ACTI letterhead: the seal, "ACTI, INC.", the institute name an
 - **Sharing:** when the sheet is shared as **"Anyone with the link can view"**, the dashboard reads it through the public link (no Google credentials needed). When the sheet is **restricted**, the service account reads it instead, so the sheet can stay private as long as the service account is an **Editor** on it. Without either, the dashboard shows "The Google Sheet is not shared".
 - **Access:** super admins, or admins whose menu permissions include Student Concerns.
 - **Optional settings:** `CONCERNS_SHEET_ID`, `CONCERNS_RESPONSE_SHEET`, `CONCERNS_RESPONSE_GID`, `CONCERNS_TIMEZONE`, `CONCERNS_STAFF`, `CONCERNS_FORM_ID` (see `.env.example`).
+
+### Student Invoices & Refunds
+
+- **Data source:** the Google Sheet **REFUND AND INVOICE REQUEST**, read and written by `api/billing.js` (server-side, so the sheet link is never exposed to the browser). `api/_billing.js` holds the parsing and the write helpers; `tests/billing.test.js` runs them against a local stand-in for Google.
+- **Tabs:** `INVOICE REQUESTS` and `REFUND REQUESTS` (the form answers), `INVOICE` (NO., date, payee, company, address, TIN, line of business, program, amount, status) and `REFUND` (name, program, amount, 5%, convenience fee, refund amount, status, remarks).
+- **Sharing:** the sheet has to be shared with the service account `control-center@automatic-vent-516723-r1.iam.gserviceaccount.com` as **Editor**. Until then the module shows a note with the address to add.
+- **Writes:** setting a status, encoding a request into a tracking tab and editing a record are written to the sheet at once. The 5% and the refund amount of the REFUND tab stay formulas, and a TIN that starts with 0 is written as text so the 0 is kept.
+- **Optional setting:** `BILLING_SHEET_ID` (see `.env.example`).
 
 ### Email templates
 The words of the six automatic e-mails are edited in the **E-mail Templates** tab of Student Concerns: **Received**, **Pending**, **Needs more info**, **On-Process**, **Resolved** (to the student) and **Staff notice** (to the assigned staff). The preview is rendered by the server, so it is the e-mail that would be sent. **Save** applies to every e-mail sent from then on; **Reset to default** brings the original text back.

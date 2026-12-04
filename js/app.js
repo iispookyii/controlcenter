@@ -49,8 +49,6 @@ let state = {
   cashflow: [],
   payroll: [],
   blogs: [],
-  invoices: [],
-  studentRequests: [],
   leaves: [],
   overtime: [],
   tasks: [],
@@ -65,7 +63,6 @@ let previousModule = null;
 
 // Tab States for Multi-Tab Modules
 let leaveActiveTab = 'file'; // 'file' | 'approval' | 'staff' | 'my'
-let invoiceActiveTab = 'portal'; // 'portal' | 'requests' | 'register'
 let taskActiveFilter = 'boxes'; // 'boxes' | 'my' | 'all'
 
 /* The sign-in saved in this browser is only a copy: the server decides whether
@@ -88,7 +85,7 @@ function goSignIn() {
 async function init() {
   let loaded = false;
   const local = lsLoad("state") || {};
-  const NAMES = ["users","sessions","audit","employees","vouchers","cashflow","payroll","blogs","invoices","leaves","overtime","tasks","notifications","soaUploads","studentRequests","balanceAdjustments"];
+  const NAMES = ["users","sessions","audit","employees","vouchers","cashflow","payroll","blogs","leaves","overtime","tasks","notifications","soaUploads","balanceAdjustments","removedStaff"];
   const server = {};
   let serverAdmins = null;
 
@@ -134,14 +131,13 @@ async function init() {
     cashflow: pick("cashflow"),
     payroll: pick("payroll"),
     blogs: pick("blogs"),
-    invoices: pick("invoices"),
-    studentRequests: pick("studentRequests"),
     leaves: pick("leaves"),
     overtime: pick("overtime"),
     tasks: pick("tasks"),
     notifications: pick("notifications"),
     soaUploads: pick("soaUploads"),
-    balanceAdjustments: pick("balanceAdjustments")
+    balanceAdjustments: pick("balanceAdjustments"),
+    removedStaff: pick("removedStaff")
   };
 
   // Baseline for cloud sync = what the server currently holds
@@ -205,44 +201,29 @@ function seedIfEmpty() {
     ];
   }
 
-  // 5 Leave Days per Year default policy; every balance starts at 0
+  // The two built-in admin accounts plus the staff list (STAFF_LIST, further down)
   if (!state.employees || state.employees.length === 0) {
     state.employees = [
-      { id: "e0", name: "ACTI Admin", email: "actinst.admin@gmail.com", designation: "Super Admin", type: "super_admin", status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", contactNumber: "09171234567", salary: 50000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
-      { id: "e1", name: "Angelina A. Aquino", email: "actianj@gmail.com", designation: "Supervisor", type: "supervisor", status: "Active", joinDate: "2022-01-15", contractStartDate: "2022-01-15", permanentDate: "2022-01-15", contactNumber: "09175550101", salary: 38000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
-      { id: "e2", name: "Danica R. Tuliao", email: "actitrish0303@gmail.com", designation: "Admin Staff", type: "staff", status: "Active", joinDate: "2022-10-03", contractStartDate: "2022-10-03", permanentDate: "2022-10-03", contactNumber: "09185550202", salary: 28000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
-      { id: "e3", name: "Charmaine Mallillin", email: "charmaine.mallillin@gmail.com", designation: "Regular Staff", type: "regular", status: "Active", joinDate: "2022-10-03", contractStartDate: "2022-10-03", permanentDate: "2022-10-03", contactNumber: "09195550303", salary: 28000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
-      { id: "e4", name: "Maria Santos", email: "maria@office.local", designation: "Admin Assistant", type: "permanent", status: "Active", joinDate: "2023-01-15", contractStartDate: "2023-01-15", permanentDate: "2023-01-15", contactNumber: "09205550404", salary: 28000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
-      { id: "e5", name: "John Reyes", email: "john@office.local", designation: "Accounting Clerk", type: "permanent", status: "Active", joinDate: "2022-06-10", contractStartDate: "2022-06-10", permanentDate: "2022-06-10", contactNumber: "09215550505", salary: 32000, annualEntitlement: 5, leaveBalance: 0, enrolled: true },
-      { id: "e6", name: "Chamie D.", email: "dcchamie25@gmail.com", designation: "Manager / Super Admin", type: "super_admin", status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", contactNumber: "09179998877", salary: 50000, annualEntitlement: 5, leaveBalance: 0, enrolled: true }
+      builtInAdminEmployee("e0", "actinst.admin@gmail.com", "ACTI Admin"),
+      builtInAdminEmployee("e6", "dcchamie25@gmail.com", "Chamie D."),
+      ...STAFF_LIST.map(staffEmployee)
     ];
   } else {
     // Every employee follows the 5-day policy; a missing balance is 0
     state.employees.forEach(emp => {
       emp.annualEntitlement = LEAVE_DAYS_PER_YEAR;
       emp.leaveBalance = Math.min(LEAVE_DAYS_PER_YEAR, leaveBalanceOf(emp));
+      if (emp.type === "super_admin") emp.builtInAdmin = true;
     });
     SUPER_ADMINS.forEach((admEmail, idx) => {
-      if (!state.employees.find(e => e.email.toLowerCase() === admEmail.toLowerCase())) {
-        state.employees.push({
-          id: idx === 0 ? "e0" : "e6",
-          name: idx === 0 ? "ACTI Admin" : "Chamie D.",
-          email: admEmail,
-          designation: "Super Admin",
-          type: "super_admin",
-          status: "Active",
-          joinDate: "2022-01-01",
-          contractStartDate: "2022-01-01",
-          permanentDate: "2022-01-01",
-          contactNumber: "09171234567",
-          salary: 50000,
-          annualEntitlement: 5,
-          leaveBalance: 0,
-          enrolled: true
-        });
+      if (!state.employees.find(e => isBuiltInAdmin(e) && emailOf(e) === admEmail.toLowerCase())) {
+        state.employees.push(builtInAdminEmployee(idx === 0 ? "e0" : "e6", admEmail, idx === 0 ? "ACTI Admin" : "Chamie D."));
       }
     });
   }
+  // The staff list is the roster: the demo rows of the old Staff Enrollment go,
+  // and whoever on the list is missing is enrolled.
+  enrollStaffList();
 
   if (!state.vouchers || state.vouchers.length === 0) {
     state.vouchers = [
@@ -260,16 +241,16 @@ function seedIfEmpty() {
   }
   if (!state.payroll || state.payroll.length === 0) {
     state.payroll = [
-      { id: "p1", period: "Nov 1-15 2026", employeeId: "e1", gross: 38000, deductions: 3800, net: 34200, status: "paid", paidAt: "2026-11-15" },
-      { id: "p2", period: "Nov 1-15 2026", employeeId: "e2", gross: 28000, deductions: 2800, net: 25200, status: "paid", paidAt: "2026-11-15" },
+      { id: "p1", period: "Nov 1-15 2026", employeeId: "e11", gross: 38000, deductions: 3800, net: 34200, status: "paid", paidAt: "2026-11-15" },
+      { id: "p2", period: "Nov 1-15 2026", employeeId: "e13", gross: 28000, deductions: 2800, net: 25200, status: "paid", paidAt: "2026-11-15" },
     ];
   }
   if (!state.leaves || state.leaves.length === 0) {
     state.leaves = [
       {
         id: "l1",
-        employeeName: "Edlene G. Lobendino",
-        employeeEmail: "edlene@office.local",
+        employeeName: "Edlene Lobendino",
+        employeeEmail: "actieds06@gmail.com",
         designation: "Admin Staff",
         contactNumber: "9693195520",
         type: "Academic Leave",
@@ -288,59 +269,17 @@ function seedIfEmpty() {
   }
   if (!state.tasks || state.tasks.length === 0) {
     state.tasks = [
-      { id: "t1", employeeId: "e1", title: "Review & approve daily payment vouchers", status: "done", due: "2026-11-21", progress: 100, createdAt: nowIso() },
-      { id: "t2", employeeId: "e1", title: "Audit student POP uploads and refund queue", status: "in progress", due: "2026-11-22", progress: 50, createdAt: nowIso() },
-      { id: "t3", employeeId: "e2", title: "Prepare auto vouchers for office supplies", status: "done", due: "2026-11-21", progress: 100, createdAt: nowIso() },
-      { id: "t4", employeeId: "e2", title: "Log new student inquiries and invoice requests", status: "in progress", due: "2026-11-22", progress: 50, createdAt: nowIso() },
-      { id: "t5", employeeId: "e3", title: "Publish weekly accounting blog update & QR code", status: "done", due: "2026-11-21", progress: 100, createdAt: nowIso() },
-      { id: "t6", employeeId: "e4", title: "Conduct daily cash count and balance petty cash", status: "done", due: "2026-11-21", progress: 100, createdAt: nowIso() },
-      { id: "t7", employeeId: "e5", title: "Upload monthly Statement of Account (SOA) PDF", status: "pending", due: "2026-11-23", progress: 0, createdAt: nowIso() }
-    ];
-  }
-  if (!state.studentRequests || state.studentRequests.length === 0) {
-    state.studentRequests = [
-      {
-        id: "sr1",
-        type: "invoice",
-        studentName: "Juan Dela Cruz",
-        contactNumber: "09171239876",
-        email: "juan.delacruz@student.local",
-        studentId: "ACTI-2026-088",
-        program: "Certified Accounting Technician (CAT)",
-        datePaid: "2026-11-19",
-        paymentMethod: "GCash",
-        refNumber: "GC-982144512",
-        amount: 8500,
-        popUrl: "",
-        popName: "receipt_gcash_8500.jpg",
-        notes: "Request for Official Receipt for company sponsorship reimbursement",
-        status: "verified",
-        issuedInvoiceRef: "INV-2026-001",
-        createdAt: nowIso()
-      },
-      {
-        id: "sr2",
-        type: "refund",
-        studentName: "Kristine Joy Mendoza",
-        contactNumber: "09289871122",
-        email: "kristine.mendoza@student.local",
-        studentId: "ACTI-2026-112",
-        program: "CPA Board Review Class",
-        datePaid: "2026-11-15",
-        paymentMethod: "BDO Online",
-        refNumber: "BDO-09281273",
-        amount: 12000,
-        refundAmount: 12000,
-        refundReason: "Schedule conflict with masteral classes",
-        disbursementAccount: "BDO Account: 001234567890 (Kristine Joy Mendoza)",
-        popUrl: "",
-        popName: "bdo_transfer_proof.pdf",
-        status: "pending",
-        createdAt: nowIso()
-      }
+      { id: "t1", employeeId: "e11", title: "Review & approve daily payment vouchers", status: "done", due: "2026-11-21", progress: 100, createdAt: nowIso() },
+      { id: "t2", employeeId: "e11", title: "Audit student POP uploads and refund queue", status: "in progress", due: "2026-11-22", progress: 50, createdAt: nowIso() },
+      { id: "t3", employeeId: "e13", title: "Prepare auto vouchers for office supplies", status: "done", due: "2026-11-21", progress: 100, createdAt: nowIso() },
+      { id: "t4", employeeId: "e12", title: "Log new student inquiries and invoice requests", status: "in progress", due: "2026-11-22", progress: 50, createdAt: nowIso() },
+      { id: "t5", employeeId: "e14", title: "Publish weekly accounting blog update & QR code", status: "done", due: "2026-11-21", progress: 100, createdAt: nowIso() },
+      { id: "t6", employeeId: "e15", title: "Conduct daily cash count and balance petty cash", status: "done", due: "2026-11-21", progress: 100, createdAt: nowIso() },
+      { id: "t7", employeeId: "e16", title: "Upload monthly Statement of Account (SOA) PDF", status: "pending", due: "2026-11-23", progress: 0, createdAt: nowIso() }
     ];
   }
   if (!state.balanceAdjustments) state.balanceAdjustments = [];
+  if (!state.removedStaff) state.removedStaff = [];
   if (!state.audit || state.audit.length === 0) {
     state.audit = [
       { id: "a1", userId: "u1", email: ADMIN_EMAIL, action: "system_init", target: "Control Center", meta: "System initialized and ready", at: nowIso() },
@@ -352,7 +291,7 @@ function seedIfEmpty() {
    Every change is saved to localStorage immediately, then pushed to the server
    database in the background. Users, admins, sessions and SOA PDFs stay under
    the server's / browser's own control and are never bulk-replaced. */
-const SYNCED_COLLECTIONS = ["vouchers","cashflow","payroll","blogs","invoices","leaves","overtime","tasks","audit","employees","notifications","studentRequests","balanceAdjustments"];
+const SYNCED_COLLECTIONS = ["vouchers","cashflow","payroll","blogs","leaves","overtime","tasks","audit","employees","notifications","balanceAdjustments","removedStaff"];
 const SYNC_DELAY_MS = 1000;            // wait for typing / clicks to settle
 const SYNC_BLOB_LIMIT = 200 * 1024;    // larger data: URLs stay on this device only
 const SYNC_MAX_BYTES = 4 * 1024 * 1024;
@@ -548,13 +487,13 @@ function isSuperAdmin() {
 function isSupervisor() {
   if (!currentUser) return false;
   if (isSuperAdmin()) return true;
-  const emp = state.employees.find(e => e.email.toLowerCase() === currentUser.email.toLowerCase());
+  const emp = employeeByEmail(currentUser.email);
   return emp && (emp.type === "supervisor" || (emp.designation && emp.designation.toLowerCase().includes("supervisor")));
 }
 function isManager() {
   if (!currentUser) return false;
   if (isSuperAdmin()) return true;
-  const emp = state.employees.find(e => e.email.toLowerCase() === currentUser.email.toLowerCase());
+  const emp = employeeByEmail(currentUser.email);
   return emp && (emp.type === "manager" || (emp.designation && emp.designation.toLowerCase().includes("manager")));
 }
 
@@ -752,7 +691,6 @@ function renderDashboard(el) {
   const totalExpense = state.vouchers.filter(v => v.type === "expense").reduce((a, v) => a + Number(v.amount || 0), 0);
   const pendingLeave = state.leaves.filter(l => l.status === "pending").length;
   const pendingOT = state.overtime.filter(o => o.status === "pending").length;
-  const pendingStudentReq = (state.studentRequests || []).filter(r => r.status === "pending").length;
 
   el.innerHTML = `
     <div class="module-header">
@@ -788,11 +726,6 @@ function renderDashboard(el) {
         <div class="kpi-label">Pending OT</div>
         <div class="kpi-value">${pendingOT}</div>
         <div class="kpi-delta neu">claims</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-label">Student Requests</div>
-        <div class="kpi-value">${pendingStudentReq}</div>
-        <div class="kpi-delta neu">OR & refunds pending</div>
       </div>
     </div>
 
@@ -1696,7 +1629,7 @@ function leaveEligible(emp) {
 }
 
 function renderLeave(el) {
-  const myEmp = currentUser ? state.employees.find(e => e.email.toLowerCase() === currentUser.email.toLowerCase()) : null;
+  const myEmp = currentUser ? employeeByEmail(currentUser.email) : null;
   const pendingCount = state.leaves.filter(l => l.status === "pending").length;
   const myLeaves = currentUser ? state.leaves.filter(l => l.employeeEmail && l.employeeEmail.toLowerCase() === currentUser.email.toLowerCase()) : state.leaves;
 
@@ -1898,7 +1831,7 @@ function renderLeaveTabBody() {
   const container = $q("#leaveTabContent");
   if (!container) return;
 
-  const myEmp = currentUser ? state.employees.find(e => e.email.toLowerCase() === currentUser.email.toLowerCase()) : null;
+  const myEmp = currentUser ? employeeByEmail(currentUser.email) : null;
   const defaultEmpName = myEmp ? myEmp.name : (currentUser ? currentUser.name : "Edlene G. Lobendino");
   const defaultDesignation = myEmp ? (myEmp.designation || myEmp.type) : "Admin Staff";
   const defaultContact = myEmp ? (myEmp.contactNumber || "9693195520") : "9693195520";
@@ -2230,13 +2163,14 @@ function renderLeaveTabBody() {
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <h3>Enrolled Staff Roster</h3>
+          <h3>Staff List &amp; Total Leave per Employee (${LEAVE_DAYS_PER_YEAR} days / year)</h3>
           <div class="card-actions">
             ${isSuperAdmin() ? `<span class="badge badge-success" style="font-size:0.7rem;">Super Admin Edit Control Active</span>` : (isSupervisor() ? `<span class="badge badge-info" style="font-size:0.7rem;">Supervisor (Requires Manager Approval)</span>` : '')}
             ${canManage ? `<button class="btn-sm teal" onclick="appOpenStaffModal()">+ Enroll Staff</button>` : ''}
           </div>
         </div>
         <div class="card-body">
+          <p class="hint" style="margin-bottom:10px;">Every staff member is entitled to ${LEAVE_DAYS_PER_YEAR} leave days per year. The remaining balance starts at 0: the Super Admin gives it with <strong>Balance</strong>, a Supervisor proposes it and the Manager approves.</p>
           <table>
             <thead>
               <tr>
@@ -2245,14 +2179,14 @@ function renderLeaveTabBody() {
                 <th>Designation</th>
                 <th>Contact</th>
                 <th>Status</th>
-                <th>Joined</th>
-                <th>Leave Balance</th>
+                <th>Joined ACTI / Start of Contract</th>
+                <th>Annual Entitlement</th>
+                <th>Remaining Balance</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               ${roster.map(emp => {
-                const dates = `Contract start: ${fmtDate(emp.contractStartDate || emp.joinDate)} · Permanent: ${fmtDate(emp.permanentDate || emp.joinDate)}`;
                 const balanceBtn = isSuperAdmin()
                   ? `<button class="btn-sm" onclick="appAdjustLeaveBalanceSuperAdmin('${emp.id}')" title="Adjust the remaining leave balance" style="padding:3px 6px;font-size:0.72rem;">Balance</button>`
                   : (isSupervisor() ? `<button class="btn-sm" onclick="appProposeLeaveBalanceSupervisor('${emp.id}')" title="Propose a leave balance (needs manager approval)" style="padding:3px 6px;font-size:0.72rem;">Propose</button>` : '');
@@ -2261,9 +2195,10 @@ function renderLeaveTabBody() {
                     <td><strong>${escapeHtml(emp.name)}</strong></td>
                     <td>${escapeHtml(emp.email)}</td>
                     <td><span class="badge badge-info" style="text-transform:none;">${escapeHtml(emp.designation || emp.type)}</span></td>
-                    <td>${escapeHtml(emp.contactNumber || 'N/A')}</td>
-                    <td><span class="badge ${emp.status === 'Active' ? 'badge-bg' : 'badge-error'}">${escapeHtml(emp.status)}</span></td>
-                    <td title="${escapeHtml(dates)}">${fmtDate(emp.joinDate)}</td>
+                    <td>${escapeHtml(emp.contactNumber || '—')}</td>
+                    <td><span class="badge ${staffStatusClass(emp.status)}">${escapeHtml(emp.status || '—')}</span></td>
+                    <td>${escapeHtml(fmtDay(emp.joinDate) || '—')}</td>
+                    <td><strong>${LEAVE_DAYS_PER_YEAR} days</strong> / year</td>
                     <td><strong style="color:var(--teal-dark);">${leaveBalanceOf(emp)}</strong> / ${LEAVE_DAYS_PER_YEAR} days</td>
                     <td>
                       <div style="display:flex;align-items:center;gap:6px;">
@@ -2276,7 +2211,7 @@ function renderLeaveTabBody() {
                     </td>
                   </tr>
                 `;
-              }).join("") || `<tr><td colspan="8" style="text-align:center;color:var(--ink-dim);padding:20px;">No staff enrolled yet.${canManage ? " Use <strong>+ Enroll Staff</strong> to add one." : ""}</td></tr>`}
+              }).join("") || `<tr><td colspan="9" style="text-align:center;color:var(--ink-dim);padding:20px;">No staff enrolled yet.${canManage ? " Use <strong>+ Enroll Staff</strong> to add one." : ""}</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -2388,7 +2323,7 @@ function appOnPaperEmpSelect(empId) {
 /* "Fill / Load Staff" on the leave form: the same staff list as the roster.
    The built-in admin accounts are not staff, so they are not offered here. */
 function paperStaffPickerHtml() {
-  const myEmp = currentUser ? state.employees.find(e => e.email.toLowerCase() === currentUser.email.toLowerCase()) : null;
+  const myEmp = currentUser ? employeeByEmail(currentUser.email) : null;
   const defaultEmpName = myEmp ? myEmp.name : (currentUser ? currentUser.name : "");
   const roster = staffRoster();
   if (!roster.length) {
@@ -2458,7 +2393,10 @@ function appSubmitPaperLeave() {
   const isCancelled = $q("#pCancelled") ? $q("#pCancelled").checked : false;
   const cancelledReason = $q("#pCancelledReason") ? $q("#pCancelledReason").value.trim() : "";
 
-  const emp = state.employees.find(e => e.name.toLowerCase() === empName.toLowerCase()) || (currentUser ? state.employees.find(e => e.email.toLowerCase() === currentUser.email.toLowerCase()) : state.employees[0]);
+  const empNameKey = empName.toLowerCase();
+  const emp = state.employees.find(e => !isBuiltInAdmin(e) && e.name.toLowerCase() === empNameKey)
+    || state.employees.find(e => e.name.toLowerCase() === empNameKey)
+    || (currentUser ? employeeByEmail(currentUser.email) : state.employees[0]);
 
   let status = "pending";
   if (isCancelled) status = "cancelled";
@@ -2554,7 +2492,7 @@ function appLeaveAction(id, status) {
   const oldStatus = l.status;
   l.status = status;
   l.approvedBy = currentUser ? (currentUser.name || currentUser.email) : "CHAMIE D.";
-  const emp = state.employees.find(e => e.email.toLowerCase() === (l.employeeEmail || "").toLowerCase());
+  const emp = findEmployeeForLeave(l);
 
   if (status === "approved" && oldStatus !== "approved") {
     if (emp) emp.leaveBalance = Math.max(0, leaveBalanceOf(emp) - Number(l.days || 1));
@@ -2576,7 +2514,7 @@ function appDisapproveLeaveModal(id) {
   l.status = "disapproved";
   l.disapprovalReason = reason || "Not specified";
   l.approvedBy = currentUser ? (currentUser.name || currentUser.email) : "CHAMIE D.";
-  const emp = state.employees.find(e => e.email.toLowerCase() === (l.employeeEmail || "").toLowerCase());
+  const emp = findEmployeeForLeave(l);
   if (emp && l.status !== "approved") {
     emp.leaveBalance = Math.min(LEAVE_DAYS_PER_YEAR, leaveBalanceOf(emp));
   }
@@ -2965,576 +2903,499 @@ function appPrintOfficialLeaveForm(id) {
 }
 
 /* ==========================================================================
-   MODULE: STUDENT INVOICES & TUITION REFUNDS
-   ========================================================================== */
-function renderInvoice(el) {
-  const pendingReqCount = (state.studentRequests || []).filter(r => r.status === "pending").length;
+   MODULE: STUDENT INVOICES & REFUNDS
+   Two tabs, the way the Google Sheet "REFUND AND INVOICE REQUEST" is laid out:
 
+     INVOICE REQUESTS   the answers of the invoice request form  ->  INVOICE
+     REFUND REQUESTS    the answers of the refund form           ->  REFUND
+
+   The sheet stays the record. /api/billing reads its four tabs and writes the
+   status cells and the tracking rows the staff change here.
+   ========================================================================== */
+let billingTab = "invoice";   // 'invoice' | 'refund'
+let billingView = { invoice: "requests", refund: "requests" }; // 'requests' | 'tracking'
+let billingData = null;
+let billingError = "";
+let billingLoading = false;
+let billingRequestId = 0;
+let billingBusy = false;
+let billingNotice = null;     // { text, error }
+let billingSearch = "";
+let billingStatusFilter = "";
+
+const BILLING_SERVICE_ACCOUNT = "control-center@automatic-vent-516723-r1.iam.gserviceaccount.com";
+const BILLING_TABS = {
+  invoice: { label: "INVOICE REQUESTS", icon: "🧾", requests: "invoiceRequests", tracking: "invoiceTracking", trackingLabel: "INVOICE" },
+  refund: { label: "REFUND REQUESTS", icon: "↩️", requests: "refundRequests", tracking: "refundTracking", trackingLabel: "REFUND" }
+};
+
+async function renderInvoice(el) {
   el.innerHTML = `
     <div class="module-header">
       <div>
-        <h2>Student Invoices &amp; Tuition Refunds</h2>
-        <div class="sub">Request Official Receipts/Invoices, submit Tuition Refund claims, and upload Proof of Payment (POP).</div>
+        <h2>Student Invoices &amp; Refunds</h2>
+        <div class="sub">Live from the Google Sheet “REFUND AND INVOICE REQUEST”: the requests sent through the forms, and the invoice and refund tracking they are encoded into.</div>
       </div>
       <div class="card-actions">
-        <button class="btn-sm teal" onclick="appSwitchInvoiceTab('portal')">+ New Student Request</button>
+        <button class="btn-sm teal" id="billingRefreshBtn" onclick="appRefreshBilling()">Refresh</button>
         <button class="btn-sm" onclick="appNavigateBack()">Back</button>
       </div>
     </div>
-
-    <!-- Multi-Tabs -->
-    <div class="module-tabs">
-      <button class="tab-btn ${invoiceActiveTab === 'portal' ? 'active' : ''}" onclick="appSwitchInvoiceTab('portal')">
-        <span>🎓 Student Request Portal</span>
-      </button>
-      <button class="tab-btn ${invoiceActiveTab === 'requests' ? 'active' : ''}" onclick="appSwitchInvoiceTab('requests')">
-        <span>📂 Manage Student Requests &amp; POP</span>
-        ${pendingReqCount > 0 ? `<span class="badge badge-warning" style="padding:2px 6px;font-size:0.68rem;">${pendingReqCount}</span>` : ''}
-      </button>
-      <button class="tab-btn ${invoiceActiveTab === 'register' ? 'active' : ''}" onclick="appSwitchInvoiceTab('register')">
-        <span>📑 Issued Invoices &amp; OR Register (${state.invoices.length})</span>
-      </button>
-    </div>
-
-    <div id="invoiceTabContent"></div>
+    <div class="module-tabs" id="billingTabs"></div>
+    <div id="billingContent"></div>
   `;
-
-  renderInvoiceTabBody();
+  await loadBilling(false);
 }
 
-function appSwitchInvoiceTab(tab) {
-  invoiceActiveTab = tab;
-  renderInvoice($q("#appContent"));
-}
-
-let popUploadDataUrl = "";
-let popUploadFileName = "";
-
-function renderInvoiceTabBody() {
-  const container = $q("#invoiceTabContent");
-  if (!container) return;
-
-  if (invoiceActiveTab === "portal") {
-    container.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h3>Student Request Form (Invoice / OR or Tuition Refund)</h3>
-        </div>
-        <div class="card-body">
-          <form id="studentReqForm" onsubmit="event.preventDefault();appSubmitStudentRequest();">
-            <div style="display:flex;gap:16px;margin-bottom:14px;padding:10px 14px;background:#f8fafc;border-radius:10px;border:1px solid var(--line);">
-              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;font-size:0.8rem;">
-                <input type="radio" name="reqType" value="invoice" checked onchange="appToggleStudentReqType(this.value)">
-                Request Official Invoice / Receipt
-              </label>
-              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;font-size:0.8rem;">
-                <input type="radio" name="reqType" value="refund" onchange="appToggleStudentReqType(this.value)">
-                Request Tuition Refund
-              </label>
-            </div>
-
-            <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">
-              <div class="field">
-                <label>Student Full Name</label>
-                <input type="text" id="srStudentName" placeholder="e.g. Juan Dela Cruz" required>
-              </div>
-              <div class="field">
-                <label>Student ID / Reg #</label>
-                <input type="text" id="srStudentId" placeholder="e.g. ACTI-2026-088" required>
-              </div>
-              <div class="field">
-                <label>Contact Number</label>
-                <input type="text" id="srContact" placeholder="09xxxxxxxxx" required>
-              </div>
-              <div class="field">
-                <label>Email Address</label>
-                <input type="email" id="srEmail" placeholder="student@gmail.com" required>
-              </div>
-              <div class="field" style="grid-column:1/-1;">
-                <label>Course / Program Enrolled</label>
-                <select id="srProgram">
-                  <option>Certified Accounting Technician (CAT)</option>
-                  <option>Bookkeeping NC III Training</option>
-                  <option>CPA Board Review Program</option>
-                  <option>Tax Accounting &amp; Compliance Seminar</option>
-                  <option>QuickBooks / Xero Automation Course</option>
-                  <option>Corporate Financial Reporting</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="acti-sheet-section-title" style="margin-top:16px;">Payment Details &amp; Proof of Payment (POP)</div>
-            <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">
-              <div class="field">
-                <label>Date Paid</label>
-                <input type="date" id="srDatePaid" value="${new Date().toISOString().split('T')[0]}" required>
-              </div>
-              <div class="field">
-                <label>Payment Method</label>
-                <select id="srPaymentMethod">
-                  <option>GCash</option>
-                  <option>BDO Online Banking</option>
-                  <option>BPI Online / QR</option>
-                  <option>Maya</option>
-                  <option>Cash (Over-the-Counter)</option>
-                  <option>Direct Bank Deposit</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Payment Reference / Transaction #</label>
-                <input type="text" id="srRefNum" placeholder="e.g. GC-982144512" required>
-              </div>
-              <div class="field">
-                <label>Amount Paid (₱)</label>
-                <input type="number" id="srAmount" step="0.01" min="1" placeholder="0.00" required>
-              </div>
-            </div>
-
-            <!-- Refund Section (Conditional) -->
-            <div id="refundDetailsSection" style="display:none;margin-top:12px;padding:12px;background:#fff1f2;border:1px solid #fecdd3;border-radius:8px;">
-              <div style="font-weight:600;font-size:0.8rem;color:#9f1239;margin-bottom:8px;">Tuition Refund Details</div>
-              <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">
-                <div class="field">
-                  <label>Amount Requested for Refund (₱)</label>
-                  <input type="number" id="srRefundAmount" step="0.01" min="1" placeholder="0.00">
-                </div>
-                <div class="field" style="grid-column:1/-1;">
-                  <label>Reason for Refund</label>
-                  <input type="text" id="srRefundReason" placeholder="e.g. Schedule conflict with school/work">
-                </div>
-                <div class="field" style="grid-column:1/-1;">
-                  <label>Disbursement Account (GCash or Bank Account Name &amp; Number)</label>
-                  <input type="text" id="srDisbursementAccount" placeholder="e.g. BDO Savings 001234567890 (Juan Dela Cruz) or GCash 0917xxxxxxx">
-                </div>
-              </div>
-            </div>
-
-            <!-- Proof of Payment Upload Box -->
-            <div class="field" style="margin-top:14px;">
-              <label>Upload Proof of Payment (POP Receipt / Screenshot / Deposit Slip)</label>
-              <div class="pop-upload-box" onclick="$q('#srPopFile').click()" style="padding:14px;">
-                <svg viewBox="0 0 24 24" width="28" height="28" style="color:var(--teal);margin:0 auto 4px;"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                <div style="font-weight:600;font-size:0.82rem;color:var(--ink);">Click to upload receipt image or PDF</div>
-                <div class="hint" style="font-size:0.72rem;">JPG, PNG, or PDF up to 10MB</div>
-                <div id="popFileNameLabel" style="font-weight:600;color:var(--teal-dark);margin-top:6px;font-size:0.78rem;"></div>
-                <img id="popPreviewThumb" class="pop-preview-img" style="display:none;" alt="Proof of Payment Preview">
-              </div>
-              <input type="file" id="srPopFile" accept="image/*,.pdf" style="display:none;" onchange="appHandlePOPSelect(this)">
-            </div>
-
-            <div class="field" style="margin-top:10px;">
-              <label>Special Notes / Instructions (Optional)</label>
-              <input type="text" id="srNotes" placeholder="e.g. Need company TIN included on Official Receipt">
-            </div>
-
-            <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px;">
-              <button type="submit" class="btn-primary" style="padding:8px 20px;font-size:0.82rem;">Submit Request &amp; Proof of Payment</button>
-            </div>
-          </form>
-        </div>
-      </div>
-    `;
-  } else if (invoiceActiveTab === "requests") {
-    container.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h3>Student Inquiries, Invoice &amp; Refund Requests</h3>
-          <div class="card-actions">
-            <button class="btn-sm" onclick="renderInvoiceTabBody()">Refresh</button>
-          </div>
-        </div>
-        <div class="card-body">
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Student</th>
-                <th>Course / Program</th>
-                <th>Type</th>
-                <th>Amount</th>
-                <th>Method &amp; Ref</th>
-                <th>Proof (POP)</th>
-                <th>Status</th>
-                <th>Admin Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${(state.studentRequests || []).map(r => `
-                <tr>
-                  <td>${fmtDate(r.createdAt || r.datePaid)}</td>
-                  <td><strong>${escapeHtml(r.studentName)}</strong><div style="font-size:0.72rem;color:#64748b;">${escapeHtml(r.studentId || '')} • ${escapeHtml(r.contactNumber || '')}</div></td>
-                  <td>${escapeHtml(r.program)}</td>
-                  <td><span class="badge ${r.type === 'refund' ? 'badge-error' : 'badge-info'}">${escapeHtml(r.type.toUpperCase())}</span></td>
-                  <td><strong>${fmtMoney(r.amount)}</strong></td>
-                  <td>${escapeHtml(r.paymentMethod)}<div style="font-size:0.7rem;color:#64748b;">${escapeHtml(r.refNumber)}</div></td>
-                  <td>
-                    ${r.popUrl ? `
-                      <button class="btn-sm" style="padding:3px 6px;font-size:0.72rem;" onclick="appViewPOP('${r.id}')">View POP</button>
-                    ` : `<span style="font-size:0.72rem;color:#94a3b8;">${escapeHtml(r.popName || 'None')}</span>`}
-                  </td>
-                  <td><span class="badge ${r.status === 'verified' ? 'badge-success' : r.status === 'pending' ? 'badge-warning' : 'badge-error'}">${escapeHtml(r.status)}</span></td>
-                  <td style="display:flex;gap:4px;flex-wrap:wrap;">
-                    ${r.status === 'pending' ? `
-                      <button class="btn-sm teal" style="padding:3px 6px;font-size:0.72rem;" onclick="appApproveStudentReq('${r.id}')">${r.type === 'refund' ? 'Approve Refund' : 'Issue Invoice'}</button>
-                      <button class="btn-sm" style="padding:3px 6px;font-size:0.72rem;color:var(--error);" onclick="appRejectStudentReq('${r.id}')">Reject</button>
-                    ` : `
-                      <span style="font-size:0.72rem;color:#64748b;">${r.issuedInvoiceRef || 'Completed'}</span>
-                    `}
-                  </td>
-                </tr>
-              `).join("") || `<tr><td colspan="9" style="text-align:center;color:var(--ink-dim);padding:20px;">No student requests filed yet.</td></tr>`}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-  } else if (invoiceActiveTab === "register") {
-    container.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h3>Official Invoices &amp; Receipts Register</h3>
-          <div class="card-actions">
-            <button class="btn-sm teal" onclick="appOpenInvoiceModal()">+ Manual Invoice</button>
-          </div>
-        </div>
-        <div class="card-body">
-          <table>
-            <thead>
-              <tr>
-                <th>Invoice Ref</th>
-                <th>Student / Client</th>
-                <th>Date</th>
-                <th>Due</th>
-                <th>Amount</th>
-                <th>Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${state.invoices.map(i => `
-                <tr>
-                  <td><strong>${escapeHtml(i.ref)}</strong></td>
-                  <td>${escapeHtml(i.client)}</td>
-                  <td>${fmtDate(i.date)}</td>
-                  <td>${fmtDate(i.due)}</td>
-                  <td><strong>${fmtMoney(i.amount)}</strong></td>
-                  <td><span class="badge ${i.status === 'paid' ? 'badge-success' : 'badge-warning'}">${escapeHtml(i.status)}</span></td>
-                  <td style="display:flex;gap:4px;">
-                    <button class="btn-sm teal" style="padding:3px 6px;font-size:0.72rem;" onclick="appPrintStudentInvoice('${i.id}')">Print OR</button>
-                    ${i.status !== 'paid' ? `<button class="btn-sm" style="padding:3px 6px;font-size:0.72rem;" onclick="appInvoiceStatus('${i.id}','paid')">Mark Paid</button>` : ''}
-                    <button class="btn-sm" style="padding:3px 6px;font-size:0.72rem;color:var(--error);" onclick="appDeleteInvoice('${i.id}')">Delete</button>
-                  </td>
-                </tr>
-              `).join("") || `<tr><td colspan="7" style="text-align:center;color:var(--ink-dim);padding:20px;">No invoices issued yet.</td></tr>`}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
+async function loadBilling(refresh) {
+  const requestId = ++billingRequestId;
+  billingLoading = true;
+  billingError = "";
+  paintBilling();
+  const before = $q("#billingRefreshBtn");
+  if (before) before.disabled = true;
+  let signedOut = false;
+  try {
+    const res = await api.billing(refresh);
+    if (requestId !== billingRequestId) return; // a newer request took over
+    billingData = res.data;
+  } catch (e) {
+    if (requestId !== billingRequestId) return;
+    billingError = (e && e.message) || "Could not load the invoices and refunds.";
+    signedOut = /Not signed in/i.test(billingError); // the session ended while the page was open
   }
+  billingLoading = false;
+  const after = $q("#billingRefreshBtn");
+  if (after) after.disabled = false;
+  paintBilling();
+  if (signedOut) goSignIn();
 }
 
-function appToggleStudentReqType(val) {
-  const refundBox = $q("#refundDetailsSection");
-  if (refundBox) refundBox.style.display = val === "refund" ? "block" : "none";
+function appRefreshBilling() { loadBilling(true); }
+
+/* ---------- small pieces ---------- */
+
+function billingText(value) {
+  const v = String(value === null || value === undefined ? "" : value).trim();
+  return v ? escapeHtml(v) : `<span class="billing-none">—</span>`;
 }
 
-function appHandlePOPSelect(input) {
-  const file = input ? input.files[0] : null;
-  if (!file) return;
-  popUploadFileName = file.name;
-  const label = $q("#popFileNameLabel");
-  if (label) label.textContent = "Selected: " + file.name;
-
-  const reader = new FileReader();
-  reader.onload = (e) => {
-    popUploadDataUrl = e.target.result;
-    const thumb = $q("#popPreviewThumb");
-    if (thumb && file.type.startsWith("image/")) {
-      thumb.src = popUploadDataUrl;
-      thumb.style.display = "block";
-    }
-  };
-  reader.readAsDataURL(file);
+function billingMoney(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return "—";
+  const cents = Math.abs(v - Math.round(v)) > 0.001;
+  return (v < 0 ? "-₱" : "₱") + Math.abs(v).toLocaleString("en-PH", { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: 2 });
 }
 
-function appSubmitStudentRequest() {
-  const reqTypeRadio = $q('input[name="reqType"]:checked');
-  const type = reqTypeRadio ? reqTypeRadio.value : "invoice";
-  const studentName = $q("#srStudentName") ? $q("#srStudentName").value.trim() : "";
-  const studentId = $q("#srStudentId") ? $q("#srStudentId").value.trim() : "";
-  const contact = $q("#srContact") ? $q("#srContact").value.trim() : "";
-  const email = $q("#srEmail") ? $q("#srEmail").value.trim() : "";
-  const program = $q("#srProgram") ? $q("#srProgram").value : "";
-  const datePaid = $q("#srDatePaid") ? $q("#srDatePaid").value : "";
-  const paymentMethod = $q("#srPaymentMethod") ? $q("#srPaymentMethod").value : "GCash";
-  const refNumber = $q("#srRefNum") ? $q("#srRefNum").value.trim() : "";
-  const amount = Number($q("#srAmount") ? $q("#srAmount").value : 0);
-  const notes = $q("#srNotes") ? $q("#srNotes").value.trim() : "";
+/* A number when the cell holds one number, otherwise the text as it is (two
+   amounts in one cell stay on two lines). */
+function billingAmount(text, number) {
+  if (number !== null && number !== undefined && Number.isFinite(number)) return escapeHtml(billingMoney(number));
+  const raw = String(text === null || text === undefined ? "" : text).trim();
+  return raw ? `<span class="billing-multiline">${escapeHtml(raw)}</span>` : `<span class="billing-none">—</span>`;
+}
 
-  if (!studentName || !studentId || !refNumber || isNaN(amount) || amount <= 0) {
-    alert("Please fill in student name, student ID, reference number, and a valid amount.");
+function billingLinks(list) {
+  const safe = (list || []).filter(u => /^https?:\/\//i.test(String(u || "")));
+  if (!safe.length) return `<span class="billing-none">—</span>`;
+  return safe.map((u, i) =>
+    `<a href="${escapeAttr(u)}" target="_blank" rel="noopener noreferrer">Open${safe.length > 1 ? " " + (i + 1) : ""}</a>`
+  ).join("<br>");
+}
+
+function billingStatusClass(status) {
+  const s = String(status || "").trim().toUpperCase();
+  if (["DONE", "SHIPPED W/ CERT AND ID", "RESOLVED", "SHIPPED", "REFUNDED"].includes(s)) return "is-done";
+  if (["FOR SHIPPING", "SENT VIA FB", "TO SEND"].includes(s)) return "is-moving";
+  if (["PROCESSING", "TO PROCESS", "TO ENDORSE", "FOR APPROVAL", "ENDORSED TO SUP.", "FOR REFUND"].includes(s)) return "is-waiting";
+  return "is-new";
+}
+
+function billingStatusBadge(status) {
+  const s = String(status || "").trim();
+  return `<span class="badge billing-status ${billingStatusClass(s)}">${s ? escapeHtml(s) : "No status"}</span>`;
+}
+
+function billingStatusOptions(statuses, current) {
+  const now = String(current || "").trim().toUpperCase();
+  const known = statuses.some(s => s.toUpperCase() === now);
+  return (known ? "" : `<option value="" selected>${now ? escapeHtml(current) : "— No status —"}</option>`) +
+    statuses.map(s => `<option value="${escapeAttr(s)}"${s.toUpperCase() === now ? " selected" : ""}>${escapeHtml(s)}</option>`).join("");
+}
+
+function billingStatusesFor(tab, view, d) {
+  if (view === "tracking") return tab === "invoice" ? d.options.invoiceStatus : d.options.refundStatus;
+  return tab === "invoice" ? d.options.invoiceRequestStatus : d.options.refundStatus;
+}
+
+function billingSheetRowUrl(tabKey, row) {
+  const d = billingData;
+  const tab = d && d.tabs[tabKey];
+  if (!tab || tab.gid === undefined || tab.gid === null) return "";
+  return `${d.sheetUrl}#gid=${tab.gid}&range=A${row}`;
+}
+
+function billingWhen(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString("en-PH", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+/* ---------- the page ---------- */
+
+function paintBilling() {
+  const tabs = $q("#billingTabs");
+  const content = $q("#billingContent");
+  if (!content) return; // the user moved to another module
+
+  const d = billingData;
+  if (tabs) {
+    tabs.innerHTML = Object.keys(BILLING_TABS).map(key => {
+      const t = BILLING_TABS[key];
+      const count = d ? d.tabs[t.requests].rows.length : 0;
+      return `<button class="tab-btn ${billingTab === key ? "active" : ""}" onclick="appSwitchBillingTab('${key}')"><span>${t.icon} ${t.label} (${count})</span></button>`;
+    }).join("");
+  }
+
+  if (billingLoading) {
+    content.innerHTML = `<div class="empty-state"><p>Loading the Google Sheet…</p></div>`;
+    return;
+  }
+  if (billingError) {
+    content.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">⚠️</div>
+        <h3>Could not load the invoices and refunds</h3>
+        <p>${escapeHtml(billingError)}</p>
+        <ol class="concerns-steps" style="text-align:left;max-width:600px;margin:12px auto;">
+          <li>Open the Google Sheet <strong>REFUND AND INVOICE REQUEST</strong> and press <strong>Share</strong>.</li>
+          <li>Add <strong>${escapeHtml(BILLING_SERVICE_ACCOUNT)}</strong> as <strong>Editor</strong>.</li>
+          <li>Press <strong>Refresh</strong>.</li>
+        </ol>
+        <button class="btn-sm teal" style="margin-top:14px;" onclick="appRefreshBilling()">Try again</button>
+      </div>`;
+    return;
+  }
+  if (!d) {
+    content.innerHTML = `<div class="empty-state"><p>No data yet.</p></div>`;
     return;
   }
 
-  const newReq = {
-    id: "sr" + Date.now(),
-    type,
-    studentName,
-    studentId,
-    contactNumber: contact,
-    email,
-    program,
-    datePaid,
-    paymentMethod,
-    refNumber,
-    amount,
-    popUrl: popUploadDataUrl,
-    popName: popUploadFileName || "proof_of_payment.jpg",
-    notes,
-    refundAmount: type === "refund" ? Number($q("#srRefundAmount")?.value || amount) : 0,
-    refundReason: type === "refund" ? ($q("#srRefundReason")?.value.trim() || "Course adjustment") : "",
-    disbursementAccount: type === "refund" ? ($q("#srDisbursementAccount")?.value.trim() || "N/A") : "",
-    status: "pending",
-    createdAt: nowIso()
-  };
-
-  state.studentRequests.unshift(newReq);
-  audit("student_request_submitted", `${type.toUpperCase()} for ${studentName}`, `${fmtMoney(amount)} via ${paymentMethod} (Ref: ${refNumber})`);
-  notif(currentUser ? currentUser.id : "all", `New student ${type} request: ${studentName} (${fmtMoney(amount)})`, "invoice");
-  persist();
-
-  popUploadDataUrl = "";
-  popUploadFileName = "";
-
-  alert(`Student ${type} request submitted successfully with Proof of Payment!`);
-  invoiceActiveTab = "requests";
-  renderInvoice($q("#appContent"));
-}
-
-/* ---------------- Public Student Modal (index.html) ---------------- */
-let publicPopUploadUrl = "";
-let publicPopUploadName = "";
-
-function openPublicStudentModal(type = "invoice") {
-  publicPopUploadUrl = "";
-  publicPopUploadName = "";
-
-  const mod = document.createElement("div");
-  mod.className = "modal-overlay";
-  mod.id = "publicStudentModal";
-  mod.innerHTML = `
-    <div class="modal" style="max-width:580px;background:rgba(255,255,255,0.96);backdrop-filter:blur(20px);border-radius:18px;box-shadow:0 14px 40px rgba(8,99,117,0.18);">
-      <div class="modal-header" style="border-bottom:1px solid #e2e8f0;padding:12px 18px;">
-        <div>
-          <h3 style="font-size:0.98rem;font-weight:600;color:#086375;">Student &amp; Trainee Portal</h3>
-          <p style="font-size:0.72rem;color:#64748b;margin:0;">Request Official Receipt / Invoice or Tuition Refund with Proof of Payment</p>
-        </div>
-        <button class="btn-close" onclick="this.closest('.modal-overlay').remove()">&times;</button>
-      </div>
-      <div class="modal-body" style="padding:16px 18px;max-height:80vh;overflow-y:auto;">
-        <form id="publicStudentForm" onsubmit="event.preventDefault();appSubmitPublicStudentRequest();">
-          <div style="display:flex;gap:14px;margin-bottom:12px;padding:8px 12px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;">
-            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:0.78rem;font-weight:600;">
-              <input type="radio" name="pReqType" value="invoice" ${type==='invoice'?'checked':''} onchange="appTogglePublicReqType(this.value)">
-              Request Official Invoice / OR
-            </label>
-            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:0.78rem;font-weight:600;">
-              <input type="radio" name="pReqType" value="refund" ${type==='refund'?'checked':''} onchange="appTogglePublicReqType(this.value)">
-              Request Tuition Refund
-            </label>
-          </div>
-
-          <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">
-            <div class="field">
-              <label>Student Full Name</label>
-              <input type="text" id="psrStudentName" placeholder="e.g. Juan Dela Cruz" required>
-            </div>
-            <div class="field">
-              <label>Student ID / Reg #</label>
-              <input type="text" id="psrStudentId" placeholder="e.g. ACTI-2026-088" required>
-            </div>
-            <div class="field">
-              <label>Contact Number</label>
-              <input type="text" id="psrContact" placeholder="09xxxxxxxxx" required>
-            </div>
-            <div class="field">
-              <label>Email Address</label>
-              <input type="email" id="psrEmail" placeholder="student@gmail.com" required>
-            </div>
-            <div class="field" style="grid-column:1/-1;">
-              <label>Course / Program Enrolled</label>
-              <select id="psrProgram">
-                <option>Certified Accounting Technician (CAT)</option>
-                <option>Bookkeeping NC III Training</option>
-                <option>CPA Board Review Program</option>
-                <option>Tax Accounting &amp; Compliance Seminar</option>
-                <option>QuickBooks / Xero Automation Course</option>
-                <option>Corporate Financial Reporting</option>
-              </select>
-            </div>
-          </div>
-
-          <div style="font-weight:600;font-size:0.76rem;color:#086375;margin:12px 0 6px;text-transform:uppercase;letter-spacing:0.4px;">Payment Details &amp; POP Upload</div>
-          <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">
-            <div class="field">
-              <label>Date Paid</label>
-              <input type="date" id="psrDatePaid" value="${new Date().toISOString().split('T')[0]}" required>
-            </div>
-            <div class="field">
-              <label>Payment Method</label>
-              <select id="psrPaymentMethod">
-                <option>GCash</option>
-                <option>BDO Online Banking</option>
-                <option>BPI Online / QR</option>
-                <option>Maya</option>
-                <option>Cash (Over-the-Counter)</option>
-                <option>Direct Bank Deposit</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>Payment Reference / Transaction #</label>
-              <input type="text" id="psrRefNum" placeholder="e.g. GC-982144512" required>
-            </div>
-            <div class="field">
-              <label>Amount Paid (₱)</label>
-              <input type="number" id="psrAmount" step="0.01" min="1" placeholder="0.00" required>
-            </div>
-          </div>
-
-          <!-- Refund Section (Conditional) -->
-          <div id="psrRefundSection" style="display:${type==='refund'?'block':'none'};margin-top:10px;padding:10px;background:#fff1f2;border:1px solid #fecdd3;border-radius:8px;">
-            <div style="font-weight:600;font-size:0.78rem;color:#9f1239;margin-bottom:6px;">Tuition Refund Details</div>
-            <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">
-              <div class="field">
-                <label>Amount Requested for Refund (₱)</label>
-                <input type="number" id="psrRefundAmount" step="0.01" min="1" placeholder="0.00">
-              </div>
-              <div class="field" style="grid-column:1/-1;">
-                <label>Reason for Refund</label>
-                <input type="text" id="psrRefundReason" placeholder="e.g. Schedule conflict with school/work">
-              </div>
-              <div class="field" style="grid-column:1/-1;">
-                <label>Disbursement Account (GCash or Bank Account Name &amp; Number)</label>
-                <input type="text" id="psrDisbursementAccount" placeholder="e.g. BDO Savings 001234567890 (Juan Dela Cruz) or GCash 0917xxxxxxx">
-              </div>
-            </div>
-          </div>
-
-          <!-- Proof of Payment Upload Box -->
-          <div class="field" style="margin-top:10px;">
-            <label>Upload Proof of Payment (POP Receipt / Screenshot)</label>
-            <div class="pop-upload-box" onclick="$q('#psrPopFile').click()" style="padding:12px;">
-              <svg viewBox="0 0 24 24" width="24" height="24" style="color:var(--teal);margin:0 auto 2px;"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <div style="font-weight:600;font-size:0.78rem;color:var(--ink);">Click to upload receipt image or PDF</div>
-              <div class="hint" style="font-size:0.7rem;">JPG, PNG, or PDF up to 10MB</div>
-              <div id="psrPopFileNameLabel" style="font-weight:600;color:var(--teal-dark);margin-top:4px;font-size:0.75rem;"></div>
-              <img id="psrPopPreviewThumb" class="pop-preview-img" style="display:none;max-height:160px;" alt="Proof of Payment Preview">
-            </div>
-            <input type="file" id="psrPopFile" accept="image/*,.pdf" style="display:none;" onchange="appHandlePublicPOPSelect(this)">
-          </div>
-
-          <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;">
-            <button type="button" class="btn-sm" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
-            <button type="submit" class="btn-primary" style="padding:7px 18px;font-size:0.8rem;">Submit Request &amp; POP</button>
-          </div>
-        </form>
-      </div>
+  const t = BILLING_TABS[billingTab];
+  const requests = d.tabs[t.requests];
+  const tracking = d.tabs[t.tracking];
+  const view = billingView[billingTab];
+  const notice = billingNotice
+    ? `<div class="billing-note ${billingNotice.error ? "error" : "ok"}">${escapeHtml(billingNotice.text)}</div>`
+    : "";
+  const forms = billingTab === "refund" && d.links && d.links.length
+    ? `<div class="billing-refund-form"><span>Refund forms</span>${d.links.map(l =>
+        `<a href="${escapeAttr(l.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(l.label)}</a>`).join("")}</div>`
+    : "";
+  content.innerHTML = `
+    ${notice}
+    <div class="kpi-row">${billingKpis(billingTab, view, d)}</div>
+    ${forms}
+    <div class="billing-subtabs">
+      <button class="billing-subtab ${view === "requests" ? "active" : ""}" onclick="appSwitchBillingView('requests')">Requests (${requests.rows.length})</button>
+      <button class="billing-subtab ${view === "tracking" ? "active" : ""}" onclick="appSwitchBillingView('tracking')">${t.trackingLabel} tracking (${tracking.rows.length})</button>
     </div>
+    ${view === "requests" ? billingRequestsCard(billingTab, requests, d) : billingTrackingCard(billingTab, tracking, d)}
+    <p class="hint" style="margin-top:10px;">Source: Google Sheet, tabs “${escapeHtml(requests.title)}” and “${escapeHtml(tracking.title)}” · Last updated ${escapeHtml(billingWhen(d.fetchedAt))} · Changes made here are saved in the sheet.</p>
   `;
-  const m = $q("#modals") || document.body;
-  m.appendChild(mod);
 }
 
-function appTogglePublicReqType(val) {
-  const refBox = $q("#psrRefundSection");
-  if (refBox) refBox.style.display = val === "refund" ? "block" : "none";
-}
-
-function appHandlePublicPOPSelect(input) {
-  const file = input ? input.files[0] : null;
-  if (!file) return;
-  publicPopUploadName = file.name;
-  const label = $q("#psrPopFileNameLabel");
-  if (label) label.textContent = "Selected: " + file.name;
-
-  const reader = new FileReader();
-  reader.onload = (e) => {
-    publicPopUploadUrl = e.target.result;
-    const thumb = $q("#psrPopPreviewThumb");
-    if (thumb && file.type.startsWith("image/")) {
-      thumb.src = publicPopUploadUrl;
-      thumb.style.display = "block";
-    }
-  };
-  reader.readAsDataURL(file);
-}
-
-function appSubmitPublicStudentRequest() {
-  const typeRadio = $q('input[name="pReqType"]:checked');
-  const type = typeRadio ? typeRadio.value : "invoice";
-  const studentName = ($q("#psrStudentName") ? $q("#psrStudentName").value.trim() : "");
-  const studentId = ($q("#psrStudentId") ? $q("#psrStudentId").value.trim() : "");
-  const contact = ($q("#psrContact") ? $q("#psrContact").value.trim() : "");
-  const email = ($q("#psrEmail") ? $q("#psrEmail").value.trim() : "");
-  const program = ($q("#psrProgram") ? $q("#psrProgram").value : "");
-  const datePaid = ($q("#psrDatePaid") ? $q("#psrDatePaid").value : "");
-  const paymentMethod = ($q("#psrPaymentMethod") ? $q("#psrPaymentMethod").value : "GCash");
-  const refNumber = ($q("#psrRefNum") ? $q("#psrRefNum").value.trim() : "");
-  const amount = Number($q("#psrAmount") ? $q("#psrAmount").value : 0);
-
-  if (!studentName || !studentId || !refNumber || isNaN(amount) || amount <= 0) {
-    alert("Please fill in student name, student ID, reference number, and a valid amount.");
-    return;
+function billingKpis(tab, view, d) {
+  const t = BILLING_TABS[tab];
+  const rows = d.tabs[view === "requests" ? t.requests : t.tracking].rows;
+  const count = (...statuses) => rows.filter(r => statuses.includes(String(r.status || "").trim().toUpperCase())).length;
+  let cards;
+  if (tab === "invoice" && view === "requests") {
+    cards = [
+      ["Invoice requests", rows.length, "from the form"],
+      ["Processing", count("PROCESSING"), "being prepared"],
+      ["For shipping", count("FOR SHIPPING"), "with the courier"],
+      ["Done / shipped", count("DONE", "SHIPPED W/ CERT AND ID"), "completed"]
+    ];
+  } else if (tab === "invoice") {
+    cards = [
+      ["Invoices encoded", rows.length, "in the INVOICE tab"],
+      ["To process / to send", count("TO PROCESS", "TO SEND"), "to work on"],
+      ["For shipping", count("FOR SHIPPING"), "with the courier"],
+      ["Shipped / resolved", count("SHIPPED", "RESOLVED"), "completed"]
+    ];
+  } else if (view === "requests") {
+    cards = [
+      ["Refund requests", rows.length, "from the form"],
+      ["To endorse / for approval", count("TO ENDORSE", "FOR APPROVAL", "ENDORSED TO SUP."), "waiting"],
+      ["For refund", count("FOR REFUND"), "ready to release"],
+      ["Refunded", count("REFUNDED"), "completed"]
+    ];
+  } else {
+    const refunded = rows.filter(r => String(r.status || "").trim().toUpperCase() === "REFUNDED");
+    const total = refunded.reduce((a, r) => a + (r.refundAmountNumber || 0), 0);
+    cards = [
+      ["Refund records", rows.length, "in the REFUND tab"],
+      ["To endorse / for approval", count("TO ENDORSE", "FOR APPROVAL", "ENDORSED TO SUP."), "waiting"],
+      ["For refund", count("FOR REFUND"), "ready to release"],
+      ["Refunded amount", billingMoney(total), `${refunded.length} record(s)`]
+    ];
   }
-
-  const newReq = {
-    id: "sr" + Date.now(),
-    type,
-    studentName,
-    studentId,
-    contactNumber: contact,
-    email,
-    program,
-    datePaid,
-    paymentMethod,
-    refNumber,
-    amount,
-    popUrl: publicPopUploadUrl,
-    popName: publicPopUploadName || "proof_of_payment.jpg",
-    refundAmount: type === "refund" ? Number($q("#psrRefundAmount")?.value || amount) : 0,
-    refundReason: type === "refund" ? ($q("#psrRefundReason")?.value.trim() || "Course adjustment") : "",
-    disbursementAccount: type === "refund" ? ($q("#psrDisbursementAccount")?.value.trim() || "N/A") : "",
-    status: "pending",
-    createdAt: nowIso()
-  };
-
-  state.studentRequests.unshift(newReq);
-  audit("public_student_request", `${type.toUpperCase()} for ${studentName}`, `${fmtMoney(amount)} via ${paymentMethod} (Ref: ${refNumber})`);
-  persist();
-
-  const mod = $q("#publicStudentModal");
-  if (mod) mod.remove();
-
-  alert(`Thank you, ${studentName}!\nYour ${type === 'refund' ? 'tuition refund' : 'invoice / OR'} request (Tracking Ref: ${refNumber}) has been submitted to the ACTI Finance Office along with your Proof of Payment.`);
+  return cards.map(([label, value, note]) => `
+    <div class="kpi">
+      <div class="kpi-label">${escapeHtml(label)}</div>
+      <div class="kpi-value">${escapeHtml(String(value))}</div>
+      <div class="kpi-delta neu">${escapeHtml(note)}</div>
+    </div>`).join("");
 }
 
-function appViewPOP(id) {
-  const r = (state.studentRequests || []).find(x => x.id === id);
-  if (!r || !r.popUrl) { alert("No Proof of Payment image attached."); return; }
+function billingTools(statuses) {
+  return `
+    <input type="search" class="billing-search" id="billingSearch" placeholder="Search name, program, company…" value="${escapeAttr(billingSearch)}" oninput="appBillingSearch(this.value)">
+    <select class="billing-filter" id="billingStatusFilter" onchange="appBillingStatusFilter(this.value)">
+      <option value="">All statuses</option>
+      ${statuses.map(s => `<option value="${escapeAttr(s)}"${billingStatusFilter === s ? " selected" : ""}>${escapeHtml(s)}</option>`).join("")}
+    </select>`;
+}
+
+function billingFiltered(rows) {
+  const q = billingSearch.trim().toLowerCase();
+  const f = billingStatusFilter.trim().toUpperCase();
+  return rows.filter(r => {
+    if (f && String(r.status || "").trim().toUpperCase() !== f) return false;
+    if (!q) return true;
+    return Object.keys(r).some(k => typeof r[k] === "string" && r[k].toLowerCase().includes(q));
+  });
+}
+
+function billingRequestsCard(tab, requests, d) {
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3>${escapeHtml(requests.title)}</h3>
+        <div class="card-actions">${billingTools(billingStatusesFor(tab, "requests", d))}</div>
+      </div>
+      <div class="card-body billing-table-wrap" id="billingList">${billingRequestsTable(tab, requests.rows)}</div>
+    </div>`;
+}
+
+function billingTrackingCard(tab, tracking, d) {
+  const t = BILLING_TABS[tab];
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3>${escapeHtml(tracking.title)} — tracking</h3>
+        <div class="card-actions">
+          ${billingTools(billingStatusesFor(tab, "tracking", d))}
+          <button class="btn-sm teal" onclick="appBillingNewRecord('${tab}')">+ Encode in ${t.trackingLabel}</button>
+        </div>
+      </div>
+      <div class="card-body billing-table-wrap" id="billingList">${billingTrackingTable(tab, tracking.rows)}</div>
+    </div>`;
+}
+
+function billingEmpty(what, total) {
+  return `<p class="hint">${total ? `No ${what} matches the search.` : `No ${what} yet.`}</p>`;
+}
+
+function billingRequestsTable(tab, all) {
+  const rows = billingFiltered(all);
+  if (!rows.length) return billingEmpty(tab === "invoice" ? "invoice request" : "refund request", all.length);
+  const action = (r) => `<td class="billing-actions"><button type="button" class="btn-sm" onclick="appBillingOpenRequest('${tab}', ${r.row})">Open</button></td>`;
+  if (tab === "invoice") {
+    return `
+      <table class="billing-table">
+        <thead><tr>
+          <th>Timestamp</th><th>Student</th><th>Program</th><th>Invoice copy / Facebook</th><th>Amount paid</th>
+          <th>Proof of payment</th><th>Company / payee</th><th>Status</th><th>Action</th>
+        </tr></thead>
+        <tbody>
+          ${rows.map(r => `
+            <tr>
+              <td class="billing-nowrap">${billingText(r.timestamp)}</td>
+              <td><div class="billing-main">${billingText(r.name)}</div><div class="billing-sub">${billingText(r.email)}</div></td>
+              <td>${billingText(r.program)}</td>
+              <td>${billingText(r.invoiceCopy)}<div class="billing-sub">FB: ${billingText(r.facebook)}</div></td>
+              <td class="billing-amount">${billingAmount(r.amountPaid, r.amountPaidNumber)}</td>
+              <td class="billing-nowrap">${billingLinks(r.proofUrls)}</td>
+              <td>${billingText(r.company)}<div class="billing-sub">${billingText(r.address)}</div><div class="billing-sub">TIN ${billingText(r.tin)} · ${billingText(r.lineOfBusiness)}</div></td>
+              <td>${billingStatusBadge(r.status)}</td>
+              ${action(r)}
+            </tr>`).join("")}
+        </tbody>
+      </table>`;
+  }
+  return `
+    <table class="billing-table">
+      <thead><tr>
+        <th>Timestamp</th><th>Full name / Facebook</th><th>Email</th><th>Program</th><th>Amount paid</th>
+        <th>Proof of payment</th><th>Refund form</th><th>Status</th><th>Action</th>
+      </tr></thead>
+      <tbody>
+        ${rows.map(r => `
+          <tr>
+            <td class="billing-nowrap">${billingText(r.timestamp)}</td>
+            <td><div class="billing-main">${billingText(r.name)}</div><div class="billing-sub">FB: ${billingText(r.facebook)}</div></td>
+            <td>${billingText(r.email)}</td>
+            <td>${billingText(r.program)}</td>
+            <td class="billing-amount">${billingAmount(r.amountPaid, r.amountPaidNumber)}</td>
+            <td class="billing-nowrap">${billingLinks(r.proofUrls)}</td>
+            <td class="billing-nowrap">${billingLinks(r.refundFormUrls)}</td>
+            <td>${billingStatusBadge(r.status)}</td>
+            ${action(r)}
+          </tr>`).join("")}
+      </tbody>
+    </table>`;
+}
+
+function billingTrackingTable(tab, all) {
+  const rows = billingFiltered(all);
+  if (!rows.length) return billingEmpty(tab === "invoice" ? "invoice record" : "refund record", all.length);
+  const action = (r) => `<td class="billing-actions"><button type="button" class="btn-sm" onclick="appBillingOpenRecord('${tab}', ${r.row})">Open</button></td>`;
+  if (tab === "invoice") {
+    return `
+      <table class="billing-table">
+        <thead><tr>
+          <th>NO.</th><th>Date</th><th>Payee</th><th>Company name</th><th>Complete address</th><th>TIN</th>
+          <th>Line of business</th><th>Program</th><th>Amount</th><th>Status</th><th>Note</th><th>Action</th>
+        </tr></thead>
+        <tbody>
+          ${rows.map(r => `
+            <tr>
+              <td class="billing-nowrap">${billingText(r.no)}</td>
+              <td class="billing-nowrap">${billingText(r.date)}</td>
+              <td><div class="billing-main">${billingText(r.payee)}</div></td>
+              <td>${billingText(r.company)}</td>
+              <td>${billingText(r.address)}</td>
+              <td class="billing-nowrap">${billingText(r.tin)}</td>
+              <td>${billingText(r.lineOfBusiness)}</td>
+              <td>${billingText(r.program)}</td>
+              <td class="billing-amount">${billingAmount(r.amount, r.amountNumber)}</td>
+              <td>${billingStatusBadge(r.status)}</td>
+              <td>${billingText(r.note)}</td>
+              ${action(r)}
+            </tr>`).join("")}
+        </tbody>
+      </table>`;
+  }
+  return `
+    <table class="billing-table">
+      <thead><tr>
+        <th>Name</th><th>Program</th><th>Amount</th><th>5%</th><th>Convenience fee</th><th>Refund amount</th>
+        <th>Column 9</th><th>Status</th><th>Remarks</th><th>Note</th><th>Action</th>
+      </tr></thead>
+      <tbody>
+        ${rows.map(r => `
+          <tr>
+            <td><div class="billing-main">${billingText(r.name)}</div></td>
+            <td>${billingText(r.program)}</td>
+            <td class="billing-amount">${billingAmount(r.amount, r.amountNumber)}</td>
+            <td class="billing-amount">${billingAmount(r.fivePercent, r.fivePercentNumber)}</td>
+            <td class="billing-amount">${billingAmount(r.convenienceFee, r.convenienceFeeNumber)}</td>
+            <td class="billing-amount"><strong>${billingAmount(r.refundAmount, r.refundAmountNumber)}</strong></td>
+            <td class="billing-amount">${billingAmount(r.column9, r.column9Number)}</td>
+            <td>${billingStatusBadge(r.status)}</td>
+            <td>${billingText(r.remarks)}</td>
+            <td>${billingText(r.note)}</td>
+            ${action(r)}
+          </tr>`).join("")}
+      </tbody>
+    </table>`;
+}
+
+function appSwitchBillingTab(tab) {
+  if (!BILLING_TABS[tab] || billingTab === tab) return;
+  billingTab = tab;
+  billingSearch = "";
+  billingStatusFilter = "";
+  billingNotice = null;
+  paintBilling();
+}
+
+function appSwitchBillingView(view) {
+  billingView[billingTab] = view === "tracking" ? "tracking" : "requests";
+  billingSearch = "";
+  billingStatusFilter = "";
+  paintBilling();
+}
+
+function appBillingSearch(value) {
+  billingSearch = value;
+  repaintBillingList();
+}
+
+function appBillingStatusFilter(value) {
+  billingStatusFilter = value;
+  repaintBillingList();
+}
+
+/* Only the table is redrawn while typing, so the search box keeps the focus */
+function repaintBillingList() {
+  const d = billingData;
+  const box = $q("#billingList");
+  if (!d || !box) return;
+  const t = BILLING_TABS[billingTab];
+  if (billingView[billingTab] === "tracking") box.innerHTML = billingTrackingTable(billingTab, d.tabs[t.tracking].rows);
+  else box.innerHTML = billingRequestsTable(billingTab, d.tabs[t.requests].rows);
+}
+
+/* ---------- the request window ---------- */
+
+function closeBillingModal() {
+  document.querySelectorAll(".modal-overlay").forEach(m => { if (m.querySelector(".billing-modal")) m.remove(); });
+}
+
+function appBillingOpenRequest(tab, row) {
+  const d = billingData;
+  const t = BILLING_TABS[tab];
+  const r = d && d.tabs[t.requests].rows.find(x => x.row === row);
+  if (!r) return;
+  const statuses = billingStatusesFor(tab, "requests", d);
+  const field = (label, value, wide) => value
+    ? `<div class="field${wide ? " wide" : ""}"><label>${label}</label><div class="billing-detail-value">${value}</div></div>`
+    : "";
+  const sheetRow = billingSheetRowUrl(t.requests, r.row);
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
   mod.innerHTML = `
-    <div class="modal" style="max-width:620px;text-align:center;">
+    <div class="modal billing-modal">
       <div class="modal-header">
-        <h3>Proof of Payment — ${escapeHtml(r.studentName)}</h3>
+        <div class="billing-modal-title"><h3>${escapeHtml(t.label)}</h3>${billingStatusBadge(r.status)}</div>
         <button class="btn-close" onclick="this.closest('.modal-overlay').remove()">&times;</button>
       </div>
-      <div class="modal-body" style="padding:18px;">
-        <div style="font-size:0.8rem;color:#64748b;margin-bottom:10px;">
-          ${escapeHtml(r.paymentMethod)} • Ref: <strong>${escapeHtml(r.refNumber)}</strong> • Amount: <strong>${fmtMoney(r.amount)}</strong>
+      <div class="modal-body">
+        <div class="billing-detail-grid">
+          ${field("Timestamp", billingText(r.timestamp))}
+          ${field("Email address", billingText(r.email))}
+          ${field(tab === "invoice" ? "Name of enrollee / student" : "Full name", billingText(r.name))}
+          ${field("Facebook account name", billingText(r.facebook))}
+          ${field("Program enrolled", billingText(r.program), true)}
+          ${tab === "invoice" ? field("Invoice copy", billingText(r.invoiceCopy), true) : ""}
+          ${field("Amount paid", billingAmount(r.amountPaid, r.amountPaidNumber))}
+          ${field("Proof of payment", billingLinks(r.proofUrls))}
+          ${tab === "refund" ? field("Refund form", billingLinks(r.refundFormUrls)) : ""}
+          ${tab === "invoice" ? field("Name of company / payee", billingText(r.company)) : ""}
+          ${tab === "invoice" ? field("TIN", billingText(r.tin)) : ""}
+          ${tab === "invoice" ? field("Line of business", billingText(r.lineOfBusiness)) : ""}
+          ${tab === "invoice" ? field("Complete address", billingText(r.address), true) : ""}
         </div>
-        <img src="${r.popUrl}" style="max-width:100%;max-height:420px;border-radius:8px;border:1px solid #cbd5e1;box-shadow:0 4px 12px rgba(0,0,0,0.08);" alt="Proof of Payment">
+        <div class="billing-actions" id="billingActions">
+          <div class="billing-action-buttons">
+            <button class="btn-sm teal" onclick="appBillingEncode('${tab}', ${r.row})">Encode in ${t.trackingLabel}</button>
+            ${sheetRow ? `<a class="btn-sm" href="${escapeAttr(sheetRow)}" target="_blank" rel="noopener noreferrer">Open this row in the sheet</a>` : ""}
+          </div>
+          <div class="billing-form-grid" style="margin-top:10px;">
+            <div class="field">
+              <label>Status</label>
+              <select id="billingStatus">${billingStatusOptions(statuses, r.status)}</select>
+            </div>
+            <div class="field" style="justify-content:flex-end;">
+              <button class="btn-sm" onclick="appBillingSetStatus('${t.requests}', ${r.row})">Save status</button>
+            </div>
+          </div>
+          <div class="billing-action-status" id="billingActionStatus"></div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn-sm teal" onclick="this.closest('.modal-overlay').remove()">Close</button>
@@ -3544,229 +3405,216 @@ function appViewPOP(id) {
   $q("#modals").appendChild(mod);
 }
 
-function appApproveStudentReq(id) {
-  const r = (state.studentRequests || []).find(x => x.id === id);
-  if (!r) return;
-  if (r.type === "refund") {
-    if (!confirm(`Approve tuition refund of ${fmtMoney(r.refundAmount || r.amount)} to ${r.studentName}?`)) return;
-    r.status = "verified";
-    state.cashflow.unshift({
-      id: "c" + Date.now(),
-      date: new Date().toISOString().split("T")[0],
-      type: "out",
-      category: "Tuition Refund",
-      amount: Number(r.refundAmount || r.amount),
-      ref: r.refNumber,
-      note: `Tuition refund for ${r.studentName} (${r.program})`
-    });
-    audit("student_refund_approved", r.studentName, `${fmtMoney(r.refundAmount || r.amount)} refunded`);
-    persist();
-    renderInvoiceTabBody();
-    alert("Refund approved and recorded in Cash Flow outflows.");
-  } else {
-    const invRef = "INV-" + new Date().getFullYear() + "-" + String(state.invoices.length + 1).padStart(3, '0');
-    r.status = "verified";
-    r.issuedInvoiceRef = invRef;
-    const inv = {
-      id: "inv" + Date.now(),
-      ref: invRef,
-      client: r.studentName + " (" + r.program + ")",
-      studentId: r.studentId,
-      date: r.datePaid || new Date().toISOString().split("T")[0],
-      due: r.datePaid || new Date().toISOString().split("T")[0],
-      amount: Number(r.amount),
-      status: "paid",
-      paymentMethod: r.paymentMethod,
-      refNumber: r.refNumber,
-      createdAt: nowIso()
-    };
-    state.invoices.unshift(inv);
-    audit("student_invoice_issued", invRef, `Issued for ${r.studentName} (${fmtMoney(r.amount)})`);
-    persist();
-    renderInvoiceTabBody();
-    alert(`Official Invoice ${invRef} issued successfully! You can now print the Official Receipt.`);
+function billingActionStatus(message, isError) {
+  const el = $q("#billingActionStatus");
+  if (!el) return;
+  el.textContent = message;
+  el.className = "billing-action-status" + (isError ? " error" : "");
+}
+
+function billingActionLock(locked) {
+  billingBusy = locked;
+  document.querySelectorAll("#billingActions button").forEach(b => { b.disabled = locked; });
+}
+
+async function appBillingSetStatus(tabKey, row) {
+  if (billingBusy) return;
+  const sel = $q("#billingStatus");
+  if (!sel || !sel.value) { billingActionStatus("Choose a status.", true); return; }
+  billingActionLock(true);
+  billingActionStatus("Saving to the Google Sheet…");
+  try {
+    const res = await api.billingAction({ action: "set_status", tab: tabKey, row, status: sel.value });
+    billingActionLock(false);
+    closeBillingModal();
+    await loadBilling(true);
+    billingNotice = { text: `Row ${row} is now ${res.status}.`, error: false };
+    paintBilling();
+  } catch (e) {
+    billingActionLock(false);
+    billingActionStatus((e && e.message) || "The status could not be saved.", true);
   }
 }
 
-function appRejectStudentReq(id) {
-  const r = (state.studentRequests || []).find(x => x.id === id);
-  if (!r) return;
-  const reason = prompt("Enter reason for rejecting request:", "Invalid Proof of Payment / Transaction not found");
-  if (reason === null) return;
-  r.status = "rejected";
-  audit("student_request_rejected", r.studentName, reason);
-  persist();
-  renderInvoiceTabBody();
-}
+/* ---------- the tracking window: encode a request, or edit a record ---------- */
 
-function appPrintStudentInvoice(id) {
-  const inv = state.invoices.find(x => x.id === id);
-  if (!inv) return;
-  const win = window.open("", "_blank");
-  if (!win) { alert("Please allow popups to print."); return; }
-  const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<title>Official Invoice — ${escapeHtml(inv.ref)}</title>
-<style>
-  body { font-family: 'Poppins', Arial, sans-serif; font-size: 11px; padding: 25px; color: #1e293b; max-width: 800px; margin: 0 auto; background: #fff; }
-  .header { display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #086375; padding-bottom: 12px; margin-bottom: 18px; }
-  .header-left { display: flex; align-items: center; gap: 12px; }
-  .header-left img { width: 52px; height: 52px; border-radius: 50%; }
-  .header-left h1 { margin: 0; font-size: 13px; color: #086375; font-weight: 700; }
-  .header-left p { margin: 2px 0 0; font-size: 10px; color: #64748b; }
-  .ref-box { text-align: right; }
-  .ref-box h2 { margin: 0; font-size: 14px; color: #086375; font-weight: 700; }
-  table.items-table { width: 100%; border-collapse: collapse; margin: 18px 0; }
-  table.items-table th, table.items-table td { padding: 8px 12px; border: 1px solid #cbd5e1; font-size: 11px; text-align: left; }
-  table.items-table th { background: #f8fafc; font-weight: 600; color: #475569; }
-  .total-row { font-size: 13px; font-weight: 700; color: #086375; }
-  .sig-row { display: flex; justify-content: space-between; margin-top: 40px; }
-  .sig-col { text-align: center; width: 220px; }
-  .sig-line { border-top: 1.5px solid #94a3b8; padding-top: 4px; font-weight: 600; font-size: 10px; }
-  @media print { body { padding: 0; } }
-</style>
-</head>
-<body>
-  <div class="header">
-    <div class="header-left">
-      <img src="assets/acti-logo.png" alt="ACTI Seal">
-      <div>
-        <h1>ACCOUNTING CERTIFICATION AND TRAINING INSTITUTE, INC.</h1>
-        <p>2nd Floor Vicente Manlapaz Bldg., District 1, Cauayan City, Isabela</p>
+function appBillingOpenRecord(tab, row) { billingRecordModal(tab, { record: row }); }
+function appBillingEncode(tab, requestRow) { billingRecordModal(tab, { request: requestRow }); }
+function appBillingNewRecord(tab) { billingRecordModal(tab, {}); }
+
+function billingRecordModal(tab, opts) {
+  const d = billingData;
+  if (!d) return;
+  const isInvoice = tab === "invoice";
+  const t = BILLING_TABS[tab];
+  const record = opts.record ? d.tabs[t.tracking].rows.find(x => x.row === opts.record) : null;
+  const request = opts.request ? d.tabs[t.requests].rows.find(x => x.row === opts.request) : null;
+  if ((opts.record && !record) || (opts.request && !request)) return;
+
+  const statuses = billingStatusesFor(tab, "tracking", d);
+  const requestStatuses = billingStatusesFor(tab, "requests", d);
+  const first = (recordKey, fromRequest) => (record ? record[recordKey] : (request ? fromRequest : ""));
+  const input = (id, label, value, type, wide, extra) => `
+    <div class="field${wide ? " wide" : ""}">
+      <label>${label}</label>
+      <input type="${type || "text"}" id="${id}" value="${escapeAttr(value === null || value === undefined ? "" : value)}"${type === "number" ? ' step="any" min="0"' : ""}${extra || ""}>
+    </div>`;
+
+  const form = isInvoice ? `
+    <div class="billing-form-grid">
+      ${input("billingDate", "Date", record ? record.dateIso : (request ? request.timestampIso : ""), "date")}
+      ${input("billingPayee", "Payee", first("payee", request ? request.name : ""))}
+      ${input("billingCompany", "Company name", first("company", request ? request.company : ""))}
+      ${input("billingTin", "TIN", first("tin", request ? request.tin : ""))}
+      ${input("billingAddress", "Complete address", first("address", request ? request.address : ""), "text", true)}
+      ${input("billingLine", "Line of business", first("lineOfBusiness", request ? request.lineOfBusiness : ""))}
+      ${input("billingProgram", "Program", first("program", request ? request.program : ""), "text", true)}
+      ${input("billingAmount", "Amount", first("amount", request ? request.amountPaid : ""))}
+      <div class="field">
+        <label>Status</label>
+        <select id="billingRecordStatus">${billingStatusOptions(statuses, record ? record.status : "TO PROCESS")}</select>
       </div>
+      ${input("billingNote", "Note", first("note", ""), "text", true)}
     </div>
-    <div class="ref-box">
-      <h2>OFFICIAL RECEIPT / INVOICE</h2>
-      <p>Ref: <strong>${escapeHtml(inv.ref)}</strong><br>Date: ${fmtDate(inv.date)}</p>
+    <p class="hint" style="margin-top:8px;">The next free NO. is assigned by the sheet. A TIN that starts with zeros is kept as text.</p>`
+  : `
+    <div class="billing-form-grid">
+      ${input("billingName", "Name", first("name", request ? request.name : ""))}
+      ${input("billingProgram", "Program", first("program", request ? request.program : ""))}
+      ${input("billingAmount", "Amount", record ? (record.amountNumber === null ? record.amount : record.amountNumber) : (request ? request.amountPaid : ""), "number", false, ' oninput="appBillingCompute()"')}
+      ${input("billingFee", "Convenience fee", record && record.convenienceFeeNumber !== null ? record.convenienceFeeNumber : d.rules.convenienceFee, "number", false, ' oninput="appBillingCompute()"')}
+      <div class="field">
+        <label>Status</label>
+        <select id="billingRecordStatus">${billingStatusOptions(statuses, record ? record.status : "TO ENDORSE")}</select>
+      </div>
+      <div class="field">
+        <label>Remarks</label>
+        <select id="billingRemarks">
+          <option value="">—</option>
+          ${d.options.refundRemarks.map(x => `<option value="${escapeAttr(x)}"${record && record.remarks === x ? " selected" : ""}>${escapeHtml(x)}</option>`).join("")}
+        </select>
+      </div>
+      ${input("billingNote", "Note", first("note", ""), "text", true)}
     </div>
-  </div>
+    <div class="billing-computation" id="billingComputation" style="margin-top:10px;"></div>
+    <p class="hint" style="margin-top:8px;">5% = amount × 5% · Refund amount = amount − convenience fee · Column 9 = refund amount − ${d.rules.column9Deduction}. The sheet computes these with its own formulas.</p>`;
 
-  <div style="margin-bottom:14px;line-height:1.6;">
-    <strong>BILLED TO / STUDENT:</strong><br>
-    ${escapeHtml(inv.client)}<br>
-    ${inv.studentId ? `Student ID: ${escapeHtml(inv.studentId)}<br>` : ''}
-    Payment Status: <span style="color:#059669;font-weight:700;">PAID IN FULL</span>
-  </div>
+  const requestStatus = request ? `
+    <div class="field" style="margin-top:10px;">
+      <label>After encoding, set the request status to</label>
+      <select id="billingRequestStatus">
+        <option value="">Leave it as “${escapeHtml(request.status || "No status")}”</option>
+        ${requestStatuses.map(s => `<option value="${escapeAttr(s)}"${!request.status && s === (isInvoice ? "PROCESSING" : "TO ENDORSE") ? " selected" : ""}>${escapeHtml(s)}</option>`).join("")}
+      </select>
+    </div>` : "";
 
-  <table class="items-table">
-    <thead>
-      <tr>
-        <th>Description / Course</th>
-        <th>Payment Ref #</th>
-        <th>Payment Method</th>
-        <th>Amount</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>${escapeHtml(inv.client)}</td>
-        <td>${escapeHtml(inv.refNumber || 'Direct Payment')}</td>
-        <td>${escapeHtml(inv.paymentMethod || 'Cash / Online')}</td>
-        <td class="total-row">${fmtMoney(inv.amount)}</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <div class="sig-row">
-    <div class="sig-col">
-      <div style="height:35px;"></div>
-      <div class="sig-line">Student / Payer Conforme</div>
-    </div>
-    <div class="sig-col">
-      <div style="height:35px;"></div>
-      <div class="sig-line">Authorized Signatory / Finance Officer</div>
-      <div style="font-size:9px;color:#64748b;">Accounting Certification &amp; Training Institute</div>
-    </div>
-  </div>
-  <script>window.print();</script>
-</body>
-</html>`;
-  win.document.write(html);
-  win.document.close();
-}
-
-function appOpenInvoiceModal() {
+  const sheetRow = record ? billingSheetRowUrl(t.tracking, record.row) : "";
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
   mod.innerHTML = `
-    <div class="modal" style="max-width:500px;">
-      <div class="modal-header"><h3>New Invoice</h3><button class="btn-close" onclick="this.closest('.modal-overlay').remove()">&times;</button></div>
+    <div class="modal billing-modal">
+      <div class="modal-header">
+        <div class="billing-modal-title"><h3>${record ? `Edit ${t.trackingLabel} record` : `Encode in ${t.trackingLabel}`}</h3>${record ? billingStatusBadge(record.status) : ""}</div>
+        <button class="btn-close" onclick="this.closest('.modal-overlay').remove()">&times;</button>
+      </div>
       <div class="modal-body">
-        <div class="form-grid">
-          <div class="field">
-            <label>Invoice Ref</label>
-            <input type="text" id="invRef" value="INV-${new Date().getFullYear()}-${String(state.invoices.length+1).padStart(3,'0')}">
+        ${form}
+        <div class="billing-actions" id="billingActions">
+          ${requestStatus}
+          <div class="billing-action-buttons" style="margin-top:10px;">
+            <button class="btn-sm teal" onclick="appBillingSaveRecord('${tab}', ${record ? record.row : "null"}, ${request ? request.row : "null"})">${record ? "Save changes" : `Save in ${t.trackingLabel}`}</button>
+            ${sheetRow ? `<a class="btn-sm" href="${escapeAttr(sheetRow)}" target="_blank" rel="noopener noreferrer">Open this row in the sheet</a>` : ""}
           </div>
-          <div class="field">
-            <label>Client / Student Name</label>
-            <input type="text" id="invClient" placeholder="e.g. ABC Corporation or Student Name">
-          </div>
-          <div class="field">
-            <label>Date</label>
-            <input type="date" id="invDate" value="${new Date().toISOString().split('T')[0]}">
-          </div>
-          <div class="field">
-            <label>Due Date</label>
-            <input type="date" id="invDue" value="${new Date(Date.now() + 15*86400000).toISOString().split('T')[0]}">
-          </div>
-          <div class="field">
-            <label>Amount (₱)</label>
-            <input type="number" id="invAmount" step="0.01" min="0" placeholder="0.00">
-          </div>
+          <div class="billing-action-status" id="billingActionStatus"></div>
         </div>
       </div>
       <div class="modal-footer">
         <button class="btn-sm" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
-        <button class="btn-sm teal" onclick="appSaveInvoice()">Save Invoice</button>
       </div>
     </div>
   `;
   $q("#modals").appendChild(mod);
+  if (!isInvoice) appBillingCompute();
 }
 
-function appSaveInvoice() {
-  const ref = $q("#invRef").value.trim();
-  const client = $q("#invClient").value.trim();
-  const date = $q("#invDate").value;
-  const due = $q("#invDue").value;
-  const amount = $q("#invAmount").value;
-  if (!ref || !client || !date || !amount) { alert("Fill all required fields"); return; }
-  state.invoices.unshift({
-    id: "inv" + Date.now(), ref, client, date, due, amount: Number(amount),
-    status: "pending", createdAt: nowIso()
-  });
-  audit("invoice_created", ref, `₱${amount} for ${client}`);
-  persist();
-  const mod = $q(".modal-overlay");
-  if (mod) mod.remove();
-  renderInvoice($q("#appContent"));
-  notif(currentUser ? currentUser.id : "all", `Invoice ${ref} created`, "invoice");
+/* The REFUND tab's formulas, shown while the amount or the fee is typed */
+function appBillingCompute() {
+  const amountEl = $q("#billingAmount");
+  const feeEl = $q("#billingFee");
+  const box = $q("#billingComputation");
+  if (!amountEl || !feeEl || !box) return;
+  const num = (el) => {
+    const raw = String(el.value || "").replace(/[₱,\s]/g, "");
+    return raw && /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : null;
+  };
+  const rules = (billingData && billingData.rules) || { column9Deduction: 5 };
+  const amount = num(amountEl);
+  const fee = num(feeEl);
+  const base = amount === null ? 0 : amount;
+  const feeValue = fee === null ? 0 : fee;
+  const five = Math.round(base * 0.05 * 100) / 100;
+  const refund = Math.round((base - feeValue) * 100) / 100;
+  const column9 = Math.round((refund - rules.column9Deduction) * 100) / 100;
+  box.innerHTML = `
+    <div><span>5%</span><strong>${escapeHtml(billingMoney(five))}</strong></div>
+    <div><span>Convenience fee</span><strong>${escapeHtml(billingMoney(feeValue))}</strong></div>
+    <div class="is-total"><span>Refund amount</span><strong>${escapeHtml(billingMoney(refund))}</strong></div>
+    <div><span>Column 9</span><strong>${escapeHtml(billingMoney(column9))}</strong></div>`;
 }
 
-function appInvoiceStatus(id, status) {
-  const i = state.invoices.find(x => x.id === id);
-  if (!i) return;
-  i.status = status;
-  audit("invoice_" + status, i.ref, `Status changed to ${status}`);
-  persist();
-  renderInvoiceTabBody();
-}
+async function appBillingSaveRecord(tab, row, requestRow) {
+  if (billingBusy) return;
+  const isInvoice = tab === "invoice";
+  const value = (sel) => { const node = $q(sel); return node ? node.value : ""; };
+  const fields = isInvoice
+    ? {
+        date: value("#billingDate"), payee: value("#billingPayee").trim(), company: value("#billingCompany").trim(),
+        address: value("#billingAddress").trim(), tin: value("#billingTin").trim(), lineOfBusiness: value("#billingLine").trim(),
+        program: value("#billingProgram").trim(), amount: value("#billingAmount").trim(),
+        status: value("#billingRecordStatus"), note: value("#billingNote").trim()
+      }
+    : {
+        name: value("#billingName").trim(), program: value("#billingProgram").trim(),
+        amount: value("#billingAmount").trim(), convenienceFee: value("#billingFee").trim(),
+        status: value("#billingRecordStatus"), remarks: value("#billingRemarks"), note: value("#billingNote").trim()
+      };
+  if (isInvoice && !fields.payee) { billingActionStatus("Enter the payee.", true); return; }
+  if (!isInvoice && !fields.name) { billingActionStatus("Enter the name.", true); return; }
+  if (!isInvoice && fields.amount === "") { billingActionStatus("Enter the amount paid.", true); return; }
 
-function appDeleteInvoice(id) {
-  if (!confirm("Delete this invoice?")) return;
-  state.invoices = state.invoices.filter(x => x.id !== id);
-  audit("invoice_deleted", id, "Invoice deleted");
-  persist();
-  renderInvoiceTabBody();
+  const payload = { action: isInvoice ? "save_invoice" : "save_refund", fields };
+  if (row) payload.row = row;
+  if (requestRow) {
+    payload.requestRow = requestRow;
+    const next = value("#billingRequestStatus");
+    if (next) payload.requestStatus = next;
+  }
+
+  billingActionLock(true);
+  billingActionStatus("Saving to the Google Sheet…");
+  try {
+    const res = await api.billingAction(payload);
+    billingActionLock(false);
+    closeBillingModal();
+    await loadBilling(true);
+    const what = isInvoice ? "INVOICE" : "REFUND";
+    let text = res.created
+      ? `Encoded in ${what}, row ${res.row}${res.no ? ` (NO. ${res.no})` : ""}.`
+      : `${what} row ${res.row} updated.`;
+    if (payload.requestStatus) text += ` The request is now ${payload.requestStatus}.`;
+    billingNotice = { text, error: false };
+    paintBilling();
+  } catch (e) {
+    billingActionLock(false);
+    billingActionStatus((e && e.message) || "The record could not be saved.", true);
+  }
 }
 
 /* ==========================================================================
    MODULE: STAFF DAILY TASKS (PER-EMPLOYEE BOXES & DASHBOARD)
    ========================================================================== */
 function renderTasks(el) {
-  const myEmp = currentUser ? state.employees.find(e => e.email.toLowerCase() === currentUser.email.toLowerCase()) : null;
+  const myEmp = currentUser ? employeeByEmail(currentUser.email) : null;
 
   el.innerHTML = `
     <div class="module-header">
@@ -3808,7 +3656,7 @@ function renderTasksContent() {
   const container = $q("#taskModuleContent");
   if (!container) return;
 
-  const myEmp = currentUser ? state.employees.find(e => e.email.toLowerCase() === currentUser.email.toLowerCase()) : null;
+  const myEmp = currentUser ? employeeByEmail(currentUser.email) : null;
 
   if (taskActiveFilter === "boxes") {
     container.innerHTML = `
@@ -4110,7 +3958,7 @@ function appSubmitOT() {
   const type = $q("#otType").value;
   const reason = $q("#otReason").value.trim();
   if (!date || !hours || !reason) { alert("Fill all fields"); return; }
-  const myEmp = (currentUser ? state.employees.find(e => e.email.toLowerCase() === currentUser.email.toLowerCase()) : null) || state.employees[0];
+  const myEmp = (currentUser ? employeeByEmail(currentUser.email) : null) || state.employees[0];
   state.overtime.unshift({
     id: "ot" + Date.now(), employeeId: myEmp.id, date, hours: Number(hours),
     type: type === "Overtime" ? "ot" : "offset", reason, status: "pending", createdAt: nowIso()
@@ -4383,15 +4231,164 @@ async function appDeleteAdmin(id) {
 
 /* ==========================================================================
    STAFF ROSTER (a tab of File Leave)
-   Enroll, edit and remove staff. The built-in admin accounts are not staff:
-   they stay in Admins & Permissions and are left out of this list.
+   The staff list of ACTI. It is the roster the leave form, the approvals and
+   the "Total Leave per Employee" are based on. Staff Enrollment is no longer
+   a menu of its own: this tab is it.
+
+   The two built-in admin accounts (ACTI Admin, Chamie D.) are not staff: they
+   stay in Admins & Permissions and are left out of this list.
    ========================================================================== */
+
+/* The staff list, in this order. Status: Regular or Probationary.
+   Joined ACTI / Start of Contract is the date the staff member started. */
+const STAFF_LIST = [
+  { id: "e10", name: "Charmaine M. Mallillin", email: "actinst.admin@gmail.com", designation: "Manager/CTO", type: "manager", contactNumber: "0975 648 3020", status: "Regular", joinDate: "2022-08-01" },
+  { id: "e11", name: "Angelina A. Aquino", email: "actianj@gmail.com", designation: "Supervisor", type: "supervisor", contactNumber: "0977 244 7079", status: "Regular", joinDate: "2026-05-18" },
+  { id: "e12", name: "Marissa R. Visitacion", email: "marissavisitacion822@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "9287701217", status: "Probationary", joinDate: "2026-08-03" },
+  { id: "e13", name: "Edlene Lobendino", email: "actieds06@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "9693195520", status: "Regular", joinDate: "2026-03-19" },
+  { id: "e14", name: "Sarah Claire V. Galutera", email: "galuterasarahclaire16@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "0916 2753 009", status: "Probationary", joinDate: "2026-07-03" },
+  { id: "e15", name: "Abigail A. Gotanggo", email: "abigotanggo@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "9759032678", status: "Probationary", joinDate: "2026-07-02" },
+  { id: "e16", name: "Christine Jane W. Ramos", email: "christenejaner@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "9552750248", status: "Probationary", joinDate: "2026-08-04" },
+  { id: "e17", name: "Patricia Fae C. Ramel", email: "actitrish0303@gmail.com", designation: "Manager", type: "manager", contactNumber: "9128642554", status: "Regular", joinDate: "2025-03-03" },
+  { id: "e18", name: "Princess Monica M. Manipon", email: "actimonica.ph@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "", status: "Probationary", joinDate: "2026-05-24" }
+];
+const STAFF_STATUSES = ["Regular", "Probationary"];
+
+/* The demo staff of the old Staff Enrollment, as they were seeded. A row that
+   still carries one of these names and e-mails is replaced by the staff list;
+   a row the staff edited is left alone. */
+const LEGACY_STAFF = {
+  e1: { name: "Angelina A. Aquino", email: "actianj@gmail.com" },
+  e2: { name: "Danica R. Tuliao", email: "actitrish0303@gmail.com" },
+  e3: { name: "Charmaine Mallillin", email: "charmaine.mallillin@gmail.com" },
+  e4: { name: "Maria Santos", email: "maria@office.local" },
+  e5: { name: "John Reyes", email: "john@office.local" }
+};
+
+function emailOf(emp) { return String((emp && emp.email) || "").trim().toLowerCase(); }
+
+function staffFields(person) {
+  return {
+    name: person.name,
+    email: person.email,
+    designation: person.designation,
+    type: person.type,
+    contactNumber: person.contactNumber,
+    status: person.status,
+    joinDate: person.joinDate,
+    contractStartDate: person.joinDate,
+    permanentDate: person.joinDate,
+    annualEntitlement: LEAVE_DAYS_PER_YEAR,
+    enrolled: true
+  };
+}
+
+function staffEmployee(person) {
+  return { id: person.id, ...staffFields(person), salary: 0, leaveBalance: 0 };
+}
+
+function builtInAdminEmployee(id, email, name) {
+  return {
+    id, name, email, designation: "Super Admin", type: "super_admin", builtInAdmin: true, status: "Active",
+    joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01",
+    contactNumber: "09171234567", salary: 50000, annualEntitlement: LEAVE_DAYS_PER_YEAR, leaveBalance: 0, enrolled: true
+  };
+}
+
 function isBuiltInAdmin(emp) {
-  return !!(emp && SUPER_ADMINS.includes(String(emp.email || "").toLowerCase()));
+  return !!(emp && (emp.builtInAdmin === true || emp.type === "super_admin"));
 }
+
+function isLegacyStaffRow(emp) {
+  const old = LEGACY_STAFF[emp.id];
+  return !!old && emailOf(emp) === old.email && String(emp.name || "") === old.name;
+}
+
+/* Brings the roster in line with the staff list without touching what the
+   staff edited: the demo rows of the old Staff Enrollment are removed (or
+   become the matching person of the list), and whoever on the list is not
+   enrolled yet is added. */
+function removedStaffEmails() {
+  return new Set((state.removedStaff || []).map(r => emailOf(r)));
+}
+
+function enrollStaffList() {
+  const removed = removedStaffEmails();
+  const listed = new Set(STAFF_LIST.map(p => p.email.toLowerCase()).filter(e => !removed.has(e)));
+  state.employees = state.employees.filter(e => isBuiltInAdmin(e) || !isLegacyStaffRow(e) || listed.has(emailOf(e)));
+  STAFF_LIST.forEach(person => {
+    if (removed.has(person.email.toLowerCase())) return; // taken off the list with Delete
+    const existing = state.employees.find(e => !isBuiltInAdmin(e) && emailOf(e) === person.email.toLowerCase());
+    if (existing) {
+      if (isLegacyStaffRow(existing)) Object.assign(existing, staffFields(person));
+      return;
+    }
+    let id = person.id;
+    if (state.employees.some(e => e.id === id)) id = "e" + Date.now() + Math.floor(Math.random() * 1000);
+    state.employees.push(staffEmployee({ ...person, id }));
+  });
+}
+
+/* The staff, in the order of the staff list; anyone enrolled later follows. */
 function staffRoster() {
-  return state.employees.filter(e => !isBuiltInAdmin(e));
+  const order = new Map(STAFF_LIST.map((p, i) => [p.email.toLowerCase(), i]));
+  const rank = (e) => { const i = order.get(emailOf(e)); return i === undefined ? STAFF_LIST.length : i; };
+  return state.employees
+    .filter(e => !isBuiltInAdmin(e))
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => rank(a.e) - rank(b.e) || a.i - b.i)
+    .map(x => x.e);
 }
+
+/* The employee record with this e-mail. A staff row wins over a built-in
+   admin account that happens to share the address. */
+function employeeByEmail(email) {
+  const key = String(email || "").trim().toLowerCase();
+  if (!key) return null;
+  return state.employees.find(e => !isBuiltInAdmin(e) && emailOf(e) === key)
+    || state.employees.find(e => emailOf(e) === key)
+    || null;
+}
+
+/* "Edlene G. Lobendino" and "Edlene Lobendino" are the same person: middle
+   initials and punctuation are ignored, and a title after the name
+   ("Patricia Fae C. Ramel, CPA") does not make it somebody else. */
+function nameKey(name) {
+  return String(name || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(w => w.length > 1).join(" ");
+}
+
+function sameName(a, b) {
+  const x = nameKey(a).split(" ").filter(Boolean);
+  const y = nameKey(b).split(" ").filter(Boolean);
+  const n = Math.min(x.length, y.length);
+  if (n < 2) return false;
+  for (let i = 0; i < n; i++) if (x[i] !== y[i]) return false;
+  return true;
+}
+
+/* Whose leave balance a leave application belongs to */
+function findEmployeeForLeave(l) {
+  if (!l) return null;
+  const byEmail = employeeByEmail(l.employeeEmail);
+  if (byEmail) return byEmail;
+  return staffRoster().find(e => sameName(e.name, l.employeeName)) || null;
+}
+
+/* "2022-08-01" -> "August 1, 2022" (the date itself, whatever the time zone) */
+function fmtDay(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+  if (!m) return String(iso || "");
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    .toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+}
+
+function staffStatusClass(status) {
+  const s = String(status || "").trim().toLowerCase();
+  if (s === "regular" || s === "active") return "badge-success";
+  if (s === "probationary") return "badge-warning";
+  return "badge-info";
+}
+
 function refreshStaffList() {
   if (currentModule !== "leave") return;
   if (leaveActiveTab === "staff") renderLeaveTabBody();
@@ -4400,6 +4397,8 @@ function refreshStaffList() {
 
 function appOpenStaffModal(empId) {
   const existing = empId ? state.employees.find(e => e.id === empId) : null;
+  const today = new Date().toISOString().split("T")[0];
+  const status = existing && STAFF_STATUSES.includes(existing.status) ? existing.status : "Regular";
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
   mod.innerHTML = `
@@ -4422,6 +4421,14 @@ function appOpenStaffModal(empId) {
           <div class="field">
             <label>Contact Number</label>
             <input type="text" id="staffContact" value="${existing ? escapeHtml(existing.contactNumber || '') : ''}" placeholder="09xxxxxxxxx">
+          </div>
+          <div class="field">
+            <label>Status</label>
+            <select id="staffStatus">${STAFF_STATUSES.map(s => `<option ${s === status ? 'selected' : ''}>${s}</option>`).join("")}</select>
+          </div>
+          <div class="field">
+            <label>Joined ACTI / Start of Contract</label>
+            <input type="date" id="staffJoinDate" value="${existing ? escapeAttr(existing.joinDate || '') : today}">
           </div>
           <div class="field">
             <label>Staff Type</label>
@@ -4448,16 +4455,33 @@ async function appSaveStaff(empId) {
   const designation = ($q("#staffDesignation") ? $q("#staffDesignation").value.trim() : "") || "Admin Staff";
   const contactNumber = $q("#staffContact") ? $q("#staffContact").value.trim() : "";
   const type = $q("#staffType").value;
+  const statusEl = $q("#staffStatus");
+  const status = statusEl && STAFF_STATUSES.includes(statusEl.value) ? statusEl.value : "Regular";
+  const joinEl = $q("#staffJoinDate");
+  const joinDate = (joinEl && joinEl.value) || new Date().toISOString().split("T")[0];
   const leaveTyped = Number($q("#staffLeave").value);
   const leaveBalance = Number.isFinite(leaveTyped) && leaveTyped > 0 ? leaveTyped : 0;
   if (!name || !email) { alert("Fill name and email"); return; }
+  // The built-in admin accounts are not staff, so a staff row may carry the
+  // address of one of them (Charmaine M. Mallillin uses actinst.admin@gmail.com).
+  const clash = state.employees.find(e => !isBuiltInAdmin(e) && e.id !== empId && emailOf(e) === email.toLowerCase());
+  if (clash) { alert(`That email is already used by ${clash.name}.`); return; }
   try {
+    const key = email.toLowerCase();
+    const offList = (state.removedStaff || []).filter(r => emailOf(r) !== key);
     if (empId) {
       const idx = state.employees.findIndex(e => e.id === empId);
       if (idx !== -1) {
-        state.employees[idx] = { ...state.employees[idx], name, email, designation, contactNumber, type, leaveBalance, annualEntitlement: 5 };
+        const before = state.employees[idx];
+        const fields = {
+          name, email, designation, contactNumber, type, status, joinDate,
+          contractStartDate: joinDate, permanentDate: before.permanentDate || joinDate,
+          leaveBalance, annualEntitlement: LEAVE_DAYS_PER_YEAR
+        };
+        state.employees[idx] = { ...before, ...fields };
+        state.removedStaff = offList;
+        try { await api.update("employees", empId, fields); } catch (_) {}
       }
-      try { await api.update("employees", empId, { name, email, designation, contactNumber, type, leaveBalance, annualEntitlement: 5 }); } catch (_) {}
     } else {
       const newStaff = {
         id: "e" + Date.now(),
@@ -4466,23 +4490,24 @@ async function appSaveStaff(empId) {
         designation,
         contactNumber,
         type,
-        status: "Active",
-        joinDate: new Date().toISOString().split("T")[0],
-        contractStartDate: new Date().toISOString().split("T")[0],
-        permanentDate: new Date().toISOString().split("T")[0],
-        salary: 28000,
-        annualEntitlement: 5,
+        status,
+        joinDate,
+        contractStartDate: joinDate,
+        permanentDate: joinDate,
+        salary: 0,
+        annualEntitlement: LEAVE_DAYS_PER_YEAR,
         leaveBalance,
         enrolled: true
       };
       state.employees.unshift(newStaff);
+      state.removedStaff = offList;
       try { await api.create("employees", newStaff); } catch (_) {}
     }
     audit("staff_" + (empId ? "edited" : "enrolled"), email, `${name} (${designation})`);
     notif(currentUser ? currentUser.id : "all", `Staff ${empId ? 'updated' : 'enrolled'}: ${name}`, "staff");
     persist();
   } catch (errMsg) { alert(errMsg); return; }
-  const mod = $q(".modal-overlay");
+  const mod = $all(".modal-overlay").pop();
   if (mod) mod.remove();
   refreshStaffList();
 }
@@ -4494,9 +4519,15 @@ async function appEditStaff(id) {
 async function appDeleteStaff(id) {
   const emp = state.employees.find(e => e.id === id);
   if (!emp) { alert("Staff not found"); return; }
-  if (SUPER_ADMINS.includes(emp.email.toLowerCase())) { alert("Cannot delete a super admin."); return; }
+  if (isBuiltInAdmin(emp)) { alert("The built-in admin accounts cannot be removed here."); return; }
   if (!confirm(`Remove staff ${emp.name}?`)) return;
   try {
+    // Someone on the built-in staff list stays removed: the address is kept on
+    // the removed list, or the next load would enroll them again.
+    const key = emailOf(emp);
+    if (STAFF_LIST.some(p => p.email.toLowerCase() === key) && !(state.removedStaff || []).some(r => emailOf(r) === key)) {
+      state.removedStaff = [...(state.removedStaff || []), { id: key, email: key, removedAt: nowIso() }];
+    }
     state.employees = state.employees.filter(e => e.id !== id);
     try { await api.remove("employees", id); } catch (_) {}
     audit("staff_removed", emp.email, `removed staff ${emp.name}`);
@@ -5718,7 +5749,7 @@ function hashToModule(hash) {
     return "leave";
   }
   if (hash === "#/studentrefund") {
-    invoiceActiveTab = "portal";
+    billingTab = "refund";
     return "invoice";
   }
   return HASH_TO_MODULE[hash] || "dashboard";
@@ -5763,7 +5794,7 @@ function handleHashChange() {
     leaveActiveTab = "staff";
     renderLeave($q("#appContent"));
   } else if (key === "invoice" && window.location.hash === "#/studentrefund") {
-    invoiceActiveTab = "portal";
+    billingTab = "refund";
     renderInvoice($q("#appContent"));
   }
 }
@@ -5949,7 +5980,7 @@ async function initApp() {
       else if (m.includes("blogger")) appOpenBlogModal();
       else if (m.includes("leave")) appSwitchLeaveTab("file");
       else if (m.includes("overtime")) appOpenOTModal();
-      else if (m.includes("invoice") || m.includes("refund")) appSwitchInvoiceTab("portal");
+      else if (m.includes("invoice") || m.includes("refund")) appBillingNewRecord(billingTab);
       else if (m.includes("task")) appOpenTaskModal();
       else if (m.includes("admin")) appOpenAdminModal();
       else appNavigate("voucher");
@@ -6005,7 +6036,18 @@ Object.assign(window, {
   appOpenOTModal,
   appSubmitOT,
   appOTAction,
-  appSwitchInvoiceTab,
+  appSwitchBillingTab,
+  appSwitchBillingView,
+  appRefreshBilling,
+  appBillingSearch,
+  appBillingStatusFilter,
+  appBillingOpenRequest,
+  appBillingOpenRecord,
+  appBillingEncode,
+  appBillingNewRecord,
+  appBillingSetStatus,
+  appBillingSaveRecord,
+  appBillingCompute,
   appSwitchConcernsTab,
   appRefreshConcerns,
   appConcernsSearch,
@@ -6020,21 +6062,6 @@ Object.assign(window, {
   appConcernsAction,
   appConcernsShowForm,
   appConcernsResolverChange,
-  appToggleStudentReqType,
-  appHandlePOPSelect,
-  appSubmitStudentRequest,
-  openPublicStudentModal,
-  appTogglePublicReqType,
-  appHandlePublicPOPSelect,
-  appSubmitPublicStudentRequest,
-  appViewPOP,
-  appApproveStudentReq,
-  appRejectStudentReq,
-  appPrintStudentInvoice,
-  appOpenInvoiceModal,
-  appSaveInvoice,
-  appInvoiceStatus,
-  appDeleteInvoice,
   appSwitchTaskFilter,
   appOpenTaskModal,
   appOpenTaskModalForEmp,

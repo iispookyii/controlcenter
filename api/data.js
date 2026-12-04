@@ -1,21 +1,21 @@
 /* ==========================================================================
    CONTROL CENTER — Data API (vouchers, cashflow, payroll, blogs, leaves,
-   overtime, tasks, invoices, audit, employees, soaUploads)
+   overtime, tasks, audit, employees, soaUploads, removedStaff)
    Endpoints (require session cookie cc_sid):
      GET    /api/data/:collection   -> list
      POST   /api/data/:collection   -> create
      PUT    /api/data/:collection/:id  -> update
      DELETE /api/data/:collection/:id  -> delete
-   Collections: users, vouchers, cashflow, payroll, blogs, invoices, leaves,
+   Collections: users, vouchers, cashflow, payroll, blogs, leaves,
    overtime, tasks, audit, employees, notifications, soaUploads,
-   studentRequests, balanceAdjustments
+   balanceAdjustments, removedStaff
    (sessions are deliberately NOT exposed here — they hold sign-in tokens)
    ========================================================================== */
 
 const store = require("./store");
 const { json, preflight, uid, readJson, requireSession, logAudit } = require("./_lib");
 
-const ALLOWED = new Set(["users","vouchers","cashflow","payroll","blogs","invoices","leaves","overtime","tasks","audit","employees","notifications","soaUploads","studentRequests","balanceAdjustments"]);
+const ALLOWED = new Set(["users","vouchers","cashflow","payroll","blogs","leaves","overtime","tasks","audit","employees","notifications","soaUploads","balanceAdjustments","removedStaff"]);
 
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, PUT, DELETE, OPTIONS");

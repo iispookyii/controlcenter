@@ -5,7 +5,7 @@
 
 const API_BASE = ""; // same origin (Vercel routes /api/* to serverless functions)
 
-const COLLECTIONS = ["vouchers","cashflow","payroll","blogs","invoices","leaves","overtime","tasks","audit"];
+const COLLECTIONS = ["vouchers","cashflow","payroll","blogs","leaves","overtime","tasks","audit","removedStaff"];
 
 async function apiFetch(path, opts = {}) {
   const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
@@ -48,8 +48,8 @@ function lsState() {
         { id:"a0", email:"actinst.admin@gmail.com", name:"ACTI Admin", role:"admin", status:"active", createdAt: new Date().toISOString() },
         { id:"a1", email:"dcchamie25@gmail.com", name:"Chamie D.", role:"admin", status:"active", createdAt: new Date().toISOString() }
       ],
-      sessions: [], vouchers: [], cashflow: [], payroll: [], blogs: [], invoices: [],
-      leaves: [], overtime: [], tasks: [], audit: [], notifications: [], employees: [], soaUploads: [], studentRequests: [], balanceAdjustments: []
+      sessions: [], vouchers: [], cashflow: [], payroll: [], blogs: [],
+      leaves: [], overtime: [], tasks: [], audit: [], notifications: [], employees: [], soaUploads: [], balanceAdjustments: [], removedStaff: []
     });
   }
   return _cache;
@@ -195,6 +195,16 @@ export class ApiClient {
   /* Student Concerns: staff actions (on-process, needs more proof, resolve, resend) */
   async concernsAction(payload) {
     return apiFetch("/api/concerns", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  /* Student Invoices & Refunds: the four tabs of the Google Sheet, read by the server */
+  async billing(refresh) {
+    return apiFetch("/api/billing" + (refresh ? "?refresh=1" : ""));
+  }
+
+  /* Student Invoices & Refunds: staff actions (status, encode in the tracking tables) */
+  async billingAction(payload) {
+    return apiFetch("/api/billing", { method: "POST", body: JSON.stringify(payload) });
   }
 
   /* Student Concerns: the text of the automatic e-mails */

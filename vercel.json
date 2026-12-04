@@ -12,6 +12,7 @@
     { "src": "/api/concerns/cron", "dest": "/api/concerns-cron.js" },
     { "src": "/api/concerns/templates(.*)", "dest": "/api/concerns-templates.js" },
     { "src": "/api/concerns", "dest": "/api/concerns.js" },
+    { "src": "/api/billing", "dest": "/api/billing.js" },
     { "src": "/favicon.ico", "dest": "/favicon.svg" },
     { "src": "/", "dest": "/index.html" },
     { "src": "/(.*\\.(css|js|html|png|jpg|jpeg|svg|ico))", "dest": "/$1" },

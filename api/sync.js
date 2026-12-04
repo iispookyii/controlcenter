@@ -13,7 +13,7 @@ const store = require("./store");
 const supa = require("./supabase");
 const { json, preflight, readJson, requireSession } = require("./_lib");
 
-const SYNCABLE = new Set(["vouchers","cashflow","payroll","blogs","invoices","leaves","overtime","tasks","audit","employees","notifications","studentRequests","balanceAdjustments"]);
+const SYNCABLE = new Set(["vouchers","cashflow","payroll","blogs","leaves","overtime","tasks","audit","employees","notifications","balanceAdjustments","removedStaff"]);
 
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, OPTIONS");
