@@ -19,6 +19,9 @@
      resolved        student   status update: Resolved
      new_ticket      staff     a new ticket for the assigned staff
 
+   A seventh, fixed notice (staffReplyMail) tells the office when a student
+   sends proof or a message from the upload page.
+
    The words of every notice are data (DEFAULT_TEMPLATES below). The "E-mail
    Templates" tab edits them and stores the result in the database (collection
    "concerns_templates"); the layout stays here, so nothing a staff member
@@ -789,6 +792,88 @@ async function newTicketMail(ticket, sheetUrl, template) {
   return render("new_ticket", ticket, template || await getTemplate("new_ticket"), { sheetUrl, concernRows: ticket.concernRows });
 }
 
+/* ---------- the office is told when a student replies (a fixed notice) ---------- */
+
+/* Where the notice goes. */
+function staffEmail() {
+  return String(process.env.CONCERNS_STAFF_EMAIL || "management@actinst.com").trim();
+}
+
+function dashboardUrl() {
+  const base = String(process.env.CONCERNS_PUBLIC_URL || "").trim().replace(/\/+$/, "");
+  return base ? `${base}/dashboard.html#/studentconcerns` : "";
+}
+
+/* ticket: as lib.ticketFromRow gives it. info: { files: [url], message, status }
+   Returns { to, subject, text, html }, ready for sendMail. */
+function staffReplyMail(ticket, info) {
+  const t = ticket || {};
+  const i = info || {};
+  const ticketId = text(t.ticketId);
+  const files = (Array.isArray(i.files) ? i.files : []).map(text).filter(Boolean);
+  const message = String(i.message || "").trim();
+  const status = text(i.status) || text(t.status);
+  const student = text(t.student) || "A student";
+  const what = files.length && message ? "New proof and message from the student"
+    : files.length ? "New proof from the student"
+    : "New message from the student";
+  const subject = `Ticket #${ticketId} – ${what}`;
+  const footer = "This is an automated notice from the ACTI Control Center. Open the ticket in the dashboard to answer the student.";
+  const studentRows = [
+    ["Student", text(t.student)],
+    ["Email", text(t.email)],
+    ["Phone", text(t.phone)],
+    ["Program / Batch", programBatch(t)]
+  ].filter(([, value]) => value);
+  const concernRows = [
+    ["Concern", text(t.concerns)],
+    ["Description", text(t.description)]
+  ].filter(([, value]) => value);
+  const url = dashboardUrl();
+
+  const html = [];
+  const plain = [];
+  const add = (htmlPart, textPart) => {
+    if (htmlPart) html.push(htmlPart);
+    if (textPart) plain.push(textPart);
+  };
+
+  add(`<div style="font-size:18px;font-weight:bold;color:${TEAL};margin:0 0 14px;">${esc(student)} sent a reply</div>`, `${student} sent a reply`);
+  add(ticketBoxHtml(ticketId), `Ticket number: ${ticketId}`);
+  if (status) add(`<div style="margin:0 0 14px;">${pillHtml(status)}</div>`, `Status: ${status}`);
+  add(labelHtml("What the student sent"), "What the student sent");
+  if (files.length) {
+    add(
+      detailsTableHtml(files.map((file, n) => [
+        files.length > 1 ? `Proof ${n + 1}` : "Proof",
+        `<a href="${esc(file)}" style="color:${TEAL};">${esc(file)}</a>`
+      ])),
+      files.map((file, n) => `${files.length > 1 ? "Proof " + (n + 1) : "Proof"}: ${file}`).join("\n")
+    );
+  }
+  if (message) add(labelHtml("Message") + boxHtml(message), `Message\n${message}`);
+  if (studentRows.length) {
+    add(
+      labelHtml("Student") + detailsTableHtml(studentRows.map(([label, value]) => [
+        label,
+        label === "Email"
+          ? `<a href="mailto:${esc(value)}?subject=${encodeURIComponent("Re: " + ticketId)}" style="color:${TEAL};">${esc(value)}</a>`
+          : esc(value)
+      ])),
+      "Student\n" + studentRows.map(([label, value]) => `${label}: ${value}`).join("\n")
+    );
+  }
+  if (concernRows.length) {
+    add(
+      labelHtml("Concern") + detailsTableHtml(concernRows.map(([label, value]) => [label, esc(value)])),
+      "Concern\n" + concernRows.map(([label, value]) => `${label}: ${value}`).join("\n")
+    );
+  }
+  if (url) add(buttonHtml({ label: "Open the dashboard", url, margin: "22px 0" }), `Open the dashboard: ${url}`);
+
+  return { to: staffEmail(), subject, text: [...plain, footer].join("\n\n"), html: shell(html.join("\n"), footer) };
+}
+
 /* What the editor shows: the same renderer, with a sample ticket shaped like
    an answer of the current form (one concern, a sub-category, extra details). */
 const SAMPLE_TICKET = {
@@ -857,5 +942,7 @@ module.exports = {
   needsMoreMail,
   onProcessMail,
   resolvedMail,
-  newTicketMail
+  newTicketMail,
+  staffEmail,
+  staffReplyMail
 };
