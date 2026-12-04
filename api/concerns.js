@@ -5,9 +5,10 @@
    POST /api/concerns            -> staff actions (on_process, needs_more,
                                     resolve, resend, process)
 
-   Reading needs no Google credentials: the sheet is read through the public
-   "Google Visualization" endpoint, so the dashboard works with sharing set to
-   "Anyone with the link can view".
+   Reading needs no Google credentials when the sheet is shared as "Anyone
+   with the link can view": it is read through the public "Google
+   Visualization" endpoint. When the sheet is restricted, the service account
+   reads it instead.
 
    Writing (new tickets, status changes, uploads to Drive) needs the service
    account described in README -> "Student Concerns: e-mail and status
@@ -83,6 +84,7 @@ let resultCache = { data: null, at: 0 };
 let discovered = { name: "", at: 0 };
 let formState = { data: null, at: 0 };
 let lastProcessAt = 0;
+let publicBlockedUntil = 0;       // the sheet is not shared with the link (see fetchTab)
 
 /* ---------- Google Visualization API (gviz): reading without credentials ---------- */
 
@@ -214,6 +216,58 @@ function tableSignature(table) {
   return [(table.cols || []).length, (table.rows || []).length, norm(first.join("|"))].join("#");
 }
 
+/* ---------- the same tabs through the service account ---------- */
+
+/* Values from the Sheets API -> the shape of a gviz table, so everything
+   below (headers, rows, dates) works the same for both ways of reading. */
+function tableFromValues(values) {
+  const grid = Array.isArray(values) ? values : [];
+  const headers = (Array.isArray(grid[0]) ? grid[0] : []).map(v => text(v));
+  return {
+    cols: headers.map(label => ({ label })),
+    rows: grid.slice(1).map(cells => ({
+      c: (Array.isArray(cells) ? cells : []).map(v => ({ v: v === undefined ? null : v }))
+    }))
+  };
+}
+
+/* One tab by name or gid, read with the service account.
+   Returns null when the tab does not exist (gviz answers the same way). */
+async function readTabWithServiceAccount(target) {
+  try {
+    let title = target.sheet || "";
+    if (!title) {
+      const sheets = await google.sheetsMeta(SHEET_ID);
+      const found = sheets.find(s => String(s.sheetId) === String(target.gid));
+      if (!found) return null;
+      title = found.title;
+    }
+    return tableFromValues(await google.sheetsRead(SHEET_ID, title));
+  } catch (e) {
+    const message = String(e && e.message ? e.message : e);
+    if (/unable to parse range|does not exist/i.test(message)) return null; // the tab does not exist
+    if (e && (e.status === 401 || e.status === 403)) throw fail("sheet_not_accessible");
+    if (e && e.status === 404) throw fail("sheet_not_found"); // the spreadsheet itself
+    throw e;
+  }
+}
+
+/* Public link first (no credentials needed). When the sheet is not shared
+   with the link, the service account reads it instead. */
+async function fetchTab(target) {
+  if (!(google.isConfigured() && Date.now() < publicBlockedUntil)) {
+    try {
+      const table = await fetchGviz(target);
+      publicBlockedUntil = 0;
+      return table;
+    } catch (e) {
+      if (!google.isConfigured() || !e || e.code !== "sheet_not_shared") throw e;
+      publicBlockedUntil = Date.now() + DISCOVER_MS; // do not ask again for a while
+    }
+  }
+  return readTabWithServiceAccount(target);
+}
+
 /* ---------- finding the response tab ---------- */
 
 async function loadResponseTable(refresh) {
@@ -221,7 +275,7 @@ async function loadResponseTable(refresh) {
   const errors = [];
   const tryName = async (name) => {
     try {
-      const table = await fetchGviz({ sheet: name });
+      const table = await fetchTab({ sheet: name });
       return isResponseTable(table) ? table : null;
     } catch (e) {
       if (e && e.code === "sheet_not_shared") throw e;
@@ -260,7 +314,7 @@ async function loadResponseTable(refresh) {
   // Fallback: the tab id from the sheet link (works when names are not resolved).
   if (RESPONSE_GID) {
     try {
-      const table = await fetchGviz({ gid: RESPONSE_GID });
+      const table = await fetchTab({ gid: RESPONSE_GID });
       if (isResponseTable(table)) return { table, name: "gid " + RESPONSE_GID, target: { gid: RESPONSE_GID } };
     } catch (e) {
       if (e && e.code === "sheet_not_shared") throw e;
@@ -913,6 +967,12 @@ function describe(err) {
   if (code === "sheet_not_shared") {
     return "The Google Sheet could not be read. Share it as \"Anyone with the link can view\" (or check CONCERNS_SHEET_ID).";
   }
+  if (code === "sheet_not_accessible") {
+    return "The Google Sheet could not be read by the service account. Share the sheet with the service account as Editor (or check CONCERNS_SHEET_ID).";
+  }
+  if (code === "sheet_not_found") {
+    return "The Google Sheet was not found (check CONCERNS_SHEET_ID).";
+  }
   if (code === "no_response_sheet") {
     return "No \"Form Responses\" tab with a Concern Category column was found in the sheet.";
   }
@@ -937,14 +997,14 @@ async function buildDashboard(refresh, req) {
     }
     const changed = (processing.created && processing.created.length) || (processing.notified && processing.notified.length);
     if (changed) {
-      const again = await fetchGviz(response.target).catch(() => null);
+      const again = await fetchTab(response.target).catch(() => null);
       if (isResponseTable(again)) response = { ...response, table: again };
     }
   }
 
   const [staffTable, catTable, form] = await Promise.all([
-    fetchGviz({ sheet: "Staff" }).catch(() => null),
-    fetchGviz({ sheet: "Concern Categories" }).catch(() => null),
+    fetchTab({ sheet: "Staff" }).catch(() => null),
+    fetchTab({ sheet: "Concern Categories" }).catch(() => null),
     checkForm(refresh)
   ]);
   const data = computeDashboard(
