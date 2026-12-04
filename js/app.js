@@ -5018,7 +5018,22 @@ function concernsShortWhen(value) {
 function concernsCategoryCell(r) {
   const subs = concernsSubCategories(r);
   return `<strong>${escapeHtml(r.concerns || "—")}</strong>` +
-    subs.map(s => `<div class="concerns-sub">› ${escapeHtml(s)}</div>`).join("");
+    subs.map(s => `<div class="concerns-subcat">› ${escapeHtml(s)}</div>`).join("");
+}
+
+/* What the student wrote, or a clear note when the form was submitted without
+   a description, followed by the other questions they answered */
+function concernsDescriptionCell(r) {
+  const description = String(r.description || "").trim();
+  return (description
+    ? escapeHtml(description)
+    : `<span class="concerns-none">No description given</span>`) + concernsAnswersHtml(r);
+}
+
+/* The button at the end of every row: opens the ticket window, where the
+   staff actions are */
+function concernsOpenButton(r) {
+  return `<button type="button" class="btn-sm" onclick="appConcernsDetail('${escapeAttr(r.ticketId)}')">Open</button>`;
 }
 
 function concernsOpenCard() {
@@ -5065,7 +5080,7 @@ function concernsOpenTable() {
     <table class="concerns-table">
       <thead><tr>
         <th>Ticket</th><th>Student &amp; Contact</th><th>Program / Batch</th><th>Concern Category</th>
-        <th>Description</th><th>Attachment</th><th>Target Date</th><th>Status</th><th>Can be handled by</th>
+        <th>Description</th><th>Attachment</th><th>Target Date</th><th>Status</th><th>Can be handled by</th><th>Action</th>
       </tr></thead>
       <tbody>
         ${rows.map(r => `
@@ -5074,11 +5089,12 @@ function concernsOpenTable() {
             <td><strong>${escapeHtml(r.student || "—")}</strong>${r.phone ? `<div class="concerns-sub">${escapeHtml(r.phone)}</div>` : ""}${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
             <td class="concerns-nowrap" title="${escapeAttr(r.program || "")}">${escapeHtml(concernsProgramCode(r.program) || "—")}${r.batch ? `<div class="concerns-sub">Batch ${escapeHtml(r.batch)}</div>` : ""}</td>
             <td>${concernsCategoryCell(r)}</td>
-            <td class="concerns-desc">${r.description || concernsAnswers(r).length ? escapeHtml(r.description || "") : "—"}${concernsAnswersHtml(r)}</td>
+            <td class="concerns-desc">${concernsDescriptionCell(r)}</td>
             <td>${concernsLinks(r.attachments)}</td>
             <td class="concerns-nowrap ${r.overdue ? "concerns-overdue" : ""}">${escapeHtml(concernsShortWhen(r.targetDate) || "—")}${r.overdue ? " (overdue)" : ""}${r.processingTime ? `<div class="concerns-sub">${escapeHtml(concernsProcessingLabel(r.processingTime))}</div>` : ""}</td>
             <td><span class="badge ${concernsStatusClass(r.status)}">${escapeHtml(r.status)}</span></td>
             <td>${escapeHtml(r.handlers || "—")}</td>
+            <td class="concerns-nowrap">${concernsOpenButton(r)}</td>
           </tr>`).join("")}
       </tbody>
     </table>`;
@@ -5094,7 +5110,7 @@ function concernsResolvedTable() {
     <table class="concerns-table">
       <thead><tr>
         <th>Ticket</th><th>Student</th><th>Concern Category</th><th>Resolved By</th>
-        <th>Resolved At</th><th>Complexity</th><th>On time</th><th>Days</th>
+        <th>Resolved At</th><th>Complexity</th><th>On time</th><th>Days</th><th>Action</th>
       </tr></thead>
       <tbody>
         ${rows.map(r => `
@@ -5107,6 +5123,7 @@ function concernsResolvedTable() {
             <td>${escapeHtml(r.complexity || "—")}</td>
             <td>${r.onTime === null ? "—" : r.onTime ? "Yes" : "No"}</td>
             <td>${r.daysToResolve === null ? "—" : escapeHtml(r.daysToResolve)}</td>
+            <td class="concerns-nowrap">${concernsOpenButton(r)}</td>
           </tr>`).join("")}
       </tbody>
     </table>`;

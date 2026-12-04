@@ -1981,13 +1981,15 @@ a.btn-sm {
    STUDENT CONCERNS DASHBOARD (IN-SYSTEM VIEW OF THE GOOGLE SHEET)
    ========================================================================== */
 .concerns-table-wrap { overflow-x: auto; }
-.concerns-table { min-width: 860px; }
+.concerns-table { min-width: 980px; }
 .concerns-table th, .concerns-table td { padding: 6px 7px; font-size: 0.7rem; }
 .concerns-table th { font-size: 0.62rem; }
 .concerns-table td { vertical-align: top; }
 .concerns-table .concerns-link { white-space: nowrap; }
 .concerns-nowrap { white-space: nowrap; }
 .concerns-sub { font-size: 0.64rem; color: var(--ink-dim); margin-top: 2px; overflow-wrap: anywhere; }
+.concerns-subcat { font-size: 0.7rem; color: var(--ink); margin-top: 2px; overflow-wrap: anywhere; }
+.concerns-none { color: var(--ink-dim); font-style: italic; }
 .concerns-desc { white-space: pre-wrap; max-width: 260px; overflow-wrap: anywhere; }
 .concerns-overdue { color: var(--error); font-weight: 600; }
 .concerns-period { font-weight: 400; color: var(--ink-dim); font-size: 0.72rem; margin-left: 6px; }
