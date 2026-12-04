@@ -5283,12 +5283,78 @@ function concernsResolvedCard() {
     </div>`;
 }
 
-function concernsLinks(list) {
+/* inWindow: "View" first tries to show the file inside the ticket window
+   (appConcernsPreview); what cannot be shown there opens in a new tab. */
+function concernsLinks(list, inWindow) {
   const safe = (list || []).filter(u => /^https?:\/\//i.test(String(u || "")));
   if (!safe.length) return `<span class="concerns-sub">None</span>`;
+  const click = inWindow ? ` onclick="return !appConcernsPreview(this.href)"` : "";
   return safe.map((u, i) =>
-    `<a href="${escapeAttr(u)}" target="_blank" rel="noopener noreferrer">View${safe.length > 1 ? " " + (i + 1) : ""}</a>`
+    `<a href="${escapeAttr(u)}" target="_blank" rel="noopener noreferrer"${click}>View${safe.length > 1 ? " " + (i + 1) : ""}</a>`
   ).join("<br>");
+}
+
+/* The id of a Google Drive file, from the kinds of link the form and the
+   proof page produce (…/file/d/<id>/view, …?id=<id>) */
+function concernsDriveFileId(url) {
+  const m = /\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(String(url || "")) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(String(url || ""));
+  return m ? m[1] : "";
+}
+
+/* Shows an attachment inside the ticket window: Drive files through Drive's
+   own preview, a direct picture link as it is. Returns false (and shows
+   nothing) for a link that cannot be shown here, so it opens in a new tab. */
+function appConcernsPreview(url) {
+  const box = $q("#concernsPreview");
+  const link = String(url || "");
+  if (!box || !/^https?:\/\//i.test(link)) return false;
+  const id = concernsDriveFileId(link);
+  const picture = !id && /\.(png|jpe?g|gif|webp|bmp|svg)(?:[?#]|$)/i.test(link);
+  if (!id && !picture) return false;
+  const src = id ? `https://drive.google.com/file/d/${id}/preview` : link;
+  box.innerHTML = `
+    <div class="concerns-preview-head">
+      <span>Attachment preview</span>
+      <a href="${escapeAttr(link)}" target="_blank" rel="noopener noreferrer">Open in a new tab</a>
+      <button type="button" class="btn-sm" onclick="appConcernsClosePreview()">Close</button>
+    </div>
+    ${picture
+      ? `<img src="${escapeAttr(src)}" alt="Attachment">`
+      : `<iframe src="${escapeAttr(src)}" title="Attachment preview" loading="lazy" allowfullscreen></iframe>`}
+    <p class="hint">If the preview stays blank, the file is not shared with the link. Use "Open in a new tab".</p>`;
+  box.hidden = false;
+  if (box.scrollIntoView) box.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
+function appConcernsClosePreview() {
+  const box = $q("#concernsPreview");
+  if (!box) return;
+  box.hidden = true;
+  box.innerHTML = "";
+}
+
+/* A short message that pops up at the top of the page and goes away by itself */
+function showToast(text, kind) {
+  let host = $q("#toastHost");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "toastHost";
+    host.className = "toast-host";
+    document.body.appendChild(host);
+  }
+  const item = document.createElement("div");
+  item.className = "toast" + (kind === "error" ? " error" : "");
+  item.setAttribute("role", "status");
+  item.textContent = String(text || "");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "toast-close";
+  close.textContent = "\u00d7";
+  close.onclick = () => { if (item.remove) item.remove(); };
+  item.appendChild(close);
+  host.appendChild(item);
+  setTimeout(() => { if (item.remove) item.remove(); }, kind === "error" ? 12000 : 7000);
 }
 
 function concernsTicketButton(r) {
@@ -5565,7 +5631,7 @@ function appConcernsDetail(ticketId) {
           ${row("Sub-category", escapeHtml(concernsSubCategories(r).join(" · ")))}
           ${row("Description", escapeHtml(r.description || "—"), true)}
           ${row("Other details from the form", concernsAnswersGridHtml(r), true)}
-          ${row("Attachment", concernsLinks(r.attachments))}
+          ${row("Attachment", concernsLinks(r.attachments, true))}
           ${row("Can be handled by", escapeHtml(r.handlers || "—"))}
           ${row("Student", escapeHtml(r.student || "—"))}
           ${row("Email", escapeHtml(r.email || "—"))}
@@ -5578,7 +5644,7 @@ function appConcernsDetail(ticketId) {
           ${row("Last Email Sent", r.lastEmailSent ? escapeHtml(r.lastEmailSent) : "")}
           ${row("Message to Student", r.message ? escapeHtml(r.message) : "", true)}
           ${row("Message from Student", r.studentReply ? escapeHtml(r.studentReply) : "", true)}
-          ${row("Additional Proof", r.additionalProof && r.additionalProof.length ? concernsLinks(r.additionalProof) : "")}
+          ${row("Additional Proof", r.additionalProof && r.additionalProof.length ? concernsLinks(r.additionalProof, true) : "")}
           ${row("Proof Received", r.proofReceived ? escapeHtml(r.proofReceived) : "")}
           ${row("Resolved By", r.resolvedBy ? escapeHtml(r.resolvedBy) : "")}
           ${row("Resolved At", r.resolvedAt ? escapeHtml(r.resolvedAt) : "")}
@@ -5586,6 +5652,7 @@ function appConcernsDetail(ticketId) {
           ${row("On time", r.onTime === null ? "" : r.onTime ? "Yes" : "No")}
           ${row("Days to resolve", r.daysToResolve === null ? "" : escapeHtml(r.daysToResolve))}
         </div>
+        <div class="concerns-preview" id="concernsPreview" hidden></div>
         ${concernsActionsHtml(r, d)}
       </div>
       <div class="modal-footer">
@@ -5787,6 +5854,7 @@ async function appConcernsAction(ticketId, action) {
     await loadConcerns(true);
     concernsNotice = { text: `${ticketId} is now ${res.status}.${note ? " " + note : ""}`, error: !!(mail.error) };
     paintConcerns();
+    showToast(concernsNotice.text, mail.error ? "error" : "ok"); // "E-mail sent to the student."
   } catch (e) {
     concernsBusy = false;
     document.querySelectorAll("#concernsActions button").forEach(b => { b.disabled = false; });
@@ -6482,6 +6550,9 @@ Object.assign(window, {
   appConcernsAction,
   appConcernsConfirm,
   appConcernsConfirmAnswer,
+  appConcernsPreview,
+  appConcernsClosePreview,
+  showToast,
   appConcernsShowForm,
   appConcernsResolverChange,
   appSwitchTaskFilter,
