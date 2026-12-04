@@ -9,9 +9,10 @@
    "Google Visualization" endpoint, so the dashboard works with sharing set to
    "Anyone with the link can view".
 
-   Writing (new tickets, status changes, e-mail, uploads to Drive) needs the
-   service account described in README -> "Student Concerns: e-mail and status
-   updates". Without it the dashboard stays view-only.
+   Writing (new tickets, status changes, uploads to Drive) needs the service
+   account described in README -> "Student Concerns: e-mail and status
+   updates". Without it the dashboard stays view-only. E-mail is sent through
+   the Gmail API with the OAuth refresh token from api/google.js.
 
    Environment (all optional):
      CONCERNS_SHEET_ID        spreadsheet id (defaults to the ACTI sheet)
@@ -718,7 +719,9 @@ async function processSheet({ title }) {
       }
       const sent = await mailer.sendMail({ to: ticket.email, toName: ticket.student, ...mailer.acknowledgmentMail(ticket) });
       if (!sent.ok) {
-        result.errors.push({ ticketId, error: sent.error });
+        const failure = { ticketId, error: sent.error };
+        if (sent.code) failure.code = sent.code;
+        result.errors.push(failure);
         continue;
       }
       const updates = { "Last Email Sent": fmtStamp(lib.nowWall()), "Last Notified Status": ticket.status };
@@ -880,6 +883,7 @@ async function handleAction(req, res, user) {
           .catch(() => { /* the notice went out; the stamp is cosmetic */ });
       } else {
         email = { sent: false, error: sent.error };
+        if (sent.code) email.code = sent.code;
       }
     }
   }
@@ -953,7 +957,8 @@ async function buildDashboard(refresh, req) {
   data.sheetPreviewUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/preview`;
   data.config = {
     actions: google.isConfigured(),
-    email: google.isConfigured() && !!google.senderEmail(),
+    email: google.gmailMode() !== "none",
+    emailMode: google.gmailMode(),
     sender: google.senderEmail()
   };
   data.processing = processing;
