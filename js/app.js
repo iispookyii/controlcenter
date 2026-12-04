@@ -5296,7 +5296,7 @@ let emailTplMounted = false;     // the editor is on screen (Student Concerns ta
 /* [field, label, kind, only for this template] — same fields as api/_mailer.js */
 const EMAIL_TPL_FIELDS = [
   ["subject", "Subject", "input"],
-  ["heading", "Heading", "input"],
+  ["greeting", "Greeting", "input"],
   ["body", "Message", "textarea"],
   ["buttonLabel", "Button label", "input", "needs_more"],
   ["hint", "Note under the button", "input", "needs_more"],

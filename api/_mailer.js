@@ -112,22 +112,61 @@ async function sendMail(message) {
 
 /* ---------- templates ---------- */
 
-/* The layout: a teal header, the text, and the grey footer bar. */
-function shell(title, bodyHtml, footer) {
-  const bar = footer
-    ? `<div style="padding:14px 22px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
-${esc(footer)}
-</div>`
-    : "";
-  return `<!doctype html><html><body style="margin:0;background:#f4f7f9;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-<div style="max-width:560px;margin:24px auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
-<div style="background:#0e90a2;color:#ffffff;padding:16px 22px;font-size:17px;font-weight:600;">ACTI Student Concerns</div>
-<div style="padding:22px;font-size:14px;line-height:1.55;">
-<h2 style="margin:0 0 12px;font-size:18px;">${title}</h2>
+/* Poppins is used wherever the mail app supports web fonts (Apple Mail, iOS
+   Mail, Samsung Mail, Thunderbird). Gmail and Outlook ignore web fonts and
+   take the next font in the stack, so the layout never depends on it. */
+const FONT = "'Poppins','Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const GOOGLE_FONTS = "https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap";
+const TEAL = "#0e90a2";
+const INK = "#1e3a5f";
+const MUTED = "#64748b";
+const HAIRLINE = "#e2e8f0";
+
+/* The seal in the header is the site's own file, so it has to be reachable
+   from the internet. CONCERNS_LOGO_URL overrides it; with no public URL the
+   header is text only. */
+function logoUrl() {
+  const direct = String(process.env.CONCERNS_LOGO_URL || "").trim();
+  if (direct) return direct;
+  const base = String(process.env.CONCERNS_PUBLIC_URL || "").trim().replace(/\/+$/, "");
+  return base ? `${base}/assets/acti-logo.png` : "";
+}
+
+/* The layout: seal, company name, a teal rule, the text, and the footer.
+   Tables, because Outlook's renderer ignores max-width and margins. */
+function shell(bodyHtml, footer) {
+  const logo = logoUrl();
+  return `<!doctype html><html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="${GOOGLE_FONTS}" rel="stylesheet">
+<style>
+@import url('${GOOGLE_FONTS}');
+body{margin:0;padding:0;background:#ffffff;}
+</style>
+</head>
+<body style="margin:0;padding:0;background:#ffffff;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff;">
+<tr><td align="center" style="padding:36px 20px 44px;">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
+<tr><td style="font-family:${FONT};">
+<div style="text-align:center;padding-bottom:24px;">
+${logo ? `<img src="${esc(logo)}" alt="ACTI, Inc." width="136" height="136" style="display:block;margin:0 auto 16px;border:0;width:136px;height:136px;">` : ""}
+<div style="font-family:${FONT};font-size:25px;line-height:1.3;font-weight:700;letter-spacing:1.5px;color:${TEAL};">ACTI, INC.</div>
+<div style="font-family:${FONT};font-size:15px;line-height:1.5;font-weight:400;color:${MUTED};padding-top:4px;">Accounting Certification &amp; Training Institute</div>
+</div>
+<div style="border-top:2px solid ${TEAL};"></div>
+<div style="padding-top:28px;">
 ${bodyHtml}
 </div>
-${bar}
-</div></body></html>`;
+${footer ? `<div style="margin-top:32px;padding-top:18px;border-top:1px solid ${HAIRLINE};font-family:${FONT};font-size:13px;line-height:1.6;color:#94a3b8;text-align:center;">${esc(footer)}</div>` : ""}
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body></html>`;
 }
 
 const DETAIL_ROWS = [
@@ -141,13 +180,18 @@ const DETAIL_ROWS = [
 function detailsHtml(ticket) {
   const rows = DETAIL_ROWS.map(([label, key]) => [label, ticket[key]]).filter(r => r[1]);
   if (!rows.length) return "";
-  return `<table style="border-collapse:collapse;margin:14px 0;font-size:14px;">${rows
-    .map(([k, v]) => `<tr><td style="padding:4px 16px 4px 0;color:#64748b;">${k}</td><td style="padding:4px 0;font-weight:600;">${esc(v)}</td></tr>`)
-    .join("")}</table>`;
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;margin:2px 0 18px;border:1px solid ${HAIRLINE};background:#f8fafc;font-family:${FONT};font-size:15px;">
+${rows.map(([k, v]) => `<tr><td style="padding:9px 14px;border-bottom:1px solid ${HAIRLINE};color:${MUTED};width:40%;vertical-align:top;">${k}</td><td style="padding:9px 14px;border-bottom:1px solid ${HAIRLINE};color:${INK};font-weight:600;vertical-align:top;">${esc(v)}</td></tr>`).join("")}
+</table>`;
 }
 
 function detailsText(ticket) {
   return DETAIL_ROWS.map(([label, key]) => [label, ticket[key]]).filter(r => r[1]).map(([k, v]) => `${k}: ${v}`).join("\n");
+}
+
+/* A teal button that also shows its background in Outlook. */
+function buttonHtml({ label, url }) {
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:2px 0 18px;"><tr><td align="center" bgcolor="${TEAL}" style="border-radius:8px;"><a href="${esc(url)}" style="display:inline-block;padding:12px 28px;font-family:${FONT};font-size:16px;font-weight:600;line-height:1.2;color:#ffffff;text-decoration:none;">${esc(label)}</a></td></tr></table>`;
 }
 
 /* ---------- editable text ---------- */
@@ -158,8 +202,8 @@ const COLLECTION = "concerns_templates";
 const DEFAULT_TEMPLATES = {
   acknowledgment: {
     subject: "We received your concern ({{ticket_id}})",
-    heading: "We received your concern",
-    body: "Hi {{student}},\n\nWe received your concern and it is now queued for our staff. Keep your Ticket ID for reference.",
+    greeting: "Hi {{student}}!",
+    body: "We received your concern and it is now queued for our staff. Keep your Ticket ID for reference.",
     buttonLabel: "",
     hint: "",
     attachmentNote: "",
@@ -169,8 +213,8 @@ const DEFAULT_TEMPLATES = {
   },
   needs_more: {
     subject: "Action needed: more details for {{ticket_id}}",
-    heading: "We need more information",
-    body: "Hi {{student}},\n\n{{message}}",
+    greeting: "Hi {{student}}!",
+    body: "{{message}}",
     buttonLabel: "Upload your proof",
     hint: "You may upload a photo, video or PDF (up to 3 MB), or paste a link to a file.",
     attachmentNote: "",
@@ -180,8 +224,8 @@ const DEFAULT_TEMPLATES = {
   },
   resolved: {
     subject: "Resolved: {{ticket_id}}",
-    heading: "Your concern has been resolved",
-    body: "Hi {{student}},\n\nYour concern has been resolved.\n\n{{message}}",
+    greeting: "Hi {{student}}!",
+    body: "Your concern has been resolved.\n\n{{message}}",
     buttonLabel: "",
     hint: "",
     attachmentNote: "A picture is attached for your reference.",
@@ -195,7 +239,7 @@ const DEFAULT_TEMPLATES = {
    only makes sense for one of them (there is no upload link in the others). */
 const TEXT_FIELDS = {
   subject: 200,
-  heading: 150,
+  greeting: 150,
   body: 6000,
   buttonLabel: 80,
   hint: 300,
@@ -204,10 +248,10 @@ const TEXT_FIELDS = {
   footer: 300
 };
 const FIELD_ONLY = { buttonLabel: "needs_more", attachmentNote: "resolved" };
-const REQUIRED_FIELDS = ["subject", "body"];
+const REQUIRED_FIELDS = ["subject", "greeting", "body"];
 const FIELD_LABELS = {
   subject: "Subject",
-  heading: "Heading",
+  greeting: "Greeting",
   body: "Message",
   buttonLabel: "Button label",
   hint: "Note under the button",
@@ -230,18 +274,23 @@ const PLACEHOLDERS = [
 ];
 
 /* Returns the clean template, or throws an Error whose message can be shown.
-   strict: every field must be valid and Subject / Message must not be empty.
-   Not strict (preview): a missing field falls back to the default text. */
+   strict: every field must be valid and Subject / Greeting / Message must not
+   be empty. Not strict (preview): a missing field falls back to the default. */
 function sanitizeTemplate(id, input, options = {}) {
   const base = DEFAULT_TEMPLATES[id];
   if (!base) throw new Error("Unknown e-mail template.");
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("The template must be an object.");
 
+  const source = { ...input };
+  const empty = (v) => v === undefined || v === null || (typeof v === "string" && !v.trim());
+  // text saved before the heading became the greeting keeps its words
+  if (empty(source.greeting) && typeof source.heading === "string" && source.heading.trim()) source.greeting = source.heading;
+
   const strict = options.strict !== false;
   const out = {};
   for (const field of Object.keys(TEXT_FIELDS)) {
     if (FIELD_ONLY[field] && FIELD_ONLY[field] !== id) { out[field] = ""; continue; }
-    const raw = input[field];
+    const raw = source[field];
     if (raw === undefined || raw === null) { out[field] = strict ? "" : base[field]; continue; }
     if (typeof raw !== "string") throw new Error(`${FIELD_LABELS[field]} must be text.`);
     const value = raw.replace(/\r\n?/g, "\n").trim();
@@ -250,10 +299,10 @@ function sanitizeTemplate(id, input, options = {}) {
     }
     out[field] = value;
   }
-  if (input.showDetails !== undefined && typeof input.showDetails !== "boolean") {
+  if (source.showDetails !== undefined && typeof source.showDetails !== "boolean") {
     throw new Error(`${FIELD_LABELS.showDetails} must be on or off.`);
   }
-  out.showDetails = input.showDetails === undefined ? base.showDetails : input.showDetails;
+  out.showDetails = source.showDetails === undefined ? base.showDetails : source.showDetails;
 
   if (strict) {
     for (const field of REQUIRED_FIELDS) {
@@ -288,6 +337,8 @@ function paragraphs(text) {
   return String(text || "").split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
 }
 
+const TEXT_STYLE = `margin:0 0 14px;font-family:${FONT};font-size:16px;line-height:1.6;color:${INK};`;
+
 /* Builds { subject, text, html } for one ticket. Every value is escaped here,
    after the placeholders are filled. */
 function render(id, ticket, template, extra = {}) {
@@ -307,7 +358,7 @@ function render(id, ticket, template, extra = {}) {
   const hasAttachment = !!extra.hasAttachment;
 
   const subject = fill(tpl.subject, vars).trim() || fill(base.subject, vars);
-  const heading = fill(tpl.heading, vars).trim() || base.heading;
+  const greeting = fill(tpl.greeting, vars).trim() || fill(base.greeting, vars);
   const body = paragraphs(fill(tpl.body, vars));
   const button = tpl.buttonLabel && vars.upload_url ? { label: fill(tpl.buttonLabel, vars), url: vars.upload_url } : null;
   const hint = fill(tpl.hint, vars).trim();
@@ -317,6 +368,7 @@ function render(id, ticket, template, extra = {}) {
   const details = tpl.showDetails ? detailsText(ticket) : "";
 
   const text = [
+    greeting,
     ...body,
     button ? `Please send the needed proof using this link:\n${button.url}` : "",
     hint,
@@ -326,14 +378,14 @@ function render(id, ticket, template, extra = {}) {
     footer
   ].filter(Boolean).join("\n\n");
 
-  // the footer is the grey bar under the text, as before
-  const html = shell(esc(heading), [
-    ...body.map(p => `<p style="margin:0 0 10px;white-space:pre-wrap;">${esc(p)}</p>`),
-    button ? `<p style="margin:0 0 14px;"><a href="${esc(button.url)}" style="display:inline-block;background:#0e90a2;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;">${esc(button.label)}</a></p>` : "",
-    hint ? `<p style="margin:0 0 4px;font-size:13px;color:#475569;">${esc(hint)}</p>` : "",
-    note ? `<p style="margin:0 0 12px;">${esc(note)}</p>` : "",
+  const html = shell([
+    `<h1 style="margin:0 0 16px;font-family:${FONT};font-size:22px;line-height:1.3;font-weight:700;color:${TEAL};">${esc(greeting)}</h1>`,
+    ...body.map(p => `<p style="${TEXT_STYLE}white-space:pre-wrap;">${esc(p)}</p>`),
+    button ? buttonHtml(button) : "",
+    hint ? `<p style="margin:0 0 14px;font-family:${FONT};font-size:14px;line-height:1.5;color:${MUTED};">${esc(hint)}</p>` : "",
+    note ? `<p style="${TEXT_STYLE}">${esc(note)}</p>` : "",
     tpl.showDetails ? detailsHtml(ticket) : "",
-    closing ? `<p style="margin:12px 0 0;">${esc(closing)}</p>` : ""
+    closing ? `<p style="${TEXT_STYLE}margin-bottom:0;">${esc(closing)}</p>` : ""
   ].join(""), footer);
 
   return { subject, text, html };

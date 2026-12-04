@@ -89,6 +89,8 @@ With the service account connected (see the next section) staff can also **updat
 
 **E-mail** is sent through the Gmail API as `management@actinst.com` with the display name "ACTI Student Concerns (No Reply)". The body says it is an automated message and asks the student not to reply; there is no Reply-To header unless `CONCERNS_REPLY_TO` is set.
 
+The layout is the ACTI letterhead: the seal, "ACTI, INC.", the institute name and a teal rule, then the greeting and the text, in Poppins. The seal is loaded from `<CONCERNS_PUBLIC_URL>/assets/acti-logo.png` (`CONCERNS_LOGO_URL` overrides it; with no public address the header is text only). Mail apps that do not load web fonts (Gmail, Outlook) show their own sans-serif instead of Poppins.
+
 **The upload link** needs no sign-in. It carries a signature of the ticket number and an expiry date (30 days), so nobody can guess a link for another ticket, and it stops working after it expires.
 
 - **Data source:** the Google Sheet, read by `api/concerns.js` (server-side, so the sheet link is never exposed to the browser). The newest `Form Responses N` tab that has a `Concern Category` column is used.

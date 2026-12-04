@@ -53,6 +53,8 @@ function load() {
 beforeEach(() => {
   // every test starts with a fresh database (the store keeps db.json in WORK_DIR)
   fs.rmSync(path.join(WORK_DIR, "db.json"), { force: true });
+  delete process.env.CONCERNS_LOGO_URL;
+  process.env.CONCERNS_PUBLIC_URL = "https://controlcenter.acti.ph";
 });
 
 after(() => {
@@ -89,26 +91,26 @@ const entryOf = (data, id) => data.templates.find(t => t.id === id);
 
 /* ---------- the default text: what students receive today ---------- */
 
-test("the default templates send the same e-mails as before", async () => {
+test("the default templates send the three notices", async () => {
   const m = load();
 
   const ack = await m.mailer.acknowledgmentMail(TICKET);
   assert.equal(ack.subject, "We received your concern (TKT-2026-0001)");
   assert.equal(ack.text, [
-    "Hi Juan Dela Cruz,",
+    "Hi Juan Dela Cruz!",
     "We received your concern and it is now queued for our staff. Keep your Ticket ID for reference.",
     DETAILS,
     "We will send you another e-mail when there is an update.",
     FOOTER
   ].join("\n\n"));
-  assert.match(ack.html, /<h2 style="margin:0 0 12px;font-size:18px;">We received your concern<\/h2>/);
-  assert.match(ack.html, /<td style="padding:4px 16px 4px 0;color:#64748b;">Ticket ID<\/td>/);
-  assert.equal(ack.html.split(FOOTER).length - 1, 1, "the 'do not reply' line is the grey footer bar, once");
+  assert.match(ack.html, /<h1 style="[^"]*color:#0e90a2;">Hi Juan Dela Cruz!<\/h1>/);
+  assert.match(ack.html, /<td style="[^"]*">Ticket ID<\/td>/);
+  assert.equal(ack.html.split(FOOTER).length - 1, 1, "the 'do not reply' line is the footer, once");
 
   const more = await m.mailer.needsMoreMail({ ...TICKET, message: "Send your ID." }, UPLOAD_URL);
   assert.equal(more.subject, "Action needed: more details for TKT-2026-0001");
   assert.equal(more.text, [
-    "Hi Juan Dela Cruz,",
+    "Hi Juan Dela Cruz!",
     "Send your ID.",
     `Please send the needed proof using this link:\n${UPLOAD_URL}`,
     "You may upload a photo, video or PDF (up to 3 MB), or paste a link to a file.",
@@ -120,7 +122,7 @@ test("the default templates send the same e-mails as before", async () => {
   const done = await m.mailer.resolvedMail({ ...TICKET, message: "Ready for pickup." }, true);
   assert.equal(done.subject, "Resolved: TKT-2026-0001");
   assert.equal(done.text, [
-    "Hi Juan Dela Cruz,",
+    "Hi Juan Dela Cruz!",
     "Your concern has been resolved.",
     "Ready for pickup.",
     "A picture is attached for your reference.",
@@ -137,7 +139,7 @@ test("without a staff message or a picture there are no empty lines", async () =
 
   const done = await m.mailer.resolvedMail(TICKET, false);
   assert.equal(done.text, [
-    "Hi Juan Dela Cruz,",
+    "Hi Juan Dela Cruz!",
     "Your concern has been resolved.",
     DETAILS,
     FOOTER
@@ -155,13 +157,13 @@ test("stored text replaces the default; a broken record falls back to it", async
     template: {
       ...m.mailer.DEFAULT_TEMPLATES.acknowledgment,
       subject: "Ticket {{ticket_id}} received",
-      body: "Hello {{student}},\n\nWe got your {{concern}} request."
+      body: "We got your {{concern}} request."
     }
   });
 
   const edited = await m.mailer.acknowledgmentMail(TICKET);
   assert.equal(edited.subject, "Ticket TKT-2026-0001 received");
-  assert.match(edited.text, /^Hello Juan Dela Cruz,\n\nWe got your Certificate request\./);
+  assert.equal(edited.text.split("\n\n").slice(0, 2).join("\n\n"), "Hi Juan Dela Cruz!\n\nWe got your Certificate request.");
 
   // a record that could not have been saved through the editor
   await m.store.update("concerns_templates", "acknowledgment", { template: { subject: 5 } });
@@ -191,7 +193,8 @@ test("typed text cannot inject HTML, and an unknown placeholder stays visible", 
 
   assert.ok(!mail.html.includes("<script>"), "no script tag reaches the e-mail");
   assert.equal(mail.html.split(FOOTER).length - 1, 1);
-  assert.ok(!mail.html.includes("<img"), "no image tag reaches the e-mail");
+  assert.ok(!mail.html.includes("<img src=x"), "no image tag from the student's name");
+  assert.equal(mail.html.split("<img").length - 1, 1, "the only image is the seal in the header");
   assert.ok(mail.html.includes("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &lt;b&gt;bold&lt;/b&gt; {{unknown}}"));
   assert.ok(mail.text.includes('<img src=x onerror=alert(1)>'), "the plain-text part keeps the name as typed");
 });
@@ -200,7 +203,7 @@ test("the details table can be switched off", async () => {
   const m = load();
   const mail = await m.mailer.acknowledgmentMail(TICKET, { ...m.mailer.DEFAULT_TEMPLATES.acknowledgment, showDetails: false });
   assert.ok(!mail.text.includes("Ticket ID:"));
-  assert.ok(!mail.html.includes("<table"));
+  assert.ok(!mail.html.includes("Ticket ID</td>"), "no details table, the layout tables stay");
 });
 
 /* ---------- validation ---------- */
@@ -213,6 +216,8 @@ test("sanitizeTemplate accepts text and rejects what would break an e-mail", () 
   assert.throws(() => sanitizeTemplate("resolved", "text"), /must be an object/);
   assert.throws(() => sanitizeTemplate("resolved", { ...DEFAULT_TEMPLATES.resolved, subject: "  " }), /Subject cannot be empty/);
   assert.throws(() => sanitizeTemplate("resolved", { ...DEFAULT_TEMPLATES.resolved, body: "" }), /Message cannot be empty/);
+  assert.throws(() => sanitizeTemplate("resolved", { ...DEFAULT_TEMPLATES.resolved, greeting: "" }), /Greeting cannot be empty/);
+  assert.throws(() => sanitizeTemplate("resolved", { ...DEFAULT_TEMPLATES.resolved, greeting: 7 }), /Greeting must be text/);
   assert.throws(() => sanitizeTemplate("resolved", { ...DEFAULT_TEMPLATES.resolved, subject: 7 }), /Subject must be text/);
   assert.throws(() => sanitizeTemplate("resolved", { ...DEFAULT_TEMPLATES.resolved, showDetails: "yes" }), /must be on or off/);
   assert.throws(() => sanitizeTemplate("resolved", { ...DEFAULT_TEMPLATES.resolved, subject: "x".repeat(201) }), /Subject is too long/);
@@ -226,13 +231,44 @@ test("sanitizeTemplate accepts text and rejects what would break an e-mail", () 
 
   // unknown fields are dropped, line endings normalised, edges trimmed
   const clean = sanitizeTemplate("resolved", { ...DEFAULT_TEMPLATES.resolved, body: "  Hello\r\nWorld  ", html: "<b>x</b>" });
-  assert.deepEqual(Object.keys(clean).sort(), ["attachmentNote", "body", "buttonLabel", "closing", "footer", "heading", "hint", "showDetails", "subject"]);
+  assert.deepEqual(Object.keys(clean).sort(), ["attachmentNote", "body", "buttonLabel", "closing", "footer", "greeting", "hint", "showDetails", "subject"]);
   assert.equal(clean.body, "Hello\nWorld");
 
   // the preview accepts a half-filled form
   const partial = sanitizeTemplate("resolved", { body: "Only this" }, { strict: false });
   assert.equal(partial.body, "Only this");
   assert.equal(partial.subject, DEFAULT_TEMPLATES.resolved.subject);
+  assert.equal(partial.greeting, DEFAULT_TEMPLATES.resolved.greeting);
+
+  // text saved while the template still had a heading keeps its words
+  const old = { ...DEFAULT_TEMPLATES.resolved, heading: "Your concern is resolved" };
+  delete old.greeting;
+  const migrated = sanitizeTemplate("resolved", old);
+  assert.equal(migrated.greeting, "Your concern is resolved");
+  assert.equal("heading" in migrated, false);
+});
+
+test("the header shows the ACTI seal from the public address, in Poppins", async () => {
+  const m = load();
+
+  let mail = await m.mailer.acknowledgmentMail(TICKET);
+  assert.match(mail.html, /<img src="https:\/\/controlcenter\.acti\.ph\/assets\/acti-logo\.png" alt="ACTI, Inc\." width="136" height="136"/);
+  assert.match(mail.html, />ACTI, INC\.<\/div>/);
+  assert.match(mail.html, />Accounting Certification &amp; Training Institute<\/div>/);
+  assert.match(mail.html, /border-top:2px solid #0e90a2;/);
+  assert.match(mail.html, /family=Poppins:wght@400;500;600;700/);
+  assert.match(mail.html, /font-family:'Poppins','Segoe UI',Roboto,Helvetica,Arial,sans-serif/);
+  assert.ok(mail.html.length < 20 * 1024, "far below the size where Gmail clips a message");
+
+  // no public address: the seal would never load, so the header is text only
+  delete process.env.CONCERNS_PUBLIC_URL;
+  mail = await m.mailer.acknowledgmentMail(TICKET);
+  assert.ok(!mail.html.includes("<img"));
+  assert.match(mail.html, />ACTI, INC\.<\/div>/);
+
+  process.env.CONCERNS_LOGO_URL = "https://cdn.example.com/seal.png";
+  mail = await m.mailer.acknowledgmentMail(TICKET);
+  assert.match(mail.html, /<img src="https:\/\/cdn\.example\.com\/seal\.png"/);
 });
 
 /* ---------- the route ---------- */
