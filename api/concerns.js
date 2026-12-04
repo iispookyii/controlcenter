@@ -557,6 +557,7 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
       overdue: status !== STATUS_RESOLVED && !!targetDate && targetDate.getTime() < todayStart.getTime(),
       handlers: handlersFor(concerns),
       message: text(at(values, col.messageToStudent)),
+      studentReply: text(at(values, col.messageFromStudent)),
       statusUpdated: fmtDateTime(toDate(at(values, col.statusUpdated))),
       lastEmailSent: fmtDateTime(lastEmailSent),
       emailSent: !!lastEmailSent,

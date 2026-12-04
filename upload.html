@@ -54,7 +54,7 @@
   }
   .message strong { display: block; margin-bottom: 4px; color: var(--teal-dark); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
   label { display: block; margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-dim); }
-  input[type="file"], input[type="url"] {
+  input[type="file"], input[type="url"], textarea {
     width: 100%;
     padding: 10px 12px;
     border: 1px solid var(--line);
@@ -62,7 +62,8 @@
     font: inherit;
     background: #fff;
   }
-  input[type="url"]:focus { outline: 2px solid var(--teal); outline-offset: 1px; }
+  textarea { resize: vertical; min-height: 84px; }
+  input[type="url"]:focus, textarea:focus { outline: 2px solid var(--teal); outline-offset: 1px; }
   .hint { margin: 6px 0 0; font-size: 12px; color: var(--ink-dim); }
   button {
     margin-top: 18px;
@@ -107,6 +108,9 @@
         <p class="hint">Up to 3 MB. If your file is bigger, upload it to Google Drive and paste the link below.</p>
         <label for="link">Or paste a link to your file</label>
         <input id="link" type="url" placeholder="https://drive.google.com/…">
+        <label for="note">Message for our staff (optional)</label>
+        <textarea id="note" rows="4" maxlength="1000" placeholder="Tell us anything we should know about your proof."></textarea>
+        <p class="hint">Up to 1,000 characters. You can also send a message without a file.</p>
         <button type="submit" id="submit">Send</button>
       </form>
       <div class="result" id="result"></div>
@@ -166,7 +170,8 @@
     ev.preventDefault();
     var file = $("file").files && $("file").files[0];
     var link = $("link").value.trim();
-    if (!file && !link) { showResult("Choose a file or paste a link.", "error"); return; }
+    var note = $("note").value.trim();
+    if (!file && !link && !note) { showResult("Choose a file, paste a link, or write a message.", "error"); return; }
     if (file && file.size > MAX_BYTES) { showResult("The file is larger than 3 MB. Choose a smaller file or paste a link instead.", "error"); return; }
     if (link && !/^https?:\/\//i.test(link)) { showResult("The link must start with http:// or https://.", "error"); return; }
 
@@ -178,7 +183,7 @@
         return fetch(API, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ticket: ticket, token: token, file: upload, link: link })
+          body: JSON.stringify({ ticket: ticket, token: token, file: upload, link: link, message: note })
         });
       })
       .then(function (res) { return res.json().catch(function () { return {}; }).then(function (data) { return { ok: res.ok, data: data }; }); })
@@ -187,7 +192,9 @@
         $("form").reset();
         $("form").hidden = true;
         $("already").hidden = false;
-        showResult("Thank you. We received your proof and will continue with your concern.", "ok");
+        showResult(file || link
+          ? "Thank you. We received your proof and will continue with your concern."
+          : "Thank you. We received your message. Our staff will read it.", "ok");
       })
       .catch(function (e) { showResult(e.message || "The upload failed. Please try again.", "error"); })
       .then(function () { button.disabled = false; });

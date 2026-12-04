@@ -85,7 +85,7 @@ With the service account connected (see the next section) staff can also **updat
 2. The system gives it a ticket number (`TKT-YYYY-NNNN`), sets the status to **Pending**, computes the processing time and target date from the concern category, and e-mails the student: "Student Concern Received". The staff assigned to the concerns are told about the new ticket as well (see **Staff notices** below).
 3. Staff open the ticket in the dashboard and choose:
    - **On-Process** — the ticket is being handled. The student gets an "On-Process" e-mail, with an optional message (for example which concerns are still in progress).
-   - **Needs More Proof** — staff write what is needed; the student gets an e-mail with that message and a private link (`upload.html`) where they can upload a photo, video or PDF (up to 3 MB) or paste a link. The upload goes to the Drive proofs folder and shows on the ticket. The target date pauses while the system waits; when the proof arrives the ticket goes back to On-Process and the target date is counted from that day, with the business days that were left. The e-mail says so: "Processing time will start after the additional uploads." 
+   - **Needs More Proof** — staff write what is needed; the student gets an e-mail with that message and a private link (`upload.html`) where they can upload a photo, video or PDF (up to 3 MB), paste a link, and write a message for the staff. The upload goes to the Drive proofs folder and shows on the ticket. What the student writes is kept on the ticket (column `Message from Student`, with the time), shows in the Open Concerns list as "Student message" and in the Manage window. A message without a file does not end the wait for the proof. The target date pauses while the system waits; when the proof arrives the ticket goes back to On-Process and the target date is counted from that day, with the business days that were left. The e-mail says so: "Processing time will start after the additional uploads." 
    - **Resolve** — staff pick who resolved it and the complexity (Low / Medium / High). The student gets a "Resolved" e-mail, optionally with a picture attached (the picture is also kept in the proofs folder).
    - Each of the three buttons first asks **"Are you sure?" Yes / No**. "Yes" opens the form for that status, "No" closes it again; nothing is sent until the form's own button is clicked.
    - There is no "Resend e-mail" button in the Manage window. (The server still answers `action: "resend"`, which sends the notice for the ticket's current status again.)
@@ -140,7 +140,7 @@ One-time setup so the system can write tickets to the sheet, upload proofs to Dr
 
 **1. Google Cloud**
 1. Open [console.cloud.google.com](https://console.cloud.google.com) and create a project (or pick one).
-2. **APIs & Services → Library** → enable **Google Sheets API**, **Google Drive API** and **Gmail API**.
+2. **APIs & Services → Library** → enable **Google Sheets API**, **Google Drive API** and **Gmail API**. All three are needed: without the Drive API the proof uploads fail with "The file could not be uploaded (Google Drive API has not been used in project … or it is disabled)".
 3. **IAM & Admin → Service Accounts → Create service account** (for example `control-center`), then **Keys → Add key → Create new key → JSON**. Keep the downloaded file private. Note its `client_email` and its **Client ID** (a long number, under *Advanced settings* / *Domain-wide delegation*).
 
 **2. Share the sheet and the proofs folder**
@@ -200,7 +200,7 @@ If Google answers `unauthorized_client` here, the service account's Client ID wi
 
 The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel plan allows. On a Pro plan the schedule can be made more frequent, for example every 10 minutes (`*/10 * * * *`).
 
-**What the system adds to the sheet:** the columns it manages (`Ticket ID`, `Status`, `Processing Time`, `Target Date`, `Message to Student`, `Status Updated`, `Last Email Sent`, `Last Notified Status`, `Resolved By`, `Resolved At`, `Complexity`, `Additional Proof`, `Proof Received`, `Resolution Attachment`, `SLA Paused At`). Missing columns are added automatically. Existing tickets are adopted on the first run and are never e-mailed.
+**What the system adds to the sheet:** the columns it manages (`Ticket ID`, `Status`, `Processing Time`, `Target Date`, `Message to Student`, `Status Updated`, `Last Email Sent`, `Last Notified Status`, `Resolved By`, `Resolved At`, `Complexity`, `Additional Proof`, `Proof Received`, `Resolution Attachment`, `SLA Paused At`, `Message from Student`). Missing columns are added automatically. Existing tickets are adopted on the first run and are never e-mailed.
 
 | Resource | Link |
 |---|---|

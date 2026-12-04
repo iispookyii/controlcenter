@@ -2,7 +2,7 @@
    CONTROL CENTER — Student Concerns: "send more proof" link
 
    GET  /api/concerns/upload?ticket=...&token=...   -> what the student may see
-   POST /api/concerns/upload  { ticket, token, file?, link? }
+   POST /api/concerns/upload  { ticket, token, file?, link?, message? }
 
    The link is sent by e-mail when staff ask for more proof. It carries a
    signed token (HMAC of ticket id + expiry), so nobody can guess a link, and
@@ -10,7 +10,8 @@
    the link is written back to the ticket's row in the sheet.
 
    Files are limited to 3 MB (photos, videos, PDF) to stay under the platform's
-   request size limit; students may also paste a link instead.
+   request size limit; students may also paste a link instead, and may write a
+   message for the staff (kept on the ticket, with the time it was sent).
    ========================================================================== */
 
 const { json, preflight, readJson, logAudit } = require("./_lib");
@@ -19,6 +20,8 @@ const lib = require("./_concerns");
 const concerns = require("./concerns");
 
 const MAX_PROOFS_PER_TICKET = 10;
+const MAX_MESSAGES_PER_TICKET = 10;
+const MAX_MESSAGE_CHARS = 1000;
 
 async function loadTicket(ticketId) {
   const title = await concerns.resolveWritableTab();
@@ -82,13 +85,23 @@ module.exports = async (req, res) => {
   const file = lib.parseUpload(body.file);
   if (file instanceof Error) return json(res, 400, { error: file.message });
   const link = lib.text(body.link).slice(0, 500);
-  if (!file && !link) return json(res, 400, { error: "Choose a file or paste a link." });
+  // what the student wrote for the staff: line breaks stay, control characters do not
+  const message = lib.text(body.message)
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .slice(0, MAX_MESSAGE_CHARS);
+  if (!file && !link && !message) return json(res, 400, { error: "Choose a file, paste a link, or write a message." });
   if (link && !/^https?:\/\//i.test(link)) return json(res, 400, { error: "The link must start with http:// or https://." });
 
   const existing = lib.text(lib.cellOf(row, idx, "Additional Proof"));
   const already = existing.split(/\s+/).filter(u => /^https?:\/\//i.test(u)).length;
-  if (already >= MAX_PROOFS_PER_TICKET) {
+  if ((file || link) && already >= MAX_PROOFS_PER_TICKET) {
     return json(res, 429, { error: "You have already sent several proofs. Please wait for our reply." });
+  }
+  const replies = lib.text(lib.cellOf(row, idx, lib.STUDENT_REPLY));
+  const replyCount = replies.split("\n").filter(line => /^\[\d{4}-\d{2}-\d{2} /.test(line)).length;
+  if (message && replyCount >= MAX_MESSAGES_PER_TICKET) {
+    return json(res, 429, { error: "You have already sent several messages. Please wait for our reply." });
   }
 
   const parts = [];
@@ -103,19 +116,25 @@ module.exports = async (req, res) => {
       await google.driveMakePublic(uploaded.id).catch(() => {});
       parts.push(uploaded.url);
     } catch (e) {
-      return json(res, 502, { error: "The file could not be uploaded. Please try again." });
+      // what Google said, so the staff can fix it (for example: the Drive API is not enabled)
+      const reason = String(e && (e.googleMessage || e.message) || e).replace(/\s+/g, " ").trim().slice(0, 240);
+      console.error(`[concerns-upload] Drive upload failed for ${ticketId}: ${e && e.stack ? e.stack : e}`);
+      return json(res, 502, { error: `The file could not be uploaded (${reason}). Please try again.` });
     }
   }
   if (link) parts.push(link);
 
   const now = lib.nowWall();
   const stamp = lib.fmtStamp(now);
-  const updates = {
-    "Additional Proof": [existing, ...parts].filter(Boolean).join("\n"),
-    "Proof Received": stamp,
-    "Status Updated": stamp
-  };
-  if (lib.text(lib.cellOf(row, idx, "Status")) === lib.STATUS_NEEDS_INFO) {
+  const updates = {};
+  if (parts.length) {
+    updates["Additional Proof"] = [existing, ...parts].filter(Boolean).join("\n");
+    updates["Proof Received"] = stamp;
+    updates["Status Updated"] = stamp;
+  }
+  // a message alone does not end the wait for the proof
+  if (message) updates[lib.STUDENT_REPLY] = [replies, `[${stamp}] ${message}`].filter(Boolean).join("\n");
+  if (parts.length && lib.text(lib.cellOf(row, idx, "Status")) === lib.STATUS_NEEDS_INFO) {
     updates["Status"] = lib.STATUS_ON_PROCESS; // the wait is over: back to the staff
     // the countdown resumes with the business days that were left when it was paused
     const paused = lib.toDate(lib.cellOf(row, idx, lib.SLA_PAUSED));
@@ -129,8 +148,9 @@ module.exports = async (req, res) => {
   try { await lib.writeCells(title, idx, row.rowNumber, updates); }
   catch (e) { return json(res, 502, { error: "The ticket could not be updated. Please try again later." }); }
 
-  await logAudit(null, "concern_proof_received", ticketId, parts.join(" "));
-  return json(res, 200, { ok: true, files: parts });
+  if (parts.length) await logAudit(null, "concern_proof_received", ticketId, parts.join(" "));
+  if (message) await logAudit(null, "concern_student_message", ticketId, message);
+  return json(res, 200, { ok: true, files: parts, message: !!message });
 };
 
 /* Drive can be slow on a cold start */

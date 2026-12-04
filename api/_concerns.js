@@ -28,11 +28,12 @@ const DEFAULT_COMPLEXITY = "Medium";
 
 const RESOLUTION_ATTACHMENT = "Resolution Attachment";
 const SLA_PAUSED = "SLA Paused At";
+const STUDENT_REPLY = "Message from Student"; // what the student wrote on the proof page
 const MANAGED_COLUMNS = [
   "Ticket ID", "Status", "Processing Time", "Target Date", "Message to Student",
   "Status Updated", "Last Email Sent", "Last Notified Status", "Resolved By",
   "Resolved At", "Complexity", "Additional Proof", "Proof Received",
-  RESOLUTION_ATTACHMENT, SLA_PAUSED
+  RESOLUTION_ATTACHMENT, SLA_PAUSED, STUDENT_REPLY
 ];
 
 const FORM_FIELDS = {
@@ -516,6 +517,7 @@ function ticketFromRow(row, grid) {
     processingTime: text(cellOf(row, index, "Processing Time")),
     targetDate: target ? fmtDate(target) : "",
     message: text(cellOf(row, index, "Message to Student")),
+    studentReply: text(cellOf(row, index, STUDENT_REPLY)),
     statusUpdated: fmtDateTime(toDate(cellOf(row, index, "Status Updated"))),
     resolvedBy: text(cellOf(row, index, "Resolved By")),
     complexity: text(cellOf(row, index, "Complexity")),
@@ -608,6 +610,7 @@ module.exports = {
   DEFAULT_COMPLEXITY,
   RESOLUTION_ATTACHMENT,
   SLA_PAUSED,
+  STUDENT_REPLY,
   MANAGED_COLUMNS,
   FORM_FIELDS,
   SLA_RULES,
