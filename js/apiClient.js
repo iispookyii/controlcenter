@@ -276,7 +276,11 @@ export class ApiClient {
     const res = await this._callAdmin("DELETE", `/api/admins/${id}`);
     if (res && res.ok) return true;
     const state = lsState();
-    state.admins = state.admins.filter(a => a.id !== id);
+    // every record of the same e-mail: a duplicate left behind would come back
+    const admin = state.admins.find(a => a.id === id);
+    const email = admin ? String(admin.email || "").toLowerCase() : "";
+    state.admins = state.admins.filter(a => a.id !== id && (!email || String(a.email || "").toLowerCase() !== email));
+    if (email) state.users = (state.users || []).filter(u => String(u.email || "").toLowerCase() !== email);
     lsPersist();
     return true;
   }

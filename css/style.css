@@ -1366,6 +1366,30 @@ tr:last-child td { border-bottom: none; }
   font-size: 0.84rem;
   color: var(--ink);
 }
+/* "Select all" / "Deselect all" beside the title of the menu checkboxes */
+.perm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 14px 0 10px;
+}
+.perm-header .acti-sheet-section-title { margin: 0; }
+.perm-toggles { display: inline-flex; gap: 6px; flex: none; }
+.perm-toggle {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--teal-dark);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.perm-toggle:hover { background: var(--teal-pale); border-color: var(--teal); }
 
 /* ==========================================================================
    AUTHENTIC ACTI LEAVE PAPER FORM SHEET (EXACT REPLICA OF IMG 1 / image-24.png)

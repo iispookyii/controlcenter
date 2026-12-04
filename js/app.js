@@ -4111,6 +4111,23 @@ function adminErrorText(err) {
   return String((err && err.message) || err || "The action failed.");
 }
 
+/* "Select all" / "Deselect all" above the menu checkboxes. The two lists are
+   the Add Admin window (admPerm) and the Edit Permissions window (editAdmPerm). */
+const PERM_LISTS = ["admPerm", "editAdmPerm"];
+
+function permToggleButtons(name) {
+  return `
+          <div class="perm-toggles">
+            <button type="button" class="perm-toggle" onclick="appSetAllPerms('${name}', true)">Select all</button>
+            <button type="button" class="perm-toggle" onclick="appSetAllPerms('${name}', false)">Deselect all</button>
+          </div>`;
+}
+
+function appSetAllPerms(name, checked) {
+  if (!PERM_LISTS.includes(name)) return;
+  $all(`input[name="${name}"]`).forEach(cb => { cb.checked = !!checked; });
+}
+
 function appOpenAdminModal() {
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
@@ -4129,7 +4146,9 @@ function appOpenAdminModal() {
           </div>
         </div>
 
-        <div class="acti-sheet-section-title" style="margin-top:14px;">Allowed Menus / Module Access</div>
+        <div class="perm-header">
+          <div class="acti-sheet-section-title">Allowed Menus / Module Access</div>${permToggleButtons("admPerm")}
+        </div>
         <div class="permission-matrix">
           ${MODULES.map(m => `
             <label class="perm-check-item">
@@ -4153,6 +4172,7 @@ function appEditAdminModal(id) {
   if (!admin) return;
   // Staff Enrollment is now part of File Leave: an admin who had "staff" keeps the page
   const currentPerms = (admin.permissions || MODULES.map(m => m.key)).map(k => (k === "staff" ? "leave" : k));
+  const isChecked = (key) => currentPerms.includes(key) || currentPerms.includes("*");
 
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
@@ -4171,11 +4191,13 @@ function appEditAdminModal(id) {
           </div>
         </div>
 
-        <div class="acti-sheet-section-title" style="margin-top:14px;">Menu Access Checkboxes</div>
+        <div class="perm-header">
+          <div class="acti-sheet-section-title">Menu Access Checkboxes</div>${permToggleButtons("editAdmPerm")}
+        </div>
         <div class="permission-matrix">
           ${MODULES.map(m => `
             <label class="perm-check-item">
-              <input type="checkbox" name="editAdmPerm" value="${m.key}" ${currentPerms.includes(m.key) || currentPerms.includes("*") ? 'checked' : ''}>
+              <input type="checkbox" name="editAdmPerm" value="${m.key}" ${isChecked(m.key) ? 'checked' : ''}>
               <span>${m.label}</span>
             </label>
           `).join("")}
@@ -4264,7 +4286,10 @@ async function appDeleteAdmin(id) {
   adminBusy = true;
   try {
     await api.deleteAdmin(id);
-    state.admins = (state.admins || []).filter(a => a.id !== id);
+    // every record of the same e-mail: a duplicate left behind would come back as a row
+    const email = String(admin.email || "").toLowerCase();
+    state.admins = (state.admins || []).filter(a => a.id !== id && String(a.email || "").toLowerCase() !== email);
+    state.users = (state.users || []).filter(u => String(u.email || "").toLowerCase() !== email);
     audit("admin_deleted", admin.email, `deleted admin ${admin.name}`);
     notif(currentUser ? currentUser.id : "all", `Admin deleted: ${admin.name}`, "admin");
     persist();
@@ -6424,6 +6449,7 @@ Object.assign(window, {
   appClearAudit,
   appOpenAdminModal,
   appEditAdminModal,
+  appSetAllPerms,
   appSaveNewAdmin,
   appSaveAdminPerms,
   appBlockAdmin,

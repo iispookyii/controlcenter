@@ -44,7 +44,7 @@ Office management system with **backend API + database** (Vercel serverless func
 The API stores all records in **Supabase (Postgres)** when the environment variables below are set. Without them it falls back to `db.json` (localhost) or memory (serverless), and the dashboard footer shows **"No database — connect Supabase"**.
 
 ### Setup
-1. Create a Supabase project → **SQL Editor** → paste and run [`supabase/schema.sql`](supabase/schema.sql) (creates `public.cc_records`).
+1. Create a Supabase project → **SQL Editor** → paste and run [`supabase/schema.sql`](supabase/schema.sql) (creates `public.cc_records`). Running it again on an existing table adds what is new, for example the unique index on the e-mail address of `admins` and `users`. A database that already holds two records of the same e-mail needs those removed first: the `delete … using …` statement in the schema file keeps the oldest record of each address.
 2. Vercel → **Project → Settings → Environment Variables** → add for Production, Preview and Development:
    - `SUPABASE_URL` — Project Settings → Data API → Project URL
    - `SUPABASE_SERVICE_ROLE_KEY` — Project Settings → API Keys → `service_role` (server-only; never put it in the frontend)
@@ -72,7 +72,7 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |
 | **Student Concerns** | In-system dashboard of the student concern tickets: open and resolved concerns (each with Program / Batch, Concern Category and Attachment filters), summary counts, weekly / monthly / yearly / all-time KPI per staff, a **Report** tab (KPI per staff for a chosen date range, downloadable as PDF), and the student form. Staff can mark a ticket On-Process, ask for more proof (the student gets an e-mail with an upload link) or resolve it (the student gets an e-mail, optionally with a picture); each of these e-mails the student. Data is read live from the Google Sheet. |
 | **Audit Logs** | Every action recorded |
-| **Admins** | Add / edit / block-unblock / delete admin accounts; menu permissions (including Student Concerns) |
+| **Admins** | Add / edit / block-unblock / delete admin accounts; menu permissions (including Student Concerns). The Add Admin and Edit Permissions windows have a **Select all** / **Deselect all** button above the menu checkboxes. The table shows one row per e-mail address, with Block, Edit Perms and Delete on one line; Delete and Block reach every record of that e-mail |
 
 ### Student Concerns
 The dashboard is part of this system and reads the Google Sheet live. Reading needs no Google account: the sheet is read through Google's public visualization endpoint, so the dashboard works while the sheet is shared as "Anyone with the link can view".
