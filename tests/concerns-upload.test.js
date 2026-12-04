@@ -60,7 +60,7 @@ const MANAGED = [
   "Ticket ID", "Status", "Processing Time", "Target Date", "Message to Student",
   "Status Updated", "Last Email Sent", "Last Notified Status", "Resolved By",
   "Resolved At", "Complexity", "Additional Proof", "Proof Received",
-  "Resolution Attachment", "SLA Paused At", "Message from Student"
+  "Resolution Attachment", "SLA Paused At", "Message from Student", "Overdue Notified At"
 ];
 const FORM = ["Timestamp", "Email Address", "Full Name", "Phone", "Program", "Batch", "Concern Category", "Concern Description", "Upload"];
 const HEADERS = FORM.concat(MANAGED);

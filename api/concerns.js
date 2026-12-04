@@ -38,7 +38,7 @@ const lib = require("./_concerns");
 const {
   SHEET_ID, DRIVE_FOLDER_ID, TIMEZONE,
   STATUS_PENDING, STATUS_NEEDS_INFO, STATUS_ON_PROCESS, STATUS_RESOLVED,
-  COMPLEXITY_POINTS, DEFAULT_COMPLEXITY, RESOLUTION_ATTACHMENT, SLA_PAUSED, MANAGED_COLUMNS, FORM_FIELDS,
+  COMPLEXITY_POINTS, DEFAULT_COMPLEXITY, RESOLUTION_ATTACHMENT, SLA_PAUSED, OVERDUE_NOTIFIED, MANAGED_COLUMNS, FORM_FIELDS,
   norm, normKey, text, pad, at, camel, fmtDate, fmtDateTime, fmtStamp, parseGvizDate,
   toDate, splitList, urls, isEmail, normalizeComplexity, fail
 } = lib;
@@ -56,6 +56,8 @@ const DISCOVER_MS = 5 * 60 * 1000;   // how long the response tab name is reused
 const FETCH_TIMEOUT_MS = 15000;
 const PROCESS_COOLDOWN_MS = 45 * 1000; // how often a warm instance looks for new answers
 const PROCESS_LEASE_MS = 120 * 1000;   // one instance at a time creates tickets
+const OVERDUE_COOLDOWN_MS = 5 * 60 * 1000; // how often a warm instance looks for overdue concerns
+const OVERDUE_BUDGET_MS = 12 * 1000;       // the dashboard must not wait long for the warnings
 
 /* Used only when the "Staff" / "Concern Categories" tabs cannot be read, so
    the KPI still lists the whole team. Override with CONCERNS_STAFF. */
@@ -71,6 +73,7 @@ let resultCache = { data: null, at: 0 };
 let discovered = { name: "", at: 0 };
 let formState = { data: null, at: 0 };
 let lastProcessAt = 0;
+let lastOverdueAt = 0;
 let publicBlockedUntil = 0;       // the sheet is not shared with the link (see fetchTab)
 
 /* ---------- Google Visualization API (gviz): reading without credentials ---------- */
@@ -567,6 +570,7 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
       additionalProof: urls(at(values, col.additionalProof)),
       proofReceived: fmtDateTime(toDate(at(values, col.proofReceived))),
       resolutionAttachment: text(at(values, col.resolutionAttachment)),
+      overdueNotified: fmtDateTime(toDate(at(values, col.overdueNotifiedAt))),
       onTime: status === STATUS_RESOLVED && endOfTarget && resolvedAt ? resolvedAt.getTime() <= endOfTarget.getTime() : null,
       daysToResolve: submitted && resolvedAt
         ? Math.max(0, Math.round(((resolvedAt.getTime() - submitted.getTime()) / 86400000) * 10) / 10)
@@ -1082,6 +1086,73 @@ async function handleAction(req, res, user) {
   return json(res, 200, { ok: true, ticketId, status: newStatus, email });
 }
 
+/* ---------- overdue: the staff are warned once per concern ---------- */
+
+/* A concern is overdue when its target date has passed and it is still open
+   (the same rule the dashboard shows). Every ticket is reported once: the
+   stamp in "Overdue Notified At" remembers it. One instance at a time (lease),
+   so the cron and an open dashboard never warn twice. */
+async function processOverdue(opts = {}) {
+  if (!google.isConfigured()) return { skipped: "not_configured" };
+  const lease = await lock.acquire("concerns-overdue", PROCESS_LEASE_MS);
+  if (!lease.ok) return { skipped: "busy" };
+
+  const result = { notified: [], errors: [] };
+  try {
+    const title = opts.title || await resolveWritableTab();
+    const grid = await lib.readGrid(title);
+    await lib.ensureColumns(title, grid, MANAGED_COLUMNS);
+    const idx = grid.index;
+    const { y, m, d } = lib.nowInZone(TIMEZONE);
+    const todayStart = new Date(Date.UTC(y, m - 1, d));
+    const due = [];
+    grid.rows.forEach(row => {
+      const ticketId = text(lib.cellOf(row, idx, "Ticket ID"));
+      if (!ticketId) return;
+      if (text(lib.cellOf(row, idx, "Status")) === STATUS_RESOLVED) return;
+      const target = toDate(lib.cellOf(row, idx, "Target Date"));
+      if (!target || target.getTime() >= todayStart.getTime()) return;
+      if (text(lib.cellOf(row, idx, OVERDUE_NOTIFIED))) return;
+      due.push({ row, ticketId, target });
+    });
+    if (!due.length) return result;
+
+    const info = await readCategoryInfo();
+    const staffEmails = await readStaffEmails();
+    const office = mailer.staffEmail();
+    const deadline = Date.now() + (Number(opts.budgetMs) > 0 ? Number(opts.budgetMs) : 30000);
+    for (const item of due) {
+      // a run never takes long: what is left is reported by the next one
+      if (result.notified.length + result.errors.length >= 10 || Date.now() > deadline) break;
+      const ticket = lib.ticketFromRow(item.row, grid);
+      const rows = lib.categoryRows(ticket.concerns, info, ticket.subCategories);
+      const days = Math.max(1, Math.round((todayStart.getTime() - item.target.getTime()) / 86400000));
+      const handlers = [];
+      rows.forEach(r => (r.handlers || []).forEach(name => { if (handlers.indexOf(name) === -1) handlers.push(name); }));
+      // the office always, the handlers of the concern when the Staff tab knows their address
+      const to = [office].concat(noticeRecipients(rows, staffEmails).map(person => person.email))
+        .filter(email => isEmail(email))
+        .filter((email, n, list) => list.findIndex(e => e.toLowerCase() === email.toLowerCase()) === n);
+      const mail = mailer.overdueMail({ ...ticket, concernRows: rows }, { targetDate: fmtDate(item.target), daysOverdue: days, handlers });
+      const sent = await mailer.sendMail({ to: to.join(", "), ...mail });
+      if (!sent.ok) {
+        const failure = { ticketId: item.ticketId, error: sent.error };
+        if (sent.code) failure.code = sent.code;
+        result.errors.push(failure);
+        continue; // no stamp: the next run tries again
+      }
+      const stamp = fmtStamp(lib.nowWall());
+      await lib.writeCells(title, idx, item.row.rowNumber, { [OVERDUE_NOTIFIED]: stamp });
+      lib.setCell(item.row, idx, OVERDUE_NOTIFIED, stamp);
+      result.notified.push(item.ticketId);
+      await logAudit(null, "concern_overdue_notified", item.ticketId, `Overdue notice sent to ${to.join(", ")}`);
+    }
+  } finally {
+    await lease.release();
+  }
+  return result;
+}
+
 /* ---------- access ---------- */
 
 /* Same rule as the menu: super admins, or an admin whose permissions include
@@ -1135,6 +1206,21 @@ async function buildDashboard(refresh, req) {
     if (changed) {
       const again = await fetchTab(response.target).catch(() => null);
       if (isResponseTable(again)) response = { ...response, table: again };
+    }
+  }
+
+  // A concern that passed its target date is reported to the staff once.
+  if (google.isConfigured() && Date.now() - lastOverdueAt > OVERDUE_COOLDOWN_MS) {
+    lastOverdueAt = Date.now();
+    try {
+      const overdue = await processOverdue({ title: await tabTitle(response), budgetMs: OVERDUE_BUDGET_MS });
+      if (overdue.notified && overdue.notified.length) {
+        const again = await fetchTab(response.target).catch(() => null);
+        if (isResponseTable(again)) response = { ...response, table: again };
+      }
+    } catch (e) {
+      // the dashboard must still load when the check itself failed
+      console.warn("[concerns] overdue check failed:", String(e && e.message ? e.message : e));
     }
   }
 
@@ -1204,6 +1290,7 @@ module.exports.processNewTickets = async (req) => {
   const title = await resolveWritableTab();
   return processSheet({ title });
 };
+module.exports.processOverdue = processOverdue; // also used by the daily cron
 
 /* Google can be slow on a cold start; keep the function alive a little longer. */
 module.exports.config = { maxDuration: 30 };

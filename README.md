@@ -93,6 +93,8 @@ With the service account connected (see the next section) staff can also **updat
    - **View** on an attachment (the student's upload, the additional proof) shows the file inside the ticket window, through Drive's preview or as the picture itself. "Open in a new tab" is always next to it.
 4. New answers are picked up whenever the dashboard is opened or refreshed, and by a daily cron job (`/api/concerns/cron`). A lease makes sure the same answer never becomes two tickets.
 
+**Overdue concerns.** A concern whose target date has passed while it is still open is reported by e-mail: "Ticket #… – Overdue by N days", with the student, the concern, the target date and who can handle it. It goes to the office (`CONCERNS_STAFF_EMAIL`, default `management@actinst.com`) and to the handlers of the concern when the Staff tab holds their e-mail address. The check runs with the daily cron (8 AM) and whenever the dashboard is opened (at most every 5 minutes per server), so a warning is not lost. Each ticket is reported once: the column `Overdue Notified At` remembers it and the Manage window shows it as "Overdue Notice Sent". A warning that could not be sent is tried again on the next run.
+
 **E-mail** is sent through the Gmail API as `management@actinst.com` with the display name "ACTI Student Support Team" (`CONCERNS_FROM_NAME` changes it). The footer asks the student to reply with the ticket number; replies go to the sender unless `CONCERNS_REPLY_TO` is set.
 
 The layout is the ACTI letterhead: the seal, "ACTI, INC.", the institute name and a teal rule, then the greeting, the heading, the ticket number, the status, the staff message, a table of the ticket's concerns with their processing times, the ticket details and the sign-off, in Poppins. The seal is loaded from `<CONCERNS_PUBLIC_URL>/assets/acti-logo.png` (`CONCERNS_LOGO_URL` overrides it; with no public address the header is text only). Mail apps that do not load web fonts (Gmail, Outlook) show their own sans-serif instead of Poppins.
@@ -192,7 +194,7 @@ If Google answers `unauthorized_client` here, the service account's Client ID wi
 | `CONCERNS_PUBLIC_URL` | the public address of this system, e.g. `https://controlcenter-kappa.vercel.app` — used for the upload links |
 | `CONCERNS_DRIVE_FOLDER_ID` | optional; the proofs folder (defaults to the ACTI folder) |
 | `CONCERNS_LINK_SECRET` | optional; a random string that signs the upload links |
-| `CONCERNS_STAFF_EMAIL` | optional; where the "a student replied" notice goes (default `management@actinst.com`) |
+| `CONCERNS_STAFF_EMAIL` | optional; where the "a student replied" notice and the overdue warning go (default `management@actinst.com`) |
 | `CRON_SECRET` | protects `/api/concerns/cron` (Vercel sends it automatically) and `/api/google/connect` (required for the connect flow) |
 
 **5. Turn off the Apps Script triggers** that used to create and e-mail tickets, so nothing is done twice: open the sheet → **Extensions → Apps Script → Triggers** (clock icon) → delete the triggers. The script's code can stay.
@@ -203,7 +205,7 @@ If Google answers `unauthorized_client` here, the service account's Client ID wi
 
 The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel plan allows. On a Pro plan the schedule can be made more frequent, for example every 10 minutes (`*/10 * * * *`).
 
-**What the system adds to the sheet:** the columns it manages (`Ticket ID`, `Status`, `Processing Time`, `Target Date`, `Message to Student`, `Status Updated`, `Last Email Sent`, `Last Notified Status`, `Resolved By`, `Resolved At`, `Complexity`, `Additional Proof`, `Proof Received`, `Resolution Attachment`, `SLA Paused At`, `Message from Student`). Missing columns are added automatically. Existing tickets are adopted on the first run and are never e-mailed.
+**What the system adds to the sheet:** the columns it manages (`Ticket ID`, `Status`, `Processing Time`, `Target Date`, `Message to Student`, `Status Updated`, `Last Email Sent`, `Last Notified Status`, `Resolved By`, `Resolved At`, `Complexity`, `Additional Proof`, `Proof Received`, `Resolution Attachment`, `SLA Paused At`, `Message from Student`, `Overdue Notified At`). Missing columns are added automatically. Existing tickets are adopted on the first run and are never e-mailed.
 
 | Resource | Link |
 |---|---|

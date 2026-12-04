@@ -6,7 +6,8 @@
    Turns new answers in the sheet into tickets and sends the "we received your
    concern" e-mail even when nobody has opened the dashboard yet. The dashboard
    does the same check when it loads, and a lease makes sure the two never
-   create a ticket twice.
+   create a ticket twice. The same run warns the staff about concerns that
+   passed their target date.
 
    Set CRON_SECRET in Vercel to lock this endpoint (Vercel then sends
    "Authorization: Bearer <CRON_SECRET>" automatically).
@@ -23,12 +24,18 @@ module.exports = async (req, res) => {
     return json(res, 401, { error: "Unauthorized" });
   }
 
-  try {
-    const result = await concerns.processNewTickets(req);
-    return json(res, 200, { ok: true, result });
-  } catch (e) {
-    return json(res, 500, { error: "Processing failed", detail: String(e && e.message ? e.message : e) });
-  }
+  let result;
+  let failure = null;
+  try { result = await concerns.processNewTickets(req); }
+  catch (e) { failure = e; result = { error: String(e && e.message ? e.message : e) }; }
+
+  // a concern that passed its target date is reported to the staff once
+  let overdue;
+  try { overdue = await concerns.processOverdue(); }
+  catch (e) { overdue = { error: String(e && e.message ? e.message : e) }; }
+
+  if (failure) return json(res, 500, { error: "Processing failed", detail: String(failure && failure.message ? failure.message : failure), overdue });
+  return json(res, 200, { ok: true, result, overdue });
 };
 
 module.exports.config = { maxDuration: 60 };

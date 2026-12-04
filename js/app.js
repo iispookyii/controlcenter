@@ -5651,6 +5651,7 @@ function appConcernsDetail(ticketId) {
           ${row("Urgency (system)", escapeHtml(concernsUrgencyText(r)))}
           ${row("Status Updated", r.statusUpdated ? escapeHtml(r.statusUpdated) : "")}
           ${row("Last Email Sent", r.lastEmailSent ? escapeHtml(r.lastEmailSent) : "")}
+          ${row("Overdue Notice Sent", r.overdueNotified ? escapeHtml(r.overdueNotified) : "")}
           ${row("Message to Student", r.message ? escapeHtml(r.message) : "", true)}
           ${row("Message from Student", r.studentReply ? escapeHtml(r.studentReply) : "", true)}
           ${row("Additional Proof", r.additionalProof && r.additionalProof.length ? concernsLinks(r.additionalProof, true) : "")}
