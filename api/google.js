@@ -1,0 +1,269 @@
+/* ==========================================================================
+   CONTROL CENTER — Gmail OAuth connect flow (operator only, one time)
+
+     GET /api/google/connect?key=<CRON_SECRET>     -> Google's consent screen
+     GET /api/google/callback?code=...&state=...   -> shows the refresh token once
+
+   The refresh token lets this system send the Student Concerns notices from
+   management@actinst.com without a Workspace admin. Put it in Vercel as
+   GOOGLE_OAUTH_REFRESH_TOKEN, then redeploy.
+
+   Environment:
+     CRON_SECRET                 guards /api/google/connect (required)
+     GOOGLE_OAUTH_CLIENT_ID      OAuth web client id
+     GOOGLE_OAUTH_CLIENT_SECRET  OAuth web client secret
+     GOOGLE_OAUTH_REDIRECT_URI   optional; defaults to <this site>/api/google/callback
+     GOOGLE_SENDER_EMAIL         only used to warn when another account consented
+     GOOGLE_TOKEN_URL / GOOGLE_API_BASE   internal: test overrides
+
+   Nothing secret is ever written to the logs or to the database.
+   ========================================================================== */
+
+const crypto = require("crypto");
+const { json } = require("./_lib");
+
+const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const TOKEN_URL = String(process.env.GOOGLE_TOKEN_URL || "https://oauth2.googleapis.com/token").trim();
+const API_BASE = String(process.env.GOOGLE_API_BASE || "https://www.googleapis.com").replace(/\/+$/, "");
+const SCOPE = "https://www.googleapis.com/auth/gmail.send";
+const STATE_TTL_MS = 15 * 60 * 1000;
+const TIMEOUT_MS = 20000;
+
+const secret = () => String(process.env.CRON_SECRET || process.env.CONCERNS_CRON_SECRET || "").trim();
+
+/* Constant-time comparison for the key and the state signature */
+function same(a, b) {
+  const x = Buffer.from(String(a === null || a === undefined ? "" : a), "utf8");
+  const y = Buffer.from(String(b === null || b === undefined ? "" : b), "utf8");
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+const esc = (value) => String(value === null || value === undefined ? "" : value)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/* Must be exactly the URI registered for the OAuth client in Google Cloud */
+function redirectUri(req) {
+  const fixed = String(process.env.GOOGLE_OAUTH_REDIRECT_URI || "").trim();
+  if (fixed) return fixed;
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  let proto = String(req.headers["x-forwarded-proto"] || "https").split(",")[0].trim().toLowerCase();
+  if (proto !== "https" && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) proto = "https";
+  return `${proto}://${host}/api/google/callback`;
+}
+
+/* state = base64url({ n: nonce, t: issued, r: redirectUri }) + "." + HMAC(CRON_SECRET).
+   Signed instead of kept in memory, so it survives a restart or another instance. */
+function signState(payload) {
+  const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const signature = crypto.createHmac("sha256", secret()).update(body).digest("base64url");
+  return `${body}.${signature}`;
+}
+
+function verifyState(state) {
+  const key = secret();
+  const parts = String(state || "").split(".");
+  if (!key || parts.length !== 2) return null;
+  const expected = crypto.createHmac("sha256", key).update(parts[0]).digest("base64url");
+  if (!same(parts[1], expected)) return null;
+  let payload;
+  try { payload = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); }
+  catch (_) { return null; }
+  if (!payload || typeof payload !== "object") return null;
+  if (!payload.n || !payload.r || !Number.isFinite(payload.t)) return null;
+  const age = Date.now() - payload.t;
+  if (age > STATE_TTL_MS || age < -60000) return null;
+  return payload;
+}
+
+async function fetchJson(url, options) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data: data && typeof data === "object" ? data : {} };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function page(res, status, title, bodyHtml) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  res.end(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>${esc(title)} — ACTI Control Center</title>
+<style>
+  body { margin: 0; padding: 28px 14px; background: #f4f7f9; color: #0f172a;
+         font: 15px/1.6 "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0;
+         border-radius: 14px; overflow: hidden; }
+  header { background: #0e90a2; color: #fff; padding: 16px 22px; }
+  header h1 { margin: 0; font-size: 19px; font-weight: 600; }
+  section { padding: 22px; }
+  p { margin: 0 0 12px; }
+  code { background: #f1f5f9; border-radius: 4px; padding: 1px 5px; font-size: 13px; }
+  textarea { width: 100%; box-sizing: border-box; font: 13px/1.5 ui-monospace, Consolas, monospace;
+             padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc;
+             word-break: break-all; resize: vertical; }
+  button { margin-top: 10px; background: #0e90a2; color: #fff; border: 0; border-radius: 8px;
+           padding: 9px 16px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .warn { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; border-radius: 8px; padding: 10px 12px; }
+  .hint { color: #64748b; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>${esc(title)}</h1></header>
+  <section>${bodyHtml}</section>
+</main>
+</body>
+</html>`);
+}
+
+/* ---------- GET /api/google/connect ---------- */
+
+function connect(req, res, url) {
+  const key = secret();
+  if (!key) return json(res, 404, { error: "Not found" });
+  if (!same(url.searchParams.get("key"), key)) return json(res, 401, { error: "Unauthorized" });
+
+  const clientId = String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
+  const clientSecret = String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
+  if (!clientId || !clientSecret) {
+    return json(res, 503, {
+      error: "The Google OAuth client is not configured",
+      detail: "Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in Vercel, then redeploy."
+    });
+  }
+
+  const redirect = redirectUri(req);
+  const state = signState({ n: crypto.randomBytes(32).toString("hex"), t: Date.now(), r: redirect });
+  const auth = new URL(AUTH_URL);
+  auth.search = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirect,
+    response_type: "code",
+    scope: SCOPE,
+    access_type: "offline",   // required: without it Google returns no refresh token
+    prompt: "consent",        // required: always ask, so a new refresh token is issued
+    state
+  }).toString();
+
+  if (url.searchParams.get("dry") === "1") {
+    return json(res, 200, { ok: true, redirectUri: redirect, scope: SCOPE, authUrl: auth.toString() });
+  }
+  res.statusCode = 302;
+  res.setHeader("Location", auth.toString());
+  res.setHeader("Cache-Control", "no-store");
+  return res.end();
+}
+
+/* ---------- GET /api/google/callback ---------- */
+
+async function callback(req, res, url) {
+  const denied = url.searchParams.get("error");
+  if (denied) {
+    return page(res, 400, "Authorization was not completed",
+      `<p>Google returned: <code>${esc(denied)}</code>.</p>
+       <p>Start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code> and sign in as management@actinst.com.</p>`);
+  }
+
+  const payload = verifyState(url.searchParams.get("state"));
+  if (!payload) {
+    return page(res, 400, "This link is not valid anymore",
+      `<p>The request could not be verified, or it is older than 15 minutes.</p>
+       <p>Start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code>.</p>`);
+  }
+
+  const code = url.searchParams.get("code") || "";
+  if (!code) {
+    return page(res, 400, "Missing authorization code",
+      `<p>Start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code>.</p>`);
+  }
+
+  const exchanged = await fetchJson(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      client_id: String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim(),
+      client_secret: String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim(),
+      redirect_uri: payload.r   // exactly the URI used in the consent request
+    }).toString()
+  });
+  const token = exchanged.data;
+  if (!exchanged.ok || !token.access_token) {
+    const reason = token.error_description || token.error || `HTTP ${exchanged.status}`;
+    return page(res, 502, "Google did not return a token",
+      `<p>${esc(reason)}</p>
+       <p>Check the Client ID and Client secret in Vercel, and the redirect URI in Google Cloud
+          (<code>${esc(payload.r)}</code>), then start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code>.</p>`);
+  }
+
+  const refreshToken = String(token.refresh_token || "");
+  if (!refreshToken) {
+    return page(res, 200, "No refresh token was returned",
+      `<p>Google only issues a refresh token the first time an account authorizes the app.</p>
+       <p>Open <a href="https://myaccount.google.com/permissions" rel="noreferrer noopener" target="_blank">myaccount.google.com/permissions</a>
+          as management@actinst.com, remove <strong>ACTI Control Center</strong>, then run
+          <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code> again.</p>`);
+  }
+
+  // Which mailbox consented? (gmail.send is enough for this lookup.)
+  let who = "";
+  try {
+    const me = await fetchJson(`${API_BASE}/gmail/v1/users/me/profile`, {
+      headers: { Authorization: `Bearer ${token.access_token}` }
+    });
+    if (me.ok) who = String(me.data.emailAddress || "");
+  } catch (_) { /* the token is still valid; the name is only a hint */ }
+
+  const sender = String(process.env.GOOGLE_SENDER_EMAIL || "").trim();
+  const mismatch = who && sender && who.toLowerCase() !== sender.toLowerCase()
+    ? `<p class="warn">This token belongs to <strong>${esc(who)}</strong>, but the notices are configured to be sent from
+         <strong>${esc(sender)}</strong>. Gmail sends as the account that consented, so run the connect link again
+         while signed in as ${esc(sender)}.</p>`
+    : "";
+
+  return page(res, 200, "Refresh token",
+    `<p>Copy this value into Vercel → Project → Settings → Environment Variables as
+        <code>GOOGLE_OAUTH_REFRESH_TOKEN</code> (Production, Preview and Development), then redeploy.</p>
+     <textarea id="refreshToken" rows="4" readonly spellcheck="false">${esc(refreshToken)}</textarea>
+     <button type="button" onclick="var t=document.getElementById('refreshToken');t.select();t.setSelectionRange(0,t.value.length);
+       if(navigator.clipboard){navigator.clipboard.writeText(t.value);}else{document.execCommand('copy');}
+       this.textContent='Copied';">Copy</button>
+     ${mismatch}
+     <p class="hint" style="margin-top:14px;">Authorized account: <strong>${esc(who || "unknown")}</strong> ·
+        Scope: <code>gmail.send</code></p>
+     <p class="hint">This page shows the token only once. Reloading it will not show it again, and it is not stored anywhere.
+        If it is lost or revoked, run <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code> again.</p>`);
+}
+
+/* ---------- route ---------- */
+
+module.exports = async (req, res) => {
+  if (req.method !== "GET") return json(res, 405, { error: "Method not allowed" });
+
+  let url;
+  try { url = new URL(req.url || "/api/google", "http://localhost"); }
+  catch (_) { return json(res, 400, { error: "Bad request" }); }
+
+  const path = url.pathname.replace(/\/+$/, "");
+  try {
+    if (path === "/api/google/connect") return connect(req, res, url);
+    if (path === "/api/google/callback") return await callback(req, res, url);
+  } catch (_) {
+    // never echo the error: a failure here can carry the code or the token
+    return json(res, 500, { error: "The connect flow failed. Start again from /api/google/connect." });
+  }
+  return json(res, 404, { error: "Not found" });
+};

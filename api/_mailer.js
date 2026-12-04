@@ -2,8 +2,9 @@
    CONTROL CENTER — Student Concerns e-mail (no dependencies)
 
    Sends as the Workspace mailbox in GOOGLE_SENDER_EMAIL (for example
-   management@actinst.com) through the Gmail API, using the same service
-   account that writes to the Sheet. The messages are automated notices:
+   management@actinst.com) through the Gmail API: with the user's OAuth
+   refresh token when it is set, otherwise with the service account that
+   writes to the Sheet (legacy). The messages are automated notices:
    the From name says "No Reply" and the body asks the student not to reply.
 
    Environment (optional):
@@ -78,18 +79,28 @@ function base64url(value) {
   return Buffer.from(value, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/* Returns { ok: true, id } or { ok: false, error } — never throws. */
+/* Returns { ok: true, id } or { ok: false, error, code? } — never throws.
+   code: "gmail_not_configured" | "gmail_reauth_required" | (none) */
 async function sendMail(message) {
   const from = google.senderEmail();
-  if (!google.isConfigured() || !from) {
-    return { ok: false, error: "E-mail is not connected (Google service account or GOOGLE_SENDER_EMAIL is missing)." };
+  if (!from) {
+    return { ok: false, error: "E-mail is not connected (GOOGLE_SENDER_EMAIL is missing).", code: "gmail_not_configured" };
+  }
+  if (google.gmailMode() === "none") {
+    return {
+      ok: false,
+      error: "E-mail is not connected (set GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET and GOOGLE_OAUTH_REFRESH_TOKEN).",
+      code: "gmail_not_configured"
+    };
   }
   try {
     const mime = buildMime({ ...message, from, fromName: FROM_NAME, replyTo: REPLY_TO });
     const sent = await google.gmailSend(base64url(mime));
     return { ok: true, id: sent.id };
   } catch (e) {
-    return { ok: false, error: String(e && e.message ? e.message : e) };
+    const error = String(e && e.message ? e.message : e);
+    const code = e && (e.code === "gmail_reauth_required" || e.code === "gmail_not_configured") ? e.code : "";
+    return code ? { ok: false, error, code } : { ok: false, error };
   }
 }
 

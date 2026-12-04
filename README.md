@@ -25,12 +25,16 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/concerns-upload.js` | Public endpoint behind the "send more proof" link in the e-mail (no sign-in, signed link) |
 | `api/concerns-cron.js` | Scheduled check that turns new form answers into tickets (Vercel Cron) |
 | `api/_concerns.js` | Shared helpers for the three endpoints: dates, ticket numbers, SLA, upload tokens |
-| `api/_google.js` | Google service-account client: Sheets, Drive and Gmail (no dependencies) |
+| `api/_google.js` | Google client (no dependencies): Sheets and Drive with the service account, Gmail with the OAuth refresh token (legacy: service account) |
+| `api/google.js` | One-time Gmail OAuth connect flow: mints the refresh token that sends the Student Concerns e-mail |
 | `api/_mailer.js` | No-reply e-mail templates and MIME builder |
 | `api/_lock.js` | Short-lived lease, so two requests never create the same ticket twice |
 | `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |
 | `js/apiClient.js` | API fetch client with localStorage fallback (works offline) |
 | `vercel.json` | Routes `/api/*` to serverless functions |
+
+### Tests
+`node --test tests/*.test.js` (Node 18+, no dependencies). The suites run the real API code against a local stand-in for Google, so they need no credentials and no network. `tests/` is excluded from the deployment by `.vercelignore`.
 
 ## Database (Supabase)
 The API stores all records in **Supabase (Postgres)** when the environment variables below are set. Without them it falls back to `db.json` (localhost) or memory (serverless), and the dashboard footer shows **"No database — connect Supabase"**.
@@ -106,21 +110,46 @@ One-time setup so the system can write tickets to the sheet, upload proofs to Dr
 - Sheet → **Share** → add the service account's `client_email` as **Editor**.
 - Drive proofs folder → **Share** → add the same address as **Editor**.
 
-**3. Allow sending as management@actinst.com**
+**3. Allow sending as management@actinst.com (Gmail OAuth)**
+
+The e-mail is sent by `management@actinst.com` itself through a user OAuth refresh token, so no Workspace super admin is needed. The service account from step 1 keeps writing to the Sheet and Drive.
+
+1. Google Cloud → **APIs & Services → OAuth consent screen** (Google Auth Platform):
+   - App name `ACTI Control Center`, audience **External**, authorized domain `acti.ph`, and the home page, privacy policy and terms links (required before publishing).
+   - **Data Access**: add the scope `https://www.googleapis.com/auth/gmail.send` only.
+   - **Audience → Publish app**, so the status is **In production**. In *Testing* the refresh token expires after 7 days. Verification is not required for internal use; the consent screen shows "Google hasn't verified this app" and the 100-user cap applies.
+2. **Clients → Create client → Web application** → name `controlcenter-web` → Authorized redirect URI `https://controlcenter.acti.ph/api/google/callback` → **Create**. Copy the **Client ID** and **Client secret**.
+3. Vercel → Environment Variables (Production, Preview, Development): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` and `CRON_SECRET`, then redeploy.
+4. Open `https://controlcenter.acti.ph/api/google/connect?key=<CRON_SECRET>` while signed in to Google as **management@actinst.com**. On the warning screen choose **Advanced → Go to ACTI Control Center (unsafe) → Continue**.
+5. The page shows the refresh token **once**. Copy it into Vercel as `GOOGLE_OAUTH_REFRESH_TOKEN` (all three environments) and redeploy.
+
+If sending later fails with "Google access has expired or was revoked" (for example after a password change), repeat steps 4–5.
+
+<details>
+<summary>Legacy alternative: service account + domain-wide delegation (rollback)</summary>
+
+When `GOOGLE_OAUTH_REFRESH_TOKEN` is not set, the system sends through the service account as before:
+
 1. In the service account's **Advanced settings**, turn on **Domain-wide delegation**.
 2. A Google Workspace super admin for `actinst.com` opens [admin.google.com](https://admin.google.com) → **Security → Access and data control → API controls → Domain-wide delegation → Manage domain-wide delegation → Add new**.
 3. Client ID: the service account's client ID. OAuth scope: `https://www.googleapis.com/auth/gmail.send`.
+
+</details>
 
 **4. Vercel environment variables** (Project → Settings → Environment Variables, then redeploy)
 
 | Variable | Value |
 |---|---|
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | the whole key file as one line (or `GOOGLE_SERVICE_ACCOUNT_EMAIL` + `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`) |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | the whole key file as one line (or `GOOGLE_SERVICE_ACCOUNT_EMAIL` + `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`) — Sheet and Drive |
 | `GOOGLE_SENDER_EMAIL` | `management@actinst.com` |
+| `GOOGLE_OAUTH_CLIENT_ID` | Client ID of the OAuth web client — e-mail |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Client secret of the OAuth web client — e-mail |
+| `GOOGLE_OAUTH_REFRESH_TOKEN` | from `/api/google/connect?key=<CRON_SECRET>` (step 3.5) — e-mail |
+| `GOOGLE_OAUTH_REDIRECT_URI` | optional; defaults to `<this site>/api/google/callback` |
 | `CONCERNS_PUBLIC_URL` | the public address of this system, e.g. `https://controlcenter-kappa.vercel.app` — used for the upload links |
 | `CONCERNS_DRIVE_FOLDER_ID` | optional; the proofs folder (defaults to the ACTI folder) |
 | `CONCERNS_LINK_SECRET` | optional; a random string that signs the upload links |
-| `CRON_SECRET` | optional; protects `/api/concerns/cron` (Vercel sends it automatically) |
+| `CRON_SECRET` | protects `/api/concerns/cron` (Vercel sends it automatically) and `/api/google/connect` (required for the connect flow) |
 
 **5. Turn off the Apps Script triggers** that used to create and e-mail tickets, so nothing is done twice: open the sheet → **Extensions → Apps Script → Triggers** (clock icon) → delete the triggers. The script's code can stay.
 

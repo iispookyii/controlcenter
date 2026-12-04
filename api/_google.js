@@ -1,16 +1,24 @@
 /* ==========================================================================
-   CONTROL CENTER — Google service account client (no dependencies)
+   CONTROL CENTER — Google API client (no dependencies)
 
    Used by the Student Concerns module to
-     - write tickets to the Google Sheet   (Sheets API)
-     - upload proofs to Google Drive       (Drive API)
-     - send e-mail as management@actinst.com (Gmail API, domain-wide delegation)
+     - write tickets to the Google Sheet     (Sheets API, service account)
+     - upload proofs to Google Drive         (Drive API, service account)
+     - send e-mail as management@actinst.com (Gmail API)
+
+   E-mail is sent with a user OAuth refresh token when all three GOOGLE_OAUTH_*
+   variables are set (api/google.js mints the token). Without them it falls
+   back to the service account impersonating GOOGLE_SENDER_EMAIL through
+   domain-wide delegation (legacy path, kept for rollback).
 
    Environment (Vercel → Project → Settings → Environment Variables):
      GOOGLE_SERVICE_ACCOUNT_JSON   the whole key file downloaded from Google Cloud
                                    (or GOOGLE_SERVICE_ACCOUNT_EMAIL +
                                     GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY)
      GOOGLE_SENDER_EMAIL           mailbox the e-mails are sent from
+     GOOGLE_OAUTH_CLIENT_ID        OAuth web client id (Gmail sending)
+     GOOGLE_OAUTH_CLIENT_SECRET    OAuth web client secret
+     GOOGLE_OAUTH_REFRESH_TOKEN    refresh token from /api/google/connect
      GOOGLE_TOKEN_URL / GOOGLE_API_BASE   internal: test overrides
 
    One-time Google setup — see README → "Student Concerns: e-mail and status
@@ -235,10 +243,146 @@ async function driveDownload(fileId) {
 
 /* ---------- Gmail ---------- */
 
+/* Typed errors, so api/_mailer.js can tell the staff exactly what to do. */
+class GmailNotConfiguredError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "GmailNotConfiguredError";
+    this.code = "gmail_not_configured";
+  }
+}
+
+class GmailReauthRequired extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "GmailReauthRequired";
+    this.code = "gmail_reauth_required";
+  }
+}
+
+const REAUTH_HINT =
+  "Google access has expired or was revoked. Run /api/google/connect?key=<CRON_SECRET> again " +
+  "and update GOOGLE_OAUTH_REFRESH_TOKEN.";
+
+/* The OAuth web client + the refresh token minted by /api/google/connect */
+function oauthClient() {
+  const clientId = String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
+  const clientSecret = String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
+  const refreshToken = String(process.env.GOOGLE_OAUTH_REFRESH_TOKEN || "").trim();
+  return clientId && clientSecret && refreshToken ? { clientId, clientSecret, refreshToken } : null;
+}
+
+/* "oauth" | "service-account" | "none" */
+function gmailMode() {
+  if (oauthClient()) return "oauth";
+  if (isConfigured() && senderEmail()) return "service-account";
+  return "none";
+}
+
+/* Warm instances reuse the user's access token until shortly before it expires */
+const userTokens = new Map();
+
+function userTokenKey(oauth) {
+  return crypto.createHash("sha256").update(oauth.clientId + "\n" + oauth.refreshToken).digest("hex");
+}
+
+async function httpRequest(url, options) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+    return { ok: res.ok, status: res.status, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* Access token of the authorized user (management@actinst.com) */
+async function getUserAccessToken(force) {
+  const oauth = oauthClient();
+  if (!oauth) {
+    throw new GmailNotConfiguredError(
+      "Google OAuth is not configured (GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REFRESH_TOKEN)."
+    );
+  }
+  const key = userTokenKey(oauth);
+  const cached = userTokens.get(key);
+  if (!force && cached && cached.expiresAt - TOKEN_SKEW_MS > Date.now()) return cached.token;
+
+  const res = await httpRequest(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: oauth.clientId,
+      client_secret: oauth.clientSecret,
+      refresh_token: oauth.refreshToken
+    }).toString()
+  });
+  const data = res.data && typeof res.data === "object" ? res.data : {};
+  if (!res.ok || !data.access_token) {
+    userTokens.delete(key);
+    if (data.error === "invalid_client") {
+      throw googleError("Google sign-in (check GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET)", res.status, data);
+    }
+    if (data.error === "invalid_grant" || res.status === 401) throw new GmailReauthRequired(REAUTH_HINT);
+    throw googleError("Google sign-in", res.status, data);
+  }
+  userTokens.set(key, { token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 });
+  return data.access_token;
+}
+
+/* The mailbox the refresh token belongs to (gmail.send is enough for this) */
+let profile = null; // { key, email }
+async function authorizedUser(key, token) {
+  if (profile && profile.key === key) return profile.email;
+  const res = await httpRequest(`${API_BASE}/gmail/v1/users/me/profile`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const email = res.ok && res.data && res.data.emailAddress ? String(res.data.emailAddress) : "";
+  profile = { key, email };
+  return email;
+}
+
+/* Sends as the authorized user ("me"). From: stays GOOGLE_SENDER_EMAIL. */
+async function gmailSendAsUser(raw, sender) {
+  const key = userTokenKey(oauthClient());
+  let token = await getUserAccessToken(false);
+  let result = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    result = await httpRequest(`${API_BASE}/gmail/v1/users/me/messages/send`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ raw })
+    });
+    if (result.status !== 401) break;
+    if (attempt === 0) { token = await getUserAccessToken(true); continue; } // expired early: refresh once
+    throw new GmailReauthRequired(REAUTH_HINT);
+  }
+  if (!result.ok) throw googleError("/gmail/v1/users/me/messages/send", result.status, result.data);
+
+  // Gmail always sends as the authorized user; say so when it is not the configured sender.
+  const who = await authorizedUser(key, token).catch(() => "");
+  if (who && who.toLowerCase() !== sender.toLowerCase()) {
+    console.warn(`[gmail] The refresh token belongs to ${who}, but GOOGLE_SENDER_EMAIL is ${sender}. Mail is sent as ${who}.`);
+  }
+  return { id: result.data && result.data.id };
+}
+
 /* raw: the whole MIME message, base64url encoded */
 async function gmailSend(raw) {
   const sender = senderEmail();
-  if (!sender) throw new Error("GOOGLE_SENDER_EMAIL is not set");
+  if (!sender) throw new GmailNotConfiguredError("GOOGLE_SENDER_EMAIL is not set");
+  if (oauthClient()) return gmailSendAsUser(raw, sender);
+  if (!isConfigured()) {
+    throw new GmailNotConfiguredError(
+      "Gmail is not configured: set GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET and " +
+      "GOOGLE_OAUTH_REFRESH_TOKEN, or the legacy service-account variables."
+    );
+  }
   const data = await call("/gmail/v1/users/me/messages/send", {
     method: "POST",
     scopes: [SCOPES.gmail],
@@ -251,9 +395,13 @@ async function gmailSend(raw) {
 
 module.exports = {
   SCOPES,
+  GmailNotConfiguredError,
+  GmailReauthRequired,
   credentials,
   isConfigured,
   senderEmail,
+  oauthClient,
+  gmailMode,
   getAccessToken,
   a1,
   encodeRange,
