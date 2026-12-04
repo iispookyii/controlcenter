@@ -63,7 +63,7 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Cash Flow** | Money-in / money-out statement |
 | **Auto Payroll** | Auto-computes gross/deductions/net for permanent staff |
 | **Blogger** | Create/update/view posts + QR code per post |
-| **Leave** | Online filing + leave balance (permanent); contractual file-only; admin approve/reject |
+| **File Leave** | Online filing, requests for approval, and the **staff list** (enroll / edit / remove staff and their leave balance). Staff Enrollment is no longer a separate menu item: its roster is the "Staff List & Leave Balances" tab, and `#/staff` still opens that tab. The built-in admin accounts are not listed as staff |
 | **Overtime** | OT / offset requests |
 | **Invoices** | Create/track client invoices |
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |

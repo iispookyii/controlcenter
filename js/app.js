@@ -64,7 +64,7 @@ let currentModule = 'dashboard';
 let previousModule = null;
 
 // Tab States for Multi-Tab Modules
-let leaveActiveTab = 'file'; // 'file' | 'approval' | 'balances' | 'my'
+let leaveActiveTab = 'file'; // 'file' | 'approval' | 'staff' | 'my'
 let invoiceActiveTab = 'portal'; // 'portal' | 'requests' | 'register'
 let taskActiveFilter = 'boxes'; // 'boxes' | 'my' | 'all'
 
@@ -557,9 +557,13 @@ function hasModuleAccess(key) {
   if (!currentUser) return false;
   // The Dashboard is available to every signed-in user
   if (key === "dashboard") return true;
+  // Staff Enrollment is now the staff list inside File Leave
+  if (key === "staff") key = "leave";
   const adminRec = (state.admins || []).find(a => a.email.toLowerCase() === currentUser.email.toLowerCase());
   if (adminRec) {
     if (!adminRec.permissions || adminRec.permissions.includes("*") || adminRec.permissions.length === 0) return true;
+    // An admin who could open Staff Enrollment before keeps the merged page
+    if (key === "leave") return adminRec.permissions.includes("leave") || adminRec.permissions.includes("staff");
     return adminRec.permissions.includes(key);
   }
   return ["dashboard", "leave", "overtime", "tasks", "invoice"].includes(key);
@@ -614,12 +618,11 @@ const MODULES = [
   { key: "cashflow", label: "Cash Flow + SOA", hash: "#/cashflow", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 6v12M17 10h-7a2.5 2.5 0 000 5h5a2.5 2.5 0 010 5H7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "payroll", label: "Auto Payroll", hash: "#/autopayroll", svg: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="2" y1="10" x2="22" y2="10" stroke="currentColor" stroke-width="2.2"/><circle cx="7" cy="15" r="1" fill="currentColor"/></svg>' },
   { key: "blogger", label: "Blogger Automation", hash: "#/blogger", svg: '<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
-  { key: "leave", label: "Online Leave", hash: "#/onlineleavefiling", svg: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="2" x2="16" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="8" y1="2" x2="8" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2.2"/></svg>' },
+  { key: "leave", label: "File Leave", hash: "#/onlineleavefiling", svg: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="2" x2="16" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="8" y1="2" x2="8" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "overtime", label: "Overtime", hash: "#/overtime", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><polyline points="12 6 12 12 16 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "invoice", label: "Student Invoices & Refunds", hash: "#/invoice", svg: '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="13" x2="8" y2="13" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="17" x2="8" y2="17" stroke="currentColor" stroke-width="2.2"/><polyline points="10 9 9 9 8 9" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "studentconcerns", label: "Student Concerns", hash: "#/studentconcerns", svg: ICONS.concerns },
   { key: "tasks", label: "Staff Daily Tasks", hash: "#/tasks", svg: '<svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
-  { key: "staff", label: "Staff Enrollment", hash: "#/staff", svg: '<svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="9" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "controls", label: "Controls Checklist", hash: "#/controls", svg: '<svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "audit", label: "Audit Logs", hash: "#/audit", svg: '<svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
   { key: "admin", label: "Admins & Permissions", hash: "#/admin", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M6 20v-2a6 6 0 0112 0v2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="19" y1="11" x2="23" y2="11" stroke="currentColor" stroke-width="2.2"/></svg>' }
@@ -680,6 +683,8 @@ function setActiveNav(key) {
 }
 
 function renderModule(key) {
+  // Staff Enrollment is now the staff list inside File Leave
+  if (key === "staff") { leaveActiveTab = "staff"; key = "leave"; }
   if (!hasModuleAccess(key)) {
     const content = $q("#appContent");
     if (content) {
@@ -701,12 +706,11 @@ function renderModule(key) {
     cashflow: "Cash Flow + SOA",
     payroll: "Auto Payroll",
     blogger: "Blogger Automation",
-    leave: "Online Leave Filing",
+    leave: "File Leave",
     overtime: "Overtime / Offset",
     invoice: "Student Invoices & Refunds",
     studentconcerns: "Student Concerns",
     tasks: "Staff Daily Tasks",
-    staff: "Staff Enrollment",
     controls: "Controls Checklist",
     audit: "Audit Logs",
     admin: "Admins & Permissions"
@@ -726,7 +730,6 @@ function renderModule(key) {
   else if (key === "invoice") renderInvoice(content);
   else if (key === "studentconcerns") renderConcerns(content);
   else if (key === "tasks") renderTasks(content);
-  else if (key === "staff") renderStaff(content);
   else if (key === "controls") renderControls(content);
   else if (key === "audit") renderAudit(content);
   else if (key === "admin") renderAdmin(content);
@@ -1694,7 +1697,7 @@ function renderLeave(el) {
   el.innerHTML = `
     <div class="module-header">
       <div>
-        <h2>Online Leave Filing</h2>
+        <h2>File Leave</h2>
         <div class="sub">Accounting Certification and Training Institute, Inc. • Cauayan City, Isabela (Policy: 5 leave days per year)</div>
       </div>
       <div class="card-actions">
@@ -1713,8 +1716,8 @@ function renderLeave(el) {
         <span>⏳ Requests for Approval</span>
         ${pendingCount > 0 ? `<span class="badge badge-warning" style="padding:2px 6px;font-size:0.68rem;">${pendingCount}</span>` : ''}
       </button>
-      <button class="tab-btn ${leaveActiveTab === 'balances' ? 'active' : ''}" onclick="appSwitchLeaveTab('balances')">
-        <span>👥 Total Leave per Employee (5/yr)</span>
+      <button class="tab-btn ${leaveActiveTab === 'staff' ? 'active' : ''}" onclick="appSwitchLeaveTab('staff')">
+        <span>👥 Staff List &amp; Leave Balances</span>
       </button>
       <button class="tab-btn ${leaveActiveTab === 'my' ? 'active' : ''}" onclick="appSwitchLeaveTab('my')">
         <span>📋 My Filed Leaves (${myLeaves.length})</span>
@@ -1900,11 +1903,8 @@ function renderLeaveTabBody() {
     container.innerHTML = `
       <div class="acti-paper-wrapper">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span style="font-size:0.78rem;font-weight:600;color:var(--ink);">Fill / Load Staff:</span>
-            <select id="paperEmpQuickSelect" onchange="appOnPaperEmpSelect(this.value)" style="padding:4px 8px;font-size:0.78rem;border-radius:6px;border:1px solid #cbd5e1;">
-              ${state.employees.map(e => `<option value="${e.id}" ${e.name === defaultEmpName ? 'selected' : ''}>${escapeHtml(e.name)} (${escapeHtml(e.designation || e.type)})</option>`).join("")}
-            </select>
+          <div id="paperStaffPicker" style="display:flex;align-items:center;gap:8px;">
+            ${paperStaffPickerHtml()}
           </div>
           <div style="display:flex;gap:6px;">
             <button type="button" class="btn-sm" onclick="appResetPaperLeaveForm()">Reset Form</button>
@@ -2216,57 +2216,61 @@ function renderLeaveTabBody() {
         </div>
       </div>
     `;
-  } else if (leaveActiveTab === "balances") {
+  } else if (leaveActiveTab === "staff") {
     const pendingAdj = (state.balanceAdjustments || []).filter(a => a.status === "pending");
+    const roster = staffRoster();
+    const canManage = isAdmin();
 
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <h3>Total Leave Entitlement &amp; Balances per Employee (5 Days / Year)</h3>
+          <h3>Enrolled Staff Roster</h3>
           <div class="card-actions">
             ${isSuperAdmin() ? `<span class="badge badge-success" style="font-size:0.7rem;">Super Admin Edit Control Active</span>` : (isSupervisor() ? `<span class="badge badge-info" style="font-size:0.7rem;">Supervisor (Requires Manager Approval)</span>` : '')}
+            ${canManage ? `<button class="btn-sm teal" onclick="appOpenStaffModal()">+ Enroll Staff</button>` : ''}
           </div>
         </div>
         <div class="card-body">
           <table>
             <thead>
               <tr>
-                <th>Employee Name</th>
+                <th>Name</th>
                 <th>Email</th>
                 <th>Designation</th>
-                <th>Contract Start</th>
-                <th>Permanent Date</th>
-                <th>Annual Entitlement</th>
-                <th>Remaining Balance</th>
+                <th>Contact</th>
                 <th>Status</th>
-                <th style="text-align:center;">Actions</th>
+                <th>Joined</th>
+                <th>Leave Balance</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              ${state.employees.map(emp => {
+              ${roster.map(emp => {
+                const dates = `Contract start: ${fmtDate(emp.contractStartDate || emp.joinDate)} · Permanent: ${fmtDate(emp.permanentDate || emp.joinDate)}`;
+                const balanceBtn = isSuperAdmin()
+                  ? `<button class="btn-sm" onclick="appAdjustLeaveBalanceSuperAdmin('${emp.id}')" title="Adjust the remaining leave balance" style="padding:3px 6px;font-size:0.72rem;">Balance</button>`
+                  : (isSupervisor() ? `<button class="btn-sm" onclick="appProposeLeaveBalanceSupervisor('${emp.id}')" title="Propose a leave balance (needs manager approval)" style="padding:3px 6px;font-size:0.72rem;">Propose</button>` : '');
                 return `
                   <tr>
                     <td><strong>${escapeHtml(emp.name)}</strong></td>
                     <td>${escapeHtml(emp.email)}</td>
                     <td><span class="badge badge-info" style="text-transform:none;">${escapeHtml(emp.designation || emp.type)}</span></td>
-                    <td>${fmtDate(emp.contractStartDate || emp.joinDate)}</td>
-                    <td>${fmtDate(emp.permanentDate || emp.joinDate)}</td>
-                    <td><strong>5 days</strong> / year</td>
-                    <td><strong style="color:var(--teal-dark);font-size:0.95rem;">${emp.leaveBalance != null ? emp.leaveBalance : 5}</strong> days</td>
+                    <td>${escapeHtml(emp.contactNumber || 'N/A')}</td>
                     <td><span class="badge ${emp.status === 'Active' ? 'badge-bg' : 'badge-error'}">${escapeHtml(emp.status)}</span></td>
-                    <td style="text-align:center;">
-                      <div style="display:flex;align-items:center;gap:6px;justify-content:center;">
-                        <button class="btn-icon-table btn-icon-edit" onclick="appAdjustLeaveBalanceSuperAdmin('${emp.id}')" title="Edit Leave Balance / Staff">
-                          <svg viewBox="0 0 24 24" width="14" height="14"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                        </button>
-                        <button class="btn-icon-table btn-icon-delete" onclick="appDeleteStaff('${emp.id}')" title="Delete Staff">
-                          <svg viewBox="0 0 24 24" width="14" height="14"><polyline points="3 6 5 6 21 6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-                        </button>
+                    <td title="${escapeHtml(dates)}">${fmtDate(emp.joinDate)}</td>
+                    <td><strong style="color:var(--teal-dark);">${emp.leaveBalance != null ? emp.leaveBalance : 5}</strong> / 5 days</td>
+                    <td>
+                      <div style="display:flex;align-items:center;gap:6px;">
+                        ${balanceBtn}
+                        ${canManage ? `
+                          <button class="btn-sm" onclick="appEditStaff('${emp.id}')" style="padding:3px 6px;font-size:0.72rem;">Edit</button>
+                          <button class="btn-sm" onclick="appDeleteStaff('${emp.id}')" style="padding:3px 6px;font-size:0.72rem;color:var(--error);">Delete</button>
+                        ` : `<span style="font-size:0.75rem;color:var(--ink-dim);">View only</span>`}
                       </div>
                     </td>
                   </tr>
                 `;
-              }).join("")}
+              }).join("") || `<tr><td colspan="8" style="text-align:center;color:var(--ink-dim);padding:20px;">No staff enrolled yet.${canManage ? " Use <strong>+ Enroll Staff</strong> to add one." : ""}</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -2373,6 +2377,33 @@ function appOnPaperEmpSelect(empId) {
   if ($q("#pContact") && emp.contactNumber) $q("#pContact").value = emp.contactNumber;
   if ($q("#pSigEmpName")) $q("#pSigEmpName").value = emp.name;
   if ($q("#pConformeSig")) $q("#pConformeSig").value = emp.name;
+}
+
+/* "Fill / Load Staff" on the leave form: the same staff list as the roster.
+   The built-in admin accounts are not staff, so they are not offered here. */
+function paperStaffPickerHtml() {
+  const myEmp = currentUser ? state.employees.find(e => e.email.toLowerCase() === currentUser.email.toLowerCase()) : null;
+  const defaultEmpName = myEmp ? myEmp.name : (currentUser ? currentUser.name : "");
+  const roster = staffRoster();
+  if (!roster.length) {
+    return `
+      <span style="font-size:0.78rem;color:var(--ink-dim);">No staff enrolled yet.</span>
+      ${isAdmin() ? `<button type="button" class="btn-sm teal" onclick="appOpenStaffModal()">+ Enroll Staff</button>` : ""}
+    `;
+  }
+  const hasDefault = roster.some(e => e.name === defaultEmpName);
+  return `
+    <span style="font-size:0.78rem;font-weight:600;color:var(--ink);">Fill / Load Staff:</span>
+    <select id="paperEmpQuickSelect" onchange="appOnPaperEmpSelect(this.value)" style="padding:4px 8px;font-size:0.78rem;border-radius:6px;border:1px solid #cbd5e1;">
+      ${hasDefault ? "" : `<option value="" selected disabled>— Select staff —</option>`}
+      ${roster.map(e => `<option value="${e.id}" ${e.name === defaultEmpName ? 'selected' : ''}>${escapeHtml(e.name)} (${escapeHtml(e.designation || e.type)})</option>`).join("")}
+    </select>
+  `;
+}
+
+function refreshPaperStaffPicker() {
+  const box = $q("#paperStaffPicker");
+  if (box) box.innerHTML = paperStaffPickerHtml();
 }
 
 function appPaperToggleType(val) {
@@ -4174,7 +4205,7 @@ function renderAdmin(el) {
   t.innerHTML = admins.map(a => {
     const isSuper = SUPER_ADMINS.includes(a.email.toLowerCase());
     const blocked = a.status === "blocked";
-    const permSummary = isSuper ? "All Menus (Full Access)" : (a.permissions && a.permissions.length ? a.permissions.join(", ") : "All Menus");
+    const permSummary = isSuper ? "All Menus (Full Access)" : (a.permissions && a.permissions.length ? a.permissions.map(k => (k === "staff" ? "leave" : k)).join(", ") : "All Menus");
 
     return `<tr>
       <td>${escapeHtml(a.name)}</td>
@@ -4243,7 +4274,8 @@ function appOpenAdminModal() {
 function appEditAdminModal(id) {
   const admin = (state.admins || []).find(a => a.id === id);
   if (!admin) return;
-  const currentPerms = admin.permissions || MODULES.map(m => m.key);
+  // Staff Enrollment is now part of File Leave: an admin who had "staff" keeps the page
+  const currentPerms = (admin.permissions || MODULES.map(m => m.key)).map(k => (k === "staff" ? "leave" : k));
 
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
@@ -4344,51 +4376,20 @@ async function appDeleteAdmin(id) {
 }
 
 /* ==========================================================================
-   MODULE: STAFF ENROLLMENT
+   STAFF ROSTER (a tab of File Leave)
+   Enroll, edit and remove staff. The built-in admin accounts are not staff:
+   they stay in Admins & Permissions and are left out of this list.
    ========================================================================== */
-function renderStaff(el) {
-  if (!isAdmin()) { el.innerHTML = "<div class='empty-state'><div class='empty-icon'>🔒</div><h3>Admin access required</h3><p>Only authorized admins can enroll staff.</p></div>"; return; }
-  el.innerHTML = `
-    <div class="module-header">
-      <div>
-        <h2>Staff Enrollment</h2>
-        <div class="sub">Enroll staff into the system. Enrolled staff can file leave (5 days/yr), overtime, and be assigned tasks.</div>
-      </div>
-      <div class="card-actions">
-        <button class="btn-sm teal" onclick="appOpenStaffModal()">+ Enroll Staff</button>
-        <button class="btn-sm" onclick="appNavigateBack()">Back</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header"><h3>Enrolled Staff Roster</h3></div>
-      <div class="card-body">
-        <table>
-          <thead><tr><th>Name</th><th>Email</th><th>Designation</th><th>Contact</th><th>Status</th><th>Joined</th><th>Leave Balance</th><th>Actions</th></tr></thead>
-          <tbody id="staffList"></tbody>
-        </table>
-      </div>
-    </div>
-  `;
-  const t = $q("#staffList");
-  t.innerHTML = state.employees.map(emp => {
-    const isSuper = SUPER_ADMINS.includes(emp.email.toLowerCase());
-    return `<tr>
-      <td><strong>${escapeHtml(emp.name)}</strong></td>
-      <td>${escapeHtml(emp.email)}</td>
-      <td><span class="badge badge-info" style="text-transform:none;">${escapeHtml(emp.designation || emp.type)}</span></td>
-      <td>${escapeHtml(emp.contactNumber || 'N/A')}</td>
-      <td><span class="badge ${emp.status === 'Active' ? 'badge-bg' : 'badge-error'}">${escapeHtml(emp.status)}</span></td>
-      <td>${fmtDate(emp.joinDate)}</td>
-      <td>${emp.leaveBalance != null ? emp.leaveBalance : 5} / 5 days</td>
-      <td>
-        ${isSuper ? "<span style='font-size:0.75rem;color:var(--ink-dim);'>Super Admin</span>" : `
-          <button class="btn-sm" onclick="appEditStaff('${emp.id}')" style="padding:3px 6px;font-size:0.72rem;">Edit</button>
-          <button class="btn-sm" onclick="appDeleteStaff('${emp.id}')" style="padding:3px 6px;font-size:0.72rem;color:var(--error);">Delete</button>
-        `}
-      </td>
-    </tr>`;
-  }).join("");
+function isBuiltInAdmin(emp) {
+  return !!(emp && SUPER_ADMINS.includes(String(emp.email || "").toLowerCase()));
+}
+function staffRoster() {
+  return state.employees.filter(e => !isBuiltInAdmin(e));
+}
+function refreshStaffList() {
+  if (currentModule !== "leave") return;
+  if (leaveActiveTab === "staff") renderLeaveTabBody();
+  else if (leaveActiveTab === "file") refreshPaperStaffPicker();
 }
 
 function appOpenStaffModal(empId) {
@@ -4476,7 +4477,7 @@ async function appSaveStaff(empId) {
   } catch (errMsg) { alert(errMsg); return; }
   const mod = $q(".modal-overlay");
   if (mod) mod.remove();
-  renderStaff($q("#appContent"));
+  refreshStaffList();
 }
 
 async function appEditStaff(id) {
@@ -4495,7 +4496,7 @@ async function appDeleteStaff(id) {
     notif(currentUser ? currentUser.id : "all", `Staff removed: ${emp.name}`, "staff");
     persist();
   } catch (errMsg) { alert(errMsg); return; }
-  renderStaff($q("#appContent"));
+  refreshStaffList();
 }
 
 /* ==========================================================================
@@ -5575,7 +5576,6 @@ const HASH_TO_MODULE = {
   "#/studentrefund": "invoice",
   "#/studentconcerns": "studentconcerns",
   "#/tasks": "tasks",
-  "#/staff": "staff",
   "#/controls": "controls",
   "#/audit": "audit",
   "#/admin": "admin"
@@ -5591,7 +5591,6 @@ const MODULE_TO_HASH = {
   "invoice": "#/invoice",
   "studentconcerns": "#/studentconcerns",
   "tasks": "#/tasks",
-  "staff": "#/staff",
   "controls": "#/controls",
   "audit": "#/audit",
   "admin": "#/admin"
@@ -5600,6 +5599,10 @@ const MODULE_TO_HASH = {
 function hashToModule(hash) {
   if (hash === "#/filealeave") {
     leaveActiveTab = "file";
+    return "leave";
+  }
+  if (hash === "#/staff") {
+    leaveActiveTab = "staff";
     return "leave";
   }
   if (hash === "#/studentrefund") {
@@ -5614,6 +5617,7 @@ function moduleToHash(key) {
 }
 
 function appNavigate(key) {
+  if (key === "staff") { leaveActiveTab = "staff"; key = "leave"; }
   if (key !== currentModule) { previousModule = currentModule; }
   currentModule = key;
   window.location.hash = moduleToHash(key);
@@ -5642,6 +5646,9 @@ function handleHashChange() {
     closeSidebar();
   } else if (key === "leave" && window.location.hash === "#/filealeave") {
     leaveActiveTab = "file";
+    renderLeave($q("#appContent"));
+  } else if (key === "leave" && window.location.hash === "#/staff") {
+    leaveActiveTab = "staff";
     renderLeave($q("#appContent"));
   } else if (key === "invoice" && window.location.hash === "#/studentrefund") {
     invoiceActiveTab = "portal";
@@ -5832,7 +5839,6 @@ async function initApp() {
       else if (m.includes("overtime")) appOpenOTModal();
       else if (m.includes("invoice") || m.includes("refund")) appSwitchInvoiceTab("portal");
       else if (m.includes("task")) appOpenTaskModal();
-      else if (m.includes("staff")) appOpenStaffModal();
       else if (m.includes("admin")) appOpenAdminModal();
       else appNavigate("voucher");
     };
