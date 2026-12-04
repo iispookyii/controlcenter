@@ -68,6 +68,23 @@ let leaveActiveTab = 'file'; // 'file' | 'approval' | 'balances' | 'my'
 let invoiceActiveTab = 'portal'; // 'portal' | 'requests' | 'register'
 let taskActiveFilter = 'boxes'; // 'boxes' | 'my' | 'all'
 
+/* The sign-in saved in this browser is only a copy: the server decides whether
+   the session is still valid. When /api/bootstrap answers "no session", forget
+   the copy, so the login page is shown instead of bouncing straight back to
+   the dashboard. */
+let serverSignedOut = false;
+
+function forgetSavedSignIn() {
+  try { sessionStorage.removeItem("cc_user"); } catch (_) {}
+  try { localStorage.removeItem("cc_user"); } catch (_) {}
+  currentUser = null;
+}
+
+function goSignIn() {
+  forgetSavedSignIn();
+  window.location.href = "index.html";
+}
+
 async function init() {
   let loaded = false;
   const local = lsLoad("state") || {};
@@ -80,6 +97,8 @@ async function init() {
   // A server without that endpoint falls back to the separate calls below.
   let boot = null;
   try { boot = await api.bootstrap(); } catch (_) { boot = null; }
+  serverSignedOut = !!(boot && boot.ok && boot.signedIn === false);
+  if (serverSignedOut) forgetSavedSignIn();
   if (boot && boot.ok) {
     NAMES.forEach(name => {
       const items = boot.collections ? boot.collections[name] : null;
@@ -409,6 +428,7 @@ async function runSync() {
     if (msg.includes("Not signed in")) {
       syncEnabled = false;
       setSyncStatus("Cloud sync paused — sign in to resume", "warn");
+      goSignIn(); // nothing can be saved until the session is back
     } else if (/Supabase/i.test(msg)) {
       setSyncStatus("Supabase error — check setup", "warn");
       console.warn("Cloud sync failed:", msg);
@@ -4760,6 +4780,7 @@ async function loadConcerns(refresh) {
   paintConcerns();
   const before = $q("#concernsRefreshBtn");
   if (before) before.disabled = true;
+  let signedOut = false;
   try {
     const res = await api.concerns(refresh);
     if (requestId !== concernsRequestId) return; // a newer request took over
@@ -4767,11 +4788,13 @@ async function loadConcerns(refresh) {
   } catch (e) {
     if (requestId !== concernsRequestId) return;
     concernsError = (e && e.message) || "Could not load the concerns.";
+    signedOut = /Not signed in/i.test(concernsError); // the session ended while the page was open
   }
   concernsLoading = false;
   const after = $q("#concernsRefreshBtn");
   if (after) after.disabled = false;
   paintConcerns();
+  if (signedOut) goSignIn();
 }
 
 function paintConcerns() {
@@ -5434,6 +5457,9 @@ async function initApp() {
   }
 
   // Dashboard page setup — only runs on dashboard.html
+  // The server has no session for this browser: sign in again.
+  if (serverSignedOut) { goSignIn(); return; }
+
   if (!currentUser) {
     const stored = sessionStorage.getItem("cc_user") || localStorage.getItem("cc_user");
     if (stored) {
