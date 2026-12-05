@@ -27,6 +27,7 @@ const COMPLEXITY_POINTS = { Low: 1, Medium: 2, High: 3 };
 const DEFAULT_COMPLEXITY = "Medium";
 
 const RESOLUTION_ATTACHMENT = "Resolution Attachment";
+const STAFF_ATTACHMENTS = "Staff Attachments"; // files an admin added to the ticket
 const SLA_PAUSED = "SLA Paused At";
 const STUDENT_REPLY = "Message from Student"; // what the student wrote on the proof page
 const OVERDUE_NOTIFIED = "Overdue Notified At"; // when the staff were warned that the target date passed
@@ -34,7 +35,7 @@ const MANAGED_COLUMNS = [
   "Ticket ID", "Status", "Processing Time", "Target Date", "Message to Student",
   "Status Updated", "Last Email Sent", "Last Notified Status", "Resolved By",
   "Resolved At", "Complexity", "Additional Proof", "Proof Received",
-  RESOLUTION_ATTACHMENT, SLA_PAUSED, STUDENT_REPLY, OVERDUE_NOTIFIED
+  RESOLUTION_ATTACHMENT, SLA_PAUSED, STUDENT_REPLY, OVERDUE_NOTIFIED, STAFF_ATTACHMENTS
 ];
 
 const FORM_FIELDS = {
@@ -91,9 +92,33 @@ const OTHER_HANDLERS = ["Anj", "Pat", "Ma'am Cham"];
 
 const UPLOAD_ALLOWED_TYPES = [
   "image/jpeg", "image/png", "image/gif", "image/webp", "image/heic",
-  "video/mp4", "video/quicktime", "video/webm", "application/pdf"
+  "video/mp4", "video/quicktime", "video/webm", "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 ];
-const UPLOAD_MAX_BYTES = 3 * 1024 * 1024; // stays under the 4.5 MB request limit
+const UPLOAD_TYPE_ERROR =
+  "Only photos, videos, PDF and Office documents (Word, Excel, PowerPoint) can be uploaded.";
+/* The type of a file by its extension: some browsers report nothing, or
+   "application/octet-stream", for an Office document. */
+const UPLOAD_TYPES_BY_EXT = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", heic: "image/heic",
+  mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm",
+  pdf: "application/pdf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+};
+const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;       // a whole file, sent in parts
+const UPLOAD_INLINE_MAX_BYTES = 3 * 1024 * 1024; // one request: stays under the platform's 4.5 MB limit
+const UPLOAD_CHUNK_BYTES = 2 * 1024 * 1024;      // a multiple of 256 KB, as Drive requires
+const UPLOAD_CHUNK_UNIT = 256 * 1024;
 
 /* ---------- small helpers ---------- */
 
@@ -522,7 +547,8 @@ function ticketFromRow(row, grid) {
     statusUpdated: fmtDateTime(toDate(cellOf(row, index, "Status Updated"))),
     resolvedBy: text(cellOf(row, index, "Resolved By")),
     complexity: text(cellOf(row, index, "Complexity")),
-    resolutionAttachment: text(cellOf(row, index, RESOLUTION_ATTACHMENT))
+    resolutionAttachment: text(cellOf(row, index, RESOLUTION_ATTACHMENT)),
+    staffAttachments: urls(cellOf(row, index, STAFF_ATTACHMENTS))
   };
 }
 
@@ -556,6 +582,29 @@ function verifyUploadToken(ticketId, token) {
   return given.length === want.length && crypto.timingSafeEqual(given, want);
 }
 
+/* A file that was uploaded in parts is confirmed with this short-lived token,
+   so the ticket only ever points at a file this system uploaded for it. */
+function signFileToken(ticketId, fileId, ttlMs = 2 * 60 * 60 * 1000) {
+  const secret = linkSecret();
+  if (!secret || !ticketId || !fileId) return "";
+  const exp = Date.now() + ttlMs;
+  const sig = crypto.createHmac("sha256", secret).update(`file|${ticketId}|${fileId}|${exp}`).digest("base64url");
+  return `${exp}.${sig}`;
+}
+
+function verifyFileToken(ticketId, fileId, token) {
+  const secret = linkSecret();
+  if (!secret || !token || !ticketId || !fileId) return false;
+  const parts = String(token).split(".");
+  if (parts.length !== 2) return false;
+  const exp = Number(parts[0]);
+  if (!Number.isFinite(exp) || exp < Date.now()) return false;
+  const expected = crypto.createHmac("sha256", secret).update(`file|${ticketId}|${fileId}|${exp}`).digest("base64url");
+  const given = Buffer.from(parts[1]);
+  const want = Buffer.from(expected);
+  return given.length === want.length && crypto.timingSafeEqual(given, want);
+}
+
 function publicUrl(req) {
   const configured = String(process.env.CONCERNS_PUBLIC_URL || "").trim().replace(/\/+$/, "");
   if (configured) return configured;
@@ -581,21 +630,70 @@ function safeFileName(name) {
   return String(name || "file").replace(/[\\/:*?"<>|\r\n]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 120) || "file";
 }
 
-/* { name, type, data } from the browser -> { name, mimeType, content } or an Error */
-function parseUpload(file, { imagesOnly = false } = {}) {
+/* The type of a file the browser chose: what the browser says when it is a
+   type we accept, otherwise the type of its extension. "" when neither is. */
+function uploadMimeType(name, type) {
+  let given = String(type || "").toLowerCase().trim().split(";")[0].trim();
+  if (given === "image/jpg") given = "image/jpeg";
+  if (UPLOAD_ALLOWED_TYPES.indexOf(given) !== -1) return given;
+  const ext = (/\.([A-Za-z0-9]+)$/.exec(String(name || "")) || [])[1];
+  const byExt = ext ? UPLOAD_TYPES_BY_EXT[ext.toLowerCase()] : "";
+  return byExt && UPLOAD_ALLOWED_TYPES.indexOf(byExt) !== -1 ? byExt : "";
+}
+
+/* { name, type, size } of a file that is uploaded in parts -> { name, mimeType, size } or an Error */
+function checkUploadMeta(file) {
   if (!file || typeof file !== "object") return null;
   const name = safeFileName(file.name);
-  const mimeType = String(file.type || "").toLowerCase().trim();
-  const allowed = imagesOnly
-    ? UPLOAD_ALLOWED_TYPES.filter(t => t.startsWith("image/") || t === "application/pdf")
-    : UPLOAD_ALLOWED_TYPES;
-  if (allowed.indexOf(mimeType) === -1) return fail("bad_type", "Only photos, videos and PDF files can be uploaded.");
-  const raw = String(file.data || "").replace(/^data:[^;]+;base64,/, "");
+  const mimeType = uploadMimeType(name, file.type);
+  if (!mimeType) return fail("bad_type", UPLOAD_TYPE_ERROR);
+  const size = Math.round(Number(file.size));
+  if (!Number.isFinite(size) || size <= 0) return fail("bad_data", "The file is empty.");
+  if (size > UPLOAD_MAX_BYTES) return fail("too_large", "The file is larger than 25 MB. Upload it to Google Drive and paste the link instead.");
+  return { name, mimeType, size };
+}
+
+/* One part of a file that is uploaded in parts -> Buffer or an Error */
+function parseChunk(data, start, total) {
+  const from = Math.round(Number(start));
+  const size = Math.round(Number(total));
+  if (!Number.isFinite(size) || size <= 0 || size > UPLOAD_MAX_BYTES) return fail("bad_range", "The file size is not valid.");
+  if (!Number.isFinite(from) || from < 0 || from >= size) return fail("bad_range", "The file part is out of order.");
+  const raw = String(data || "").replace(/^data:[^;]*;base64,/, "");
+  if (!raw || !/^[A-Za-z0-9+/=\s]+$/.test(raw)) return fail("bad_data", "The file could not be read.");
+  const content = Buffer.from(raw, "base64");
+  const end = from + content.length;
+  if (!content.length || end > size) return fail("bad_range", "The file part is out of order.");
+  if (from % UPLOAD_CHUNK_UNIT !== 0) return fail("bad_range", "The file part is out of order.");
+  if (end < size && (content.length % UPLOAD_CHUNK_UNIT !== 0 || content.length > UPLOAD_CHUNK_BYTES)) {
+    return fail("bad_range", "The file part has the wrong size.");
+  }
+  if (content.length > UPLOAD_INLINE_MAX_BYTES) return fail("too_large", "The file part is too large.");
+  return { content, start: from, total: size, last: end === size };
+}
+
+/* { name, type, data } from the browser -> { name, mimeType, content } or an Error */
+function parseUpload(file) {
+  if (!file || typeof file !== "object") return null;
+  const name = safeFileName(file.name);
+  const mimeType = uploadMimeType(name, file.type);
+  if (!mimeType) return fail("bad_type", UPLOAD_TYPE_ERROR);
+  const raw = String(file.data || "").replace(/^data:[^;]*;base64,/, "");
   if (!raw || !/^[A-Za-z0-9+/=\s]+$/.test(raw)) return fail("bad_data", "The file could not be read.");
   const content = Buffer.from(raw, "base64");
   if (!content.length) return fail("bad_data", "The file is empty.");
-  if (content.length > UPLOAD_MAX_BYTES) return fail("too_large", "The file is larger than 3 MB.");
+  if (content.length > UPLOAD_INLINE_MAX_BYTES) return fail("too_large", "The file is larger than 3 MB. Reload the page and try again.");
   return { name, mimeType, content };
+}
+
+/* "Ten, Sarah" / "Ten / Sarah" / "Ten and Sarah" -> ["Ten", "Sarah"].
+   The same person written twice is kept once. */
+function resolverNames(value) {
+  const out = [];
+  text(value).split(/[\/,;|\n]+|\s+(?:and|&)\s+/i).map(v => v.trim()).filter(Boolean).forEach(name => {
+    if (!out.some(existing => existing.toLowerCase() === name.toLowerCase())) out.push(name);
+  });
+  return out;
 }
 
 module.exports = {
@@ -610,6 +708,7 @@ module.exports = {
   COMPLEXITY_POINTS,
   DEFAULT_COMPLEXITY,
   RESOLUTION_ATTACHMENT,
+  STAFF_ATTACHMENTS,
   SLA_PAUSED,
   STUDENT_REPLY,
   OVERDUE_NOTIFIED,
@@ -623,7 +722,12 @@ module.exports = {
   categoryRows,
   processingLabel,
   UPLOAD_ALLOWED_TYPES,
+  UPLOAD_TYPE_ERROR,
+  UPLOAD_TYPES_BY_EXT,
   UPLOAD_MAX_BYTES,
+  UPLOAD_INLINE_MAX_BYTES,
+  UPLOAD_CHUNK_BYTES,
+  UPLOAD_CHUNK_UNIT,
   norm,
   normKey,
   text,
@@ -668,9 +772,15 @@ module.exports = {
   ticketFromRow,
   signUploadToken,
   verifyUploadToken,
+  signFileToken,
+  verifyFileToken,
   publicUrl,
   uploadUrl,
   driveFileId,
   safeFileName,
-  parseUpload
+  uploadMimeType,
+  checkUploadMeta,
+  parseChunk,
+  parseUpload,
+  resolverNames
 };

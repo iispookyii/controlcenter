@@ -3,7 +3,8 @@
    GET  /api/concerns            -> dashboard data (cached for 30 seconds)
    GET  /api/concerns?refresh=1  -> bypass the cache
    POST /api/concerns            -> staff actions (on_process, needs_more,
-                                    resolve, resend, process)
+                                    resolve, resend, process, attach_start,
+                                    attach_chunk, attach_remove)
 
    Reading needs no Google credentials when the sheet is shared as "Anyone
    with the link can view": it is read through the public "Google
@@ -38,7 +39,7 @@ const lib = require("./_concerns");
 const {
   SHEET_ID, DRIVE_FOLDER_ID, TIMEZONE,
   STATUS_PENDING, STATUS_NEEDS_INFO, STATUS_ON_PROCESS, STATUS_RESOLVED,
-  COMPLEXITY_POINTS, DEFAULT_COMPLEXITY, RESOLUTION_ATTACHMENT, SLA_PAUSED, OVERDUE_NOTIFIED, MANAGED_COLUMNS, FORM_FIELDS,
+  COMPLEXITY_POINTS, DEFAULT_COMPLEXITY, RESOLUTION_ATTACHMENT, STAFF_ATTACHMENTS, SLA_PAUSED, OVERDUE_NOTIFIED, MANAGED_COLUMNS, FORM_FIELDS,
   norm, normKey, text, pad, at, camel, fmtDate, fmtDateTime, fmtStamp, parseGvizDate,
   toDate, splitList, urls, isEmail, normalizeComplexity, fail
 } = lib;
@@ -455,31 +456,49 @@ function readStaff(sheet, categories) {
 
 /* ---------- KPI ---------- */
 
+/* A ticket can name several resolvers ("Ten, Sarah"). Every one of them is
+   counted as a resolver, and the complexity points of the ticket are divided
+   equally between them, so shared work is shared credit. */
 function buildKpiLines(tickets, staffNames, filterFn) {
   const kpi = {};
+  const blank = () => ({ resolved: 0, shared: 0, points: 0, onTime: 0, days: 0, counted: 0, levels: {} });
+  // "ten" in the sheet is "Ten" of the staff list
+  const canonical = {};
+  staffNames.forEach(name => { const key = String(name).toLowerCase(); if (canonical[key] === undefined) canonical[key] = name; });
+  const rowFor = (name) => {
+    const label = canonical[String(name).toLowerCase()] || name;
+    return kpi[label] || (kpi[label] = blank());
+  };
   tickets.forEach(t => {
     if (t.status !== STATUS_RESOLVED || !t.resolvedBy) return;
     if (filterFn && !filterFn(t, t._resolvedAt)) return;
-    const k = kpi[t.resolvedBy] || (kpi[t.resolvedBy] = { resolved: 0, points: 0, onTime: 0, days: 0, counted: 0, levels: {} });
+    const names = lib.resolverNames(t.resolvedBy);
+    if (!names.length) return;
     const level = normalizeComplexity(t.complexity);
-    k.resolved++;
-    k.levels[level] = (k.levels[level] || 0) + 1;
-    k.points += COMPLEXITY_POINTS[level] || 0;
-    if (t.onTime === true) k.onTime++;
-    if (t.daysToResolve !== null) { k.days += t.daysToResolve; k.counted++; }
+    const share = 1 / names.length;
+    names.forEach(name => {
+      const k = rowFor(name);
+      k.resolved++;
+      if (names.length > 1) k.shared++;
+      k.levels[level] = (k.levels[level] || 0) + 1;
+      k.points += (COMPLEXITY_POINTS[level] || 0) * share;
+      if (t.onTime === true) k.onTime++;
+      if (t.daysToResolve !== null) { k.days += t.daysToResolve; k.counted++; }
+    });
   });
 
   const names = staffNames.slice();
   Object.keys(kpi).forEach(name => { if (names.indexOf(name) === -1) names.push(name); });
   return names.map(name => {
-    const k = kpi[name] || { resolved: 0, points: 0, onTime: 0, days: 0, counted: 0, levels: {} };
+    const k = kpi[name] || blank();
     return [
       name,
       k.resolved,
+      k.shared,
       k.levels.Low || 0,
       k.levels.Medium || 0,
       k.levels.High || 0,
-      k.points,
+      Math.round(k.points * 10) / 10,
       k.onTime,
       k.counted ? Math.round((k.days / k.counted) * 10) / 10 : ""
     ];
@@ -570,6 +589,7 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
       additionalProof: urls(at(values, col.additionalProof)),
       proofReceived: fmtDateTime(toDate(at(values, col.proofReceived))),
       resolutionAttachment: text(at(values, col.resolutionAttachment)),
+      staffAttachments: urls(at(values, col.staffAttachments)),
       overdueNotified: fmtDateTime(toDate(at(values, col.overdueNotifiedAt))),
       onTime: status === STATUS_RESOLVED && endOfTarget && resolvedAt ? resolvedAt.getTime() <= endOfTarget.getTime() : null,
       daysToResolve: submitted && resolvedAt
@@ -805,14 +825,69 @@ async function markAdopted() {
   } catch (_) { /* the sheet itself records what was adopted */ }
 }
 
+/* A status that was changed in the sheet itself (not with the dashboard's
+   buttons) still has to reach the student. "Last Notified Status" remembers
+   the status the student was last told about: when it no longer matches the
+   Status column, the notice for the new status is sent and the column is
+   updated. Pending and unknown statuses are only recorded. */
+async function syncSheetStatuses({ title, grid, baseUrl, info, result }) {
+  const idx = grid.index;
+  const startedAt = Date.now();
+  let handled = 0;
+  for (const row of grid.rows) {
+    if (handled >= 10 || Date.now() - startedAt > 8000) break;
+    const ticketId = text(lib.cellOf(row, idx, "Ticket ID"));
+    if (!ticketId) continue;
+    const status = text(lib.cellOf(row, idx, "Status")) || STATUS_PENDING;
+    const notified = text(lib.cellOf(row, idx, "Last Notified Status"));
+    if (!notified || notified === status) continue;
+    handled++;
+
+    const ticket = lib.ticketFromRow(row, grid);
+    const concernRows = lib.categoryRows(ticket.concerns, info, ticket.subCategories);
+    let mail = null;
+    let attachments = [];
+    if (status === STATUS_ON_PROCESS) {
+      mail = await mailer.onProcessMail({ ...ticket, concernRows }, ticket.message);
+    } else if (status === STATUS_NEEDS_INFO) {
+      const url = lib.uploadUrl(baseUrl, ticketId);
+      if (!url) continue; // upload links cannot be made yet: tried again later
+      mail = await mailer.needsMoreMail({ ...ticket, concernRows }, url);
+    } else if (status === STATUS_RESOLVED) {
+      const picked = await mailForStatus({ ...ticket, concernRows }, baseUrl);
+      if (!picked.error) { mail = picked.mail; attachments = picked.attachments; }
+    }
+    if (mail) {
+      if (!ticket.email) {
+        result.errors.push({ ticketId, error: "The ticket has no student e-mail address." });
+        continue;
+      }
+      const sent = await mailer.sendMail({ to: ticket.email, toName: ticket.student, ...mail, attachments });
+      if (!sent.ok) {
+        const failure = { ticketId, error: sent.error };
+        if (sent.code) failure.code = sent.code;
+        result.errors.push(failure);
+        continue; // not recorded: tried again on the next run
+      }
+      result.statusNotified.push(ticketId);
+      await logAudit(null, "concern_status_notified", ticketId, `${ticket.student || ticket.email} -> ${status} (status changed in the sheet)`);
+    }
+    const updates = { "Last Notified Status": status };
+    if (mail) updates["Last Email Sent"] = fmtStamp(lib.nowWall());
+    try { await lib.writeCells(title, idx, row.rowNumber, updates); }
+    catch (e) { result.errors.push({ ticketId, error: `Status notice: ${describe(e)}` }); }
+    lib.setCell(row, idx, "Last Notified Status", status);
+  }
+}
+
 /* Turns new form answers into tickets and sends the "we received your
    concern" e-mail. One instance at a time (lease), so nothing is duplicated. */
-async function processSheet({ title }) {
+async function processSheet({ title, baseUrl }) {
   if (!google.isConfigured()) return { skipped: "not_configured" };
   const lease = await lock.acquire("concerns-process", PROCESS_LEASE_MS);
   if (!lease.ok) return { skipped: "busy" };
 
-  const result = { created: [], notified: [], staffNotified: [], errors: [] };
+  const result = { created: [], notified: [], staffNotified: [], statusNotified: [], errors: [] };
   try {
     const grid = await lib.readGrid(title);
     await lib.ensureColumns(title, grid, MANAGED_COLUMNS);
@@ -886,12 +961,17 @@ async function processSheet({ title }) {
         result.errors.push(failure);
         continue;
       }
-      const updates = { "Last Email Sent": fmtStamp(lib.nowWall()), "Last Notified Status": ticket.status };
+      // "Pending" is recorded, not the status the sheet may already show: the
+      // notice for that status follows right after (syncSheetStatuses).
+      const updates = { "Last Email Sent": fmtStamp(lib.nowWall()), "Last Notified Status": STATUS_PENDING };
       await lib.writeCells(title, idx, row.rowNumber, updates);
       apply(row, updates);
       result.notified.push(ticketId);
       await logAudit(null, "concern_email_sent", ticketId, "Acknowledgment e-mail sent");
     }
+
+    // A status that was typed into the sheet reaches the student too.
+    await syncSheetStatuses({ title, grid, baseUrl, info, result });
 
     // The staff assigned to a new ticket are told about it, when the sheet
     // knows their e-mail address.
@@ -930,7 +1010,8 @@ function guessMime(url) {
   return types[ext] || "";
 }
 
-/* The notice for the ticket's current status (used by "resend") */
+/* The notice for the ticket's current status (used by "resend" and when a
+   status was changed in the sheet itself) */
 async function mailForStatus(ticket, baseUrl) {
   if (ticket.status === STATUS_NEEDS_INFO) {
     const url = lib.uploadUrl(baseUrl, ticket.ticketId);
@@ -939,19 +1020,148 @@ async function mailForStatus(ticket, baseUrl) {
   }
   if (ticket.status === STATUS_RESOLVED) {
     const attachments = [];
+    const files = [];
+    let picture = true;
     const fileId = lib.driveFileId(ticket.resolutionAttachment);
     if (fileId) {
       try {
         const content = await google.driveDownload(fileId);
-        attachments.push({ name: `${ticket.ticketId}-resolved`, mimeType: guessMime(ticket.resolutionAttachment) || "image/jpeg", content });
-      } catch (_) { /* send without the picture */ }
+        const mimeType = guessMime(ticket.resolutionAttachment) || "application/octet-stream";
+        picture = /^image\//.test(mimeType);
+        // a big file is shared as a link: an e-mail cannot carry it
+        if (content.length <= mailer.MAX_ATTACHMENT_BYTES) attachments.push({ name: `${ticket.ticketId}-resolved`, mimeType, content });
+        else files.push(ticket.resolutionAttachment);
+      } catch (_) { /* send without the file */ }
     }
-    return { mail: await mailer.resolvedMail(ticket, attachments.length > 0), attachments };
+    return { mail: await mailer.resolvedMail(ticket, attachments.length > 0, undefined, { picture, files }), attachments };
   }
   if (ticket.status === STATUS_ON_PROCESS) {
     return { mail: await mailer.onProcessMail(ticket, ticket.message), attachments: [] };
   }
   return { mail: await mailer.pendingMail(ticket, ticket.message), attachments: [] };
+}
+
+/* ---------- files on a ticket: upload, replace, remove ---------- */
+
+/* The columns of a row that hold files: the form's own upload columns and the
+   columns this system manages. */
+function attachmentColumns(grid) {
+  const cols = [];
+  grid.headers.forEach((header, i) => {
+    const k = norm(header);
+    if (!k) return;
+    if (k === norm("Additional Proof") || k === norm(RESOLUTION_ATTACHMENT) || k === norm(STAFF_ATTACHMENTS) || k.indexOf("upload") === 0) cols.push(i);
+  });
+  return cols;
+}
+
+/* Two links are the same file when they are the same text or the same Drive file */
+const sameFile = (a, b) => a === b || (!!lib.driveFileId(a) && lib.driveFileId(a) === lib.driveFileId(b));
+
+/* Where a file of the ticket is written: the column and the links it holds */
+function findAttachment(grid, row, url) {
+  for (const col of attachmentColumns(grid)) {
+    const value = text(at(row.cells, col));
+    if (!value) continue;
+    const tokens = value.split(/[\s,]+/).filter(Boolean);
+    if (tokens.some(token => sameFile(token, url))) return { col, tokens };
+  }
+  return null;
+}
+
+const MAX_STAFF_ATTACHMENTS = 20;
+
+async function trashFile(url) {
+  const fileId = lib.driveFileId(url);
+  if (!fileId) return { driveDeleted: false, driveError: "" };
+  try {
+    await google.driveTrash(fileId);
+    return { driveDeleted: true, driveError: "" };
+  } catch (e) {
+    return { driveDeleted: false, driveError: describe(e) };
+  }
+}
+
+async function handleAttachment(res, user, { action, body, ticketId, ticket, row, grid, title }) {
+  const idx = grid.index;
+
+  if (action === "attach_remove") {
+    const url = text(body.url).slice(0, 500);
+    const found = findAttachment(grid, row, url);
+    if (!found) return json(res, 404, { error: "That file is no longer on this ticket." });
+    const value = found.tokens.filter(token => !sameFile(token, url)).join("\n");
+    try { await lib.writeCells(title, idx, row.rowNumber, { [grid.headers[found.col]]: value }); }
+    catch (e) { return json(res, 502, { error: "The ticket could not be updated", detail: describe(e) }); }
+    const trashed = await trashFile(url);
+    await logAudit(user, "concern_attachment_removed", ticketId, url);
+    resultCache = { data: null, at: 0 };
+    return json(res, 200, { ok: true, removed: true, ...trashed });
+  }
+
+  if (action === "attach_start") {
+    const meta = lib.checkUploadMeta({ name: body.name, type: body.type, size: body.size });
+    if (meta instanceof Error) return json(res, 400, { error: meta.message });
+    const slot = text(body.slot) || "staff";
+    if (["staff", "proof", "resolution"].indexOf(slot) === -1) return json(res, 400, { error: "Choose where the file goes." });
+    if (!body.pending && !text(body.replaceUrl) && slot !== "resolution") {
+      const name = slot === "proof" ? "Additional Proof" : STAFF_ATTACHMENTS;
+      const col = idx[norm(name)];
+      const count = col === undefined ? 0 : text(at(row.cells, col)).split(/\s+/).filter(u => /^https?:\/\//i.test(u)).length;
+      if (count >= MAX_STAFF_ATTACHMENTS) return json(res, 429, { error: "This ticket already has many files. Remove one first." });
+    }
+    try {
+      const uploadUri = await google.driveUploadStart({
+        folderId: DRIVE_FOLDER_ID,
+        name: `${ticketId}-staff-${Date.now()}-${meta.name}`,
+        mimeType: meta.mimeType,
+        size: meta.size
+      });
+      return json(res, 200, { ok: true, uploadUri, chunkSize: lib.UPLOAD_CHUNK_BYTES });
+    } catch (e) {
+      return json(res, 502, { error: "The file could not be uploaded", detail: describe(e) });
+    }
+  }
+
+  // attach_chunk
+  const part = lib.parseChunk(body.data, body.start, body.total);
+  if (part instanceof Error) return json(res, 400, { error: part.message });
+  let uploaded;
+  try {
+    uploaded = await google.driveUploadChunk({ uri: body.uploadUri, content: part.content, start: part.start, total: part.total });
+  } catch (e) {
+    return json(res, 502, { error: "The file could not be uploaded", detail: describe(e) });
+  }
+  if (!uploaded.done) return json(res, 200, { ok: true, done: false, received: part.start + part.content.length });
+  await google.driveMakePublic(uploaded.file.id).catch(() => {});
+  const url = uploaded.file.url;
+  const fileToken = lib.signFileToken(ticketId, uploaded.file.id);
+
+  // The Resolve form keeps the file for the "Resolved" e-mail: the sheet is
+  // written when the ticket is resolved, not now.
+  if (body.pending) return json(res, 200, { ok: true, done: true, file: uploaded.file, fileToken });
+
+  const replaceUrl = text(body.replaceUrl).slice(0, 500);
+  const slot = text(body.slot) || "staff";
+  const found = replaceUrl ? findAttachment(grid, row, replaceUrl) : null;
+  if (replaceUrl && !found) return json(res, 404, { error: "That file is no longer on this ticket." });
+  let col;
+  let value;
+  if (found) {
+    col = found.col;
+    value = found.tokens.map(token => (sameFile(token, replaceUrl) ? url : token)).join("\n");
+  } else {
+    const name = slot === "proof" ? "Additional Proof" : slot === "resolution" ? RESOLUTION_ATTACHMENT : STAFF_ATTACHMENTS;
+    col = idx[norm(name)];
+    if (col === undefined) return json(res, 500, { error: "The file column is missing from the sheet." });
+    const current = text(at(row.cells, col));
+    value = slot === "resolution" ? url : [current, url].filter(Boolean).join("\n");
+  }
+  try { await lib.writeCells(title, idx, row.rowNumber, { [grid.headers[col]]: value }); }
+  catch (e) { return json(res, 502, { error: "The ticket could not be updated", detail: describe(e) }); }
+  const trashed = found ? await trashFile(replaceUrl) : { driveDeleted: false, driveError: "" };
+  await logAudit(user, found ? "concern_attachment_replaced" : "concern_attachment_added", ticketId, url);
+  resultCache = { data: null, at: 0 };
+  return json(res, 200, { ok: true, done: true, file: uploaded.file, fileToken, replaced: !!found, ...trashed });
 }
 
 async function handleAction(req, res, user) {
@@ -974,7 +1184,7 @@ async function handleAction(req, res, user) {
 
   if (action === "process") {
     let result;
-    try { result = await processSheet({ title }); }
+    try { result = await processSheet({ title, baseUrl }); }
     catch (e) { return json(res, 502, { error: "Could not process new answers", detail: String(e && e.message || e) }); }
     resultCache = { data: null, at: 0 };
     return json(res, 200, { ok: true, result });
@@ -999,9 +1209,15 @@ async function handleAction(req, res, user) {
   let mail = null;
   let attachments = [];
 
+  if (action === "attach_start" || action === "attach_chunk" || action === "attach_remove") {
+    return handleAttachment(res, user, { action, body, ticketId, ticket, row, grid, title });
+  }
+
   if (action === "on_process") {
     if (ticket.status === STATUS_RESOLVED) return json(res, 409, { error: "This ticket is already resolved." });
-    if (ticket.status === STATUS_ON_PROCESS) return json(res, 200, { ok: true, ticketId, status: ticket.status, email: { sent: false, skipped: true } });
+    // The button says "Mark On-Process and send e-mail": a ticket that is
+    // already On-Process (for example because the status was typed into the
+    // sheet) still gets the e-mail the staff asked for.
     const message = text(body.message).slice(0, 2000);
     updates = { "Status": STATUS_ON_PROCESS, "Status Updated": stamp };
     if (message) updates["Message to Student"] = message;
@@ -1018,11 +1234,13 @@ async function handleAction(req, res, user) {
     mail = await mailer.needsMoreMail({ ...ticket, message, concernRows }, url);
   } else if (action === "resolve") {
     if (ticket.status === STATUS_RESOLVED) return json(res, 409, { error: "This ticket is already resolved." });
-    const resolvedBy = text(body.resolvedBy).slice(0, 80);
-    if (!resolvedBy) return json(res, 400, { error: "Choose who resolved this ticket." });
+    // Several people can share the resolution: "Ten, Sarah"
+    const names = lib.resolverNames(body.resolvedBy).slice(0, 10).map(name => name.slice(0, 80));
+    if (!names.length) return json(res, 400, { error: "Choose who resolved this ticket." });
+    const resolvedBy = names.join(", ");
     const complexity = normalizeComplexity(body.complexity);
     const message = text(body.message).slice(0, 2000);
-    const file = lib.parseUpload(body.attachment, { imagesOnly: true });
+    const file = lib.parseUpload(body.attachment);
     if (file instanceof Error) return json(res, 400, { error: file.message });
     let attachmentUrl = "";
     if (file) {
@@ -1037,7 +1255,14 @@ async function handleAction(req, res, user) {
         attachmentUrl = uploaded.url;
         attachments = [{ name: file.name, mimeType: file.mimeType, content: file.content }];
       } catch (e) {
-        return json(res, 502, { error: "The picture could not be uploaded", detail: String(e && e.message || e) });
+        return json(res, 502, { error: "The file could not be uploaded", detail: String(e && e.message || e) });
+      }
+    } else if (text(body.attachmentUrl)) {
+      // A file that was uploaded in parts just before: confirmed by its token.
+      attachmentUrl = text(body.attachmentUrl).slice(0, 300);
+      const fileId = lib.driveFileId(attachmentUrl);
+      if (!fileId || !lib.verifyFileToken(ticketId, fileId, text(body.fileToken))) {
+        return json(res, 400, { error: "The uploaded file could not be confirmed. Please upload it again." });
       }
     }
     updates = {
@@ -1049,7 +1274,10 @@ async function handleAction(req, res, user) {
     };
     if (message) updates["Message to Student"] = message;
     if (attachmentUrl) updates[RESOLUTION_ATTACHMENT] = attachmentUrl;
-    mail = await mailer.resolvedMail({ ...ticket, message, resolvedBy, complexity, concernRows }, attachments.length > 0);
+    mail = await mailer.resolvedMail({ ...ticket, message, resolvedBy, complexity, concernRows }, attachments.length > 0, undefined, {
+      picture: file ? /^image\//.test(file.mimeType) : true,
+      files: !file && attachmentUrl ? [attachmentUrl] : []
+    });
   } else if (action === "resend") {
     const picked = await mailForStatus({ ...ticket, concernRows }, baseUrl);
     if (picked.error) return json(res, 503, { error: picked.error });
@@ -1198,11 +1426,12 @@ async function buildDashboard(refresh, req) {
   if (google.isConfigured() && (refresh || Date.now() - lastProcessAt > PROCESS_COOLDOWN_MS)) {
     lastProcessAt = Date.now();
     try {
-      processing = await processSheet({ title: await tabTitle(response) });
+      processing = await processSheet({ title: await tabTitle(response), baseUrl: lib.publicUrl(req) });
     } catch (e) {
       processing = { error: String(e && e.message ? e.message : e) };
     }
-    const changed = (processing.created && processing.created.length) || (processing.notified && processing.notified.length);
+    const changed = (processing.created && processing.created.length) || (processing.notified && processing.notified.length)
+      || (processing.statusNotified && processing.statusNotified.length);
     if (changed) {
       const again = await fetchTab(response.target).catch(() => null);
       if (isResponseTable(again)) response = { ...response, table: again };
@@ -1288,7 +1517,7 @@ module.exports.canView = canView; // same rule as the menu, also used by /api/co
 module.exports.processNewTickets = async (req) => {
   if (!google.isConfigured()) return { skipped: "not_configured" };
   const title = await resolveWritableTab();
-  return processSheet({ title });
+  return processSheet({ title, baseUrl: lib.publicUrl(req) });
 };
 module.exports.processOverdue = processOverdue; // also used by the daily cron
 

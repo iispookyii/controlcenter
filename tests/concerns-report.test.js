@@ -173,14 +173,14 @@ test("the KPI per staff adds complexity points and urgency points of the tickets
   const sarah = report.kpi.find(r => r.name === "Sarah");
   assert.deepEqual({ resolved: sarah.resolved, indicator: sarah.indicator }, { resolved: 1, indicator: 4 });
   // a staff member without a resolved ticket is still listed
-  assert.deepEqual(report.kpi.find(r => r.name === "Eds"), { name: "Eds", resolved: 0, complexity: 0, urgency: 0, indicator: 0, levels: { Low: 0, Medium: 0, High: 0 } });
+  assert.deepEqual(report.kpi.find(r => r.name === "Eds"), { name: "Eds", resolved: 0, shared: 0, complexity: 0, urgency: 0, indicator: 0, levels: { Low: 0, Medium: 0, High: 0 } });
   // "ten" in the sheet is Ten in the staff list, in the KPI and in the list of resolved concerns
   const second = report.groups.resolved.find(r => r.ticketId === "TKT-2026-0002");
   assert.equal(second.resolvedBy, "Ten");
   assert.equal(second.admin, "Ten");
   // sorted by indicator; the ticket without a resolver has its own row
   assert.deepEqual(report.kpi.map(r => r.name), ["Ten", "Sarah", "Not recorded", "Eds"]);
-  assert.deepEqual(report.totals, { resolved: 5, complexity: 11, urgency: 10, indicator: 21 });
+  assert.deepEqual(report.totals, { resolved: 5, shared: 0, complexity: 11, urgency: 10, indicator: 21 });
   assert.equal(report.kpi.reduce((n, r) => n + r.indicator, 0), report.totals.indicator);
 });
 
@@ -207,7 +207,7 @@ test("the admin of an open concern is the category's \"Can be handled by\"", () 
 
 test("the notes say what was assumed", () => {
   const report = Report.build(sample(), [], { from: "2026-12-01", to: "2026-12-31" });
-  assert.deepEqual(report.notes, { assumedComplexity: 1, defaultUrgency: 1, noResolver: 1, resolvedWithoutDate: 0, datedByFallback: 1 });
+  assert.deepEqual(report.notes, { assumedComplexity: 1, defaultUrgency: 1, noResolver: 1, resolvedWithoutDate: 0, datedByFallback: 1, shared: 0 });
   assert.deepEqual(report.urgencyLevels, { Low: 2, Medium: 1, High: 2 });
   const lines = Report.methodLines(report);
   assert.match(lines[0], /KPI indicator = complexity points \+ urgency points/);
@@ -245,7 +245,7 @@ test("an open range takes everything", () => {
   assert.deepEqual(december.groups.otherOpen.map(r => r.ticketId), ["TKT-2026-0009", "TKT-2026-0006"], "oldest first");
   const empty = Report.build([], [], { from: "2026-12-01", to: "2026-12-31" });
   assert.equal(empty.kpi.length, 0);
-  assert.deepEqual(empty.totals, { resolved: 0, complexity: 0, urgency: 0, indicator: 0 });
+  assert.deepEqual(empty.totals, { resolved: 0, shared: 0, complexity: 0, urgency: 0, indicator: 0 });
 });
 
 /* ---------- the PDF writer ---------- */

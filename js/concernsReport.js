@@ -10,6 +10,10 @@
    - KPI per staff: every ticket resolved in the period adds its complexity
      points and its urgency points (Low = 1, Medium = 2, High = 3). The
      "KPI indicator" is the total; "Demands" is the number of tickets resolved.
+     A ticket can name several resolvers ("Ten, Sarah"): each is counted, and
+     the points of the ticket are divided equally among them.
+   - The same numbers per concern category, so that the categories can be
+     compared with each other.
    - Urgency is decided by the system, not by staff: words in what the student
      wrote ("urgent", "exam", "quiz", ...) make it High and "not urgent",
      "no rush", ... make it Low; otherwise the category's processing time does.
@@ -62,6 +66,30 @@ var ConcernsReport = (function () {
 
   function pad(n) { return (n < 10 ? "0" : "") + n; }
   function text(value) { return value === null || value === undefined ? "" : String(value).trim(); }
+
+  /* One decimal, without a trailing ".0" on whole numbers */
+  function round1(value) {
+    var n = Math.round(Number(value) * 10) / 10;
+    return isNaN(n) ? 0 : n;
+  }
+
+  /* "Ten, Sarah" / "Ten / Sarah" / "Ten and Sarah" -> ["Ten", "Sarah"].
+     The same person written twice is kept once. */
+  function resolverNames(value) {
+    var out = [];
+    text(value).split(/[\/,;|\n]+|\s+(?:and|&)\s+/i).forEach(function (part) {
+      var name = text(part);
+      if (!name) return;
+      for (var i = 0; i < out.length; i++) if (out[i].toLowerCase() === name.toLowerCase()) return;
+      out.push(name);
+    });
+    return out;
+  }
+
+  /* The categories that demand urgency and immediate action: their concerns
+     are usually resolved by more than one staff. */
+  var HIGH_YIELD = /\blms\b|learning\s*management|exam|enroll|certificate|\bids?\b|student\s*id/i;
+  function isHighYield(category) { return HIGH_YIELD.test(text(category)); }
 
   /* ---------- levels and points ---------- */
 
@@ -265,7 +293,9 @@ var ConcernsReport = (function () {
       urgencyTime: u.time,
       urgencyKnown: u.known,
       points: c.points + u.points,
-      onTime: ticket.onTime === null || ticket.onTime === undefined ? null : !!ticket.onTime
+      onTime: ticket.onTime === null || ticket.onTime === undefined ? null : !!ticket.onTime,
+      daysToResolve: ticket.daysToResolve === null || ticket.daysToResolve === undefined || ticket.daysToResolve === ""
+        ? null : Number(ticket.daysToResolve)
     };
   }
 
@@ -280,9 +310,10 @@ var ConcernsReport = (function () {
     var to = dateOf(range && range.to);
 
     var groups = { resolved: [], onProcess: [], needsInfo: [], pending: [], otherOpen: [] };
-    var notes = { assumedComplexity: 0, defaultUrgency: 0, noResolver: 0, resolvedWithoutDate: 0, datedByFallback: 0 };
+    var notes = { assumedComplexity: 0, defaultUrgency: 0, noResolver: 0, resolvedWithoutDate: 0, datedByFallback: 0, shared: 0 };
     var urgencyLevels = { Low: 0, Medium: 0, High: 0 };
     var kpi = {};
+    var categories = {};
 
     // "Charmaine Mallillin" and "CHARMAINE MALLILLIN" are one person
     var canonical = {};
@@ -291,7 +322,7 @@ var ConcernsReport = (function () {
       var label = text(name) || NOT_RECORDED;
       var key = label.toLowerCase();
       if (!kpi[key]) {
-        kpi[key] = { name: canonical[key] || label, resolved: 0, complexity: 0, urgency: 0, indicator: 0, levels: { Low: 0, Medium: 0, High: 0 } };
+        kpi[key] = { name: canonical[key] || label, resolved: 0, shared: 0, complexity: 0, urgency: 0, indicator: 0, levels: { Low: 0, Medium: 0, High: 0 } };
       }
       return kpi[key];
     };
@@ -313,19 +344,43 @@ var ConcernsReport = (function () {
         if (!when) return;
         if (!inRange(when, from, to)) return;
         var row = describe(ticket, true, when);
-        if (row.resolvedBy) { row.resolvedBy = staffName(row.resolvedBy); row.admin = row.resolvedBy; }
+        // "Ten, Sarah": both resolved it, and both are credited
+        row.resolvers = resolverNames(row.resolvedBy).map(staffName);
+        if (row.resolvers.length) { row.resolvedBy = row.resolvers.join(", "); row.admin = row.resolvedBy; }
         groups.resolved.push(row);
 
         if (!row.complexityKnown) notes.assumedComplexity++;
         if (row.urgencyWhy === "default") notes.defaultUrgency++;
-        if (!row.resolvedBy) notes.noResolver++;
+        if (!row.resolvers.length) notes.noResolver++;
 
-        var k = rowFor(row.resolvedBy);
-        k.resolved++;
-        k.complexity += row.complexityPoints;
-        k.urgency += row.urgencyPoints;
-        k.indicator += row.points;
-        k.levels[row.complexity]++;
+        // shared work is shared credit: the points are divided equally
+        var credited = row.resolvers.length ? row.resolvers : [""];
+        var share = 1 / credited.length;
+        if (credited.length > 1) notes.shared++;
+        credited.forEach(function (name) {
+          var k = rowFor(name);
+          k.resolved++;
+          if (credited.length > 1) k.shared++;
+          k.complexity += row.complexityPoints * share;
+          k.urgency += row.urgencyPoints * share;
+          k.indicator += row.points * share;
+          k.levels[row.complexity]++;
+        });
+
+        // the indicators of every category, so that categories can be compared
+        var names = text(row.category).split(",").map(text).filter(Boolean);
+        if (!names.length) names = [NOT_RECORDED];
+        names.forEach(function (category) {
+          var key = category.toLowerCase();
+          var c = categories[key] || (categories[key] = {
+            category: category, resolved: 0, points: 0, onTime: 0, days: 0, counted: 0, staff: {}, highYield: isHighYield(category)
+          });
+          c.resolved++;
+          c.points += row.points;
+          if (row.onTime === true) c.onTime++;
+          if (row.daysToResolve !== null && !isNaN(row.daysToResolve)) { c.days += row.daysToResolve; c.counted++; }
+          row.resolvers.forEach(function (name) { c.staff[name] = (c.staff[name] || 0) + 1; });
+        });
 
         urgencyLevels[row.urgency]++;
         return;
@@ -352,18 +407,43 @@ var ConcernsReport = (function () {
     groups.otherOpen.sort(byDate("submitted"));
 
     var rows = Object.keys(kpi).map(function (key) { return kpi[key]; });
+    rows.forEach(function (r) {
+      r.complexity = round1(r.complexity);
+      r.urgency = round1(r.urgency);
+      r.indicator = round1(r.indicator);
+    });
     rows.sort(function (a, b) {
       if (b.indicator !== a.indicator) return b.indicator - a.indicator;
       if (b.resolved !== a.resolved) return b.resolved - a.resolved;
       return a.name.localeCompare(b.name);
     });
-    var totals = rows.reduce(function (sum, r) {
-      sum.resolved += r.resolved;
-      sum.complexity += r.complexity;
-      sum.urgency += r.urgency;
-      sum.indicator += r.indicator;
+    // the ticket is counted once in the total, whoever resolved it
+    var totals = groups.resolved.reduce(function (sum, r) {
+      sum.complexity += r.complexityPoints;
+      sum.urgency += r.urgencyPoints;
+      sum.indicator += r.points;
       return sum;
-    }, { resolved: 0, complexity: 0, urgency: 0, indicator: 0 });
+    }, { resolved: groups.resolved.length, shared: notes.shared, complexity: 0, urgency: 0, indicator: 0 });
+
+    var categoryRows = Object.keys(categories).map(function (key) {
+      var c = categories[key];
+      return {
+        category: c.category,
+        highYield: c.highYield,
+        resolved: c.resolved,
+        points: c.points,
+        onTime: c.onTime,
+        avgDays: c.counted ? Math.round((c.days / c.counted) * 10) / 10 : "",
+        staff: Object.keys(c.staff).sort(function (a, b) {
+          return c.staff[b] !== c.staff[a] ? c.staff[b] - c.staff[a] : a.localeCompare(b);
+        }).map(function (name) { return c.staff[name] > 1 ? name + " x" + c.staff[name] : name; }).join(", ")
+      };
+    });
+    categoryRows.sort(function (a, b) {
+      if (b.resolved !== a.resolved) return b.resolved - a.resolved;
+      if (b.points !== a.points) return b.points - a.points;
+      return a.category.localeCompare(b.category);
+    });
 
     var counts = {
       resolved: groups.resolved.length,
@@ -379,6 +459,7 @@ var ConcernsReport = (function () {
       counts: counts,
       kpi: rows,
       totals: totals,
+      categories: categoryRows,
       groups: groups,
       urgencyLevels: urgencyLevels,
       notes: notes
@@ -399,6 +480,9 @@ var ConcernsReport = (function () {
       }).join("; ") + ".");
     }
     var n = report.notes;
+    if (n.shared) lines.push(n.shared + " resolved ticket(s) name more than one resolver: each of them is counted, and the points of the ticket are divided equally among them.");
+    var listed = (report.categories || []).reduce(function (sum, c) { return sum + c.resolved; }, 0);
+    if (listed !== report.counts.resolved) lines.push("A ticket with more than one category is listed under each of its categories.");
     if (n.assumedComplexity) lines.push(n.assumedComplexity + " resolved ticket(s) have no Complexity in the sheet and were counted as Medium.");
     if (n.defaultUrgency) lines.push(n.defaultUrgency + " resolved ticket(s) have no urgency word and no processing time and were counted as Medium.");
     if (n.noResolver) lines.push(n.noResolver + " resolved ticket(s) have no Resolved By and are listed under \"" + NOT_RECORDED + "\".");
@@ -444,13 +528,14 @@ var ConcernsReport = (function () {
 
     doc.heading("KPI per staff");
     var kpiRows = report.kpi.map(function (r) {
-      return [r.name, r.resolved, r.complexity, r.urgency, r.indicator];
+      return [r.name, r.resolved, r.shared, r.complexity, r.urgency, r.indicator];
     });
-    kpiRows.push(["Total", report.totals.resolved, report.totals.complexity, report.totals.urgency, report.totals.indicator]);
+    kpiRows.push(["Total", report.totals.resolved, report.totals.shared, report.totals.complexity, report.totals.urgency, report.totals.indicator]);
     doc.table({
       columns: [
-        { title: "Staff", width: 233 },
+        { title: "Staff", width: 183 },
         { title: "Demands", width: 66, align: "right" },
+        { title: "Shared", width: 50, align: "right" },
         { title: "Complexity pts", width: 78, align: "right" },
         { title: "Urgency pts", width: 66, align: "right" },
         { title: "KPI indicator", width: 72, align: "right" }
@@ -464,6 +549,31 @@ var ConcernsReport = (function () {
       doc.paragraph(line, left, doc.y, doc.pageWidth - left - doc.margin, { size: 7.5, color: MiniPDF.GRAY });
     });
     doc.y += 6;
+
+    // every category with its own numbers, so that categories can be compared
+    var byCategory = report.categories || [];
+    if (byCategory.length) {
+      doc.heading("By concern category");
+      doc.table({
+        columns: [
+          { title: "Concern category", width: 150 },
+          { title: "Resolved", width: 52, align: "right" },
+          { title: "On time", width: 48, align: "right" },
+          { title: "Avg. days", width: 52, align: "right" },
+          { title: "Pts", width: 38, align: "right" },
+          { title: "High-yield", width: 55 },
+          { title: "Resolved by", width: 120 }
+        ],
+        rows: byCategory.map(function (c) {
+          return [c.category, c.resolved, c.onTime, c.avgDays === "" ? "-" : c.avgDays, c.points, c.highYield ? "Yes" : "-", c.staff || "-"];
+        }),
+        zebra: true,
+        fontSize: 7.5,
+        maxLines: 3
+      });
+      doc.paragraph("High-yield categories (LMS, exams, enrollment, certificate, IDs) are the ones that demand urgency and immediate action; they are usually resolved by more than one staff.", left, doc.y, doc.pageWidth - left - doc.margin, { size: 7.5, color: MiniPDF.GRAY });
+      doc.y += 6;
+    }
 
     var urgencyCell = function (r) { return urgencyLabel(r); };
     var complexityCell = function (r) { return r.complexity + " = " + r.complexityPoints; };
@@ -520,6 +630,8 @@ var ConcernsReport = (function () {
     URGENT_WORDS: URGENT_WORDS,
     CALM_WORDS: CALM_WORDS,
     complexityLevel: complexityLevel,
+    resolverNames: resolverNames,
+    isHighYield: isHighYield,
     urgencyOf: urgencyOf,
     urgencyLabel: urgencyLabel,
     urgencyReason: urgencyReason,

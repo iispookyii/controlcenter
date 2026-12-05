@@ -264,6 +264,98 @@ async function driveUpload({ folderId, name, mimeType, content }) {
   return { id: data.id, name: data.name || name, url: data.webViewLink || `https://drive.google.com/file/d/${data.id}/view` };
 }
 
+/* A file bigger than one request can carry is uploaded in parts: Google
+   opens a session and hands back the address the bytes are sent to. The
+   address is a secret of its own, so it is only ever used for this upload. */
+async function driveUploadStart({ folderId, name, mimeType, size }) {
+  const metadata = { name, mimeType };
+  if (folderId) metadata.parents = [folderId];
+  const token = await getAccessToken([SCOPES.drive]);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(
+      `${API_BASE}/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink`,
+      {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json; charset=UTF-8",
+          "X-Upload-Content-Type": mimeType,
+          "X-Upload-Content-Length": String(size)
+        },
+        body: JSON.stringify(metadata)
+      }
+    );
+    const location = res.headers.get("location") || "";
+    if (!res.ok || !location) {
+      const text = await res.text();
+      let data = text;
+      try { data = JSON.parse(text); } catch (_) { /* keep the text */ }
+      throw googleError("/upload/drive/v3/files", res.status, data);
+    }
+    return location;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* Only Google's own upload address is ever called with a part of a file. */
+function isUploadUri(uri) {
+  try {
+    const target = new URL(String(uri));
+    const base = new URL(API_BASE);
+    return target.origin === base.origin
+      && /^\/upload\/drive\/v3\/files$/.test(target.pathname)
+      && !!target.searchParams.get("upload_id");
+  } catch (_) {
+    return false;
+  }
+}
+
+/* One part of a file: Google answers 308 until the last byte has arrived. */
+async function driveUploadChunk({ uri, content, start, total }) {
+  if (!isUploadUri(uri)) throw new Error("The upload address is not valid.");
+  const token = await getAccessToken([SCOPES.drive]);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(String(uri), {
+      method: "PUT",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Length": String(content.length),
+        "Content-Range": `bytes ${start}-${start + content.length - 1}/${total}`
+      },
+      body: content
+    });
+    if (res.status === 308) return { done: false };
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+    if (!res.ok || !data || !data.id) throw googleError("drive upload", res.status, data);
+    return {
+      done: true,
+      file: { id: data.id, name: data.name || "", url: data.webViewLink || `https://drive.google.com/file/d/${data.id}/view` }
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* Moves a file to the trash. Works for a file the account may organise; the
+   caller treats a refusal as "the file stays in Drive". */
+async function driveTrash(fileId) {
+  return call(`/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,trashed`, {
+    method: "PATCH",
+    scopes: [SCOPES.drive],
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ trashed: true })
+  });
+}
+
 /* Files the service account can see. The Sheets API answers 404 both for a
    wrong spreadsheet id and for a file that is not shared with the account;
    this list tells the two apart. */
@@ -510,6 +602,10 @@ module.exports = {
   sheetsBatchWrite,
   sheetsEnsureColumns,
   driveUpload,
+  driveUploadStart,
+  driveUploadChunk,
+  isUploadUri,
+  driveTrash,
   driveMakePublic,
   driveDownload,
   driveList,

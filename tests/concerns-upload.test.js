@@ -100,6 +100,9 @@ let calls;
 let respond;
 let sheet;
 let driveMode; // "ok" | "fail" (Drive refuses the upload)
+let sessions;  // upload_id -> { info, size, received, parts }
+let sessionCount;
+let fileCount;
 
 const colToIndex = (letters) => [...letters].reduce((n, ch) => n * 26 + (ch.charCodeAt(0) - 64), 0) - 1;
 
@@ -159,13 +162,35 @@ function googleDefault(req, entry) {
     return { status: 200, html: "<html><body>Sign in to continue to Google Sheets</body></html>" };
   }
 
-  // the proofs folder
+  // the proofs folder: a small file in one request, a big one in parts
   if (pathname === "/upload/drive/v3/files") {
     if (driveMode === "fail") return { status: 403, body: { error: { code: 403, message: "Insufficient permissions." } } };
-    const meta = /Content-Type: application\/json; charset=UTF-8\r\n\r\n(\{.*?\})\r\n/s.exec(entry.body);
-    const info = meta ? JSON.parse(meta[1]) : {};
-    const id = `file-${calls.filter(c => c.url === req.url).length}`;
-    return { body: { id, name: info.name, webViewLink: `https://drive.google.com/file/d/${id}/view` } };
+    if (req.method === "POST" && /^multipart\/related/.test(entry.headers["content-type"] || "")) {
+      const meta = /Content-Type: application\/json; charset=UTF-8\r\n\r\n(\{.*?\})\r\n/s.exec(entry.body);
+      const info = meta ? JSON.parse(meta[1]) : {};
+      const id = `file-${++fileCount}`;
+      return { body: { id, name: info.name, webViewLink: `https://drive.google.com/file/d/${id}/view` } };
+    }
+    if (req.method === "POST") { // uploadType=resumable: Google opens a session
+      const info = JSON.parse(entry.body);
+      const id = `session-${++sessionCount}`;
+      sessions.set(id, { info, size: Number(entry.headers["x-upload-content-length"]), received: 0, parts: [] });
+      return { headers: { Location: `${base}/upload/drive/v3/files?uploadType=resumable&upload_id=${id}` }, body: {} };
+    }
+    if (req.method === "PUT") {
+      const session = sessions.get(parsed.searchParams.get("upload_id"));
+      if (!session) return { status: 404, body: { error: { code: 404, message: "Invalid upload_id." } } };
+      const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(entry.headers["content-range"] || "");
+      if (!range || Number(range[1]) !== session.received || Number(range[3]) !== session.size) {
+        return { status: 400, body: { error: { code: 400, message: "Invalid request. The Content-Range header is not valid." } } };
+      }
+      const part = Buffer.from(entry.body, "latin1");
+      session.received += part.length;
+      session.parts.push(part);
+      if (session.received < session.size) return { status: 308, body: {} };
+      const id = `file-${++fileCount}`;
+      return { body: { id, name: session.info.name, webViewLink: `https://drive.google.com/file/d/${id}/view`, size: session.received } };
+    }
   }
   const permission = /^\/drive\/v3\/files\/([^/]+)\/permissions$/.exec(pathname);
   if (permission) return { body: { id: "anyoneWithLink", type: "anyone", role: "reader" } };
@@ -202,7 +227,7 @@ before(async () => {
       const body = Buffer.concat(chunks).toString("latin1");
       let json = null;
       try { json = body ? JSON.parse(body) : null; } catch (_) { /* multipart or form body */ }
-      const entry = { method: req.method, url: req.url, body, json };
+      const entry = { method: req.method, url: req.url, headers: req.headers, body, json };
       calls.push(entry);
       let reply;
       try { reply = respond(req, entry); }
@@ -212,7 +237,7 @@ before(async () => {
         res.end(reply.html);
         return;
       }
-      res.writeHead(reply.status || 200, { "Content-Type": "application/json" });
+      res.writeHead(reply.status || 200, { "Content-Type": "application/json", ...(reply.headers || {}) });
       res.end(JSON.stringify(reply.body === undefined ? {} : reply.body));
     });
   });
@@ -230,6 +255,9 @@ beforeEach(() => {
   respond = googleDefault;
   sheet = newSheet();
   driveMode = "ok";
+  sessions = new Map();
+  sessionCount = 0;
+  fileCount = 0;
   fs.rmSync(path.join(WORK_DIR, "db.json"), { force: true });
 });
 
@@ -276,7 +304,8 @@ async function studentRequest(m, method, query, body) {
 
 const rowOf = (ticketId) => sheet[TAB].find(row => row[HEADERS.indexOf("Ticket ID")] === ticketId);
 const cell = (row, name) => row[HEADERS.indexOf(name)];
-const uploadCalls = () => calls.filter(c => /^\/upload\/drive\/v3\/files/.test(c.url));
+const uploadCalls = () => calls.filter(c => /^\/upload\/drive\/v3\/files/.test(c.url) && c.method === "POST" && /^multipart\//.test(c.headers["content-type"] || ""));
+const sessionCalls = () => calls.filter(c => /^\/upload\/drive\/v3\/files/.test(c.url) && !(c.method === "POST" && /^multipart\//.test(c.headers["content-type"] || "")));
 const permissionCalls = () => calls.filter(c => /^\/drive\/v3\/files\/[^/]+\/permissions/.test(c.url));
 const sendCalls = () => calls.filter(c => c.url === "/gmail/v1/users/me/messages/send");
 
@@ -396,7 +425,7 @@ test("nothing to send, a bad link, a wrong file type and a file that is too larg
   const cases = [
     [{}, /Choose a file, paste a link, or write a message/],
     [{ link: "drive.google.com/file/d/x/view" }, /must start with http/],
-    [{ file: file("notes.txt", "text/plain", "hello") }, /Only photos, videos and PDF/],
+    [{ file: file("notes.txt", "text/plain", "hello") }, /Only photos, videos, PDF and Office documents/],
     [{ file: { name: "x.png", type: "image/png", data: "data:image/png;base64,***" } }, /could not be read/],
     [{ file: { name: "big.mp4", type: "video/mp4", data: Buffer.alloc(3 * 1024 * 1024 + 1).toString("base64") } }, /larger than 3 MB/]
   ];
@@ -615,4 +644,143 @@ test("the notice goes to CONCERNS_STAFF_EMAIL when it is set", async () => {
     assert.equal(res.status, 200);
     assert.match(sentMail(sendCalls()[0]).mime, /^To: office@example\.com$/m);
   } finally { delete process.env.CONCERNS_STAFF_EMAIL; }
+});
+
+/* ---------- documents and big files ---------- */
+
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+test("the page is told the limits: 25 MB, 3 MB in one request, 2 MB a part", async () => {
+  const m = load();
+  const res = await studentRequest(m, "GET", link(m, TICKET));
+  assert.deepEqual(res.body.limits, { maxBytes: 25 * 1024 * 1024, inlineBytes: 3 * 1024 * 1024, chunkBytes: 2 * 1024 * 1024 });
+});
+
+test("Word, Excel and PowerPoint files are accepted, whatever the browser calls them", async () => {
+  const m = load();
+  const token = m.lib.signUploadToken(TICKET);
+  const files = [
+    ["form.docx", DOCX], ["notes.doc", "application/msword"], ["list.xlsx", "application/octet-stream"],
+    ["grades.xls", ""], ["slides.pptx", PPTX], ["report.pdf", "application/pdf"]
+  ];
+  for (const [name, type] of files) {
+    const res = await studentRequest(m, "POST", "", { ticket: TICKET, token, file: file(name, type, `content of ${name}`) });
+    assert.equal(res.status, 200, `${name}: ${res.body && res.body.error}`);
+  }
+  const metas = uploadCalls().map(c => JSON.parse(/Content-Type: application\/json; charset=UTF-8\r\n\r\n(\{.*?\})\r\n/s.exec(c.body)[1]));
+  assert.deepEqual(metas.map(x => x.mimeType), [DOCX, "application/msword", XLSX, "application/vnd.ms-excel", PPTX, "application/pdf"]);
+  assert.deepEqual(metas.map(x => x.parents), files.map(() => [DRIVE_FOLDER_ID]));
+  assert.equal(cell(rowOf(TICKET), "Additional Proof").split("\n").length, 6);
+});
+
+test("a file bigger than one request is uploaded in parts and saved like any other proof", async () => {
+  const m = load();
+  const token = m.lib.signUploadToken(TICKET);
+  const MB = 1024 * 1024;
+  const total = 5 * MB;
+
+  const started = await studentRequest(m, "POST", "", {
+    ticket: TICKET, token, action: "start", file: { name: "screen recording.mp4", type: "video/mp4", size: total }
+  });
+  assert.equal(started.status, 200, started.body && started.body.error);
+  assert.equal(started.body.chunkSize, 2 * MB);
+  assert.match(started.body.uploadUri, new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/upload/drive/v3/files\\?uploadType=resumable&upload_id=session-1$`));
+
+  // the browser sends 2 MB, 2 MB and the last 1 MB; the message goes with the last part
+  let at = 0;
+  let last = null;
+  for (const size of [2 * MB, 2 * MB, 1 * MB]) {
+    const isLast = at + size === total;
+    last = await studentRequest(m, "POST", "", {
+      ticket: TICKET, token, action: "chunk", uploadUri: started.body.uploadUri,
+      data: Buffer.alloc(size, at % 251).toString("base64"), start: at, total,
+      ...(isLast ? { message: "Here is the recording." } : {})
+    });
+    at += size;
+    assert.equal(last.status, 200, `part at ${at}: ${last.body && last.body.error}`);
+    assert.equal(last.body.done, isLast);
+  }
+  assert.deepEqual(last.body.files, ["https://drive.google.com/file/d/file-1/view"]);
+
+  // Google got the whole file, in the order it was sent, under the ticket's name
+  const session = sessions.get("session-1");
+  assert.equal(session.received, total);
+  assert.equal(Buffer.concat(session.parts).length, total);
+  assert.match(session.info.name, new RegExp(`^${TICKET}-proof-\\d+-screen recording\\.mp4$`));
+  assert.deepEqual(session.info.parents, [DRIVE_FOLDER_ID]);
+  assert.equal(session.info.mimeType, "video/mp4");
+  assert.equal(permissionCalls().length, 1, "the file can be opened by the staff");
+
+  const row = rowOf(TICKET);
+  assert.equal(cell(row, "Additional Proof"), "https://drive.google.com/file/d/file-1/view");
+  assert.equal(cell(row, "Status"), "On-Process");
+  assert.match(cell(row, "Message from Student"), /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] Here is the recording\.$/);
+  assert.equal(sendCalls().length, 1, "the office is told, as for a small file");
+});
+
+test("a part that is out of order, the wrong size or not a file is refused", async () => {
+  const m = load();
+  const token = m.lib.signUploadToken(TICKET);
+  const MB = 1024 * 1024;
+  const started = await studentRequest(m, "POST", "", { ticket: TICKET, token, action: "start", file: { name: "video.mp4", type: "video/mp4", size: 5 * MB } });
+  const part = (n) => Buffer.alloc(n, 7).toString("base64");
+  const cases = [
+    [{ data: part(2 * MB), start: 2 * MB, total: 5 * MB }, /could not be uploaded/], // the first part is missing: Google refuses
+    [{ data: part(300000), start: 0, total: 5 * MB }, /wrong size/],                  // not a multiple of 256 KB
+    [{ data: part(3 * MB), start: 0, total: 5 * MB }, /wrong size/],                  // bigger than the 2 MB a part may be
+    [{ data: part(MB), start: 0, total: 0 }, /size is not valid/],
+    [{ data: part(MB), start: 0, total: 26 * MB }, /size is not valid/],              // over 25 MB
+    [{ data: "***", start: 0, total: 5 * MB }, /could not be read/],
+    [{ data: part(2 * MB), start: 0, total: 5 * MB, uploadUri: "https://elsewhere.example.com/upload/drive/v3/files?upload_id=x" }, /could not be uploaded/]
+  ];
+  for (const [body, message] of cases) {
+    const res = await studentRequest(m, "POST", "", { ticket: TICKET, token, action: "chunk", uploadUri: started.body.uploadUri, ...body });
+    assert.ok(res.status >= 400, JSON.stringify(Object.keys(body)));
+    assert.match(res.body.error, message);
+  }
+  assert.equal(cell(rowOf(TICKET), "Additional Proof"), "");
+});
+
+test("a file that is not a document, or is over 25 MB, cannot be opened as an upload", async () => {
+  const m = load();
+  const token = m.lib.signUploadToken(TICKET);
+  const cases = [
+    [{ name: "notes.txt", type: "text/plain", size: 100 }, /Only photos, videos, PDF and Office documents/],
+    [{ name: "movie.mp4", type: "video/mp4", size: 25 * 1024 * 1024 + 1 }, /larger than 25 MB/],
+    [{ name: "empty.png", type: "image/png", size: 0 }, /empty/],
+    [{ name: "x.png", type: "image/png", size: "many" }, /empty/]
+  ];
+  for (const [file, message] of cases) {
+    const res = await studentRequest(m, "POST", "", { ticket: TICKET, token, action: "start", file });
+    assert.equal(res.status, 400, JSON.stringify(file));
+    assert.match(res.body.error, message);
+  }
+  assert.equal(sessionCalls().length, 0);
+  assert.equal((await studentRequest(m, "POST", "", { ticket: TICKET, token, action: "fly" })).status, 400);
+});
+
+test("when Google refuses to open the upload the student is told what Google said", async () => {
+  const m = load();
+  driveMode = "fail";
+  const res = await studentRequest(m, "POST", "", {
+    ticket: TICKET, token: m.lib.signUploadToken(TICKET), action: "start", file: { name: "video.mp4", type: "video/mp4", size: 5 * 1024 * 1024 }
+  });
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error, "The file could not be uploaded (Insufficient permissions.). Please try again.");
+  assert.equal(cell(rowOf(TICKET), "Additional Proof"), "");
+});
+
+test("the proof page offers documents up to 25 MB and uploads a big file in parts", () => {
+  const html = fs.readFileSync(path.join(ROOT, "upload.html"), "utf8");
+  assert.match(html, /accept="image\/\*,video\/\*,application\/pdf,\.doc,\.docx,\.xls,\.xlsx,\.ppt,\.pptx"/);
+  assert.match(html, /Up to 25 MB\. Word, Excel and PowerPoint files are accepted too\./);
+  assert.match(html, /var MAX_BYTES = 25 \* 1024 \* 1024;/);
+  assert.match(html, /var INLINE_BYTES = 3 \* 1024 \* 1024;/);
+  assert.match(html, /file\.size > INLINE_BYTES\s*\?\s*uploadInParts\(file, link, note\)/);
+  assert.match(html, /action: "start", file: \{ name: file\.name, type: file\.type, size: total \}/);
+  assert.match(html, /action: "chunk", uploadUri: started\.uploadUri, data: data, start: from, total: total/);
+  assert.match(html, /if \(end === total\) \{ payload\.link = link; payload\.message = note; \}/);
+  assert.match(html, /The file is larger than 25 MB\. Choose a smaller file or paste a link instead\./);
 });
