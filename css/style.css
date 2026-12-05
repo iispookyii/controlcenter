@@ -2109,6 +2109,21 @@ a.btn-sm {
 }
 .concerns-confirm[hidden] { display: none; }
 .concerns-confirm-text { margin: 0; font-size: 0.85rem; color: var(--ink); }
+/* the staff who can be ticked as resolvers of a ticket */
+.concerns-resolvers { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.concerns-check { display: inline-flex; align-items: center; gap: 5px; font-size: 0.85rem; color: var(--ink); cursor: pointer; }
+.concerns-check input { margin: 0; }
+/* the file chosen in the Resolve form */
+.concerns-file-info { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: 0.8rem; color: var(--ink-dim); }
+.concerns-file-info[hidden] { display: none; }
+/* the files of a ticket: view, replace, remove, upload */
+.concerns-attachments { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.concerns-attachments h4 { margin: 0; font-size: 0.9rem; color: var(--ink); }
+.concerns-att-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 0.82rem; }
+.concerns-att-kind { min-width: 150px; color: var(--ink-dim); }
+.concerns-att-row a { margin-right: auto; }
+.concerns-att-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.concerns-att-actions .hint { margin: 0; }
 /* an attachment shown inside the ticket window */
 .concerns-preview {
   margin-top: 12px; padding: 10px;

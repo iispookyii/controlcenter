@@ -103,9 +103,9 @@
       <div class="message" id="message" hidden><strong>Message from our staff</strong><span id="messageText"></span></div>
       <p class="hint" id="already" hidden>We already received your proof. You may still send more.</p>
       <form id="form" novalidate>
-        <label for="file">Photo, video or PDF</label>
-        <input id="file" type="file" accept="image/*,video/*,application/pdf">
-        <p class="hint">Up to 3 MB. If your file is bigger, upload it to Google Drive and paste the link below.</p>
+        <label for="file">Photo, video, PDF or document</label>
+        <input id="file" type="file" accept="image/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx">
+        <p class="hint">Up to 25 MB. Word, Excel and PowerPoint files are accepted too. If your file is bigger, upload it to Google Drive and paste the link below.</p>
         <label for="link">Or paste a link to your file</label>
         <input id="link" type="url" placeholder="https://drive.google.com/…">
         <label for="note">Message for our staff (optional)</label>
@@ -124,7 +124,9 @@
   var ticket = params.get("ticket") || "";
   var token = params.get("token") || "";
   var API = "/api/concerns/upload";
-  var MAX_BYTES = 3 * 1024 * 1024;
+  var MAX_BYTES = 25 * 1024 * 1024;
+  var INLINE_BYTES = 3 * 1024 * 1024; // what one request can carry
+  var CHUNK_BYTES = 2 * 1024 * 1024;
   var $ = function (id) { return document.getElementById(id); };
 
   function showState(text, isError) {
@@ -145,6 +147,55 @@
       reader.onload = function () { resolve({ name: file.name, type: file.type, data: String(reader.result || "") }); };
       reader.onerror = function () { reject(new Error("The file could not be read.")); };
       reader.readAsDataURL(file);
+    });
+  }
+
+  function readPart(blob) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || "").replace(/^data:[^;]*;base64,/, "")); };
+      reader.onerror = function () { reject(new Error("The file could not be read.")); };
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function post(payload) {
+    var body = { ticket: ticket, token: token };
+    Object.keys(payload).forEach(function (key) { body[key] = payload[key]; });
+    return fetch(API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    })
+      .then(function (res) { return res.json().catch(function () { return {}; }).then(function (data) { return { ok: res.ok, data: data }; }); })
+      .then(function (r) {
+        if (!r.ok) throw new Error(r.data.error || "The upload failed. Please try again.");
+        return r.data;
+      });
+  }
+
+  /* A file that does not fit in one request: the server opens the upload and
+     the file is sent in parts. The link and the message go with the last part. */
+  function uploadInParts(file, link, note) {
+    var total = file.size;
+    return post({ action: "start", file: { name: file.name, type: file.type, size: total } }).then(function (started) {
+      var step = started.chunkSize || CHUNK_BYTES;
+      var at = 0;
+      function next() {
+        if (at >= total) return Promise.resolve(null);
+        var end = Math.min(total, at + step);
+        var from = at;
+        at = end;
+        showResult("Uploading… " + Math.round((end / total) * 100) + "%");
+        return readPart(file.slice(from, end)).then(function (data) {
+          var payload = { action: "chunk", uploadUri: started.uploadUri, data: data, start: from, total: total };
+          if (end === total) { payload.link = link; payload.message = note; }
+          return post(payload).then(function (result) {
+            return !result.done && at < total ? next() : result;
+          });
+        });
+      }
+      return next();
     });
   }
 
@@ -172,23 +223,20 @@
     var link = $("link").value.trim();
     var note = $("note").value.trim();
     if (!file && !link && !note) { showResult("Choose a file, paste a link, or write a message.", "error"); return; }
-    if (file && file.size > MAX_BYTES) { showResult("The file is larger than 3 MB. Choose a smaller file or paste a link instead.", "error"); return; }
+    if (file && file.size > MAX_BYTES) { showResult("The file is larger than 25 MB. Choose a smaller file or paste a link instead.", "error"); return; }
+    if (file && file.size === 0) { showResult("The file is empty.", "error"); return; }
     if (link && !/^https?:\/\//i.test(link)) { showResult("The link must start with http:// or https://.", "error"); return; }
 
     var button = $("submit");
     button.disabled = true;
     showResult("Sending…");
-    Promise.resolve(file ? readFile(file) : null)
-      .then(function (upload) {
-        return fetch(API, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ticket: ticket, token: token, file: upload, link: link, message: note })
-        });
-      })
-      .then(function (res) { return res.json().catch(function () { return {}; }).then(function (data) { return { ok: res.ok, data: data }; }); })
-      .then(function (r) {
-        if (!r.ok) throw new Error(r.data.error || "The upload failed. Please try again.");
+    var request = file && file.size > INLINE_BYTES
+      ? uploadInParts(file, link, note)
+      : Promise.resolve(file ? readFile(file) : null).then(function (upload) {
+        return post({ file: upload, link: link, message: note });
+      });
+    request
+      .then(function () {
         $("form").reset();
         $("form").hidden = true;
         $("already").hidden = false;
