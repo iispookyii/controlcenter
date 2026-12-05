@@ -194,6 +194,9 @@ module.exports = async (req, res) => {
   if (message) updates[lib.STUDENT_REPLY] = [replies, `[${stamp}] ${message}`].filter(Boolean).join("\n");
   if (parts.length && lib.text(lib.cellOf(row, idx, "Status")) === lib.STATUS_NEEDS_INFO) {
     updates["Status"] = lib.STATUS_ON_PROCESS; // the wait is over: back to the staff
+    // the student was told on this page that the proof arrived: no status
+    // e-mail follows for a status the system itself set
+    updates["Last Notified Status"] = lib.STATUS_ON_PROCESS;
     // the countdown resumes with the business days that were left when it was paused
     const paused = lib.toDate(lib.cellOf(row, idx, lib.SLA_PAUSED));
     const target = lib.toDate(lib.cellOf(row, idx, "Target Date"));

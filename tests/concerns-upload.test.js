@@ -419,6 +419,17 @@ test("a link is proof too, and several proofs are all kept", async () => {
   assert.equal(seen.body.ticket.proofReceived, true);
 });
 
+test("the status the system sets when proof arrives is not e-mailed to the student afterwards", async () => {
+  const m = load();
+  const token = m.lib.signUploadToken(TICKET);
+  const res = await studentRequest(m, "POST", "", { ticket: TICKET, token, file: file("receipt.png", "image/png", "a receipt") });
+  assert.equal(res.status, 200);
+  const row = rowOf(TICKET);
+  assert.equal(cell(row, "Status"), "On-Process");
+  // the page already told the student that the proof was received
+  assert.equal(cell(row, "Last Notified Status"), "On-Process");
+});
+
 test("nothing to send, a bad link, a wrong file type and a file that is too large are refused", async () => {
   const m = load();
   const token = m.lib.signUploadToken(TICKET);
