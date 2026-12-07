@@ -4986,7 +4986,8 @@ function paintConcerns() {
     ["Needs proof", s.needsInfo, ""],
     ["On-process", s.onProcess, ""],
     ["Resolved", s.resolved, ""],
-    ["Overdue", s.overdue, s.overdue > 0 ? "alert" : ""]
+    ["Overdue", s.overdue, s.overdue > 0 ? "alert" : ""],
+    ...(s.flagged > 0 ? [["Flagged", s.flagged, "alert"]] : [])
   ];
   const notes = [];
   if (d.staffSource === "default") notes.push("staff list");
@@ -5369,6 +5370,14 @@ function concernsTicketButton(r) {
   return `<button type="button" class="concerns-link" onclick="appConcernsDetail('${escapeAttr(r.ticketId)}')">${escapeHtml(r.ticketId)}</button>`;
 }
 
+/* What the system noticed when the ticket was created: the same concern sent
+   again by the same e-mail address, or a flood of tickets from it. */
+function concernsFlagHtml(r) {
+  const flag = r && r.duplicateCheck ? String(r.duplicateCheck) : "";
+  if (!flag) return "";
+  return `<div class="concerns-flag${/^possible spam/i.test(flag) ? " spam" : ""}">${escapeHtml(flag)}</div>`;
+}
+
 function concernsOpenTable() {
   const all = concernsOpenTickets();
   const rows = concernsFiltered(all);
@@ -5385,7 +5394,7 @@ function concernsOpenTable() {
       <tbody>
         ${rows.map(r => `
           <tr>
-            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(concernsShortWhen(r.submitted) || "—")}</div></td>
+            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(concernsShortWhen(r.submitted) || "—")}</div>${concernsFlagHtml(r)}</td>
             <td><strong>${escapeHtml(r.student || "—")}</strong>${r.phone ? `<div class="concerns-sub">${escapeHtml(r.phone)}</div>` : ""}${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
             <td class="concerns-nowrap" title="${escapeAttr(r.program || "")}">${escapeHtml(concernsProgramCode(r.program) || "—")}${r.batch ? `<div class="concerns-sub">Batch ${escapeHtml(r.batch)}</div>` : ""}</td>
             <td>${concernsCategoryCell(r)}</td>
@@ -5416,7 +5425,7 @@ function concernsResolvedTable() {
       <tbody>
         ${rows.map(r => `
           <tr>
-            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(concernsShortWhen(r.submitted) || "—")}</div></td>
+            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(concernsShortWhen(r.submitted) || "—")}</div>${concernsFlagHtml(r)}</td>
             <td><strong>${escapeHtml(r.student || "—")}</strong>${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
             <td>${concernsCategoryCell(r)}</td>
             <td>${escapeHtml(r.resolvedBy || "—")}</td>
@@ -5442,12 +5451,12 @@ function concernsKpiCard(tab) {
       <div class="card-body concerns-table-wrap">
         ${rows.length ? `
         <table>
-          <thead><tr><th>Staff</th><th>Resolved</th><th>Low</th><th>Medium</th><th>High</th><th>Complexity pts</th><th>On time</th><th>Avg. days</th></tr></thead>
+          <thead><tr><th>Staff</th><th>Resolved</th><th>Shared</th><th>Low</th><th>Medium</th><th>High</th><th>Complexity pts</th><th>On time</th><th>Avg. days</th></tr></thead>
           <tbody>
             ${rows.map(r => `<tr><td><strong>${escapeHtml(r[0])}</strong></td>${r.slice(1).map(c => `<td>${escapeHtml(c === "" || c === null ? "—" : c)}</td>`).join("")}</tr>`).join("")}
           </tbody>
         </table>` : `<p class="hint">No staff listed yet.</p>`}
-        <p class="hint" style="margin-top:10px;">Complexity points: Low = 1, Medium = 2, High = 3. A ticket counts in the period when it was resolved. For urgency points and a date range, open the Report tab.</p>
+        <p class="hint" style="margin-top:10px;">Complexity points: Low = 1, Medium = 2, High = 3. A ticket counts in the period when it was resolved. A ticket resolved by several staff is counted for each of them (Shared), and its complexity points are divided equally. For urgency points and a date range, open the Report tab.</p>
       </div>
     </div>`;
 }
@@ -5533,20 +5542,34 @@ function concernsReportBodyHtml() {
     </div>
     ${section("KPI per staff", `
     <table class="concerns-table">
-      <thead><tr><th>Staff</th><th>Demands</th><th>Complexity pts</th><th>Urgency pts</th><th>KPI indicator</th></tr></thead>
+      <thead><tr><th>Staff</th><th>Demands</th><th>Shared</th><th>Complexity pts</th><th>Urgency pts</th><th>KPI indicator</th></tr></thead>
       <tbody>
         ${report.kpi.map(r => `
           <tr>
             <td><strong>${escapeHtml(r.name)}</strong></td>
-            <td>${r.resolved}</td><td>${r.complexity}</td><td>${r.urgency}</td><td><strong>${r.indicator}</strong></td>
+            <td>${r.resolved}</td><td>${r.shared}</td><td>${r.complexity}</td><td>${r.urgency}</td><td><strong>${r.indicator}</strong></td>
           </tr>`).join("")}
         <tr class="concerns-report-total">
           <td><strong>Total</strong></td>
-          <td>${report.totals.resolved}</td><td>${report.totals.complexity}</td><td>${report.totals.urgency}</td><td><strong>${report.totals.indicator}</strong></td>
+          <td>${report.totals.resolved}</td><td>${report.totals.shared}</td><td>${report.totals.complexity}</td><td>${report.totals.urgency}</td><td><strong>${report.totals.indicator}</strong></td>
         </tr>
       </tbody>
     </table>
     ${R.methodLines(report).map(line => `<p class="hint concerns-report-note">${escapeHtml(line)}</p>`).join("")}`)}
+    ${section("By concern category", !report.categories.length ? `<p class="hint">No concern was resolved in this period.</p>` : `
+    <table class="concerns-table">
+      <thead><tr><th>Concern category</th><th>Resolved</th><th>On time</th><th>Avg. days</th><th>Pts</th><th>High-yield</th><th>Resolved by</th></tr></thead>
+      <tbody>
+        ${report.categories.map(c => `
+          <tr>
+            <td><strong>${escapeHtml(c.category)}</strong></td>
+            <td>${c.resolved}</td><td>${c.onTime}</td><td>${c.avgDays === "" ? "—" : c.avgDays}</td><td><strong>${c.points}</strong></td>
+            <td>${c.highYield ? "Yes" : "—"}</td>
+            <td>${escapeHtml(c.staff || "—")}</td>
+          </tr>`).join("")}
+      </tbody>
+    </table>
+    <p class="hint concerns-report-note">High-yield categories (LMS, exams, enrollment, certificate, IDs) are the ones that demand urgency and immediate action; they are usually resolved by more than one staff.</p>`)}
     ${section(`Resolved concerns (${c.resolved})`, !resolved.length ? `<p class="hint">No concern was resolved in this period.</p>` : `
     <table class="concerns-table">
       <thead><tr><th>Ticket</th><th>Resolved</th><th>Student</th><th>Concern Category</th><th>Complexity</th><th>Urgency</th><th>Admin</th><th>Pts</th></tr></thead>
@@ -5620,6 +5643,116 @@ function appConcernsDownloadReport() {
   paintConcerns();
 }
 
+/* ---------- files on a ticket: upload, replace, remove ---------- */
+
+function concernsAttachmentItems(r) {
+  const items = [];
+  const add = (list, kind) => (Array.isArray(list) ? list : []).forEach(url => {
+    if (/^https?:\/\//i.test(String(url || ""))) items.push({ url: String(url), kind });
+  });
+  add(r.attachments, "From the form");
+  add(r.additionalProof, "Proof from the student");
+  add(r.resolutionAttachment ? [r.resolutionAttachment] : [], "Attached when resolved");
+  add(r.staffAttachments, "Uploaded by staff");
+  return items;
+}
+
+function concernsAttachmentsHtml(r, d) {
+  const cfg = (d && d.config) || {};
+  if (!cfg.actions) return "";
+  const id = escapeAttr(r.ticketId);
+  const items = concernsAttachmentItems(r);
+  const row = item => `
+          <div class="concerns-att-row">
+            <span class="concerns-att-kind">${escapeHtml(item.kind)}</span>
+            <a href="${escapeAttr(item.url)}" target="_blank" rel="noopener noreferrer" onclick="return !appConcernsPreview(this.href)">View</a>
+            <button type="button" class="btn-sm" data-ticket="${id}" data-url="${escapeAttr(item.url)}" onclick="appConcernsAttachPick(this.dataset.ticket, this.dataset.url)">Replace</button>
+            <button type="button" class="btn-sm" data-ticket="${id}" data-url="${escapeAttr(item.url)}" onclick="appConcernsAttachRemove(this.dataset.ticket, this.dataset.url)">Remove</button>
+          </div>`;
+  return `
+        <div class="concerns-attachments" id="concernsAttachments">
+          <h4>Files on this ticket</h4>
+          ${items.length ? items.map(row).join("") : `<p class="hint">No file yet.</p>`}
+          <div class="concerns-att-actions">
+            <input type="file" id="concernsAttachFile" accept="${CONCERNS_UPLOAD_ACCEPT}" hidden onchange="appConcernsAttachUpload()">
+            <button type="button" class="btn-sm teal" data-ticket="${id}" onclick="appConcernsAttachPick(this.dataset.ticket, '')">Upload a file</button>
+            <span class="hint">Up to 25 MB: ${CONCERNS_UPLOAD_TYPES}. A file you upload is kept with the ticket; it is not e-mailed to the student.</span>
+          </div>
+          <div class="concerns-action-status" id="concernsAttachStatus"></div>
+        </div>`;
+}
+
+/* What the file that is being picked is for: a new file, or a replacement */
+let concernsAttachTarget = { ticketId: "", replaceUrl: "" };
+
+function appConcernsAttachPick(ticketId, replaceUrl) {
+  if (concernsBusy) return;
+  concernsAttachTarget = { ticketId: String(ticketId || ""), replaceUrl: String(replaceUrl || "") };
+  const input = $q("#concernsAttachFile");
+  const status = $q("#concernsAttachStatus");
+  if (status) { status.textContent = ""; status.className = "concerns-action-status"; }
+  if (!input) return;
+  input.value = "";
+  if (input.click) input.click();
+}
+
+async function appConcernsAttachUpload() {
+  const input = $q("#concernsAttachFile");
+  const file = input && input.files ? input.files[0] : null;
+  if (!file || concernsBusy) return;
+  const target = concernsAttachTarget || { ticketId: "", replaceUrl: "" };
+  const status = $q("#concernsAttachStatus");
+  const setStatus = (message, isError) => {
+    if (!status) return;
+    status.textContent = message;
+    status.className = "concerns-action-status" + (isError ? " error" : "");
+  };
+  if (file.size > CONCERNS_UPLOAD_MAX_BYTES) { setStatus("The file is larger than 25 MB. Choose a smaller one.", true); return; }
+  concernsBusy = true;
+  setStatus("Uploading…");
+  try {
+    const res = await concernsUploadFile(target.ticketId, file, { slot: "staff", replaceUrl: target.replaceUrl },
+      pct => setStatus(`Uploading… ${pct}%`));
+    concernsBusy = false;
+    await loadConcerns(true);
+    const overlay = $q(".modal-overlay");
+    if (overlay) overlay.remove();
+    appConcernsDetail(target.ticketId);
+    showToast(res && res.replaced ? "The file was replaced." : "The file was uploaded.", "ok");
+  } catch (e) {
+    concernsBusy = false;
+    setStatus((e && e.message) || "The file could not be uploaded.", true);
+  }
+}
+
+async function appConcernsAttachRemove(ticketId, url) {
+  if (concernsBusy) return;
+  const status = $q("#concernsAttachStatus");
+  const setStatus = (message, isError) => {
+    if (!status) return;
+    status.textContent = message;
+    status.className = "concerns-action-status" + (isError ? " error" : "");
+  };
+  if (!confirm("Remove this file from the ticket? This cannot be undone.")) return;
+  concernsBusy = true;
+  setStatus("Removing…");
+  try {
+    const res = await api.concernsAction({ action: "attach_remove", ticketId, url });
+    concernsBusy = false;
+    await loadConcerns(true);
+    const overlay = $q(".modal-overlay");
+    if (overlay) overlay.remove();
+    appConcernsDetail(ticketId);
+    showToast(res && res.driveDeleted
+      ? "The file was removed."
+      : "The file was removed from the ticket. It could not be deleted from Drive: " + ((res && res.driveError) || "no permission"),
+    res && res.driveDeleted ? "ok" : "error");
+  } catch (e) {
+    concernsBusy = false;
+    setStatus((e && e.message) || "The file could not be removed.", true);
+  }
+}
+
 function appConcernsDetail(ticketId) {
   const d = concernsData;
   const r = d && d.tickets.find(t => t.ticketId === ticketId);
@@ -5634,6 +5767,7 @@ function appConcernsDetail(ticketId) {
         <button class="btn-close" onclick="this.closest('.modal-overlay').remove()">&times;</button>
       </div>
       <div class="modal-body">
+        ${r.duplicateCheck ? `<div class="concerns-flag-note${/^possible spam/i.test(r.duplicateCheck) ? " spam" : ""}">${escapeHtml(r.duplicateCheck)}</div>` : ""}
         <div class="concerns-detail-grid">
           ${row("Concern Category", escapeHtml(r.concerns || "—"))}
           ${row("Sub-category", escapeHtml(concernsSubCategories(r).join(" · ")))}
@@ -5652,6 +5786,7 @@ function appConcernsDetail(ticketId) {
           ${row("Status Updated", r.statusUpdated ? escapeHtml(r.statusUpdated) : "")}
           ${row("Last Email Sent", r.lastEmailSent ? escapeHtml(r.lastEmailSent) : "")}
           ${row("Overdue Notice Sent", r.overdueNotified ? escapeHtml(r.overdueNotified) : "")}
+          ${row("Duplicate Check", r.duplicateCheck ? escapeHtml(r.duplicateCheck) : "")}
           ${row("Message to Student", r.message ? escapeHtml(r.message) : "", true)}
           ${row("Message from Student", r.studentReply ? escapeHtml(r.studentReply) : "", true)}
           ${row("Additional Proof", r.additionalProof && r.additionalProof.length ? concernsLinks(r.additionalProof, true) : "")}
@@ -5663,6 +5798,7 @@ function appConcernsDetail(ticketId) {
           ${row("Days to resolve", r.daysToResolve === null ? "" : escapeHtml(r.daysToResolve))}
         </div>
         <div class="concerns-preview" id="concernsPreview" hidden></div>
+        ${concernsAttachmentsHtml(r, d)}
         ${concernsActionsHtml(r, d)}
       </div>
       <div class="modal-footer">
@@ -5682,6 +5818,26 @@ function concernsDefaultResolver(r, staff) {
   return find(r.resolvedBy) || find(mine);
 }
 
+/* Files: up to 25 MB. A file of up to 3 MB is sent in the request itself; a
+   bigger one is opened as an upload and sent in parts. */
+const CONCERNS_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+const CONCERNS_UPLOAD_INLINE_BYTES = 3 * 1024 * 1024;
+const CONCERNS_UPLOAD_CHUNK_BYTES = 2 * 1024 * 1024;
+const CONCERNS_UPLOAD_ACCEPT = "image/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx";
+const CONCERNS_UPLOAD_TYPES = "photos, videos, PDF, Word, Excel or PowerPoint";
+
+/* Who is ticked as a resolver of the ticket that is open. Several people can
+   share a resolution; the KPI points are divided equally among them. */
+let concernsResolverPicked = [];
+
+function appConcernsResolverToggle(name, checked) {
+  const value = String(name || "").trim();
+  if (!value) return;
+  const at = concernsResolverPicked.findIndex(n => n.toLowerCase() === value.toLowerCase());
+  if (checked && at === -1) concernsResolverPicked.push(value);
+  if (!checked && at !== -1) concernsResolverPicked.splice(at, 1);
+}
+
 function concernsActionsHtml(r, d) {
   const cfg = (d && d.config) || {};
   if (!cfg.actions) {
@@ -5692,8 +5848,9 @@ function concernsActionsHtml(r, d) {
   const resolved = r.status === "Resolved";
   const staff = (d && d.staff) || [];
   const picked = concernsDefaultResolver(r, staff);
-  const options = staff.map(name =>
-    `<option value="${escapeAttr(name)}"${name === picked ? " selected" : ""}>${escapeHtml(name)}</option>`
+  concernsResolverPicked = picked ? [picked] : [];
+  const resolvers = staff.map(name =>
+    `<label class="concerns-check"><input type="checkbox" value="${escapeAttr(name)}"${name === picked ? " checked" : ""} onchange="appConcernsResolverToggle(this.value, this.checked)"> ${escapeHtml(name)}</label>`
   ).join("");
   return `
     <div class="concerns-actions" id="concernsActions">
@@ -5735,12 +5892,9 @@ function concernsActionsHtml(r, d) {
         <div class="form-grid">
           <div class="field">
             <label>Resolved by</label>
-            <select id="concernsResolvedBy" onchange="appConcernsResolverChange(this.value)">
-              <option value="">Choose…</option>
-              ${options}
-              <option value="__other__">Other (type the name)</option>
-            </select>
-            <input type="text" id="concernsResolvedByOther" placeholder="Staff name" hidden style="margin-top:6px;">
+            <div class="concerns-resolvers" id="concernsResolvedBy">${resolvers}</div>
+            <input type="text" id="concernsResolvedByOther" placeholder="Other staff (separate names with commas)" style="margin-top:6px;">
+            <p class="hint">Tick everyone who helped. The KPI points are divided equally among them.</p>
           </div>
           <div class="field">
             <label>Complexity</label>
@@ -5753,11 +5907,15 @@ function concernsActionsHtml(r, d) {
             <textarea id="concernsResolveMessage" placeholder="e.g. Your certificate has been released."></textarea>
           </div>
           <div class="field" style="grid-column:1/-1;">
-            <label>Picture to attach to the e-mail (optional, up to 3 MB)</label>
-            <input type="file" id="concernsResolvePicture" accept="image/*,application/pdf">
+            <label>File to attach to the e-mail (optional, up to 25 MB)</label>
+            <input type="file" id="concernsResolvePicture" accept="${CONCERNS_UPLOAD_ACCEPT}" onchange="appConcernsResolveFile(this)">
+            <div class="concerns-file-info" id="concernsResolveFileInfo" hidden>
+              <span id="concernsResolveFileName"></span>
+              <button type="button" class="btn-sm" onclick="appConcernsResolveFileClear()">Remove the chosen file</button>
+            </div>
           </div>
         </div>
-        <p class="hint">The student gets a “Resolved” e-mail. The picture is attached to that e-mail and kept in the Drive proofs folder.</p>
+        <p class="hint">The student gets a “Resolved” e-mail. A file of up to 3 MB is attached to that e-mail; a bigger file is kept in the Drive proofs folder and sent as a link. Photos, videos, PDF, Word, Excel and PowerPoint are accepted.</p>
         <div class="concerns-action-buttons">
           <button class="btn-sm teal" data-ticket="${id}" onclick="${call("resolve")}">Resolve and send e-mail</button>
         </div>
@@ -5802,9 +5960,34 @@ function appConcernsShowForm(which) {
   if (resolve) resolve.hidden = which !== "resolve";
 }
 
-function appConcernsResolverChange(value) {
-  const other = $q("#concernsResolvedByOther");
-  if (other) other.hidden = value !== "__other__";
+/* The file chosen in the Resolve form: its name and size, and a way to clear it */
+function appConcernsResolveFile(input) {
+  const info = $q("#concernsResolveFileInfo");
+  const name = $q("#concernsResolveFileName");
+  const status = $q("#concernsActionStatus");
+  const file = input && input.files ? input.files[0] : null;
+  if (!file) { if (info) info.hidden = true; return; }
+  if (file.size > CONCERNS_UPLOAD_MAX_BYTES) {
+    input.value = "";
+    if (info) info.hidden = true;
+    if (status) { status.textContent = "The file is larger than 25 MB. Choose a smaller one."; status.className = "concerns-action-status error"; }
+    return;
+  }
+  if (name) name.textContent = `${file.name} (${concernsFileSize(file.size)})`;
+  if (info) info.hidden = false;
+  if (status) { status.textContent = ""; status.className = "concerns-action-status"; }
+}
+
+function appConcernsResolveFileClear() {
+  const input = $q("#concernsResolvePicture");
+  const info = $q("#concernsResolveFileInfo");
+  if (input) input.value = "";
+  if (info) info.hidden = true;
+}
+
+function concernsFileSize(bytes) {
+  const size = Number(bytes) || 0;
+  return size >= 1024 * 1024 ? `${(size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(size / 1024))} KB`;
 }
 
 function concernsReadFile(file) {
@@ -5814,6 +5997,53 @@ function concernsReadFile(file) {
     reader.onerror = () => reject(new Error("The file could not be read."));
     reader.readAsDataURL(file);
   });
+}
+
+function concernsReadPart(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || "").replace(/^data:[^;]*;base64,/, ""));
+    reader.onerror = () => reject(new Error("The file could not be read."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/* Uploads a file of any size in parts and returns the server's last answer:
+   { file: { id, url, name }, fileToken } (with pending: the sheet is not
+   written) or { ok, done, replaced, driveDeleted, driveError } (the file was
+   added to the ticket, or replaced another one). */
+async function concernsUploadFile(ticketId, file, options, onProgress) {
+  const opts = options || {};
+  const started = await api.concernsAction({
+    action: "attach_start",
+    ticketId,
+    slot: opts.slot || "staff",
+    replaceUrl: opts.replaceUrl || "",
+    pending: !!opts.pending,
+    name: file.name,
+    type: file.type,
+    size: file.size
+  });
+  const step = started.chunkSize || CONCERNS_UPLOAD_CHUNK_BYTES;
+  const total = file.size;
+  let result = null;
+  for (let at = 0; at < total; at += step) {
+    const end = Math.min(total, at + step);
+    const data = await concernsReadPart(file.slice(at, end));
+    result = await api.concernsAction({
+      action: "attach_chunk",
+      ticketId,
+      slot: opts.slot || "staff",
+      replaceUrl: opts.replaceUrl || "",
+      pending: !!opts.pending,
+      uploadUri: started.uploadUri,
+      data,
+      start: at,
+      total
+    });
+    if (onProgress) onProgress(Math.round((end / total) * 100));
+  }
+  return result;
 }
 
 async function appConcernsAction(ticketId, action) {
@@ -5835,17 +6065,34 @@ async function appConcernsAction(ticketId, action) {
     if (!payload.message) { setStatus("Write what the student needs to send.", true); return; }
   }
   if (action === "resolve") {
-    payload.resolvedBy = value("#concernsResolvedBy") === "__other__" ? value("#concernsResolvedByOther").trim() : value("#concernsResolvedBy");
-    if (!payload.resolvedBy) { setStatus("Choose who resolved this ticket.", true); return; }
+    const other = value("#concernsResolvedByOther").split(",").map(name => name.trim()).filter(Boolean);
+    const names = concernsResolverPicked.concat(other.filter(name =>
+      !concernsResolverPicked.some(picked => picked.toLowerCase() === name.toLowerCase())));
+    payload.resolvedBy = names.join(", ");
+    if (!names.length) { setStatus("Choose who resolved this ticket.", true); return; }
     payload.complexity = value("#concernsComplexity") || "Medium";
     const message = value("#concernsResolveMessage").trim();
     if (message) payload.message = message;
     const picker = $q("#concernsResolvePicture");
     const file = picker && picker.files ? picker.files[0] : null;
     if (file) {
-      if (file.size > 3 * 1024 * 1024) { setStatus("The picture is larger than 3 MB. Choose a smaller one.", true); return; }
-      try { payload.attachment = await concernsReadFile(file); }
-      catch (e) { setStatus("The picture could not be read.", true); return; }
+      if (file.size > CONCERNS_UPLOAD_MAX_BYTES) { setStatus("The file is larger than 25 MB. Choose a smaller one.", true); return; }
+      if (file.size <= CONCERNS_UPLOAD_INLINE_BYTES) {
+        try { payload.attachment = await concernsReadFile(file); }
+        catch (e) { setStatus("The file could not be read.", true); return; }
+      } else {
+        // too big for the e-mail's request: uploaded first, sent as a link
+        setStatus("Uploading the file…");
+        try {
+          const uploaded = await concernsUploadFile(ticketId, file, { slot: "resolution", pending: true },
+            pct => setStatus(`Uploading the file… ${pct}%`));
+          payload.attachmentUrl = uploaded.file.url;
+          payload.fileToken = uploaded.fileToken;
+        } catch (e) {
+          setStatus((e && e.message) || "The file could not be uploaded.", true);
+          return;
+        }
+      }
     }
   }
 
@@ -6564,7 +6811,12 @@ Object.assign(window, {
   appConcernsClosePreview,
   showToast,
   appConcernsShowForm,
-  appConcernsResolverChange,
+  appConcernsResolverToggle,
+  appConcernsResolveFile,
+  appConcernsResolveFileClear,
+  appConcernsAttachPick,
+  appConcernsAttachUpload,
+  appConcernsAttachRemove,
   appSwitchTaskFilter,
   appOpenTaskModal,
   appOpenTaskModalForEmp,

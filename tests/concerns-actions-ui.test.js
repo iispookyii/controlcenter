@@ -39,8 +39,10 @@ function loadApp(reply, actionFails) {
   src += `
 ;globalThis.__exports = {
   concernsActionsHtml, appConcernsConfirm, appConcernsConfirmAnswer, appConcernsShowForm,
-  appConcernsAction, appConcernsResolverChange, appConcernsDetail,
-  appConcernsPreview, appConcernsClosePreview, concernsLinks, showToast,
+  appConcernsAction, appConcernsResolverToggle, appConcernsResolveFile, appConcernsResolveFileClear,
+  appConcernsAttachPick, appConcernsAttachUpload, appConcernsAttachRemove, concernsAttachmentsHtml,
+  appConcernsDetail, appConcernsPreview, appConcernsClosePreview, concernsLinks, showToast,
+  concernsOpenTable, concernsFlagHtml,
   setConcernsData: (d) => { concernsData = d; },
   getNotice: () => concernsNotice,
   isBusy: () => concernsBusy
@@ -270,9 +272,10 @@ test("Needs More Proof without a message is refused before anything is sent", as
 
 test("Resolve sends who resolved it and the complexity", async () => {
   const dom = loadApp({ ok: true, ticketId: "TKT-2026-0002", status: "Resolved", email: { sent: true, id: "msg-2" } });
+  dom.app.concernsActionsHtml(TICKET, DATA); // the form of the ticket that is open
   dom.app.appConcernsConfirm("resolve");
   dom.app.appConcernsConfirmAnswer(true);
-  dom.node("concernsResolvedBy").value = "Ten";
+  dom.app.appConcernsResolverToggle("Ten", true);
   dom.node("concernsComplexity").value = "High";
   dom.node("concernsResolveMessage").value = "Your certificate has been released.";
 
@@ -285,6 +288,40 @@ test("Resolve sends who resolved it and the complexity", async () => {
     message: "Your certificate has been released."
   }]);
   assert.match(dom.app.getNotice().text, /^TKT-2026-0002 is now Resolved\. E-mail sent to the student\.$/);
+});
+
+test("Resolve: several staff can share the resolution, and other names can be typed", async () => {
+  const dom = loadApp({ ok: true, ticketId: "TKT-2026-0002", status: "Resolved", email: { sent: true, id: "msg-2" } });
+  const html = dom.app.concernsActionsHtml(TICKET, DATA);
+  // every staff member can be ticked; the form starts with nobody ticked here
+  assert.equal((html.match(/class="concerns-check"/g) || []).length, DATA.staff.length);
+  assert.match(html, /onchange="appConcernsResolverToggle\(this\.value, this\.checked\)"/);
+  assert.match(html, /The KPI points are divided equally among them/);
+
+  dom.app.appConcernsConfirm("resolve");
+  dom.app.appConcernsConfirmAnswer(true);
+  dom.app.appConcernsResolverToggle("Ten", true);
+  dom.app.appConcernsResolverToggle("Sarah", true);
+  dom.app.appConcernsResolverToggle("Ten", false); // unticked again
+  dom.app.appConcernsResolverToggle("Sarah", false);
+  dom.app.appConcernsResolverToggle("Ten", true);
+  dom.node("concernsResolvedByOther").value = "  Ma'am Cham , Ten ";
+  dom.node("concernsComplexity").value = "Medium";
+
+  await dom.app.appConcernsAction("TKT-2026-0002", "resolve");
+  assert.equal(dom.calls.length, 1);
+  assert.equal(dom.calls[0].resolvedBy, "Ten, Ma'am Cham", "Ten is not repeated");
+});
+
+test("Resolve without anyone ticked is refused before anything is sent", async () => {
+  const dom = loadApp();
+  dom.app.concernsActionsHtml(TICKET, DATA);
+  dom.app.appConcernsConfirm("resolve");
+  dom.app.appConcernsConfirmAnswer(true);
+
+  await dom.app.appConcernsAction("TKT-2026-0002", "resolve");
+  assert.equal(dom.calls.length, 0);
+  assert.equal(dom.text("concernsActionStatus"), "Choose who resolved this ticket.");
 });
 
 test("A failed e-mail is still reported after the ticket was saved", async () => {
@@ -334,11 +371,89 @@ test("the ticket window opens attachments inside it", () => {
   const html = dom.node("modals").children[0].innerHTML;
   assert.match(html, /<div class="concerns-preview" id="concernsPreview" hidden><\/div>/, "a place for the preview");
   const views = [...html.matchAll(/<a href="([^"]+)" target="_blank" rel="noopener noreferrer"([^>]*)>View(?: \d+)?<\/a>/g)];
-  assert.deepEqual(plain(views.map(m => m[1])), ATTACHMENTS.attachments.concat(ATTACHMENTS.additionalProof));
+  const all = ATTACHMENTS.attachments.concat(ATTACHMENTS.additionalProof);
+  // the details show every file, and the "Files on this ticket" list repeats them
+  assert.deepEqual(plain(views.map(m => m[1])), all.concat(all));
   assert.ok(views.every(m => m[2] === ` onclick="return !appConcernsPreview(this.href)"`), "every View tries the window first");
 
   // the list keeps opening files in a new tab
   assert.doesNotMatch(dom.app.concernsLinks(ATTACHMENTS.attachments), /appConcernsPreview/);
+});
+
+/* ---------- files on a ticket: upload, replace, remove ---------- */
+
+test("the ticket window lists every file with Replace and Remove, and offers an upload", () => {
+  const dom = loadApp();
+  const ticket = {
+    ...ATTACHMENTS,
+    resolutionAttachment: "https://drive.google.com/file/d/1ResOlUtIoN1234567/view",
+    staffAttachments: ["https://drive.google.com/file/d/1StAfF1234567890/view"]
+  };
+  dom.app.setConcernsData({ ...DATA, tickets: [ticket] });
+  dom.app.appConcernsDetail(TICKET.ticketId);
+  const html = dom.node("modals").children[0].innerHTML;
+
+  assert.match(html, /<h4>Files on this ticket<\/h4>/);
+  for (const kind of ["From the form", "Proof from the student", "Attached when resolved", "Uploaded by staff"]) {
+    assert.match(html, new RegExp(`<span class="concerns-att-kind">${kind}</span>`));
+  }
+  // a link is never placed in a script: the buttons read it from data-url
+  assert.equal((html.match(/data-url="[^"]+" onclick="appConcernsAttachPick\(this\.dataset\.ticket, this\.dataset\.url\)">Replace<\/button>/g) || []).length, 5);
+  assert.equal((html.match(/data-url="[^"]+" onclick="appConcernsAttachRemove\(this\.dataset\.ticket, this\.dataset\.url\)">Remove<\/button>/g) || []).length, 5);
+  assert.match(html, /onclick="appConcernsAttachPick\(this\.dataset\.ticket, ''\)">Upload a file<\/button>/);
+  assert.match(html, /accept="image\/\*,video\/\*,application\/pdf,\.doc,\.docx,\.xls,\.xlsx,\.ppt,\.pptx"/);
+  assert.doesNotMatch(html, /onclick="[^"]*https:/, "no link inside a script");
+
+  // view-only: no buttons at all
+  const viewOnly = { ...DATA, config: { actions: false } };
+  assert.equal(dom.app.concernsAttachmentsHtml(ticket, viewOnly), "");
+});
+
+test("Remove asks first, then sends the link and says what happened to the file in Drive", async () => {
+  const dom = loadApp({ ok: true, removed: true, driveDeleted: true });
+  dom.app.appConcernsDetail(TICKET.ticketId);
+  const url = ATTACHMENTS.additionalProof[0];
+  await dom.app.appConcernsAttachRemove(TICKET.ticketId, url);
+
+  assert.deepEqual(dom.calls, [{ action: "attach_remove", ticketId: TICKET.ticketId, url }]);
+  const toast = dom.node("toastHost").children[0];
+  assert.equal(toast.className, "toast");
+  assert.equal(toast._text, "The file was removed.");
+  assert.equal(dom.app.isBusy(), false);
+
+  // the file could be taken off the ticket, but not out of Drive
+  const kept = loadApp({ ok: true, removed: true, driveDeleted: false, driveError: "Insufficient permissions." });
+  await kept.app.appConcernsAttachRemove(TICKET.ticketId, url);
+  const warning = kept.node("toastHost").children[0];
+  assert.equal(warning.className, "toast error");
+  assert.equal(warning._text, "The file was removed from the ticket. It could not be deleted from Drive: Insufficient permissions.");
+});
+
+test("Remove is not sent when the question is answered with No", async () => {
+  const dom = loadApp();
+  dom.window.confirm = () => false;
+  await dom.app.appConcernsAttachRemove(TICKET.ticketId, ATTACHMENTS.attachments[0]);
+  assert.equal(dom.calls.length, 0);
+});
+
+test("a chosen file is shown with its size and can be cleared", () => {
+  const dom = loadApp();
+  const input = dom.node("concernsResolvePicture");
+  input.files = [{ name: "certificate.pdf", type: "application/pdf", size: 2 * 1024 * 1024 }];
+  dom.app.appConcernsResolveFile(input);
+  assert.equal(dom.node("concernsResolveFileInfo").hidden, false);
+  assert.equal(dom.text("concernsResolveFileName"), "certificate.pdf (2.0 MB)");
+
+  dom.app.appConcernsResolveFileClear();
+  assert.equal(input.value, "");
+  assert.equal(dom.node("concernsResolveFileInfo").hidden, true);
+
+  // a file over the limit is refused and the choice is cleared
+  input.files = [{ name: "movie.mp4", type: "video/mp4", size: 26 * 1024 * 1024 }];
+  dom.app.appConcernsResolveFile(input);
+  assert.equal(input.value, "");
+  assert.equal(dom.node("concernsResolveFileInfo").hidden, true);
+  assert.equal(dom.text("concernsActionStatus"), "The file is larger than 25 MB. Choose a smaller one.");
 });
 
 test("View shows a Drive file in the window, with a way out to a new tab", () => {
@@ -422,13 +537,40 @@ test("a failed e-mail pops up as an error, and nothing pops up when the action f
 
   // the action itself fails: the window stays open and says why, no pop-up
   const failing = loadApp(undefined, true);
+  failing.app.concernsActionsHtml(TICKET, DATA);
   failing.app.appConcernsConfirm("resolve");
   failing.app.appConcernsConfirmAnswer(true);
-  failing.node("concernsResolvedBy").value = "Ten";
+  failing.app.appConcernsResolverToggle("Ten", true);
   await failing.app.appConcernsAction("TKT-2026-0002", "resolve");
   assert.equal(toasts(failing).length, 0);
   assert.equal(failing.calls.length, 0);
   assert.equal(failing.text("concernsActionStatus"), "Not signed in.");
   assert.equal(failing.node("concernsActionStatus").className, "concerns-action-status error");
   assert.equal(failing.app.isBusy(), false);
+});
+
+/* ---------- a repeated concern, a flood ---------- */
+
+test("a repeated or suspected spam concern is marked in the list and in the window", () => {
+  const dom = loadApp();
+  const repeat = { ...TICKET, duplicateCheck: "Possible duplicate of TKT-2026-0001" };
+  const spam = { ...TICKET, ticketId: "TKT-2026-0003", duplicateCheck: "Possible spam: 11 tickets in the last hour" };
+  dom.app.setConcernsData({ ...DATA, tickets: [repeat, spam] });
+
+  assert.equal(dom.app.concernsFlagHtml(repeat), `<div class="concerns-flag">Possible duplicate of TKT-2026-0001</div>`);
+  assert.equal(dom.app.concernsFlagHtml(spam), `<div class="concerns-flag spam">Possible spam: 11 tickets in the last hour</div>`);
+  assert.equal(dom.app.concernsFlagHtml(TICKET), "", "nothing is shown for an ordinary ticket");
+
+  const list = dom.app.concernsOpenTable();
+  assert.equal((list.match(/<div class="concerns-flag">Possible duplicate of TKT-2026-0001<\/div>/g) || []).length, 1);
+  assert.equal((list.match(/<div class="concerns-flag spam">Possible spam: 11 tickets in the last hour<\/div>/g) || []).length, 1);
+
+  dom.app.appConcernsDetail(spam.ticketId);
+  const html = dom.node("modals").children[0].innerHTML;
+  assert.match(html, /<div class="concerns-flag-note spam">Possible spam: 11 tickets in the last hour<\/div>/);
+  assert.match(html, /<label>Duplicate Check<\/label>/);
+
+  // the text of a ticket is never placed in the page as markup
+  const nasty = { ...TICKET, ticketId: "TKT-2026-0004", duplicateCheck: "<img src=x onerror=alert(1)>" };
+  assert.equal(dom.app.concernsFlagHtml(nasty), `<div class="concerns-flag">&lt;img src=x onerror=alert(1)&gt;</div>`);
 });

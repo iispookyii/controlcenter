@@ -72,6 +72,11 @@ let sheetsMode; // "ok" | "forbidden" (the service account has no access)
 let tokenMode;  // "ok" | "invalid" (Google rejects the service account key)
 let driveMode;  // "ok" | "disabled" (the Drive API cannot be asked what is visible)
 let limits;     // the size of every tab, as Google reports it
+let sessions;   // upload_id -> { info, size, received, parts }
+let files;      // file id -> { name, mimeType, content, trashed }
+let sessionCount;
+let fileCount;
+let trashMode;  // "ok" | "forbidden"
 
 function newSheet() {
   return {
@@ -194,6 +199,53 @@ function googleDefault(req, entry) {
   // the student form (public when it answers without a sign-in)
   if (pathname === "/forms/d/test/viewform") return { status: 200, html: "<html><body>ACTI Student Concerns</body></html>" };
 
+  // the proofs folder: a small file in one request, a big one in parts
+  if (pathname === "/upload/drive/v3/files") {
+    if (req.method === "POST" && /^multipart\/related/.test(entry.headers["content-type"] || "")) {
+      const meta = /Content-Type: application\/json; charset=UTF-8\r\n\r\n(\{.*?\})\r\n/s.exec(entry.body);
+      const info = meta ? JSON.parse(meta[1]) : {};
+      const id = `file-${++fileCount}`;
+      files.set(id, { name: info.name, mimeType: info.mimeType, content: "the file", trashed: false });
+      return { body: { id, name: info.name, webViewLink: `https://drive.google.com/file/d/${id}/view` } };
+    }
+    if (req.method === "POST") { // uploadType=resumable: Google opens a session
+      const info = JSON.parse(entry.body);
+      const id = `session-${++sessionCount}`;
+      sessions.set(id, { info, size: Number(entry.headers["x-upload-content-length"]), received: 0, parts: [] });
+      return { headers: { Location: `${base}/upload/drive/v3/files?uploadType=resumable&upload_id=${id}` }, body: {} };
+    }
+    if (req.method === "PUT") {
+      const session = sessions.get(parsed.searchParams.get("upload_id"));
+      if (!session) return { status: 404, body: { error: { code: 404, message: "Invalid upload_id." } } };
+      const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(entry.headers["content-range"] || "");
+      if (!range || Number(range[1]) !== session.received || Number(range[3]) !== session.size) {
+        return { status: 400, body: { error: { code: 400, message: "Invalid request. The Content-Range header is not valid." } } };
+      }
+      const part = Buffer.from(entry.body, "latin1");
+      session.received += part.length;
+      session.parts.push(part);
+      if (session.received < session.size) return { status: 308, body: {} };
+      const id = `file-${++fileCount}`;
+      files.set(id, { name: session.info.name, mimeType: session.info.mimeType, content: "the file", trashed: false });
+      return { body: { id, name: session.info.name, webViewLink: `https://drive.google.com/file/d/${id}/view` } };
+    }
+  }
+  const permission = /^\/drive\/v3\/files\/([^/]+)\/permissions$/.exec(pathname);
+  if (permission) return { body: { id: "anyoneWithLink", type: "anyone", role: "reader" } };
+  const oneFile = /^\/drive\/v3\/files\/([^/]+)$/.exec(pathname);
+  if (oneFile && parsed.searchParams.get("alt") === "media") {
+    const file = files.get(oneFile[1]);
+    if (!file) return { status: 404, body: { error: { code: 404, message: "File not found." } } };
+    return { body: file.content };
+  }
+  if (oneFile && req.method === "PATCH") {
+    const file = files.get(oneFile[1]);
+    if (!file) return { status: 404, body: { error: { code: 404, message: "File not found." } } };
+    if (trashMode === "forbidden") return { status: 403, body: { error: { code: 403, message: "Insufficient permissions." } } };
+    file.trashed = true;
+    return { body: { id: oneFile[1], trashed: true } };
+  }
+
   // what the service account can see (named in the "not found" message)
   if (pathname === "/drive/v3/files") {
     if (driveMode === "disabled") return { status: 403, body: { error: { code: 403, message: "Drive API has not been used in project 1 before or it is disabled." } } };
@@ -266,6 +318,7 @@ before(async () => {
       const entry = {
         method: req.method,
         url: req.url,
+        headers: req.headers,
         auth: req.headers.authorization || "",
         form: Object.fromEntries(new URLSearchParams(body)),
         body,
@@ -280,8 +333,8 @@ before(async () => {
         res.end(reply.html);
         return;
       }
-      res.writeHead(reply.status || 200, { "Content-Type": "application/json" });
-      // a string body (the gviz payload) is sent as it is
+      res.writeHead(reply.status || 200, { "Content-Type": "application/json", ...(reply.headers || {}) });
+      // a string body (the gviz payload, a downloaded file) is sent as it is
       res.end(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body === undefined ? {} : reply.body));
     });
   });
@@ -303,6 +356,11 @@ beforeEach(() => {
   sheetsMode = "ok";
   tokenMode = "ok";
   driveMode = "ok";
+  sessions = new Map();
+  files = new Map();
+  sessionCount = 0;
+  fileCount = 0;
+  trashMode = "ok";
   // every test starts with a fresh database (the store keeps db.json in WORK_DIR)
   fs.rmSync(path.join(WORK_DIR, "db.json"), { force: true });
 });
@@ -565,11 +623,13 @@ test("staff action: the last managed columns are added when the tab ends at its 
   assert.equal(res.statusCode, 200, res.body);
   assert.equal(JSON.parse(res.body).status, "Needs More Proof/Details");
 
-  assert.equal(limits[TAB].columns, width + 4, "the grid was made four columns larger before the headers were written");
+  assert.equal(limits[TAB].columns, width + 6, "the grid was made six columns larger before the headers were written");
   assert.equal(sheet[TAB][0][width], "Resolution Attachment");
   assert.equal(sheet[TAB][0][width + 1], "SLA Paused At");
   assert.equal(sheet[TAB][0][width + 2], "Message from Student");
   assert.equal(sheet[TAB][0][width + 3], "Overdue Notified At");
+  assert.equal(sheet[TAB][0][width + 4], "Staff Attachments");
+  assert.equal(sheet[TAB][0][width + 5], "Duplicate Check");
   const row = rowOf("TKT-2026-0008");
   assert.equal(cell(row, "Status"), "Needs More Proof/Details");
   assert.match(cell(row, "SLA Paused At"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
@@ -615,7 +675,7 @@ test("an answer of the current form: its sub-category and details reach the stud
   const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
   sheet.Staff = [["Staff Name", "Email"], ["Ten", "ten@acti.ph"], ["Sarah", "sarah@acti.ph"], ["Eds", "eds@acti.ph"]];
   sheet[TAB] = [
-    NEW_FORM_HEADERS,
+    NEW_FORM_HEADERS.slice(), // a copy: the fake Google appends the columns it adds
     newFormRow({
       A: "12/4/2026 14:48:25", B: "student@example.com", C: "Juan Dela Cruz", D: "09171234567",
       E: "CFAS - CERTIFIED FUNDAMENTAL ACCOUNTING SPECIALIST", F: "Learning Management System (LMS)", G: "11",
@@ -683,11 +743,13 @@ test("staff action: On-Process e-mails the student, with the optional message", 
   assert.match(mail.text, /Message\n\nYour LMS access is fixed\./);
   assert.match(mail.text, /Certificate \u2014 3-6 weeks/);
 
-  // already On-Process: nothing is written and nothing is sent
+  // already On-Process (for example because the status was typed into the
+  // sheet): the button says "send e-mail", so the student is e-mailed
   calls = [];
   const again = await staffRequest(m, { action: "on_process", ticketId: "TKT-2026-0008" });
-  assert.equal(JSON.parse(again.body).email.skipped, true);
-  assert.equal(sendCalls().length, 0);
+  assert.equal(JSON.parse(again.body).email.sent, true);
+  assert.equal(sendCalls().length, 1);
+  assert.equal(subjectOf(sentMail(sendCalls()[0]).mime), "Ticket #TKT-2026-0008 \u2013 Your concern is now being processed");
 });
 
 test("staff action: resend on a Pending ticket sends the pending notice", async () => {
@@ -1018,4 +1080,457 @@ test("dashboard: a tab that does not exist is skipped for the next candidate", a
   const { data } = JSON.parse(res.body);
   assert.equal(data.responseSheet, TAB, "the newest existing Form Responses tab is used");
   assert.equal(data.summary.total, 2);
+});
+
+/* ---------- a status changed in the sheet itself ---------- */
+
+const setCell = (ticketId, name, value) => {
+  const headers = sheet[TAB][0];
+  rowOf(ticketId)[headers.indexOf(name)] = value;
+};
+
+test("a status typed into the sheet is e-mailed to the student", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} }); // TKT-2026-0008 is Pending and was acknowledged
+  calls = [];
+
+  // the admin changes the status in the Google Sheet, not with the dashboard
+  setCell("TKT-2026-0008", "Status", "On-Process");
+  setCell("TKT-2026-0008", "Message to Student", "We are fixing your LMS access.");
+
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(result.statusNotified, ["TKT-2026-0008"]);
+  assert.deepEqual(result.errors, []);
+  assert.equal(sendCalls().length, 1);
+  const mail = sentMail(sendCalls()[0]);
+  assert.match(mail.mime, /^To: .*<student@example\.com>/m);
+  assert.equal(subjectOf(mail.mime), "Ticket #TKT-2026-0008 \u2013 Your concern is now being processed");
+  assert.match(mail.text, /Message\n\nWe are fixing your LMS access\./);
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Last Notified Status"), "On-Process");
+  assert.match(cell(rowOf("TKT-2026-0008"), "Last Email Sent"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+
+  // a second run does not send it again
+  calls = [];
+  const again = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(again.statusNotified, []);
+  assert.equal(sendCalls().length, 0);
+});
+
+test("Needs More Proof and Resolved typed into the sheet are e-mailed too; Pending is only recorded", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+
+  setCell("TKT-2026-0008", "Status", "Needs More Proof/Details");
+  setCell("TKT-2026-0008", "Message to Student", "Please upload your receipt.");
+  let result = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(result.statusNotified, ["TKT-2026-0008"]);
+  let mail = sentMail(sendCalls()[sendCalls().length - 1]);
+  assert.equal(subjectOf(mail.mime), "Ticket #TKT-2026-0008 \u2013 Action needed: more details required");
+  assert.match(mail.text, /https:\/\/controlcenter\.acti\.ph\/upload\.html\?ticket=TKT-2026-0008&token=/);
+
+  calls = [];
+  setCell("TKT-2026-0008", "Status", "Resolved");
+  result = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(result.statusNotified, ["TKT-2026-0008"]);
+  mail = sentMail(sendCalls()[0]);
+  assert.equal(subjectOf(mail.mime), "Ticket #TKT-2026-0008 \u2013 Your concern has been resolved");
+
+  // back to Pending, then a status the system does not know: nothing is sent
+  calls = [];
+  setCell("TKT-2026-0008", "Status", "Pending");
+  result = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(result.statusNotified, []);
+  assert.equal(sendCalls().length, 0);
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Last Notified Status"), "Pending");
+  setCell("TKT-2026-0008", "Status", "On-Hold");
+  result = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(result.statusNotified, []);
+  assert.equal(sendCalls().length, 0);
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Last Notified Status"), "On-Hold");
+});
+
+test("a status notice that could not be sent is tried again on the next run", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+  setCell("TKT-2026-0008", "Status", "On-Process");
+  respond = (req, entry) => req.url === "/gmail/v1/users/me/messages/send"
+    ? { status: 401, body: { error: { code: 401, message: "Invalid Credentials" } } }
+    : googleDefault(req, entry);
+
+  const first = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(first.statusNotified, []);
+  assert.equal(first.errors.length, 1);
+  assert.equal(first.errors[0].ticketId, "TKT-2026-0008");
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Last Notified Status"), "Pending", "not recorded, so it is retried");
+
+  respond = googleDefault;
+  calls = [];
+  const second = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(second.statusNotified, ["TKT-2026-0008"]);
+  assert.equal(sendCalls().length, 1);
+  assert.deepEqual(second.errors, []);
+});
+
+test("opening the dashboard e-mails a status that was typed into the sheet", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+  setCell("TKT-2026-0008", "Status", "On-Process");
+
+  const res = await dashboardRequest(m);
+  assert.equal(res.statusCode, 200);
+  const data = JSON.parse(res.body).data;
+  assert.deepEqual(data.processing.statusNotified, ["TKT-2026-0008"]);
+  assert.equal(sendCalls().length, 1);
+  const ticket = data.tickets.find(t => t.ticketId === "TKT-2026-0008");
+  assert.equal(ticket.status, "On-Process");
+});
+
+/* ---------- several resolvers ---------- */
+
+test("staff action: Resolve credits everyone who helped, and the KPI points are divided", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+
+  const res = await staffRequest(m, { action: "resolve", ticketId: "TKT-2026-0008", resolvedBy: " Ten , Sarah and ten ", complexity: "High" });
+  assert.equal(res.statusCode, 200, res.body);
+  const row = rowOf("TKT-2026-0008");
+  assert.equal(cell(row, "Resolved By"), "Ten, Sarah");
+  assert.equal(cell(row, "Complexity"), "High");
+
+  const dash = await dashboardRequest(m);
+  const data = JSON.parse(dash.body).data;
+  assert.equal(data.tickets.find(t => t.ticketId === "TKT-2026-0008").resolvedBy, "Ten, Sarah");
+  // [name, resolved, shared, low, medium, high, complexity points, on time, average days]
+  const kpi = data.kpi.allTime;
+  const ten = kpi.find(r => r[0] === "Ten");
+  const sarah = kpi.find(r => r[0] === "Sarah");
+  assert.deepEqual(ten.slice(1, 7), [1, 1, 0, 0, 1, 1.5], "Ten: one shared ticket, High = 3 points shared by two");
+  assert.deepEqual(sarah.slice(1, 7), [1, 1, 0, 0, 1, 1.5]);
+  assert.deepEqual(kpi.find(r => r[0] === "Abi").slice(1, 7), [0, 0, 0, 0, 0, 0]);
+
+  // nobody chosen
+  const none = await staffRequest(m, { action: "resolve", ticketId: "TKT-2026-0005", resolvedBy: " , " });
+  assert.equal(none.statusCode, 400);
+  assert.match(JSON.parse(none.body).error, /Choose who resolved this ticket/);
+});
+
+/* ---------- documents and big files on Resolve ---------- */
+
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const MB = 1024 * 1024;
+
+test("staff action: Resolve attaches a Word document and calls it a file", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+
+  const res = await staffRequest(m, {
+    action: "resolve", ticketId: "TKT-2026-0008", resolvedBy: "Ten", complexity: "Low",
+    attachment: { name: "certificate.docx", type: DOCX, data: `data:${DOCX};base64,${Buffer.from("a certificate").toString("base64")}` }
+  });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Resolution Attachment"), "https://drive.google.com/file/d/file-1/view");
+  assert.equal(files.get("file-1").mimeType, DOCX);
+
+  const mail = sentMail(sendCalls()[0]);
+  assert.match(mail.text, /A file is attached for your reference\./);
+  assert.match(mail.mime, /Content-Disposition: attachment; filename="certificate.docx"/);
+
+  // a picture keeps the wording of the template
+  calls = [];
+  await staffRequest(m, {
+    action: "resolve", ticketId: "TKT-2026-0005", resolvedBy: "Ten", complexity: "Low",
+    attachment: { name: "id.png", type: "image/png", data: `data:image/png;base64,${Buffer.from("a picture").toString("base64")}` }
+  });
+  assert.match(sentMail(sendCalls()[0]).text, /A picture is attached for your reference\./);
+});
+
+test("staff action: a file too big for the e-mail is uploaded in parts and sent as a link", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+  const total = 3 * MB;
+
+  const start = await staffRequest(m, { action: "attach_start", ticketId: "TKT-2026-0008", slot: "resolution", pending: true, name: "recording.mp4", type: "video/mp4", size: total });
+  assert.equal(start.statusCode, 200, start.body);
+  const started = JSON.parse(start.body);
+  assert.equal(started.chunkSize, 2 * MB);
+
+  let last = null;
+  for (const [at, size] of [[0, 2 * MB], [2 * MB, MB]]) {
+    const res = await staffRequest(m, {
+      action: "attach_chunk", ticketId: "TKT-2026-0008", slot: "resolution", pending: true,
+      uploadUri: started.uploadUri, data: Buffer.alloc(size, 3).toString("base64"), start: at, total
+    });
+    assert.equal(res.statusCode, 200, res.body);
+    last = JSON.parse(res.body);
+  }
+  assert.equal(last.done, true);
+  assert.equal(last.file.url, "https://drive.google.com/file/d/file-1/view");
+  assert.ok(last.fileToken);
+  assert.equal(sessions.get("session-1").received, total);
+  // nothing was written to the ticket yet
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Resolution Attachment") || "", "");
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Status"), "Pending");
+
+  // the link is only accepted with the token of its own upload
+  const forged = await staffRequest(m, { action: "resolve", ticketId: "TKT-2026-0008", resolvedBy: "Ten", attachmentUrl: last.file.url });
+  assert.equal(forged.statusCode, 400);
+  const otherTicket = await staffRequest(m, {
+    action: "resolve", ticketId: "TKT-2026-0008", resolvedBy: "Ten",
+    attachmentUrl: last.file.url, fileToken: m.lib.signFileToken("TKT-2026-0005", "file-1")
+  });
+  assert.equal(otherTicket.statusCode, 400, "a token of another ticket is refused");
+  const otherFile = await staffRequest(m, {
+    action: "resolve", ticketId: "TKT-2026-0008", resolvedBy: "Ten",
+    attachmentUrl: last.file.url, fileToken: m.lib.signFileToken("TKT-2026-0008", "file-2")
+  });
+  assert.equal(otherFile.statusCode, 400, "a token of another file is refused");
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Status"), "Pending");
+
+  const res = await staffRequest(m, { action: "resolve", ticketId: "TKT-2026-0008", resolvedBy: "Ten", complexity: "Medium", attachmentUrl: last.file.url, fileToken: last.fileToken });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Resolution Attachment"), "https://drive.google.com/file/d/file-1/view");
+  const mail = sentMail(sendCalls()[0]);
+  assert.match(mail.text, /The file is too large to attach, so it is shared with you through the link below\./);
+  assert.match(mail.text, /File: https:\/\/drive\.google\.com\/file\/d\/file-1\/view/);
+  assert.doesNotMatch(mail.mime, /Content-Disposition: attachment/);
+});
+
+/* ---------- files on a ticket: upload, replace, remove ---------- */
+
+test("staff action: an admin can upload a file to a ticket, replace it and remove it", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+  const row = rowOf("TKT-2026-0008");
+
+  const upload = async (name, extra) => {
+    const start = JSON.parse((await staffRequest(m, { action: "attach_start", ticketId: "TKT-2026-0008", slot: "staff", name, type: "application/pdf", size: MB, ...extra })).body);
+    const res = await staffRequest(m, {
+      action: "attach_chunk", ticketId: "TKT-2026-0008", slot: "staff", uploadUri: start.uploadUri,
+      data: Buffer.alloc(MB, 1).toString("base64"), start: 0, total: MB, ...extra
+    });
+    return JSON.parse(res.body);
+  };
+
+  const first = await upload("form.pdf");
+  assert.equal(first.done, true);
+  assert.equal(cell(row, "Staff Attachments"), "https://drive.google.com/file/d/file-1/view");
+  assert.match(sessions.get("session-1").info.name, /^TKT-2026-0008-staff-\d+-form\.pdf$/);
+
+  const second = await upload("form-v2.pdf", { replaceUrl: first.file.url });
+  assert.equal(second.replaced, true);
+  assert.equal(second.driveDeleted, true);
+  assert.equal(cell(row, "Staff Attachments"), "https://drive.google.com/file/d/file-2/view");
+  assert.equal(files.get("file-1").trashed, true, "the replaced file was moved to the trash");
+
+  const removed = JSON.parse((await staffRequest(m, { action: "attach_remove", ticketId: "TKT-2026-0008", url: second.file.url })).body);
+  assert.equal(removed.removed, true);
+  assert.equal(removed.driveDeleted, true);
+  assert.equal(cell(row, "Staff Attachments"), "");
+  assert.equal(files.get("file-2").trashed, true);
+
+  const missing = await staffRequest(m, { action: "attach_remove", ticketId: "TKT-2026-0008", url: "https://drive.google.com/file/d/not-on-this-ticket/view" });
+  assert.equal(missing.statusCode, 404);
+
+  const audit = await m.store.list("audit");
+  const actions = audit.map(a => a.action).filter(a => /^concern_attachment/.test(a)).sort();
+  assert.deepEqual(actions, ["concern_attachment_added", "concern_attachment_removed", "concern_attachment_replaced"]);
+});
+
+test("staff action: a file the system cannot delete in Drive is still taken off the ticket", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+  // the student's own file from the form, and a proof
+  setCell("TKT-2026-0008", "Upload", "https://drive.google.com/open?id=1kw_0nb8MOApsLSD78UdAHsMrprf0RGfb");
+  setCell("TKT-2026-0008", "Additional Proof", "https://drive.google.com/file/d/file-proof/view\nhttps://drive.google.com/file/d/file-proof-2/view");
+
+  const form = JSON.parse((await staffRequest(m, { action: "attach_remove", ticketId: "TKT-2026-0008", url: "https://drive.google.com/open?id=1kw_0nb8MOApsLSD78UdAHsMrprf0RGfb" })).body);
+  assert.equal(form.removed, true);
+  assert.equal(form.driveDeleted, false, "the form's file is not the service account's to delete");
+  assert.match(form.driveError, /File not found/);
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Upload"), "");
+
+  const proof = JSON.parse((await staffRequest(m, { action: "attach_remove", ticketId: "TKT-2026-0008", url: "https://drive.google.com/file/d/file-proof/view" })).body);
+  assert.equal(proof.removed, true);
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Additional Proof"), "https://drive.google.com/file/d/file-proof-2/view", "only that one file is gone");
+});
+
+test("staff action: a file that is not a document, or a part that is not valid, is refused", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  await m.concerns.processNewTickets({ headers: {} });
+  calls = [];
+
+  const bad = await staffRequest(m, { action: "attach_start", ticketId: "TKT-2026-0008", name: "notes.txt", type: "text/plain", size: 100 });
+  assert.equal(bad.statusCode, 400);
+  assert.match(JSON.parse(bad.body).error, /Only photos, videos, PDF and Office documents/);
+  const slot = await staffRequest(m, { action: "attach_start", ticketId: "TKT-2026-0008", slot: "nowhere", name: "x.png", type: "image/png", size: 100 });
+  assert.equal(slot.statusCode, 400);
+
+  const start = JSON.parse((await staffRequest(m, { action: "attach_start", ticketId: "TKT-2026-0008", name: "x.png", type: "image/png", size: 2 * MB })).body);
+  const chunk = await staffRequest(m, {
+    action: "attach_chunk", ticketId: "TKT-2026-0008", uploadUri: start.uploadUri,
+    data: Buffer.alloc(300000, 1).toString("base64"), start: 0, total: 2 * MB
+  });
+  assert.equal(chunk.statusCode, 400);
+  assert.match(JSON.parse(chunk.body).error, /wrong size/);
+  const foreign = await staffRequest(m, {
+    action: "attach_chunk", ticketId: "TKT-2026-0008", uploadUri: "https://elsewhere.example.com/upload/drive/v3/files?upload_id=x",
+    data: Buffer.alloc(MB, 1).toString("base64"), start: 0, total: 2 * MB
+  });
+  assert.equal(foreign.statusCode, 502);
+  assert.equal(cell(rowOf("TKT-2026-0008"), "Staff Attachments") || "", "");
+});
+
+/* ---------- the same concern again, and floods ---------- */
+
+const formAnswer = (overrides) => newFormRow({
+  A: "12/5/2026 9:00:00", B: "student@example.com", C: "Juan Dela Cruz", D: "09171234567",
+  E: "CFAS - CERTIFIED FUNDAMENTAL ACCOUNTING SPECIALIST", F: "Learning Management System (LMS)", G: "11",
+  M: "Cannot access quiz", N: "juan.lms", O: "Quiz 3",
+  ...overrides
+});
+
+test("a concern sent again by the same e-mail address is flagged, and the staff are not told a second time", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  sheet.Staff = [["Staff Name", "Email"], ["Ten", "ten@acti.ph"], ["Sarah", "sarah@acti.ph"]];
+  sheet[TAB] = [
+    NEW_FORM_HEADERS.slice(), // a copy: the fake Google appends the columns it adds
+    formAnswer({ A: "12/5/2026 9:00:00" }),                                       // TKT-2026-0008
+    formAnswer({ A: "12/5/2026 9:10:00", B: "Student@Example.com" }),              // the same person, the same concern
+    formAnswer({ A: "12/5/2026 9:20:00", M: "Cannot access video", O: "Week 2" }), // the same person, another concern
+    formAnswer({ A: "12/5/2026 9:30:00", B: "other@example.com" })                 // another student, the same concern
+  ];
+
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  const all = ["TKT-2026-0008", "TKT-2026-0009", "TKT-2026-0010", "TKT-2026-0011"];
+  assert.deepEqual(result.created, all, "every answer becomes a ticket: a student may send as many as they have");
+  assert.deepEqual(result.flagged, [{ ticketId: "TKT-2026-0009", flag: "Possible duplicate of TKT-2026-0008" }]);
+  assert.deepEqual(result.suppressed, []);
+  assert.deepEqual(result.notified, all, "the student gets a receipt for the repeat too");
+  assert.deepEqual(result.staffNotified, ["ten@acti.ph", "sarah@acti.ph", "ten@acti.ph", "sarah@acti.ph", "ten@acti.ph", "sarah@acti.ph"],
+    "the staff are told about the three different concerns, not about the repeat");
+  assert.equal(sendCalls().length, 4 + 6);
+
+  assert.equal(cell(rowOf("TKT-2026-0009"), "Duplicate Check"), "Possible duplicate of TKT-2026-0008");
+  for (const id of ["TKT-2026-0008", "TKT-2026-0010", "TKT-2026-0011"]) assert.equal(cell(rowOf(id), "Duplicate Check") || "", "");
+  const audit = await m.store.list("audit");
+  assert.deepEqual(audit.filter(a => a.action === "concern_duplicate_flagged").map(a => a.target), ["TKT-2026-0009"]);
+
+  // the dashboard shows it
+  const res = await dashboardRequest(m);
+  const tickets = JSON.parse(res.body).data.tickets;
+  assert.equal(tickets.find(t => t.ticketId === "TKT-2026-0009").duplicateCheck, "Possible duplicate of TKT-2026-0008");
+  assert.equal(JSON.parse(res.body).data.summary.flagged, 1);
+});
+
+test("a concern that differs in any detail is a different concern", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  sheet[TAB] = [
+    NEW_FORM_HEADERS.slice(), // a copy: the fake Google appends the columns it adds
+    formAnswer({ A: "12/5/2026 9:00:00" }),
+    formAnswer({ A: "12/5/2026 9:10:00", O: "Quiz 4" }),     // another quiz
+    formAnswer({ A: "12/5/2026 9:20:00", N: "juan.lms2" }),   // another account
+    formAnswer({ A: "12/5/2026 9:30:00", F: "Certificate" }) // another category
+  ];
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.equal(result.created.length, 4);
+  assert.deepEqual(result.flagged, []);
+});
+
+test("the same concern is not a duplicate once the earlier ticket is resolved", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  sheet[TAB] = [NEW_FORM_HEADERS.slice(), formAnswer({ A: "12/5/2026 9:00:00" })];
+  await m.concerns.processNewTickets({ headers: {} });
+  const resolved = await staffRequest(m, { action: "resolve", ticketId: "TKT-2026-0008", resolvedBy: "Ten", complexity: "Low" });
+  assert.equal(resolved.statusCode, 200, resolved.body);
+
+  calls = [];
+  sheet[TAB].push(formAnswer({ A: "12/5/2026 9:10:00" }));
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(result.created, ["TKT-2026-0009"]);
+  assert.deepEqual(result.flagged, [], "it came back after it was fixed: that is a new concern");
+});
+
+test("a flood from one e-mail address is flagged as possible spam and gets no receipt", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  sheet.Staff = [["Staff Name", "Email"], ["Ten", "ten@acti.ph"]];
+  const rows = [];
+  for (let i = 0; i < 6; i++) rows.push(formAnswer({ A: `12/5/2026 9:${String(i).padStart(2, "0")}:00`, M: `Concern ${i + 1}`, O: `Item ${i + 1}` }));
+  rows.push(formAnswer({ A: "12/5/2026 9:15:00", B: "other@example.com", M: "Concern 1", O: "Item 1" }));
+  sheet[TAB] = [NEW_FORM_HEADERS.slice(), ...rows];
+
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.equal(result.created.length, 7, "nothing is blocked: all 7 are tickets");
+  const spam = result.created.slice(4, 6); // the 5th and the 6th in the hour; four are still fine
+  assert.deepEqual(result.flagged, [
+    { ticketId: spam[0], flag: "Possible spam: 5 tickets in the last hour" },
+    { ticketId: spam[1], flag: "Possible spam: 6 tickets in the last hour" }
+  ]);
+  assert.deepEqual(result.suppressed, spam);
+  assert.deepEqual(result.notified, result.created.filter(id => !spam.includes(id)));
+  assert.equal(sendCalls().length, 5 + 5, "5 receipts and 5 staff notices; none for the flood");
+  for (const id of result.created.slice(0, 4)) {
+    assert.equal(cell(rowOf(id), "Duplicate Check") || "", "", "four concerns in an hour are not spam");
+  }
+  for (const id of spam) {
+    assert.match(cell(rowOf(id), "Duplicate Check"), /^Possible spam: \d+ tickets in the last hour$/);
+    assert.equal(cell(rowOf(id), "Last Notified Status"), "Pending", "recorded as handled, so no receipt is tried again");
+  }
+  const audit = await m.store.list("audit");
+  assert.deepEqual(audit.filter(a => a.action === "concern_spam_flagged").map(a => a.target).sort(), spam.slice().sort());
+
+  // a second run sends nothing more
+  calls = [];
+  const again = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(again.notified, []);
+  assert.deepEqual(again.suppressed, []);
+  assert.equal(sendCalls().length, 0);
+});
+
+test("more than 7 tickets in a day from one address is spam even when they are spread out", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  const rows = [];
+  for (let i = 0; i < 8; i++) {
+    const minutes = i * 120; // 8 tickets, two hours apart: 14 hours, never two in the same hour
+    rows.push(formAnswer({
+      A: `12/5/2026 ${6 + Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:00`,
+      M: `Concern ${i + 1}`, O: `Item ${i + 1}`
+    }));
+  }
+  sheet[TAB] = [NEW_FORM_HEADERS.slice(), ...rows];
+
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.equal(result.created.length, 8);
+  const last = result.created[7];
+  assert.deepEqual(result.flagged, [{ ticketId: last, flag: "Possible spam: 8 tickets in 24 hours" }], "seven in a day are fine, the eighth is marked");
+  assert.deepEqual(result.suppressed, [last]);
+  assert.deepEqual(result.notified, result.created.slice(0, 7));
+
+  // the count only looks at the last 24 hours: the same address a day later starts again
+  calls = [];
+  sheet[TAB].push(formAnswer({ A: "12/7/2026 9:00:00", M: "Concern 9", O: "Item 9" }));
+  const later = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(later.flagged, []);
+  assert.deepEqual(later.notified, later.created);
+});
+
+test("overdue: a ticket flagged as possible spam is not reported, a duplicate still is", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  oldTicket("Target Date", dayOffset(-2));
+  await m.concerns.processNewTickets({ headers: {} }); // the columns exist
+  calls = [];
+  const row = rowOf("TKT-2026-0005");
+  const col = sheet[TAB][0].indexOf("Duplicate Check");
+  row[col] = "Possible spam: 11 tickets in the last hour";
+  assert.deepEqual((await m.concerns.processOverdue()).notified, []);
+  assert.equal(sendCalls().length, 0);
+
+  row[col] = "Possible duplicate of TKT-2026-0008";
+  assert.deepEqual((await m.concerns.processOverdue()).notified, ["TKT-2026-0005"]);
 });

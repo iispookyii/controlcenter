@@ -572,7 +572,7 @@ const SECTIONS = {
   pending: ["greeting", "heading", "intro", "ticket", "pill", "body", "message", "concerns", "details", "closing"],
   needs_more: ["greeting", "heading", "intro", "ticket", "pill", "body", "message", "button", "hint", "concerns", "details", "closing"],
   on_process: ["greeting", "heading", "intro", "ticket", "pill", "body", "message", "concerns", "details", "closing"],
-  resolved: ["greeting", "heading", "intro", "ticket", "pill", "body", "message", "note", "concerns", "details", "closing"],
+  resolved: ["greeting", "heading", "intro", "ticket", "pill", "body", "message", "note", "files", "concerns", "details", "closing"],
   new_ticket: ["heading", "intro", "ticket", "concerns", "concernText", "answers", "details", "button", "note"]
 };
 const MESSAGE_LABEL = {
@@ -685,7 +685,11 @@ function render(id, ticket, template, extra = {}) {
   const buttonUrl = isStaff ? vars.sheet_url : vars.upload_url;
   const button = buttonLabel && buttonUrl ? { label: buttonLabel, url: buttonUrl, margin: isStaff ? "22px 0" : "20px 0" } : null;
   const hint = fill(tpl.hint, vars).trim();
-  const note = isStaff ? fill(tpl.note, vars).trim() : (extra.hasAttachment ? fill(tpl.attachmentNote, vars).trim() : "");
+  // The stored note speaks of a picture; a document or a linked file gets its own words.
+  const linked = (Array.isArray(extra.files) ? extra.files : []).map(text).filter(Boolean);
+  const note = isStaff ? fill(tpl.note, vars).trim()
+    : extra.hasAttachment ? (extra.picture === false ? "A file is attached for your reference." : fill(tpl.attachmentNote, vars).trim())
+    : linked.length ? "The file is too large to attach, so it is shared with you through the link below." : "";
   const closing = fill(tpl.closing, vars).trim();
   const footer = fill(tpl.footer, vars).trim() || fill(base.footer, vars);
   const message = String(extra.message || "").trim();
@@ -724,6 +728,15 @@ function render(id, ticket, template, extra = {}) {
       add(hint ? paragraphHtml(hint) : "", hint);
     } else if (section === "note") {
       add(note ? `<div style="font-size:12px;color:${MUTED};">${esc(note)}</div>` : "", note);
+    } else if (section === "files") {
+      if (!linked.length) continue;
+      const label = linked.length > 1 ? "Files" : "File";
+      add(
+        labelHtml(label) + `<div style="margin:0 0 14px;">${linked.map((url, i) =>
+          `<a href="${esc(url)}" style="color:${TEAL};">${linked.length > 1 ? "Open file " + (i + 1) : "Open the file"}</a>`
+        ).join(" &nbsp; ")}</div>`,
+        `${label}: ${linked.join(" ")}`
+      );
     } else if (section === "concerns") {
       if (!rows.length) continue;
       const label = many ? CONCERNS_LABEL[id] : (CONCERNS_LABEL_ONE[id] || CONCERNS_LABEL[id]);
@@ -784,9 +797,19 @@ async function onProcessMail(ticket, message, template) {
   return render("on_process", ticket, template || await getTemplate("on_process"), { message, status: lib.STATUS_ON_PROCESS, concernRows: ticket.concernRows });
 }
 
-async function resolvedMail(ticket, hasAttachment, template) {
+/* options: { picture: false } when the attached file is not a picture,
+   { files: [url] } when the file is shared as a link instead of attached */
+async function resolvedMail(ticket, hasAttachment, template, options = {}) {
+  const opts = options || {};
   const message = String(ticket.message || "").trim();
-  return render("resolved", ticket, template || await getTemplate("resolved"), { message, hasAttachment, status: lib.STATUS_RESOLVED, concernRows: ticket.concernRows });
+  return render("resolved", ticket, template || await getTemplate("resolved"), {
+    message,
+    hasAttachment: !!hasAttachment,
+    picture: opts.picture,
+    files: Array.isArray(opts.files) ? opts.files : [],
+    status: lib.STATUS_RESOLVED,
+    concernRows: ticket.concernRows
+  });
 }
 
 async function newTicketMail(ticket, sheetUrl, template) {
