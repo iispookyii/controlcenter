@@ -4986,7 +4986,8 @@ function paintConcerns() {
     ["Needs proof", s.needsInfo, ""],
     ["On-process", s.onProcess, ""],
     ["Resolved", s.resolved, ""],
-    ["Overdue", s.overdue, s.overdue > 0 ? "alert" : ""]
+    ["Overdue", s.overdue, s.overdue > 0 ? "alert" : ""],
+    ...(s.flagged > 0 ? [["Flagged", s.flagged, "alert"]] : [])
   ];
   const notes = [];
   if (d.staffSource === "default") notes.push("staff list");
@@ -5369,6 +5370,14 @@ function concernsTicketButton(r) {
   return `<button type="button" class="concerns-link" onclick="appConcernsDetail('${escapeAttr(r.ticketId)}')">${escapeHtml(r.ticketId)}</button>`;
 }
 
+/* What the system noticed when the ticket was created: the same concern sent
+   again by the same e-mail address, or a flood of tickets from it. */
+function concernsFlagHtml(r) {
+  const flag = r && r.duplicateCheck ? String(r.duplicateCheck) : "";
+  if (!flag) return "";
+  return `<div class="concerns-flag${/^possible spam/i.test(flag) ? " spam" : ""}">${escapeHtml(flag)}</div>`;
+}
+
 function concernsOpenTable() {
   const all = concernsOpenTickets();
   const rows = concernsFiltered(all);
@@ -5385,7 +5394,7 @@ function concernsOpenTable() {
       <tbody>
         ${rows.map(r => `
           <tr>
-            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(concernsShortWhen(r.submitted) || "—")}</div></td>
+            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(concernsShortWhen(r.submitted) || "—")}</div>${concernsFlagHtml(r)}</td>
             <td><strong>${escapeHtml(r.student || "—")}</strong>${r.phone ? `<div class="concerns-sub">${escapeHtml(r.phone)}</div>` : ""}${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
             <td class="concerns-nowrap" title="${escapeAttr(r.program || "")}">${escapeHtml(concernsProgramCode(r.program) || "—")}${r.batch ? `<div class="concerns-sub">Batch ${escapeHtml(r.batch)}</div>` : ""}</td>
             <td>${concernsCategoryCell(r)}</td>
@@ -5416,7 +5425,7 @@ function concernsResolvedTable() {
       <tbody>
         ${rows.map(r => `
           <tr>
-            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(concernsShortWhen(r.submitted) || "—")}</div></td>
+            <td class="concerns-nowrap"><strong>${concernsTicketButton(r)}</strong><div class="concerns-sub">${escapeHtml(concernsShortWhen(r.submitted) || "—")}</div>${concernsFlagHtml(r)}</td>
             <td><strong>${escapeHtml(r.student || "—")}</strong>${r.email ? `<div class="concerns-sub">${escapeHtml(r.email)}</div>` : ""}</td>
             <td>${concernsCategoryCell(r)}</td>
             <td>${escapeHtml(r.resolvedBy || "—")}</td>
@@ -5758,6 +5767,7 @@ function appConcernsDetail(ticketId) {
         <button class="btn-close" onclick="this.closest('.modal-overlay').remove()">&times;</button>
       </div>
       <div class="modal-body">
+        ${r.duplicateCheck ? `<div class="concerns-flag-note${/^possible spam/i.test(r.duplicateCheck) ? " spam" : ""}">${escapeHtml(r.duplicateCheck)}</div>` : ""}
         <div class="concerns-detail-grid">
           ${row("Concern Category", escapeHtml(r.concerns || "—"))}
           ${row("Sub-category", escapeHtml(concernsSubCategories(r).join(" · ")))}
@@ -5776,6 +5786,7 @@ function appConcernsDetail(ticketId) {
           ${row("Status Updated", r.statusUpdated ? escapeHtml(r.statusUpdated) : "")}
           ${row("Last Email Sent", r.lastEmailSent ? escapeHtml(r.lastEmailSent) : "")}
           ${row("Overdue Notice Sent", r.overdueNotified ? escapeHtml(r.overdueNotified) : "")}
+          ${row("Duplicate Check", r.duplicateCheck ? escapeHtml(r.duplicateCheck) : "")}
           ${row("Message to Student", r.message ? escapeHtml(r.message) : "", true)}
           ${row("Message from Student", r.studentReply ? escapeHtml(r.studentReply) : "", true)}
           ${row("Additional Proof", r.additionalProof && r.additionalProof.length ? concernsLinks(r.additionalProof, true) : "")}

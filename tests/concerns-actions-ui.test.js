@@ -42,6 +42,7 @@ function loadApp(reply, actionFails) {
   appConcernsAction, appConcernsResolverToggle, appConcernsResolveFile, appConcernsResolveFileClear,
   appConcernsAttachPick, appConcernsAttachUpload, appConcernsAttachRemove, concernsAttachmentsHtml,
   appConcernsDetail, appConcernsPreview, appConcernsClosePreview, concernsLinks, showToast,
+  concernsOpenTable, concernsFlagHtml,
   setConcernsData: (d) => { concernsData = d; },
   getNotice: () => concernsNotice,
   isBusy: () => concernsBusy
@@ -546,4 +547,30 @@ test("a failed e-mail pops up as an error, and nothing pops up when the action f
   assert.equal(failing.text("concernsActionStatus"), "Not signed in.");
   assert.equal(failing.node("concernsActionStatus").className, "concerns-action-status error");
   assert.equal(failing.app.isBusy(), false);
+});
+
+/* ---------- a repeated concern, a flood ---------- */
+
+test("a repeated or suspected spam concern is marked in the list and in the window", () => {
+  const dom = loadApp();
+  const repeat = { ...TICKET, duplicateCheck: "Possible duplicate of TKT-2026-0001" };
+  const spam = { ...TICKET, ticketId: "TKT-2026-0003", duplicateCheck: "Possible spam: 11 tickets in the last hour" };
+  dom.app.setConcernsData({ ...DATA, tickets: [repeat, spam] });
+
+  assert.equal(dom.app.concernsFlagHtml(repeat), `<div class="concerns-flag">Possible duplicate of TKT-2026-0001</div>`);
+  assert.equal(dom.app.concernsFlagHtml(spam), `<div class="concerns-flag spam">Possible spam: 11 tickets in the last hour</div>`);
+  assert.equal(dom.app.concernsFlagHtml(TICKET), "", "nothing is shown for an ordinary ticket");
+
+  const list = dom.app.concernsOpenTable();
+  assert.equal((list.match(/<div class="concerns-flag">Possible duplicate of TKT-2026-0001<\/div>/g) || []).length, 1);
+  assert.equal((list.match(/<div class="concerns-flag spam">Possible spam: 11 tickets in the last hour<\/div>/g) || []).length, 1);
+
+  dom.app.appConcernsDetail(spam.ticketId);
+  const html = dom.node("modals").children[0].innerHTML;
+  assert.match(html, /<div class="concerns-flag-note spam">Possible spam: 11 tickets in the last hour<\/div>/);
+  assert.match(html, /<label>Duplicate Check<\/label>/);
+
+  // the text of a ticket is never placed in the page as markup
+  const nasty = { ...TICKET, ticketId: "TKT-2026-0004", duplicateCheck: "<img src=x onerror=alert(1)>" };
+  assert.equal(dom.app.concernsFlagHtml(nasty), `<div class="concerns-flag">&lt;img src=x onerror=alert(1)&gt;</div>`);
 });

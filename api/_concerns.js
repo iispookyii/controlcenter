@@ -31,11 +31,13 @@ const STAFF_ATTACHMENTS = "Staff Attachments"; // files an admin added to the ti
 const SLA_PAUSED = "SLA Paused At";
 const STUDENT_REPLY = "Message from Student"; // what the student wrote on the proof page
 const OVERDUE_NOTIFIED = "Overdue Notified At"; // when the staff were warned that the target date passed
+const DUPLICATE_CHECK = "Duplicate Check"; // what the system noticed when the ticket was created
 const MANAGED_COLUMNS = [
   "Ticket ID", "Status", "Processing Time", "Target Date", "Message to Student",
   "Status Updated", "Last Email Sent", "Last Notified Status", "Resolved By",
   "Resolved At", "Complexity", "Additional Proof", "Proof Received",
-  RESOLUTION_ATTACHMENT, SLA_PAUSED, STUDENT_REPLY, OVERDUE_NOTIFIED, STAFF_ATTACHMENTS
+  RESOLUTION_ATTACHMENT, SLA_PAUSED, STUDENT_REPLY, OVERDUE_NOTIFIED, STAFF_ATTACHMENTS,
+  DUPLICATE_CHECK
 ];
 
 const FORM_FIELDS = {
@@ -119,6 +121,12 @@ const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;       // a whole file, sent in parts
 const UPLOAD_INLINE_MAX_BYTES = 3 * 1024 * 1024; // one request: stays under the platform's 4.5 MB limit
 const UPLOAD_CHUNK_BYTES = 2 * 1024 * 1024;      // a multiple of 256 KB, as Drive requires
 const UPLOAD_CHUNK_UNIT = 256 * 1024;
+
+/* A student may send as many concerns as they have. What is looked for is
+   abuse: more than this many tickets from one e-mail address in an hour or
+   in a day is treated as possible spam. */
+const SPAM_PER_HOUR = 10;
+const SPAM_PER_DAY = 25;
 
 /* ---------- small helpers ---------- */
 
@@ -548,9 +556,49 @@ function ticketFromRow(row, grid) {
     resolvedBy: text(cellOf(row, index, "Resolved By")),
     complexity: text(cellOf(row, index, "Complexity")),
     resolutionAttachment: text(cellOf(row, index, RESOLUTION_ATTACHMENT)),
-    staffAttachments: urls(cellOf(row, index, STAFF_ATTACHMENTS))
+    staffAttachments: urls(cellOf(row, index, STAFF_ATTACHMENTS)),
+    duplicateCheck: text(cellOf(row, index, DUPLICATE_CHECK))
   };
 }
+
+/* ---------- spam and repeated concerns ---------- */
+
+/* What makes two tickets "the same concern": the same student (e-mail), the
+   same category, the same specific concerns, the same details and the same
+   words. Anything that differs is a different concern. */
+function concernKey(ticket) {
+  const email = norm(ticket && ticket.email);
+  if (!email) return ""; // without an address there is nobody to compare with
+  const parts = [email, normKey(ticket.concerns)];
+  (ticket.subCategories || []).map(normKey).filter(Boolean).sort().forEach(v => parts.push("s:" + v));
+  (ticket.answers || []).map(a => normKey(a && a.label) + "=" + norm(a && a.value)).filter(v => v !== "=").sort().forEach(v => parts.push("a:" + v));
+  parts.push("d:" + norm(ticket.description));
+  return parts.join("|");
+}
+
+/* A new ticket against the tickets its e-mail address already has. Returns
+   what is written in the "Duplicate Check" column, or "" when nothing looks
+   wrong. known: [{ ticketId, email, status, key, when }] of every ticket
+   that exists, the ones created in the same run included. */
+function duplicateCheck(ticket, known) {
+  const email = norm(ticket && ticket.email);
+  if (!email) return "";
+  const when = ticket.submittedAt instanceof Date && !isNaN(ticket.submittedAt.getTime())
+    ? ticket.submittedAt.getTime() : Date.now();
+  const mine = (known || []).filter(t => norm(t.email) === email);
+  const since = (ms) => mine.filter(t => t.when instanceof Date && !isNaN(t.when.getTime())
+    && t.when.getTime() <= when && t.when.getTime() >= when - ms).length + 1; // + this one
+  const hour = since(60 * 60 * 1000);
+  if (hour > SPAM_PER_HOUR) return `Possible spam: ${hour} tickets in the last hour`;
+  const day = since(24 * 60 * 60 * 1000);
+  if (day > SPAM_PER_DAY) return `Possible spam: ${day} tickets in 24 hours`;
+  const key = concernKey(ticket);
+  const same = mine.filter(t => t.key === key && t.status !== STATUS_RESOLVED);
+  if (same.length) return `Possible duplicate of ${same[same.length - 1].ticketId}`;
+  return "";
+}
+
+const isSpamFlag = (flag) => /^possible spam\b/i.test(text(flag));
 
 /* ---------- upload links ---------- */
 
@@ -712,6 +760,9 @@ module.exports = {
   SLA_PAUSED,
   STUDENT_REPLY,
   OVERDUE_NOTIFIED,
+  DUPLICATE_CHECK,
+  SPAM_PER_HOUR,
+  SPAM_PER_DAY,
   MANAGED_COLUMNS,
   FORM_FIELDS,
   SLA_RULES,
@@ -782,5 +833,8 @@ module.exports = {
   checkUploadMeta,
   parseChunk,
   parseUpload,
-  resolverNames
+  resolverNames,
+  concernKey,
+  duplicateCheck,
+  isSpamFlag
 };

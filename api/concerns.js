@@ -39,7 +39,7 @@ const lib = require("./_concerns");
 const {
   SHEET_ID, DRIVE_FOLDER_ID, TIMEZONE,
   STATUS_PENDING, STATUS_NEEDS_INFO, STATUS_ON_PROCESS, STATUS_RESOLVED,
-  COMPLEXITY_POINTS, DEFAULT_COMPLEXITY, RESOLUTION_ATTACHMENT, STAFF_ATTACHMENTS, SLA_PAUSED, OVERDUE_NOTIFIED, MANAGED_COLUMNS, FORM_FIELDS,
+  COMPLEXITY_POINTS, DEFAULT_COMPLEXITY, RESOLUTION_ATTACHMENT, STAFF_ATTACHMENTS, SLA_PAUSED, OVERDUE_NOTIFIED, DUPLICATE_CHECK, MANAGED_COLUMNS, FORM_FIELDS,
   norm, normKey, text, pad, at, camel, fmtDate, fmtDateTime, fmtStamp, parseGvizDate,
   toDate, splitList, urls, isEmail, normalizeComplexity, fail
 } = lib;
@@ -590,6 +590,7 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
       proofReceived: fmtDateTime(toDate(at(values, col.proofReceived))),
       resolutionAttachment: text(at(values, col.resolutionAttachment)),
       staffAttachments: urls(at(values, col.staffAttachments)),
+      duplicateCheck: text(at(values, col.duplicateCheck)),
       overdueNotified: fmtDateTime(toDate(at(values, col.overdueNotifiedAt))),
       onTime: status === STATUS_RESOLVED && endOfTarget && resolvedAt ? resolvedAt.getTime() <= endOfTarget.getTime() : null,
       daysToResolve: submitted && resolvedAt
@@ -602,8 +603,9 @@ function computeDashboard(resp, staffSheet, catSheet, responseSheetName) {
     });
   });
 
-  const summary = { total: tickets.length, pending: 0, needsInfo: 0, onProcess: 0, resolved: 0, overdue: 0 };
+  const summary = { total: tickets.length, pending: 0, needsInfo: 0, onProcess: 0, resolved: 0, overdue: 0, flagged: 0 };
   tickets.forEach(t => {
+    if (t.duplicateCheck) summary.flagged++;
     if (t.status === STATUS_PENDING) summary.pending++;
     else if (t.status === STATUS_NEEDS_INFO) summary.needsInfo++;
     else if (t.status === STATUS_ON_PROCESS) summary.onProcess++;
@@ -887,7 +889,7 @@ async function processSheet({ title, baseUrl }) {
   const lease = await lock.acquire("concerns-process", PROCESS_LEASE_MS);
   if (!lease.ok) return { skipped: "busy" };
 
-  const result = { created: [], notified: [], staffNotified: [], statusNotified: [], errors: [] };
+  const result = { created: [], notified: [], staffNotified: [], statusNotified: [], flagged: [], suppressed: [], errors: [] };
   try {
     const grid = await lib.readGrid(title);
     await lib.ensureColumns(title, grid, MANAGED_COLUMNS);
@@ -919,6 +921,14 @@ async function processSheet({ title, baseUrl }) {
     const info = await readCategoryInfo();
     const createdRows = [];
     const now = lib.nowWall();
+    // Every ticket that already exists, so that a concern sent again by the
+    // same e-mail address (or a flood of them) is noticed.
+    const known = [];
+    grid.rows.forEach(row => {
+      if (!text(lib.cellOf(row, idx, "Ticket ID"))) return;
+      const t = lib.ticketFromRow(row, grid);
+      known.push({ ticketId: t.ticketId, email: t.email, status: t.status, key: lib.concernKey(t), when: t.submittedAt });
+    });
     for (const row of grid.rows) {
       if (result.created.length >= 25) break;
       if (text(lib.cellOf(row, idx, "Ticket ID"))) continue;
@@ -930,6 +940,8 @@ async function processSheet({ title, baseUrl }) {
       const sla = lib.slaFor(concerns, info.sla);
       const ticketId = lib.nextTicketId(ids, submitted.getUTCFullYear());
       ids.push(ticketId);
+      const draft = lib.ticketFromRow(row, grid);
+      const flag = lib.duplicateCheck({ ...draft, email, submittedAt: submitted }, known);
       const updates = {
         "Ticket ID": ticketId,
         "Status": STATUS_PENDING,
@@ -937,10 +949,16 @@ async function processSheet({ title, baseUrl }) {
         "Target Date": fmtDate(lib.addBusinessDays(submitted, sla.days)),
         "Status Updated": fmtStamp(now)
       };
+      if (flag) updates[DUPLICATE_CHECK] = flag;
       await lib.writeCells(title, idx, row.rowNumber, updates);
       apply(row, updates);
       result.created.push(ticketId);
-      createdRows.push({ row, ticketId });
+      createdRows.push({ row, ticketId, flag });
+      known.push({ ticketId, email, status: STATUS_PENDING, key: lib.concernKey(draft), when: submitted });
+      if (flag) {
+        result.flagged.push({ ticketId, flag });
+        await logAudit(null, lib.isSpamFlag(flag) ? "concern_spam_flagged" : "concern_duplicate_flagged", ticketId, `${email || student}: ${flag}`);
+      }
       await logAudit(null, "concern_ticket_created", ticketId, `New concern from ${email || student}`);
     }
 
@@ -949,6 +967,16 @@ async function processSheet({ title, baseUrl }) {
       const ticketId = text(lib.cellOf(row, idx, "Ticket ID"));
       if (!ticketId || text(lib.cellOf(row, idx, "Last Notified Status"))) continue;
       const ticket = lib.ticketFromRow(row, grid);
+      if (lib.isSpamFlag(ticket.duplicateCheck)) {
+        // A flood gets no receipt (it would only be more noise from this
+        // address). The ticket stays on the dashboard, flagged, and is
+        // recorded as handled so that it is not tried again.
+        const updates = { "Last Notified Status": STATUS_PENDING };
+        await lib.writeCells(title, idx, row.rowNumber, updates);
+        apply(row, updates);
+        result.suppressed.push(ticketId);
+        continue;
+      }
       if (!ticket.email) {
         result.errors.push({ ticketId, error: "The ticket has no student e-mail address." });
         continue;
@@ -979,6 +1007,7 @@ async function processSheet({ title, baseUrl }) {
       const staffEmails = await readStaffEmails();
       const gid = Object.keys(staffEmails).length ? await tabGid(title) : "";
       for (const item of createdRows) {
+        if (item.flag) continue; // a repeated or suspected spam concern: the dashboard shows it
         const ticket = lib.ticketFromRow(item.row, grid);
         const rows = lib.categoryRows(ticket.concerns, info, ticket.subCategories);
         for (const person of noticeRecipients(rows, staffEmails).slice(0, 10)) {
@@ -1338,6 +1367,7 @@ async function processOverdue(opts = {}) {
       const ticketId = text(lib.cellOf(row, idx, "Ticket ID"));
       if (!ticketId) return;
       if (text(lib.cellOf(row, idx, "Status")) === STATUS_RESOLVED) return;
+      if (lib.isSpamFlag(text(lib.cellOf(row, idx, DUPLICATE_CHECK)))) return; // a flood is not worth a warning
       const target = toDate(lib.cellOf(row, idx, "Target Date"));
       if (!target || target.getTime() >= todayStart.getTime()) return;
       if (text(lib.cellOf(row, idx, OVERDUE_NOTIFIED))) return;

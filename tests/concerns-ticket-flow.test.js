@@ -623,12 +623,13 @@ test("staff action: the last managed columns are added when the tab ends at its 
   assert.equal(res.statusCode, 200, res.body);
   assert.equal(JSON.parse(res.body).status, "Needs More Proof/Details");
 
-  assert.equal(limits[TAB].columns, width + 5, "the grid was made five columns larger before the headers were written");
+  assert.equal(limits[TAB].columns, width + 6, "the grid was made six columns larger before the headers were written");
   assert.equal(sheet[TAB][0][width], "Resolution Attachment");
   assert.equal(sheet[TAB][0][width + 1], "SLA Paused At");
   assert.equal(sheet[TAB][0][width + 2], "Message from Student");
   assert.equal(sheet[TAB][0][width + 3], "Overdue Notified At");
   assert.equal(sheet[TAB][0][width + 4], "Staff Attachments");
+  assert.equal(sheet[TAB][0][width + 5], "Duplicate Check");
   const row = rowOf("TKT-2026-0008");
   assert.equal(cell(row, "Status"), "Needs More Proof/Details");
   assert.match(cell(row, "SLA Paused At"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
@@ -674,7 +675,7 @@ test("an answer of the current form: its sub-category and details reach the stud
   const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
   sheet.Staff = [["Staff Name", "Email"], ["Ten", "ten@acti.ph"], ["Sarah", "sarah@acti.ph"], ["Eds", "eds@acti.ph"]];
   sheet[TAB] = [
-    NEW_FORM_HEADERS,
+    NEW_FORM_HEADERS.slice(), // a copy: the fake Google appends the columns it adds
     newFormRow({
       A: "12/4/2026 14:48:25", B: "student@example.com", C: "Juan Dela Cruz", D: "09171234567",
       E: "CFAS - CERTIFIED FUNDAMENTAL ACCOUNTING SPECIALIST", F: "Learning Management System (LMS)", G: "11",
@@ -1384,4 +1385,143 @@ test("staff action: a file that is not a document, or a part that is not valid, 
   });
   assert.equal(foreign.statusCode, 502);
   assert.equal(cell(rowOf("TKT-2026-0008"), "Staff Attachments") || "", "");
+});
+
+/* ---------- the same concern again, and floods ---------- */
+
+const formAnswer = (overrides) => newFormRow({
+  A: "12/5/2026 9:00:00", B: "student@example.com", C: "Juan Dela Cruz", D: "09171234567",
+  E: "CFAS - CERTIFIED FUNDAMENTAL ACCOUNTING SPECIALIST", F: "Learning Management System (LMS)", G: "11",
+  M: "Cannot access quiz", N: "juan.lms", O: "Quiz 3",
+  ...overrides
+});
+
+test("a concern sent again by the same e-mail address is flagged, and the staff are not told a second time", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  sheet.Staff = [["Staff Name", "Email"], ["Ten", "ten@acti.ph"], ["Sarah", "sarah@acti.ph"]];
+  sheet[TAB] = [
+    NEW_FORM_HEADERS.slice(), // a copy: the fake Google appends the columns it adds
+    formAnswer({ A: "12/5/2026 9:00:00" }),                                       // TKT-2026-0008
+    formAnswer({ A: "12/5/2026 9:10:00", B: "Student@Example.com" }),              // the same person, the same concern
+    formAnswer({ A: "12/5/2026 9:20:00", M: "Cannot access video", O: "Week 2" }), // the same person, another concern
+    formAnswer({ A: "12/5/2026 9:30:00", B: "other@example.com" })                 // another student, the same concern
+  ];
+
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  const all = ["TKT-2026-0008", "TKT-2026-0009", "TKT-2026-0010", "TKT-2026-0011"];
+  assert.deepEqual(result.created, all, "every answer becomes a ticket: a student may send as many as they have");
+  assert.deepEqual(result.flagged, [{ ticketId: "TKT-2026-0009", flag: "Possible duplicate of TKT-2026-0008" }]);
+  assert.deepEqual(result.suppressed, []);
+  assert.deepEqual(result.notified, all, "the student gets a receipt for the repeat too");
+  assert.deepEqual(result.staffNotified, ["ten@acti.ph", "sarah@acti.ph", "ten@acti.ph", "sarah@acti.ph", "ten@acti.ph", "sarah@acti.ph"],
+    "the staff are told about the three different concerns, not about the repeat");
+  assert.equal(sendCalls().length, 4 + 6);
+
+  assert.equal(cell(rowOf("TKT-2026-0009"), "Duplicate Check"), "Possible duplicate of TKT-2026-0008");
+  for (const id of ["TKT-2026-0008", "TKT-2026-0010", "TKT-2026-0011"]) assert.equal(cell(rowOf(id), "Duplicate Check") || "", "");
+  const audit = await m.store.list("audit");
+  assert.deepEqual(audit.filter(a => a.action === "concern_duplicate_flagged").map(a => a.target), ["TKT-2026-0009"]);
+
+  // the dashboard shows it
+  const res = await dashboardRequest(m);
+  const tickets = JSON.parse(res.body).data.tickets;
+  assert.equal(tickets.find(t => t.ticketId === "TKT-2026-0009").duplicateCheck, "Possible duplicate of TKT-2026-0008");
+  assert.equal(JSON.parse(res.body).data.summary.flagged, 1);
+});
+
+test("a concern that differs in any detail is a different concern", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  sheet[TAB] = [
+    NEW_FORM_HEADERS.slice(), // a copy: the fake Google appends the columns it adds
+    formAnswer({ A: "12/5/2026 9:00:00" }),
+    formAnswer({ A: "12/5/2026 9:10:00", O: "Quiz 4" }),     // another quiz
+    formAnswer({ A: "12/5/2026 9:20:00", N: "juan.lms2" }),   // another account
+    formAnswer({ A: "12/5/2026 9:30:00", F: "Certificate" }) // another category
+  ];
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.equal(result.created.length, 4);
+  assert.deepEqual(result.flagged, []);
+});
+
+test("the same concern is not a duplicate once the earlier ticket is resolved", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  sheet[TAB] = [NEW_FORM_HEADERS.slice(), formAnswer({ A: "12/5/2026 9:00:00" })];
+  await m.concerns.processNewTickets({ headers: {} });
+  const resolved = await staffRequest(m, { action: "resolve", ticketId: "TKT-2026-0008", resolvedBy: "Ten", complexity: "Low" });
+  assert.equal(resolved.statusCode, 200, resolved.body);
+
+  calls = [];
+  sheet[TAB].push(formAnswer({ A: "12/5/2026 9:10:00" }));
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(result.created, ["TKT-2026-0009"]);
+  assert.deepEqual(result.flagged, [], "it came back after it was fixed: that is a new concern");
+});
+
+test("a flood from one e-mail address is flagged as possible spam and gets no receipt", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  sheet.Staff = [["Staff Name", "Email"], ["Ten", "ten@acti.ph"]];
+  const rows = [];
+  for (let i = 0; i < 12; i++) rows.push(formAnswer({ A: `12/5/2026 9:${String(i).padStart(2, "0")}:00`, M: `Concern ${i + 1}`, O: `Item ${i + 1}` }));
+  rows.push(formAnswer({ A: "12/5/2026 9:15:00", B: "other@example.com", M: "Concern 1", O: "Item 1" }));
+  sheet[TAB] = [NEW_FORM_HEADERS.slice(), ...rows];
+
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.equal(result.created.length, 13, "nothing is blocked: all 13 are tickets");
+  const spam = result.created.slice(10, 12);
+  assert.deepEqual(result.flagged, [
+    { ticketId: spam[0], flag: "Possible spam: 11 tickets in the last hour" },
+    { ticketId: spam[1], flag: "Possible spam: 12 tickets in the last hour" }
+  ]);
+  assert.deepEqual(result.suppressed, spam);
+  assert.deepEqual(result.notified, result.created.filter(id => !spam.includes(id)));
+  assert.equal(sendCalls().length, 11 + 11, "11 receipts and 11 staff notices; none for the flood");
+  for (const id of spam) {
+    assert.match(cell(rowOf(id), "Duplicate Check"), /^Possible spam: \d+ tickets in the last hour$/);
+    assert.equal(cell(rowOf(id), "Last Notified Status"), "Pending", "recorded as handled, so no receipt is tried again");
+  }
+  const audit = await m.store.list("audit");
+  assert.deepEqual(audit.filter(a => a.action === "concern_spam_flagged").map(a => a.target).sort(), spam.slice().sort());
+
+  // a second run sends nothing more
+  calls = [];
+  const again = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(again.notified, []);
+  assert.deepEqual(again.suppressed, []);
+  assert.equal(sendCalls().length, 0);
+});
+
+test("more than 25 tickets in a day from one address is spam even when they are spread out", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
+  const rows = [];
+  for (let i = 0; i < 26; i++) {
+    const minutes = i * 45; // 26 tickets, 45 minutes apart: 19 hours
+    rows.push(formAnswer({
+      A: `12/5/2026 ${6 + Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:00`,
+      M: `Concern ${i + 1}`, O: `Item ${i + 1}`
+    }));
+  }
+  sheet[TAB] = [NEW_FORM_HEADERS.slice(), ...rows];
+
+  const first = await m.concerns.processNewTickets({ headers: {} });
+  assert.equal(first.created.length, 25, "25 new tickets per run");
+  assert.deepEqual(first.flagged, []);
+  const second = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(second.created, ["TKT-2026-0033"]);
+  assert.deepEqual(second.flagged, [{ ticketId: "TKT-2026-0033", flag: "Possible spam: 26 tickets in 24 hours" }]);
+  assert.deepEqual(second.suppressed, ["TKT-2026-0033"]);
+});
+
+test("overdue: a ticket flagged as possible spam is not reported, a duplicate still is", async () => {
+  const m = load({ ...BASE_ENV, ...OAUTH });
+  oldTicket("Target Date", dayOffset(-2));
+  await m.concerns.processNewTickets({ headers: {} }); // the columns exist
+  calls = [];
+  const row = rowOf("TKT-2026-0005");
+  const col = sheet[TAB][0].indexOf("Duplicate Check");
+  row[col] = "Possible spam: 11 tickets in the last hour";
+  assert.deepEqual((await m.concerns.processOverdue()).notified, []);
+  assert.equal(sendCalls().length, 0);
+
+  row[col] = "Possible duplicate of TKT-2026-0008";
+  assert.deepEqual((await m.concerns.processOverdue()).notified, ["TKT-2026-0005"]);
 });
