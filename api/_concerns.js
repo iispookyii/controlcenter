@@ -124,9 +124,10 @@ const UPLOAD_CHUNK_UNIT = 256 * 1024;
 
 /* A student may send as many concerns as they have. What is looked for is
    abuse: more than this many tickets from one e-mail address in an hour or
-   in a day is treated as possible spam. */
-const SPAM_PER_HOUR = 10;
-const SPAM_PER_DAY = 25;
+   in a day is treated as possible spam. The 5th ticket in an hour and the
+   8th in a day are the first ones marked. */
+const SPAM_PER_HOUR = 4;
+const SPAM_PER_DAY = 7;
 
 /* ---------- small helpers ---------- */
 

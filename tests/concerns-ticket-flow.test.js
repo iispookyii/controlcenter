@@ -1461,20 +1461,23 @@ test("a flood from one e-mail address is flagged as possible spam and gets no re
   const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
   sheet.Staff = [["Staff Name", "Email"], ["Ten", "ten@acti.ph"]];
   const rows = [];
-  for (let i = 0; i < 12; i++) rows.push(formAnswer({ A: `12/5/2026 9:${String(i).padStart(2, "0")}:00`, M: `Concern ${i + 1}`, O: `Item ${i + 1}` }));
+  for (let i = 0; i < 6; i++) rows.push(formAnswer({ A: `12/5/2026 9:${String(i).padStart(2, "0")}:00`, M: `Concern ${i + 1}`, O: `Item ${i + 1}` }));
   rows.push(formAnswer({ A: "12/5/2026 9:15:00", B: "other@example.com", M: "Concern 1", O: "Item 1" }));
   sheet[TAB] = [NEW_FORM_HEADERS.slice(), ...rows];
 
   const result = await m.concerns.processNewTickets({ headers: {} });
-  assert.equal(result.created.length, 13, "nothing is blocked: all 13 are tickets");
-  const spam = result.created.slice(10, 12);
+  assert.equal(result.created.length, 7, "nothing is blocked: all 7 are tickets");
+  const spam = result.created.slice(4, 6); // the 5th and the 6th in the hour; four are still fine
   assert.deepEqual(result.flagged, [
-    { ticketId: spam[0], flag: "Possible spam: 11 tickets in the last hour" },
-    { ticketId: spam[1], flag: "Possible spam: 12 tickets in the last hour" }
+    { ticketId: spam[0], flag: "Possible spam: 5 tickets in the last hour" },
+    { ticketId: spam[1], flag: "Possible spam: 6 tickets in the last hour" }
   ]);
   assert.deepEqual(result.suppressed, spam);
   assert.deepEqual(result.notified, result.created.filter(id => !spam.includes(id)));
-  assert.equal(sendCalls().length, 11 + 11, "11 receipts and 11 staff notices; none for the flood");
+  assert.equal(sendCalls().length, 5 + 5, "5 receipts and 5 staff notices; none for the flood");
+  for (const id of result.created.slice(0, 4)) {
+    assert.equal(cell(rowOf(id), "Duplicate Check") || "", "", "four concerns in an hour are not spam");
+  }
   for (const id of spam) {
     assert.match(cell(rowOf(id), "Duplicate Check"), /^Possible spam: \d+ tickets in the last hour$/);
     assert.equal(cell(rowOf(id), "Last Notified Status"), "Pending", "recorded as handled, so no receipt is tried again");
@@ -1490,11 +1493,11 @@ test("a flood from one e-mail address is flagged as possible spam and gets no re
   assert.equal(sendCalls().length, 0);
 });
 
-test("more than 25 tickets in a day from one address is spam even when they are spread out", async () => {
+test("more than 7 tickets in a day from one address is spam even when they are spread out", async () => {
   const m = load({ ...BASE_ENV, ...OAUTH, ...FORM_ENV() });
   const rows = [];
-  for (let i = 0; i < 26; i++) {
-    const minutes = i * 45; // 26 tickets, 45 minutes apart: 19 hours
+  for (let i = 0; i < 8; i++) {
+    const minutes = i * 120; // 8 tickets, two hours apart: 14 hours, never two in the same hour
     rows.push(formAnswer({
       A: `12/5/2026 ${6 + Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:00`,
       M: `Concern ${i + 1}`, O: `Item ${i + 1}`
@@ -1502,13 +1505,19 @@ test("more than 25 tickets in a day from one address is spam even when they are 
   }
   sheet[TAB] = [NEW_FORM_HEADERS.slice(), ...rows];
 
-  const first = await m.concerns.processNewTickets({ headers: {} });
-  assert.equal(first.created.length, 25, "25 new tickets per run");
-  assert.deepEqual(first.flagged, []);
-  const second = await m.concerns.processNewTickets({ headers: {} });
-  assert.deepEqual(second.created, ["TKT-2026-0033"]);
-  assert.deepEqual(second.flagged, [{ ticketId: "TKT-2026-0033", flag: "Possible spam: 26 tickets in 24 hours" }]);
-  assert.deepEqual(second.suppressed, ["TKT-2026-0033"]);
+  const result = await m.concerns.processNewTickets({ headers: {} });
+  assert.equal(result.created.length, 8);
+  const last = result.created[7];
+  assert.deepEqual(result.flagged, [{ ticketId: last, flag: "Possible spam: 8 tickets in 24 hours" }], "seven in a day are fine, the eighth is marked");
+  assert.deepEqual(result.suppressed, [last]);
+  assert.deepEqual(result.notified, result.created.slice(0, 7));
+
+  // the count only looks at the last 24 hours: the same address a day later starts again
+  calls = [];
+  sheet[TAB].push(formAnswer({ A: "12/7/2026 9:00:00", M: "Concern 9", O: "Item 9" }));
+  const later = await m.concerns.processNewTickets({ headers: {} });
+  assert.deepEqual(later.flagged, []);
+  assert.deepEqual(later.notified, later.created);
 });
 
 test("overdue: a ticket flagged as possible spam is not reported, a duplicate still is", async () => {

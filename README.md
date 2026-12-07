@@ -96,7 +96,7 @@ With the service account connected (see the next section) staff can also **updat
 **Repeated concerns and spam.** A student may send as many concerns as they need; nothing is ever refused or held back. Two kinds of ticket are only *marked*, in the sheet column `Duplicate Check`, in the Open and Resolved lists, and in the Manage window (under the ticket number), and counted by the **Flagged** card:
 
 - **Possible duplicate of `TKT-…`** — the same e-mail address sent the same concern (same category, same items and answers, same description) and the earlier ticket is still open. A ticket whose earlier ticket was resolved is not a duplicate, and a concern that differs in any answer is a different concern.
-- **Possible spam: N tickets in the last hour / in 24 hours** — one e-mail address sent more than 10 tickets within the hour (`SPAM_PER_HOUR` in `api/_concerns.js`) or more than 25 within 24 hours (`SPAM_PER_DAY`). The new ticket counts.
+- **Possible spam: N tickets in the last hour / in 24 hours** — one e-mail address sent more than 4 tickets within the hour (`SPAM_PER_HOUR` in `api/_concerns.js`) or more than 7 within 24 hours (`SPAM_PER_DAY`). The new ticket counts, so the 5th in an hour and the 8th in a day are the first ones marked.
 
 A marked ticket is still a ticket: it can be opened, worked on and resolved like any other. The office is not e-mailed a second time about a marked ticket. A student who is flagged for spam gets no receipt e-mail (and no overdue warning), so a flood cannot use the office inbox as a relay; every other e-mail still goes out. Each mark is recorded in the audit log (`concern_duplicate_flagged` / `concern_spam_flagged`).
 
