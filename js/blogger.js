@@ -823,7 +823,12 @@ var ACTIBlogger = (function (global) {
 
   function connectionView(r) {
     if (!r) return "";
-    var who = function (x) { return x.identity === "service-account" ? "the service account" : "the connected account"; };
+    var who = function (x) {
+      if (x.identity !== "service-account") return "the connected account";
+      return x.fallback
+        ? "the service account \u2014 the connected account has no permission for this; connect Google again to use management@actinst.com"
+        : "the service account";
+    };
     var row = function (label, x, okText) {
       return "<tr><th>" + esc(label) + '</th><td><span class="badge ' + (x.ok ? "badge-success" : "badge-error") + '">' +
         (x.ok ? esc(okText(x)) : "not working") + "</span></td><td>" + (x.ok ? "" : esc(x.error || "")) + "</td></tr>";

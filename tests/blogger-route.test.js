@@ -253,6 +253,9 @@ const mimeOf = (f) => f.mimeType || (f.folder !== undefined && f.kind !== "folde
 function drive(req, entry, url, pathname) {
   assert.match(req.headers.authorization || "", /^Bearer (user-token|sa-token)$/, "every Drive request carries an access token");
   if (modes.drive === "forbidden") return { status: 403, body: { error: { code: 403, message: "Insufficient Permission" } } };
+  if (modes.drive === "user-forbidden" && entry.auth === "Bearer user-token") {
+    return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
+  }
   if (pathname === "/upload/drive/v3/files") {
     assert.equal(req.method, "POST");
     assert.equal(url.searchParams.get("uploadType"), "multipart");
@@ -2158,8 +2161,8 @@ test("the connection check reads one thing per Google product and writes nothing
   const before = clone(sheet);
   const res = await post(m, { action: "connection_check" });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.json.sheets, { ok: true, identity: "user", rows: 10 });
-  assert.deepEqual(res.json.drive, { ok: true, identity: "user", files: 0 });
+  assert.deepEqual(res.json.sheets, { ok: true, identity: "user", fallback: false, rows: 10 });
+  assert.deepEqual(res.json.drive, { ok: true, identity: "user", fallback: false, files: 0 });
   assert.deepEqual(res.json.blogger, { ok: true, name: "ACTI Passers", url: "https://www.acti-passers.com", pages: 7 });
   assert.deepEqual(res.json.gmail, { ok: true, email: "management@actinst.com" });
   assert.deepEqual(sheet, before);
@@ -2175,4 +2178,21 @@ test("the connection check reads one thing per Google product and writes nothing
   assert.equal(refused.json.blogger.code, "blogger_forbidden");
   assert.equal(refused.json.gmail.ok, false);
   assert.equal(refused.json.gmail.code, "gmail_forbidden");
+  assert.match(refused.json.gmail.error, /The token has no gmail\.send scope: open \/api\/google\/connect\?key=<CRON_SECRET>/);
+});
+
+test("the connection check says when the service account answered for a token without the scope", async () => {
+  modes.sheets = "user-forbidden";
+  modes.drive = "user-forbidden";
+  const m = await signedIn({ BLOGGER_ALLOW_SERVICE_ACCOUNT: "1" });
+  const res = await post(m, { action: "connection_check" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.sheets.ok, true);
+  assert.equal(res.json.sheets.identity, "service-account");
+  assert.equal(res.json.sheets.fallback, true);
+  assert.equal(res.json.drive.ok, true);
+  assert.equal(res.json.drive.identity, "service-account");
+  assert.equal(res.json.drive.fallback, true);
+  assert.ok(calls.some(c => c.auth === "Bearer user-token" && c.url.startsWith("/drive/v3/files")));
+  assert.ok(calls.some(c => c.auth === "Bearer sa-token" && c.url.startsWith("/drive/v3/files")));
 });

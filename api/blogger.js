@@ -307,8 +307,10 @@ const OPS = {
   }
 };
 
-/* Which identity answered last is remembered for the next call. */
+/* Which identity answered last is remembered for the next call, and whether
+   it had to answer because the connected account was refused. */
 const identity = { sheets: "", drive: "" };
+const fellBack = { sheets: false, drive: false };
 
 function userCannot(e) {
   if (!e) return false;
@@ -345,6 +347,7 @@ async function via(kind, op, ...args) {
     try {
       const out = await OPS[kind][order[i]]()[op](...args);
       identity[kind] = order[i];
+      fellBack[kind] = order[i] !== "user" && can.includes("user");
       return out;
     } catch (e) {
       if (order[i] === "user" && i < order.length - 1 && userCannot(e)) { first = first || e; continue; }
@@ -2531,11 +2534,11 @@ async function connectionCheck() {
   const out = {};
   try {
     const rows = await read(lib.TABS.settings, "A:B");
-    out.sheets = { ok: true, identity: identity.sheets || "user", rows: rows.length };
+    out.sheets = { ok: true, identity: identity.sheets || "user", fallback: fellBack.sheets, rows: rows.length };
   } catch (e) { out.sheets = { ok: false, error: e.message, code: e.code || "" }; }
   try {
     const files = await driveQuery(`'${qrRootId({})}' in parents and trashed = false`, "files(id,name)", "Opening the QR folder failed");
-    out.drive = { ok: true, identity: identity.drive || "user", files: files.length };
+    out.drive = { ok: true, identity: identity.drive || "user", fallback: fellBack.drive, files: files.length };
   } catch (e) { out.drive = { ok: false, error: e.message, code: e.code || "" }; }
   try {
     const blog = await bloggerCall("");
@@ -2547,7 +2550,10 @@ async function connectionCheck() {
     out.gmail = { ok: true, email: lib.text(profile.emailAddress) };
   } catch (e) {
     const code = e && e.code ? e.code : e && (e.status === 401 || e.status === 403) ? "gmail_forbidden" : "";
-    out.gmail = { ok: false, error: (e && e.message) || "no answer", code };
+    const fix = code === "gmail_forbidden"
+      ? " The token has no gmail.send scope: open /api/google/connect?key=<CRON_SECRET>, sign in as management@actinst.com, then update GOOGLE_OAUTH_REFRESH_TOKEN in Vercel."
+      : "";
+    out.gmail = { ok: false, error: ((e && e.message) || "no answer") + fix, code };
   }
   return out;
 }
