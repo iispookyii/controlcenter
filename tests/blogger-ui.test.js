@@ -343,9 +343,13 @@ test("Passwords explains the Del123 rule and sends what the buttons say", async 
 test("Update Dates previews a batch, then asks before it changes the pages", async () => {
   const t = load({
     reply: (payload) => (payload.action === "preview_dates"
-      ? { row: 2, program: "CBLP", batch: "CBLP BATCH", since: "December 15, 2026", validUntil: "December 15, 2028",
+      ? { row: 2, program: "CBLP", batch: "CBLP BATCH", since: "December 15, 2026", validUntil: "December 15, 2028", computedUntil: true,
           matched: [{ title: "KHATRISSE JOY U. ABO, CBLP", url: "https://x/1", match: "exact", batch: "CBLP BATCH" }],
-          unknown: [{ title: "ANGIE MAE P. ROMANDA, CBLP", url: "https://x/2" }], other: [] }
+          unknown: [{ title: "ANGIE MAE P. ROMANDA, CBLP", url: "https://x/2" }], other: [],
+          now: [
+            { title: "KHATRISSE JOY U. ABO, CBLP", url: "https://x/1", since: "October 1, 2026", validUntil: "October 1, 2028", dateOfMembership: "October 1, 2026", error: "" },
+            { title: "HANNY JOY R. AGUILA, CBLP", url: "https://x/3", since: "", validUntil: "", dateOfMembership: "", error: "Page not found" }
+          ], nowShown: 2 }
       : { row: 2, program: "CBLP", batch: "CBLP BATCH", since: "December 15, 2026", validUntil: "December 15, 2028",
           updated: 1, unchanged: 0, errors: 0,
           results: [{ title: "KHATRISSE JOY U. ABO, CBLP", url: "https://x/1", status: "UPDATED", fields: ["SINCE", "VALID UNTIL"], notes: [] }] })
@@ -361,6 +365,10 @@ test("Update Dates previews a batch, then asks before it changes the pages", asy
   assert.match(t.root.innerHTML, /Will be updated \(1\)/);
   assert.match(t.root.innerHTML, /Student not in PROGRAM \(1\)/);
   assert.match(t.root.innerHTML, /Update these 1 pages/);
+  assert.match(t.root.innerHTML, /Dates on the pages now/);
+  assert.match(t.root.innerHTML, /<td>October 1, 2026<\/td><td>October 1, 2028<\/td><td>October 1, 2026<\/td>/);
+  assert.match(t.root.innerHTML, /Page not found/);
+  assert.match(t.root.innerHTML, /VALID UNTIL is empty in the sheet: December 15, 2028 \(SINCE \+ 2 years\)/);
 
   t.click({ "data-act": "dates-run", "data-row": "2" });
   await settle();

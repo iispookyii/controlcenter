@@ -669,17 +669,63 @@ function applyStudentPicture(content, src, options) {
   return { content: out, found: true, changed };
 }
 
-/* The certification logo is a different picture. It is only touched when a logo
-   address is configured; it is never replaced with the student's photo. */
-function applyLogo(content, logoUrl) {
-  if (!logoUrl || !LOGO_TAG.test(content)) return { content, found: LOGO_TAG.test(content), changed: false };
+function removeTagAttribute(tag, name) {
+  const pattern = new RegExp("\\s" + name + "\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", "gi");
+  return String(tag).replace(pattern, "");
+}
+
+/* Removes style declarations from a tag; the attribute goes when nothing is left. */
+function removeTagStyle(tag, properties) {
+  const styleMatch = String(tag).match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
+  if (!styleMatch) return tag;
+  let styleText = styleMatch[2];
+  for (const property of properties) {
+    const escaped = property.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    styleText = styleText.replace(new RegExp("(^|;)\\s*" + escaped + "\\s*:[^;]*", "gi"), "$1");
+  }
+  styleText = styleText.replace(/;+/g, ";").replace(/^\s*;|\s*;\s*$/g, "").trim();
+  if (!styleText) return removeTagAttribute(tag, "style");
+  if (!/;\s*$/.test(styleText)) styleText += ";";
+  return setTagAttribute(tag, "style", styleText);
+}
+
+/* Size declarations that belong to a student picture, never to the logo. */
+const LOGO_STYLE_PROPS = ["width", "height", "max-width", "max-height", "object-fit", "object-position", "aspect-ratio"];
+
+/* The certification logo is a different picture. It is never replaced with the
+   student's photo:
+     - a logo that shows the student's photo was overwritten by an earlier run
+       and is put back when a logo address is configured;
+     - a configured logo address replaces whatever logo the page has;
+     - width / height attributes and size styles that a student picture left on
+       the logo are removed.
+   options.photo: the student's picture on this page. */
+function applyLogo(content, logoUrl, options) {
+  const opts = options || {};
+  if (!LOGO_TAG.test(content)) return { content, found: false, changed: false, restored: false, overwritten: false };
   let changed = false;
+  let restored = false;
+  let overwritten = false;
   const out = content.replace(LOGO_TAG, (tag) => {
-    if (getTagAttribute(tag, "src") === logoUrl) return tag;
-    changed = true;
-    return setTagAttribute(tag, "src", logoUrl);
+    let next = tag;
+    const current = getTagAttribute(next, "src");
+    if (opts.photo && current === opts.photo) {
+      overwritten = true;
+      if (logoUrl) {
+        next = setTagAttribute(next, "src", logoUrl);
+        changed = true;
+        restored = true;
+      }
+    } else if (logoUrl && current !== logoUrl) {
+      next = setTagAttribute(next, "src", logoUrl);
+      changed = true;
+    }
+    const before = next;
+    next = removeTagStyle(removeTagAttribute(removeTagAttribute(next, "width"), "height"), LOGO_STYLE_PROPS);
+    if (next !== before) changed = true;
+    return next;
   });
-  return { content: out, found: true, changed };
+  return { content: out, found: true, changed, restored, overwritten };
 }
 
 /* Everything "Update Details" changes on a page.
@@ -730,11 +776,12 @@ function replaceDetails(content, data, options) {
     }
   }
 
-  if (opts.logoUrl) {
-    const logo = applyLogo(out, opts.logoUrl);
-    out = logo.content;
-    if (!logo.found) notes.push("no certification logo on the page");
-    else if (logo.changed) fields.push("logo");
+  const logo = applyLogo(out, opts.logoUrl, { photo: data.photo });
+  out = logo.content;
+  if (!logo.found) { if (opts.logoUrl) notes.push("no certification logo on the page"); }
+  else if (logo.changed) fields.push("logo");
+  if (logo.overwritten && !opts.logoUrl) {
+    notes.push("the certification logo shows the student's picture; set BLOGGER_LOGO_URL to put the logo back");
   }
 
   return { content: out, fields, notes, changed: out !== original };
@@ -871,7 +918,10 @@ module.exports = {
   unesc,
   getTagAttribute,
   setTagAttribute,
+  removeTagAttribute,
   setTagStyle,
+  removeTagStyle,
+  LOGO_STYLE_PROPS,
   cellPattern,
   readCell,
   applyStudentPicture,

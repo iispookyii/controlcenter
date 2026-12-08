@@ -646,16 +646,40 @@ function dateTargets(wb, d, body) {
   return { ...m, targets };
 }
 
-const untilText = (d) => lib.formatDate(d.validUntil) || lib.formatDate(lib.addYears(d.since, 2));
+const PREVIEW_NOW_LIMIT = 40;
+
+/* VALID UNTIL: the date of the batch, or SINCE + 2 years when it is empty, as
+   the old script did. A date that cannot be read is an error, never a silent
+   fallback to SINCE + 2 years. */
+function untilInfo(d) {
+  if (d.validUntil) {
+    const until = lib.formatDate(d.validUntil);
+    return until ? { until, computed: false, invalid: false } : { until: "", computed: false, invalid: true };
+  }
+  return { until: lib.formatDate(lib.addYears(d.since, 2)), computed: true, invalid: false };
+}
+const untilText = (d) => untilInfo(d).until;
 
 async function previewDates(body) {
   const wb = await loadWorkbook();
   const d = findRow(wb.dates.rows, body.row, "batch");
   const m = dateTargets(wb, d, body);
+  const until = untilInfo(d);
+  // The dates the pages of this batch show right now (the old script's preview).
+  const now = await runPages(m.matched.slice(0, PREVIEW_NOW_LIMIT), async (page) => {
+    try {
+      const fields = lib.readPageFields((await getPage(page.pageId)).content);
+      return { ...pageInfo(page), since: fields.since, validUntil: fields.validUntil, dateOfMembership: fields.dateOfMembership, error: "" };
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      return { ...pageInfo(page), since: "", validUntil: "", dateOfMembership: "", error: shortError(e) };
+    }
+  });
   return {
     row: d.row, program: d.program, batch: d.batch,
-    since: lib.formatDate(d.since), validUntil: untilText(d),
-    matched: m.matched.map(pageInfo), unknown: m.unknown.map(pageInfo), other: m.other.map(pageInfo)
+    since: lib.formatDate(d.since), validUntil: until.until, computedUntil: until.computed,
+    matched: m.matched.map(pageInfo), unknown: m.unknown.map(pageInfo), other: m.other.map(pageInfo),
+    now, nowShown: now.length
   };
 }
 
@@ -663,8 +687,14 @@ async function updateDates(body, user) {
   const wb = await loadWorkbook();
   const d = findRow(wb.dates.rows, body.row, "batch");
   const since = lib.formatDate(d.since);
-  if (!since) throw lib.fail("missing_date", "This batch has no SINCE date. Edit the batch and set the date first.", 409);
-  const until = untilText(d);
+  if (!since) {
+    throw lib.fail(d.since ? "invalid_date" : "missing_date",
+      d.since ? "The SINCE date of this batch cannot be read. Edit the batch and enter a real date."
+        : "This batch has no SINCE date. Edit the batch and set the date first.", 409);
+  }
+  const info = untilInfo(d);
+  if (info.invalid) throw lib.fail("invalid_until", "The VALID UNTIL date of this batch cannot be read. Edit the batch and enter a real date.", 409);
+  const until = info.until;
   if (lib.toDate(until) < lib.toDate(since)) {
     throw lib.fail("invalid_until", "The VALID UNTIL date is earlier than the SINCE date. Edit the batch first.", 409);
   }
@@ -699,11 +729,13 @@ async function updateDates(body, user) {
       { range: lib.cellRange(lib.TABS.dates, cols, d.row, "pagesUpdated"), values: [[updated]] }
     ];
     if (d.updatedBy !== user.email) typed.push({ range: lib.cellRange(lib.TABS.dates, cols, d.row, "updatedBy"), values: [[String(user.email || "")]] });
+    // An empty VALID UNTIL is filled in with SINCE + 2 years, so the sheet says what the pages say.
+    if (info.computed) typed.push({ range: lib.cellRange(lib.TABS.dates, cols, d.row, "validUntil"), values: [[lib.isoDate(lib.addYears(d.since, 2))]] });
     await writeCells({ raw: [], typed });
     await appendLog(user, "UPDATE DATES", `${d.program} ${d.batch}: ${since} to ${until} — ${updated} of ${m.targets.length} pages`);
   }
   return {
-    dryRun, row: d.row, program: d.program, batch: d.batch, since, validUntil: until,
+    dryRun, row: d.row, program: d.program, batch: d.batch, since, validUntil: until, computedUntil: info.computed,
     matched: m.matched.length, unknown: m.unknown.length, selected: m.targets.length,
     updated, unchanged: results.length - updated - errors, errors,
     results: results.map(r => ({ ...pageInfo(r.page), status: r.status, fields: r.fields, notes: r.notes, error: !!r.error }))
@@ -718,8 +750,13 @@ async function saveDates(body, user) {
   const cols = wb.dates.columns;
   const raw = [];
   const typed = [{ range: lib.cellRange(lib.TABS.dates, cols, d.row, "since"), values: [[since]] }];
+  let until = "";
   if (body.validUntil !== undefined) {
-    typed.push({ range: lib.cellRange(lib.TABS.dates, cols, d.row, "validUntil"), values: [[lib.isoDate(body.validUntil) || ""]] });
+    const given = String(body.validUntil === null ? "" : body.validUntil).trim();
+    until = given ? lib.isoDate(given) : "";
+    if (given && !until) throw lib.fail("invalid_until", "Enter a valid VALID UNTIL date, or leave it empty to use SINCE + 2 years.", 400);
+    if (until && until < since) throw lib.fail("invalid_until", "The VALID UNTIL date cannot be earlier than the SINCE date.", 400);
+    typed.push({ range: lib.cellRange(lib.TABS.dates, cols, d.row, "validUntil"), values: [[until]] });
   }
   if (body.program !== undefined) raw.push({ range: lib.cellRange(lib.TABS.dates, cols, d.row, "program"), values: [[lib.sanitizeText(body.program, 20).toUpperCase()]] });
   if (body.batch !== undefined) raw.push({ range: lib.cellRange(lib.TABS.dates, cols, d.row, "batch"), values: [[lib.sanitizeText(body.batch, 40).toUpperCase()]] });
@@ -728,7 +765,7 @@ async function saveDates(body, user) {
   await appendLog(user, "EDIT BATCH", `${d.program} ${d.batch} (row ${d.row})`);
   return { row: d.row, program: body.program !== undefined ? lib.sanitizeText(body.program, 20).toUpperCase() : d.program,
     batch: body.batch !== undefined ? lib.sanitizeText(body.batch, 40).toUpperCase() : d.batch,
-    since, validUntil: lib.isoDate(body.validUntil) || "" };
+    since, validUntil: until };
 }
 
 /* ---------- pages ---------- */

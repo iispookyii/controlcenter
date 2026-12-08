@@ -585,10 +585,61 @@ test("a batch without its own row takes the numbered one; a page can be left out
   assert.equal(pageFields("1111111111111111111").validUntil, "November 30, 2028");
   const missingDate = await post(m, { action: "save_dates", row: 4, since: "", validUntil: "" });
   assert.equal(missingDate.status, 400);
-  await post(m, { action: "save_dates", row: 4, since: "2026-11-30", validUntil: "2026-11-29" });
-  const invalid = await post(m, { action: "update_dates", row: 4 });
-  assert.equal(invalid.status, 409);
-  assert.equal(invalid.json.code, "invalid_until");
+  assert.equal(missingDate.json.code, "invalid_date");
+  const earlier = await post(m, { action: "save_dates", row: 4, since: "2026-11-30", validUntil: "2026-11-29" });
+  assert.equal(earlier.status, 400, "an end date before the start date is refused before it reaches the sheet");
+  assert.equal(earlier.json.code, "invalid_until");
+  const notADate = await post(m, { action: "save_dates", row: 4, since: "2026-11-30", validUntil: "soon" });
+  assert.equal(notADate.status, 400);
+  assert.equal(notADate.json.code, "invalid_until");
+  assert.equal(cell("BLOG DATES", "D4"), 47087, "the sheet still holds the old date");
+});
+
+test("the preview shows the dates the pages have now", async () => {
+  const m = await signedIn();
+  const { json } = await post(m, { action: "preview_dates", row: 7 });
+  assert.equal(json.nowShown, 2);
+  assert.deepEqual(json.now.map(p => [p.fullName, p.since, p.validUntil, p.dateOfMembership, p.error]), [
+    ["KHATRISSE JOY U. ABO", "October 1, 2026", "October 1, 2028", "October 1, 2026", ""],
+    ["HANNY JOY R. AGUILA", "October 1, 2026", "October 1, 2028", "October 1, 2026", ""]
+  ]);
+  assert.equal(json.computedUntil, false);
+});
+
+test("an empty VALID UNTIL becomes SINCE + 2 years and is written back to the sheet", async () => {
+  const m = await signedIn();
+  sheet["BLOG DATES"][6][3] = "";
+  const preview = await post(m, { action: "preview_dates", row: 7 });
+  assert.equal(preview.json.validUntil, "December 15, 2028");
+  assert.equal(preview.json.computedUntil, true);
+  assert.equal(cell("BLOG DATES", "D7"), "", "a preview writes nothing");
+
+  const { json } = await post(m, { action: "update_dates", row: 7 });
+  assert.equal(json.updated, 2);
+  assert.equal(json.computedUntil, true);
+  assert.equal(pageFields("3876164650486634502").validUntil, "December 15, 2028");
+  assert.equal(cell("BLOG DATES", "D7"), 47102, "the sheet now says what the pages say");
+});
+
+test("a date that cannot be read is refused, never replaced by SINCE + 2 years", async () => {
+  const m = await signedIn();
+  sheet["BLOG DATES"][6][3] = "soon";
+  const badUntil = await post(m, { action: "update_dates", row: 7 });
+  assert.equal(badUntil.status, 409);
+  assert.equal(badUntil.json.code, "invalid_until");
+  assert.equal(pageFields("3876164650486634502").validUntil, "October 1, 2028");
+
+  sheet["BLOG DATES"][6][3] = 47102;
+  sheet["BLOG DATES"][6][2] = "later";
+  const badSince = await post(m, { action: "update_dates", row: 7 });
+  assert.equal(badSince.status, 409);
+  assert.equal(badSince.json.code, "invalid_date");
+
+  sheet["BLOG DATES"][6][2] = "";
+  const noSince = await post(m, { action: "update_dates", row: 7 });
+  assert.equal(noSince.status, 409);
+  assert.equal(noSince.json.code, "missing_date");
+  assert.equal(pageFields("3876164650486634502").since, "October 1, 2026");
 });
 
 test("editing a batch writes real dates to the sheet", async () => {

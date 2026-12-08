@@ -760,17 +760,34 @@ var ACTIBlogger = (function (global) {
       "</td></tr>";
   }
 
+  var dateCell = function (value) {
+    return value ? esc(value) : '<span class="bl-muted">not found</span>';
+  };
+
   function datesPreviewPanel() {
     var p = state.datesPreview;
     if (!p) return "";
+    var now = p.now || [];
+    var nowTable = now.length
+      ? "<h4>Dates on the pages now" + (p.matched.length > now.length ? " (first " + now.length + " of " + p.matched.length + ")" : "") + "</h4>" +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Page</th><th>SINCE</th><th>VALID UNTIL</th><th>DATE OF MEMBERSHIP</th></tr></thead><tbody>' +
+        now.map(function (x) {
+          if (x.error) return "<tr><td>" + link(x.url, x.title) + '</td><td colspan="3"><span class="badge badge-error">' + esc(x.error) + "</span></td></tr>";
+          return "<tr><td>" + link(x.url, x.title) + "</td><td>" + dateCell(x.since) + "</td><td>" + dateCell(x.validUntil) + "</td><td>" + dateCell(x.dateOfMembership) + "</td></tr>";
+        }).join("") + "</tbody></table></div>"
+      : "";
+    var computed = p.computedUntil
+      ? '<p class="hint">VALID UNTIL is empty in the sheet: ' + esc(p.validUntil) + " (SINCE + 2 years) will be used and written to the sheet.</p>"
+      : "";
     return '<div class="card bl-panel"><div class="card-header"><h3>Preview — ' + esc(p.program + " " + p.batch) + ": " + esc(p.since) + " → " + esc(p.validUntil) + "</h3>" +
       '<div class="card-actions"><button class="btn-sm teal" data-act="dates-run" data-row="' + p.row + '"' + disabled() + ">Update these " + p.matched.length + " pages</button>" +
       '<button class="btn-sm" data-act="dates-clear">Close</button></div></div>' +
-      '<div class="card-body bl-grid">' +
+      '<div class="card-body">' + computed + nowTable +
+      '<div class="bl-grid" style="margin-top:12px;">' +
       "<div><h4>Will be updated (" + p.matched.length + ")</h4>" + pageList(p.matched) + "</div>" +
       "<div><h4>Student not in PROGRAM (" + p.unknown.length + ")</h4>" + pageList(p.unknown) + "</div>" +
       "<div><h4>Another batch (" + p.other.length + ")</h4>" + pageList(p.other) + "</div>" +
-      "</div></div>";
+      "</div></div></div>";
   }
 
   function datesResultPanel() {

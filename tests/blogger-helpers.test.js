@@ -165,6 +165,37 @@ test("details: the logo only moves when one is configured", () => {
   assert.equal(lib.readPageFields(moved.content).photo, lib.readPageFields(fx.TEMPLATE).photo);
 });
 
+test("details: a logo that was overwritten with the student's picture is put back", () => {
+  const photo = lib.readPageFields(fx.TEMPLATE).photo;
+  const broken = fx.TEMPLATE.replace(/<img id="certificationLogo"[^>]*>/,
+    '<img id="certificationLogo" class="certification-logo" src="' + photo + '" alt="Certification Logo" width="1200" height="630" ' +
+    'style="width: 100% !important; height: auto !important; max-width: 100% !important; object-fit: contain !important; aspect-ratio: 1200 / 630 !important; display: block !important;">');
+  assert.notEqual(broken, fx.TEMPLATE);
+
+  // Without a logo address the size is cleaned and the page says what is wrong.
+  const told = lib.replaceDetails(broken, { photo }, { logoUrl: "" });
+  const toldTag = told.content.match(/<img id="certificationLogo"[^>]*>/)[0];
+  assert.doesNotMatch(toldTag, /\swidth=/);
+  assert.doesNotMatch(toldTag, /\sheight=/);
+  assert.doesNotMatch(toldTag, /object-fit|aspect-ratio|max-width/);
+  assert.match(toldTag, /display: block !important;/);
+  assert.ok(told.notes.some(n => /BLOGGER_LOGO_URL/.test(n)));
+  assert.equal(lib.readPageFields(told.content).logo, photo, "nothing is invented");
+
+  // With one, the logo is back and the run is idempotent.
+  const fixed = lib.replaceDetails(broken, { photo }, { logoUrl: "https://i.imgur.com/kcPdz7E.png" });
+  assert.ok(fixed.fields.includes("logo"));
+  assert.deepEqual(fixed.notes, []);
+  assert.equal(lib.readPageFields(fixed.content).logo, "https://i.imgur.com/kcPdz7E.png");
+  assert.equal(lib.readPageFields(fixed.content).photo, photo);
+  const again = lib.replaceDetails(fixed.content, { photo }, { logoUrl: "https://i.imgur.com/kcPdz7E.png" });
+  assert.equal(again.changed, false);
+
+  // A page whose logo is fine is left exactly as it is.
+  const normal = lib.replaceDetails(fx.TEMPLATE, { photo }, { logoUrl: "" });
+  assert.equal(normal.content.match(/<img id="certificationLogo"[^>]*>/)[0], fx.TEMPLATE.match(/<img id="certificationLogo"[^>]*>/)[0]);
+});
+
 test("details: a page without the student picture says so instead of failing", () => {
   const result = lib.replaceDetails("<html><body>plain</body></html>", { photo: "https://x/y=w400", finalGrade: "90%" });
   assert.deepEqual(result.fields, []);
