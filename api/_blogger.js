@@ -1,0 +1,987 @@
+/* ==========================================================================
+   CONTROL CENTER — Blogger pages: the ACTI workbook and the page template
+
+   Pure helpers only (no network, no database), so they can be tested.
+
+   The Apps Script "ACTI CONTROL CENTER" kept everything in one workbook
+   ("ACTI INTAKE PHASE 1", owned by actiinc2021@gmail.com). The module works
+   on the same tabs, in "ACTI BLOGGER WORKBOOK": the copy that
+   management@actinst.com owns, so the students' data is no longer on a
+   public link. The form or script that adds students to BLOG UPDATES has to
+   write to the copy.
+
+     BLOG UPDATES   one row per page whose details are pushed to Blogger
+                    EMAIL, PROGRAM, FULL NAME, LAST NAME, IMGUR LINK,
+                    MEMBERSHIP NO, FINAL GRADE, PASSWORD, PAGE ID,
+                    PAGE STATUS, STATUS, UPDATED AT
+     BLOG DATES     one row per program + batch
+                    PROGRAM, BATCH, SINCE (DATE OF MEMBERSHIP), VALID UNTIL,
+                    NOTE, UPDATED BY, UPDATED AT, PAGES UPDATED
+     FOR BLOGGER    every page of the blog
+                    TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL,
+                    EMAIL, PROGRAM, RESULT
+     PROGRAM        the students of the current batches (their GROUPS cell is
+                    the batch a page belongs to)
+     SETTINGS       KEY / VALUE (MEMBERSHIP_PASSWORD, QR_FOLDER_ID, ...)
+
+   The page template (what Blogger stores in a page) has two tabs:
+     Member Profile          <img class="student-image" ...>
+                            SINCE: / VALID UNTIL:
+     Membership Information  <img id="certificationLogo" ...>
+                            NAME: / CERTIFICATION PROGRAM: / MEMBERSHIP NUMBER:
+                            DATE OF MEMBERSHIP: / MEMBERSHIP STATUS: / FINAL GRADE:
+     and a script with       const correctPassword = '...';
+   ========================================================================== */
+
+/* "ACTI BLOGGER WORKBOOK": the copy of "ACTI INTAKE PHASE 1" that
+   management@actinst.com owns (Drive id 1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw). */
+const DEFAULT_SHEET_ID = "1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw";
+const DEFAULT_BLOG_ID = "7849997954804289339";
+const DEFAULT_PHOTO_WIDTH = 400;
+/* "POSTER PASSERS PER PROGRAM" in the Drive of management@actinst.com: one
+   folder per program, each with one folder per batch. */
+const DEFAULT_PHOTO_FOLDER_ID = "1trMQEVH7ceOpOwj4r69hFFh-IVfAghu6";
+
+const TABS = {
+  updates: "BLOG UPDATES",
+  dates: "BLOG DATES",
+  pages: "FOR BLOGGER",
+  students: "PROGRAM",
+  settings: "SETTINGS",
+  log: "LOG"
+};
+
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"
+];
+
+/* The student picture sits in a 1200×630 box that follows the width of the
+   tab, the way the old script showed it: the attributes keep the box from
+   jumping while the picture loads and the style stops it from overflowing the
+   500px tab on a phone. */
+const PICTURE_WIDTH = 1200;
+const PICTURE_HEIGHT = 630;
+const STUDENT_IMAGE_STYLE = {
+  "width": "100% !important",
+  "height": "auto !important",
+  "max-width": "100% !important",
+  "max-height": "none !important",
+  "object-fit": "contain !important",
+  "aspect-ratio": PICTURE_WIDTH + " / " + PICTURE_HEIGHT + " !important",
+  "display": "block !important",
+  "margin": "0 auto !important"
+};
+
+/* ---------- small helpers ---------- */
+
+function fail(code, message, status) {
+  const err = new Error(message);
+  err.code = code;
+  err.status = status || 400;
+  return err;
+}
+
+const text = (value) => {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+  if (value instanceof Date) return value.toISOString();
+  return String(value).trim();
+};
+
+const normHeader = (value) => text(value).toUpperCase().replace(/\s+/g, " ").trim();
+const normProgram = (value) => text(value).toUpperCase().replace(/\s+/g, " ").trim();
+const normBatch = (value) => text(value).toUpperCase().replace(/\s+/g, " ").trim();
+const normEmail = (value) => text(value).toLowerCase();
+
+/* 0 -> A, 25 -> Z, 26 -> AA */
+function colLetter(index) {
+  let out = "";
+  let n = Number(index) + 1;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+/* One cell of a tab: { tab: "BLOG UPDATES", columns, row: 5, key: "status" }
+   -> "'BLOG UPDATES'!K5" ("" when the tab has no such column). */
+function cellRange(tab, columns, row, key) {
+  const index = columns ? columns[key] : undefined;
+  if (index === undefined || index === null || index < 0) return "";
+  return `'${String(tab).replace(/'/g, "''")}'!${colLetter(index)}${Number(row)}`;
+}
+
+/* Finds the columns of a tab by their header. spec: { key: ["HEADER", "ALT"] }.
+   A header may carry a note in parentheses ("SINCE (DATE OF MEMBERSHIP)"). */
+function columns(header, spec, tab) {
+  const heads = (Array.isArray(header) ? header : []).map(normHeader);
+  const out = {};
+  for (const [key, names] of Object.entries(spec)) {
+    const wanted = names.map(normHeader);
+    let index = -1;
+    for (const name of wanted) {
+      index = heads.indexOf(name);
+      if (index >= 0) break;
+    }
+    if (index < 0) {
+      index = heads.findIndex(h => wanted.some(w => h.startsWith(w + " ") || h.startsWith(w + "(")));
+    }
+    if (index < 0) {
+      const optional = names[names.length - 1] === "";
+      if (optional) { out[key] = -1; continue; }
+      throw fail("missing_column", `The ${tab} tab has no "${names[0]}" column.`, 409);
+    }
+    out[key] = index;
+  }
+  return out;
+}
+
+/* ---------- reading the tabs ---------- */
+
+const UPDATES_SPEC = {
+  email: ["EMAIL"],
+  program: ["PROGRAM"],
+  fullName: ["FULL NAME"],
+  lastName: ["LAST NAME"],
+  photo: ["IMGUR LINK", "PHOTO", "PICTURE"],
+  membershipNo: ["MEMBERSHIP NO", "MEMBERSHIP NO.", "MEMBERSHIP NUMBER", "CERT. NO.", "CERT NO"],
+  finalGrade: ["FINAL GRADE", "GRADE"],
+  password: ["PASSWORD"],
+  pageId: ["PAGE ID"],
+  pageStatus: ["PAGE STATUS"],
+  status: ["STATUS"],
+  updatedAt: ["UPDATED AT"]
+};
+
+const DATES_SPEC = {
+  program: ["PROGRAM"],
+  batch: ["BATCH"],
+  since: ["SINCE"],
+  validUntil: ["VALID UNTIL"],
+  note: ["NOTE"],
+  updatedBy: ["UPDATED BY"],
+  updatedAt: ["UPDATED AT"],
+  pagesUpdated: ["PAGES UPDATED"]
+};
+
+const PAGES_SPEC = {
+  title: ["TITLE NAME"],
+  fullName: ["FULL NAME"],
+  pageStatus: ["PAGE STATUS"],
+  pageId: ["PAGE ID"],
+  url: ["LIVE URL"],
+  email: ["EMAIL"],
+  program: ["PROGRAM"],
+  result: ["RESULT"]
+};
+
+const STUDENTS_SPEC = {
+  firstName: ["FIRST NAME"],
+  lastName: ["LAST NAME"],
+  email: ["EMAIL ADDRESS", "EMAIL"],
+  group: ["GROUPS", "GROUP"],
+  certNumber: ["CERT NUMBER", "CERT. NO.", "CERT NO"],
+  photo: ["MANUAL 2X2"],
+  signature: ["MANUAL SIGNATURE"]
+};
+
+function parseUpdates(values) {
+  const rows = Array.isArray(values) ? values : [];
+  const cols = columns(rows[0], UPDATES_SPEC, TABS.updates);
+  const out = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const row = {
+      row: i + 1,
+      email: text(r[cols.email]),
+      program: text(r[cols.program]),
+      fullName: text(r[cols.fullName]),
+      lastName: text(r[cols.lastName]),
+      photo: text(r[cols.photo]),
+      membershipNo: text(r[cols.membershipNo]),
+      finalGrade: r[cols.finalGrade] === undefined || r[cols.finalGrade] === null ? "" : r[cols.finalGrade],
+      password: text(r[cols.password]),
+      pageId: text(r[cols.pageId]),
+      pageStatus: text(r[cols.pageStatus]),
+      status: text(r[cols.status]),
+      updatedAt: text(r[cols.updatedAt])
+    };
+    if (!row.email && !row.fullName && !row.pageId) continue; // an empty line
+    out.push(row);
+  }
+  return { columns: cols, rows: out };
+}
+
+function parseDates(values) {
+  const rows = Array.isArray(values) ? values : [];
+  const cols = columns(rows[0], DATES_SPEC, TABS.dates);
+  const out = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const row = {
+      row: i + 1,
+      program: text(r[cols.program]),
+      batch: text(r[cols.batch]),
+      since: r[cols.since] === undefined || r[cols.since] === null ? "" : r[cols.since],
+      validUntil: r[cols.validUntil] === undefined || r[cols.validUntil] === null ? "" : r[cols.validUntil],
+      note: text(r[cols.note]),
+      updatedBy: text(r[cols.updatedBy]),
+      updatedAt: text(r[cols.updatedAt]),
+      pagesUpdated: text(r[cols.pagesUpdated])
+    };
+    if (!row.program && !row.batch) continue;
+    out.push(row);
+  }
+  return { columns: cols, rows: out };
+}
+
+function parsePages(values) {
+  const rows = Array.isArray(values) ? values : [];
+  const cols = columns(rows[0], PAGES_SPEC, TABS.pages);
+  const out = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const row = {
+      row: i + 1,
+      title: text(r[cols.title]),
+      fullName: text(r[cols.fullName]),
+      pageStatus: text(r[cols.pageStatus]),
+      pageId: text(r[cols.pageId]),
+      url: text(r[cols.url]),
+      email: text(r[cols.email]),
+      program: text(r[cols.program]),
+      result: text(r[cols.result])
+    };
+    if (!row.pageId && !row.title && !row.fullName) continue;
+    out.push(row);
+  }
+  return { columns: cols, rows: out };
+}
+
+function parseStudents(values) {
+  const rows = Array.isArray(values) ? values : [];
+  const cols = columns(rows[0], STUDENTS_SPEC, TABS.students);
+  const out = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const row = {
+      row: i + 1,
+      firstName: text(r[cols.firstName]),
+      lastName: text(r[cols.lastName]),
+      email: text(r[cols.email]),
+      group: text(r[cols.group]),
+      certNumber: text(r[cols.certNumber]),
+      photo: text(r[cols.photo]),
+      signature: text(r[cols.signature])
+    };
+    if (!row.email && !row.lastName) continue;
+    out.push(row);
+  }
+  return { columns: cols, rows: out };
+}
+
+/* SETTINGS: two columns, KEY and VALUE */
+function parseSettings(values) {
+  const rows = Array.isArray(values) ? values : [];
+  const out = {};
+  for (let i = 1; i < rows.length; i++) {
+    const key = normHeader((rows[i] || [])[0]);
+    if (key) out[key] = text((rows[i] || [])[1]);
+  }
+  return out;
+}
+
+/* email (lower case) -> [student, ...] */
+function studentsByEmail(students) {
+  const map = new Map();
+  for (const s of students || []) {
+    const key = normEmail(s.email);
+    if (!key) continue;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(s);
+  }
+  return map;
+}
+
+/* ---------- batches ---------- */
+
+/* How a student's GROUPS cell relates to the BATCH of a BLOG DATES row:
+     "exact"     "CBLP BATCH"      = "CBLP BATCH"
+     "numbered"  "CFMA BATCH"      ~ "CFMA BATCH 66"   (the tabs name it differently)
+   "" when they are different batches. */
+function batchRelation(studentBatch, dateBatch) {
+  const a = normBatch(studentBatch);
+  const b = normBatch(dateBatch);
+  if (!a || !b) return "";
+  if (a === b) return "exact";
+  if (!/\d/.test(a) && b.startsWith(a + " ") && /^\d+$/.test(b.slice(a.length + 1))) return "numbered";
+  return "";
+}
+
+/* The pages a BLOG DATES row applies to.
+   A page belongs to a program (FOR BLOGGER) and, through the student's e-mail,
+   to a batch (PROGRAM.GROUPS). "numbered" is only accepted when the program has
+   no BLOG DATES row with the plain name, so "NCB BATCH" never lands on the
+   older "NCB BATCH 151".
+   options.byTitle (pageId -> row number, see assignByTitle) also accepts the
+   pages whose title carries the batch name; without it those pages are
+   "unknown". */
+function matchPages(dateRow, pages, byEmail, dateRows, options) {
+  const opts = options || {};
+  const program = normProgram(dateRow.program);
+  const wanted = normBatch(dateRow.batch);
+  const pool = (pages || []).filter(p => p.pageId && normProgram(p.program) === program);
+  const everyBatch = !wanted || wanted === "ALL";
+  const exactRowExists = (batch) => (dateRows || []).some(
+    r => normProgram(r.program) === program && normBatch(r.batch) === batch
+  );
+  const matched = [];
+  const unknown = [];
+  const other = [];
+  for (const page of pool) {
+    const students = byEmail.get(normEmail(page.email)) || [];
+    const batches = students.map(s => normBatch(s.group)).filter(Boolean);
+    if (everyBatch) {
+      matched.push({ ...page, batch: batches.join(", "), match: "program" });
+      continue;
+    }
+    if (!batches.length) {
+      if (opts.byTitle && opts.byTitle.get(String(page.pageId)) === dateRow.row) {
+        matched.push({ ...page, batch: "", match: "title" });
+      } else {
+        unknown.push(page);
+      }
+      continue;
+    }
+    let relation = "";
+    for (const batch of batches) {
+      const rel = batchRelation(batch, wanted);
+      if (rel === "exact") { relation = "exact"; break; }
+      if (rel === "numbered" && !exactRowExists(batch)) relation = "numbered";
+    }
+    if (relation) matched.push({ ...page, batch: batches.join(", "), match: relation });
+    else other.push({ ...page, batch: batches.join(", ") });
+  }
+  return { matched, unknown, other };
+}
+
+/* Some titles carry the batch inside the name
+   ("MARK ANGELO CBLP BATCH 09 M. CASTILLO"). Those pages can be dated without
+   the PROGRAM tab. */
+const normName = (value) => text(value).normalize("NFC").toUpperCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/* pageId -> row number of the BLOG DATES row whose batch name is the longest
+   one written inside the page title: "… CBLP BATCH 09 …" belongs to the
+   "CBLP BATCH 09" row, not to "BATCH 09". */
+function assignByTitle(pages, dateRows) {
+  const owner = new Map();
+  const byProgram = new Map();
+  for (const d of dateRows || []) {
+    const program = normProgram(d.program);
+    if (!byProgram.has(program)) byProgram.set(program, []);
+    byProgram.get(program).push({ row: d.row, batch: normName(d.batch) });
+  }
+  for (const page of pages || []) {
+    if (!page.pageId) continue;
+    const title = " " + normName(page.title) + " ";
+    let best = null;
+    for (const candidate of byProgram.get(normProgram(page.program)) || []) {
+      if (candidate.batch.length < 4) continue;
+      if (!title.includes(" " + candidate.batch + " ")) continue;
+      if (!best || candidate.batch.length > best.batch.length) best = candidate;
+    }
+    if (best) owner.set(String(page.pageId), best.row);
+  }
+  return owner;
+}
+
+/* ---------- photos in a Drive folder ---------- */
+
+const compact = (value) => normName(value).replace(/ /g, "");
+
+/* The names a student's picture file may carry. */
+function photoCandidates(row) {
+  const out = [];
+  const add = (value) => { const key = compact(value); if (key && !out.includes(key)) out.push(key); };
+  const full = normName(row.fullName);
+  const last = normName(row.lastName);
+  add(full);
+  if (last && full.endsWith(" " + last)) {
+    const first = full.slice(0, full.length - last.length).trim();
+    add(last + " " + first);                       // "ABO KHATRISSE JOY U"
+    const firstToken = first.split(" ")[0];
+    if (firstToken && firstToken !== first) add(last + " " + firstToken);   // "ABO KHATRISSE"
+  }
+  if (last) add(last);
+  return out;
+}
+
+/* fileBase("ABO, KHATRISSE (2).JPG") -> "ABO KHATRISSE" */
+function fileBase(name) {
+  return normName(String(name || "").replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/\s*\(\d+\)\s*$/, ""));
+}
+
+/* A file name that says the picture must not be published ("ALIMOZAMAN, ANNA -
+   DONT POST.jpg", "BALDEVIA, SIR FLORIAN - Don't post.jpg"). normName turns
+   "DON'T" into "DON T". */
+const NO_POST = /(?:^|\s)(?:(?:DONT|DON T|DO NOT|NEVER)\s+POST(?:ING)?|NOT\s+FOR\s+POST(?:ING)?|HINDI\s+(?:I)?POST)(?:\s|$)/;
+const noPostFile = (name) => NO_POST.test(fileBase(name));
+
+/* Pairs the pictures of a Drive folder with the rows of BLOG UPDATES.
+   A file matches a row when its name is one of the row's candidate names
+   (how: "exact") or when one name contains the other and the shorter one is
+   at least 8 characters long ("contains").
+   A file that fits two rows, or a row that fits two files, is left for the
+   staff to decide: nothing is guessed. A file whose name says not to post it
+   is never paired; it comes back in skippedFiles. */
+function matchPhotos(rows, files) {
+  const all = (files || []).map(f => ({
+    id: String(f.id || ""), name: text(f.name), folder: text(f.folder),
+    key: fileBase(f.name), flat: compact(fileBase(f.name))
+  }));
+  const skippedFiles = all.filter(f => f.id && f.flat && noPostFile(f.name));
+  const list = all.filter(f => f.id && f.flat && !noPostFile(f.name));
+  const exact = new Map();      // candidate key -> files
+  for (const file of list) {
+    if (!exact.has(file.flat)) exact.set(file.flat, []);
+    exact.get(file.flat).push(file);
+  }
+  const claims = new Map();     // row -> [{ file, how }]
+  for (const row of rows || []) {
+    const candidates = photoCandidates(row);
+    const found = new Map();
+    for (const key of candidates) {
+      for (const file of exact.get(key) || []) found.set(file.id, { file, how: "exact" });
+    }
+    if (!found.size) {
+      /* Only a name long enough to mean one person may pair by containment:
+         a file called "LINY.jpg" must not land on "YSITA LINY O". */
+      for (const file of list) {
+        for (const key of candidates) {
+          if (file.flat.includes(key)) {
+            if (key.length >= 8) { found.set(file.id, { file, how: "contains" }); break; }
+          } else if (file.flat.length >= 8 && key.includes(file.flat)) {
+            found.set(file.id, { file, how: "contains" }); break;
+          }
+        }
+      }
+    }
+    if (found.size) claims.set(row, Array.from(found.values()));
+  }
+  const fileRows = new Map();   // file id -> rows
+  for (const [row, hits] of claims) {
+    for (const hit of hits) {
+      if (!fileRows.has(hit.file.id)) fileRows.set(hit.file.id, []);
+      fileRows.get(hit.file.id).push(row);
+    }
+  }
+  const matches = [];
+  const ambiguous = [];
+  const claimed = new Set();
+  const rowsWithoutFile = [];
+  for (const row of rows || []) {
+    const hits = claims.get(row) || [];
+    if (!hits.length) { rowsWithoutFile.push(row); continue; }
+    for (const hit of hits) claimed.add(hit.file.id);
+    if (hits.length === 1 && fileRows.get(hits[0].file.id).length === 1) {
+      matches.push({ row, file: hits[0].file, how: hits[0].how });
+    } else {
+      ambiguous.push({ row, files: hits.map(h => h.file) });
+    }
+  }
+  // files that fit nobody: the ones in a doubtful pair are listed with it
+  const unmatchedFiles = list.filter(f => !claimed.has(f.id));
+  return { matches, ambiguous, unmatchedFiles, rowsWithoutFile, skippedFiles };
+}
+
+/* ---------- dates ---------- */
+
+/* A cell of the sheet -> Date. Handles a Google Sheets serial number
+   (days since 1899-12-30), "October 31, 2026", "2026-10-31" and "10/31/2026". */
+function toDate(value) {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value < 1 || value > 2958465) return null;
+    const days = Math.floor(value + 1e-9);
+    return new Date(Date.UTC(1899, 11, 30) + days * 86400000);
+  }
+  const raw = text(value);
+  if (!raw) return null;
+  let m = /^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/.exec(raw);
+  if (m) {
+    const month = MONTHS.findIndex(x => x.toLowerCase() === m[1].toLowerCase());
+    if (month >= 0) return new Date(Date.UTC(Number(m[3]), month, Number(m[2])));
+  }
+  m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/.exec(raw);
+  if (m) return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(raw);
+  if (m) return new Date(Date.UTC(Number(m[3]), Number(m[1]) - 1, Number(m[2])));
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/* "October 31, 2026" — the way the pages and the sheet write a date */
+function formatDate(value) {
+  const d = toDate(value);
+  if (!d) return "";
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+}
+
+/* "2026-10-31" for an <input type="date"> */
+function isoDate(value) {
+  const d = toDate(value);
+  if (!d) return "";
+  return d.toISOString().slice(0, 10);
+}
+
+/* February 29 lands on February 28 in a year that is not a leap year. */
+function addYears(value, years) {
+  const d = toDate(value);
+  if (!d) return null;
+  const month = d.getUTCMonth();
+  const year = d.getUTCFullYear() + Number(years || 0);
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(d.getUTCDate(), lastDay)));
+}
+
+/* ---------- password, grade, photo ---------- */
+
+/* The rule in the exam-result e-mail: the first three letters of the last name
+   (first letter capital) + the last three characters of the membership number.
+   "DELA CRUZ" + "ABC123" -> "Del123" */
+function generatePassword(lastName, membershipNo) {
+  const name = text(lastName);
+  const cert = text(membershipNo);
+  if (!name || !cert) return "";
+  const letters = name.normalize("NFC").replace(/[^\p{L}]/gu, "");
+  if (!letters) return "";
+  const part = letters.charAt(0).toUpperCase() + letters.slice(1, 3).toLowerCase();
+  return part + cert.slice(-3);
+}
+
+/* Only letters, digits and . _ - : a password goes into a <script> on a public
+   page, so nothing that could end the script is kept. */
+function sanitizePassword(value) {
+  return text(value).replace(/[^A-Za-z0-9._-]/g, "").slice(0, 40);
+}
+
+function sanitizeText(value, max) {
+  return text(value).replace(/[\u0000-\u001f\u007f]/g, "").slice(0, max || 200);
+}
+
+/* What the page shows as FINAL GRADE.
+     0.85 -> "85.00%"   85 -> "85.00%"   "85%" -> "85%"   "Passed" -> "Passed" */
+function formatGrade(value) {
+  if (value === null || value === undefined) return "";
+  const raw = text(value);
+  if (!raw) return "";
+  if (/%$/.test(raw)) return raw;
+  const n = Number(raw.replace(/,/g, ""));
+  if (!Number.isFinite(n)) return raw;
+  if (n >= 0 && n <= 1) return (n * 100).toFixed(2) + "%";
+  if (n > 1 && n <= 100) return n.toFixed(2) + "%";
+  return raw;
+}
+
+/* The file id inside any Google Drive link, or "" when it is not a Drive link. */
+function driveFileId(value) {
+  const raw = text(value);
+  if (!raw) return "";
+  if (/^[A-Za-z0-9_-]{10,}$/.test(raw)) return raw;
+  let url;
+  try { url = new URL(raw); } catch (_) { return ""; }
+  const host = url.hostname.toLowerCase();
+  if (host === "lh3.googleusercontent.com" || host.endsWith(".googleusercontent.com")) {
+    const m = /^\/d\/([A-Za-z0-9_-]+)/.exec(url.pathname);
+    return m ? m[1] : "";
+  }
+  if (host === "drive.google.com" || host === "docs.google.com" || host === "drive.usercontent.google.com") {
+    const m = /\/file\/d\/([A-Za-z0-9_-]+)/.exec(url.pathname);
+    if (m) return m[1];
+    const id = url.searchParams.get("id");
+    return id && /^[A-Za-z0-9_-]{10,}$/.test(id) ? id : "";
+  }
+  return "";
+}
+
+/* Any photo link -> the address an <img> on a public page can load.
+   kind: "drive" (a Drive file, served by lh3), "other" (some other http link,
+   used as it is) or "none". */
+function normalizePhoto(value, width) {
+  const raw = text(value);
+  if (!raw) return { kind: "none", url: "", fileId: "", original: "" };
+  const fileId = driveFileId(raw);
+  if (fileId) {
+    const w = Number(width) > 0 ? Math.round(Number(width)) : DEFAULT_PHOTO_WIDTH;
+    return { kind: "drive", url: `https://lh3.googleusercontent.com/d/${fileId}=w${w}`, fileId, original: raw };
+  }
+  if (/^https?:\/\//i.test(raw)) return { kind: "other", url: raw, fileId: "", original: raw };
+  return { kind: "none", url: "", fileId: "", original: raw };
+}
+
+/* ---------- the page template ---------- */
+
+const esc = (value) => text(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function unesc(value) {
+  return text(value)
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+}
+
+function getTagAttribute(tag, name) {
+  const pattern = new RegExp("\\s" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i");
+  const match = String(tag).match(pattern);
+  if (!match) return "";
+  if (match[1] !== undefined) return match[1];
+  if (match[2] !== undefined) return match[2];
+  return match[3] || "";
+}
+
+function setTagAttribute(tag, name, value) {
+  const pattern = new RegExp("\\s" + name + "\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", "i");
+  const attribute = " " + name + '="' + String(value).replace(/"/g, "&quot;") + '"';
+  if (pattern.test(tag)) return tag.replace(pattern, () => attribute);
+  return tag.replace(/(\s*\/?>)$/, (_, ending) => attribute + ending);
+}
+
+/* Sets style declarations on a tag, replacing the ones it already has. */
+function setTagStyle(tag, declarations) {
+  const styleMatch = tag.match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
+  let styleText = styleMatch ? styleMatch[2] : "";
+  for (const property of Object.keys(declarations)) {
+    const escaped = property.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    styleText = styleText.replace(new RegExp("(^|;)\\s*" + escaped + "\\s*:[^;]*", "gi"), "$1");
+  }
+  styleText = styleText.replace(/;+/g, ";").replace(/^\s*;|\s*;\s*$/g, "").trim();
+  const parts = [];
+  if (styleText) parts.push(styleText.replace(/;?\s*$/, ";"));
+  for (const property of Object.keys(declarations)) parts.push(property + ": " + declarations[property] + ";");
+  return setTagAttribute(tag, "style", parts.join(" "));
+}
+
+const STUDENT_IMAGE_TAG = /<img\b[^>]*\bclass=["'][^"']*student-image[^"']*["'][^>]*>/i;
+const STUDENT_IMAGE_ALT = /<img\b[^>]*\balt=["']Student Image["'][^>]*>/i;
+const LOGO_TAG = /<img\b[^>]*\bid=["']certificationLogo["'][^>]*>/i;
+
+/* <td>LABEL:</td><td>value</td> — the label may sit at the start of its cell
+   and may be wrapped in a tag. */
+function cellPattern(label) {
+  const words = label.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*");
+  return new RegExp("((?:<td[^>]*>\\s*(?:<[^>]+>\\s*)*)?" + words + ":\\s*<\\/td>\\s*<td[^>]*>)([^<]*)", "i");
+}
+
+function readCell(content, label) {
+  const m = cellPattern(label).exec(String(content || ""));
+  return m ? unesc(m[2]).trim() : "";
+}
+
+/* Sets the picture of the student. Returns what changed. */
+function applyStudentPicture(content, src, options) {
+  const opts = options || {};
+  const target = STUDENT_IMAGE_TAG.test(content) ? STUDENT_IMAGE_TAG : STUDENT_IMAGE_ALT;
+  if (!target.test(content)) return { content, found: false, changed: false };
+  let changed = false;
+  const out = content.replace(target, (tag) => {
+    let next = tag;
+    if (src && getTagAttribute(next, "src") !== src) {
+      next = setTagAttribute(next, "src", src);
+      changed = true;
+    }
+    if (opts.fit !== false) {
+      const before = next;
+      next = setTagStyle(next, STUDENT_IMAGE_STYLE);
+      next = setTagAttribute(next, "width", PICTURE_WIDTH);
+      next = setTagAttribute(next, "height", PICTURE_HEIGHT);
+      if (next !== before) changed = true;
+    }
+    return next;
+  });
+  return { content: out, found: true, changed };
+}
+
+/* Two links show the same picture: the same address, or the same Drive file
+   with another width (=w400 against =w1200). */
+function samePhoto(a, b) {
+  const left = text(a);
+  const right = text(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const leftId = driveFileId(left);
+  return !!leftId && leftId === driveFileId(right);
+}
+
+function removeTagAttribute(tag, name) {
+  const pattern = new RegExp("\\s" + name + "\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", "gi");
+  return String(tag).replace(pattern, "");
+}
+
+/* Removes style declarations from a tag; the attribute goes when nothing is left. */
+function removeTagStyle(tag, properties) {
+  const styleMatch = String(tag).match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
+  if (!styleMatch) return tag;
+  let styleText = styleMatch[2];
+  for (const property of properties) {
+    const escaped = property.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    styleText = styleText.replace(new RegExp("(^|;)\\s*" + escaped + "\\s*:[^;]*", "gi"), "$1");
+  }
+  styleText = styleText.replace(/;+/g, ";").replace(/^\s*;|\s*;\s*$/g, "").trim();
+  if (!styleText) return removeTagAttribute(tag, "style");
+  if (!/;\s*$/.test(styleText)) styleText += ";";
+  return setTagAttribute(tag, "style", styleText);
+}
+
+/* Size declarations that belong to a student picture, never to the logo. */
+const LOGO_STYLE_PROPS = ["width", "height", "max-width", "max-height", "object-fit", "object-position", "aspect-ratio"];
+
+/* The certification logo is a different picture. It is never replaced with the
+   student's photo:
+     - a logo that shows the student's photo was overwritten by an earlier run
+       and is put back when a logo address is configured;
+     - a configured logo address replaces whatever logo the page has;
+     - width / height attributes and size styles that a student picture left on
+       the logo are removed.
+   options.photo: the student's picture on this page. */
+function applyLogo(content, logoUrl, options) {
+  const opts = options || {};
+  if (!LOGO_TAG.test(content)) return { content, found: false, changed: false, restored: false, overwritten: false };
+  let changed = false;
+  let restored = false;
+  let overwritten = false;
+  const out = content.replace(LOGO_TAG, (tag) => {
+    let next = tag;
+    const current = getTagAttribute(next, "src");
+    if (opts.photo && samePhoto(current, opts.photo)) {
+      overwritten = true;
+      if (logoUrl) {
+        next = setTagAttribute(next, "src", logoUrl);
+        changed = true;
+        restored = true;
+      }
+    } else if (logoUrl && current !== logoUrl) {
+      next = setTagAttribute(next, "src", logoUrl);
+      changed = true;
+    }
+    const before = next;
+    next = removeTagStyle(removeTagAttribute(removeTagAttribute(next, "width"), "height"), LOGO_STYLE_PROPS);
+    if (next !== before) changed = true;
+    return next;
+  });
+  return { content: out, found: true, changed, restored, overwritten };
+}
+
+/* Everything "Update Details" changes on a page.
+   data: { photo, membershipNo, finalGrade, password } — an empty field is left
+   as it is on the page. */
+function replaceDetails(content, data, options) {
+  const opts = options || {};
+  const original = String(content || "");
+  let out = original;
+  const fields = [];
+  const notes = [];
+
+  if (data.photo) {
+    const picture = applyStudentPicture(out, data.photo);
+    out = picture.content;
+    if (!picture.found) notes.push("no student picture on the page");
+    else if (picture.changed) fields.push("picture");
+  }
+
+  if (data.membershipNo) {
+    const re = cellPattern("MEMBERSHIP NUMBER");
+    const m = re.exec(out);
+    if (!m) notes.push("no MEMBERSHIP NUMBER on the page");
+    else if (m[2] !== esc(data.membershipNo)) {
+      out = out.replace(re, (_, prefix) => prefix + esc(data.membershipNo));
+      fields.push("membership number");
+    }
+  }
+
+  if (data.finalGrade) {
+    const re = cellPattern("FINAL GRADE");
+    const m = re.exec(out);
+    if (!m) notes.push("no FINAL GRADE on the page");
+    else if (m[2] !== esc(data.finalGrade)) {
+      out = out.replace(re, (_, prefix) => prefix + esc(data.finalGrade));
+      fields.push("final grade");
+    }
+  }
+
+  if (data.password) {
+    const re = /correctPassword\s*=\s*(?:"[^"]*"|'[^']*')/;
+    const wanted = "correctPassword = " + JSON.stringify(String(data.password));
+    const m = re.exec(out);
+    if (!m) notes.push("no correctPassword on the page");
+    else if (m[0] !== wanted) {
+      out = out.replace(re, () => wanted);
+      fields.push("password");
+    }
+  }
+
+  const logo = applyLogo(out, opts.logoUrl, { photo: data.photo });
+  out = logo.content;
+  if (!logo.found) { if (opts.logoUrl) notes.push("no certification logo on the page"); }
+  else if (logo.changed) fields.push("logo");
+  if (logo.overwritten && !opts.logoUrl) {
+    notes.push("the certification logo shows the student's picture; set BLOGGER_LOGO_URL to put the logo back");
+  }
+
+  return { content: out, fields, notes, changed: out !== original };
+}
+
+/* Everything "Update Dates" changes on a page: SINCE and DATE OF MEMBERSHIP
+   get the start date, VALID UNTIL gets the end date. */
+function replaceDates(content, sinceText, untilText) {
+  const original = String(content || "");
+  let out = original;
+  const fields = [];
+  const rules = [
+    ["SINCE", sinceText, "SINCE"],
+    ["VALID UNTIL", untilText, "VALID UNTIL"],
+    ["DATE OF MEMBERSHIP", sinceText, "DATE OF MEMBERSHIP"]
+  ];
+  let found = 0;
+  for (const [label, value, name] of rules) {
+    if (!value) continue;
+    const re = cellPattern(label);
+    const m = re.exec(out);
+    if (!m) continue;
+    found++;
+    if (m[2] !== esc(value)) {
+      out = out.replace(re, (_, prefix) => prefix + esc(value));
+      fields.push(name);
+    }
+  }
+  const notes = found ? [] : ["no SINCE / VALID UNTIL / DATE OF MEMBERSHIP on the page"];
+  return { content: out, fields, notes, changed: out !== original };
+}
+
+/* What a page shows right now (for the preview and the page inspector). */
+function readPageFields(content) {
+  const html = String(content || "");
+  const image = (html.match(STUDENT_IMAGE_TAG) || html.match(STUDENT_IMAGE_ALT) || [""])[0];
+  const logo = (html.match(LOGO_TAG) || [""])[0];
+  const pw = /correctPassword\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(html);
+  return {
+    photo: getTagAttribute(image, "src"),
+    logo: getTagAttribute(logo, "src"),
+    name: readCell(html, "NAME"),
+    program: readCell(html, "CERTIFICATION PROGRAM"),
+    membershipNo: readCell(html, "MEMBERSHIP NUMBER"),
+    since: readCell(html, "SINCE"),
+    validUntil: readCell(html, "VALID UNTIL"),
+    dateOfMembership: readCell(html, "DATE OF MEMBERSHIP"),
+    finalGrade: readCell(html, "FINAL GRADE"),
+    password: pw ? (pw[1] !== undefined ? pw[1] : pw[2]) : ""
+  };
+}
+
+/* Only what Blogger accepts on a page update. The read-only fields of the
+   answer (etag, author, blog, published, updated, url, selfLink, replies,
+   status) make it refuse the request. */
+function pagePayload(page, content) {
+  return { title: text(page && page.title), content: String(content || "") };
+}
+
+/* ---------- what to work on ---------- */
+
+const isDone = (status) => /^UPDATED$/i.test(text(status));
+
+/* The BLOG UPDATES rows a run starts with, in sheet order.
+   mode "pending": every row that is not marked UPDATED yet (NO CHANGE rows are
+   checked again, like the Apps Script does); "all": every row, even the ones
+   already marked UPDATED. `only` limits the run to the given row numbers. */
+function planDetails(rows, options) {
+  const opts = options || {};
+  const cursor = Number(opts.cursor) || 0;
+  const only = Array.isArray(opts.only) ? new Set(opts.only.map(Number)) : null;
+  const plan = [];
+  let skipped = 0;
+  for (const row of rows || []) {
+    if (row.row <= cursor) continue;
+    if (only && !only.has(row.row)) continue;
+    if (!only && opts.mode !== "all" && isDone(row.status)) continue;
+    if (!row.pageId) { skipped++; continue; }
+    plan.push(row);
+  }
+  return { plan, skipped };
+}
+
+/* What is still missing on a row before its page can be completed */
+function missingFields(row) {
+  const missing = [];
+  if (!text(row.photo)) missing.push("photo");
+  if (!text(row.membershipNo)) missing.push("membership number");
+  if (text(row.finalGrade) === "") missing.push("final grade");
+  if (!text(row.password)) missing.push("password");
+  return missing;
+}
+
+module.exports = {
+  DEFAULT_SHEET_ID,
+  DEFAULT_BLOG_ID,
+  DEFAULT_PHOTO_WIDTH,
+  DEFAULT_PHOTO_FOLDER_ID,
+  TABS,
+  MONTHS,
+  PICTURE_WIDTH,
+  PICTURE_HEIGHT,
+  STUDENT_IMAGE_STYLE,
+  fail,
+  text,
+  normHeader,
+  normProgram,
+  normBatch,
+  normEmail,
+  colLetter,
+  cellRange,
+  columns,
+  parseUpdates,
+  parseDates,
+  parsePages,
+  parseStudents,
+  parseSettings,
+  studentsByEmail,
+  batchRelation,
+  matchPages,
+  normName,
+  assignByTitle,
+  photoCandidates,
+  fileBase,
+  noPostFile,
+  matchPhotos,
+  toDate,
+  formatDate,
+  isoDate,
+  addYears,
+  generatePassword,
+  sanitizePassword,
+  sanitizeText,
+  formatGrade,
+  driveFileId,
+  normalizePhoto,
+  samePhoto,
+  esc,
+  unesc,
+  getTagAttribute,
+  setTagAttribute,
+  removeTagAttribute,
+  setTagStyle,
+  removeTagStyle,
+  LOGO_STYLE_PROPS,
+  cellPattern,
+  readCell,
+  applyStudentPicture,
+  applyLogo,
+  replaceDetails,
+  replaceDates,
+  readPageFields,
+  pagePayload,
+  isDone,
+  planDetails,
+  missingFields
+};

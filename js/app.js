@@ -664,6 +664,9 @@ function renderModule(key) {
   if (titleEl) titleEl.textContent = titleMap[key] || (key.charAt(0).toUpperCase() + key.slice(1));
   const content = $q("#appContent");
   if (!content) return;
+  // A module that keeps working in the background (Blogger Automation) stops
+  // painting as soon as another module takes its place.
+  if (window.ACTIBlogger) window.ACTIBlogger.unmount();
   content.innerHTML = "";
   if (key === "dashboard") renderDashboard(content);
   else if (key === "voucher") renderVoucher(content);
@@ -1419,14 +1422,29 @@ function appRunPayroll() {
 }
 
 /* ==========================================================================
-   MODULE: BLOGGER (+ QR)
+   MODULE: BLOGGER AUTOMATION
+   The passer pages, the workbook and the pictures are in js/blogger.js. The
+   local drafts and their QR codes stay here, on the "Drafts" tab of that page.
    ========================================================================== */
 function renderBlogger(el) {
+  if (window.ACTIBlogger && window.ACTIBlogger.mount) {
+    return window.ACTIBlogger.mount(el, {
+      api,
+      showToast,
+      back: appNavigateBack,
+      paintDrafts: renderBlogDrafts
+    });
+  }
+  // js/blogger.js did not load: the drafts still work
+  return renderBlogDrafts(el);
+}
+
+function renderBlogDrafts(el) {
   el.innerHTML = `
     <div class="module-header">
       <div>
-        <h2>Blogger</h2>
-        <div class="sub">Create and publish blog updates. QR code generated for each post.</div>
+        <h2>Drafts</h2>
+        <div class="sub">Posts drafted in this browser. QR code generated for each post. These are not published to the blog.</div>
       </div>
       <div class="card-actions">
         <button class="btn-sm teal" onclick="appOpenBlogModal()">+ New Post</button>
@@ -1444,7 +1462,7 @@ function renderBlogger(el) {
       </div>
     </div>
   `;
-  const t = $q("#blogList");
+  const t = el.querySelector("#blogList");
   t.innerHTML = state.blogs.map(b => `
     <tr>
       <td>${escapeHtml(b.title)}</td>

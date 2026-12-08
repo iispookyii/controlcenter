@@ -1,0 +1,69 @@
+/* ==========================================================================
+   BLOGGER AUTOMATION (js/blogger.js)
+   ========================================================================== */
+.bl-wrap { overflow-x: auto; }
+.bl-table { width: 100%; }
+.bl-wrap .bl-table { min-width: 900px; }
+.bl-table th, .bl-table td { padding: 6px 8px; font-size: 0.72rem; vertical-align: top; }
+.bl-table th { font-size: 0.62rem; white-space: nowrap; }
+.bl-table td.bl-actions { white-space: nowrap; }
+.bl-table td.bl-actions .btn-sm { margin-right: 4px; }
+.bl-table td.bl-nowrap { white-space: nowrap; }
+.bl-table code { font-size: 0.7rem; background: #f1f5f9; padding: 1px 4px; border-radius: 4px; }
+.bl-main { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.bl-sub { font-size: 0.64rem; color: var(--ink-dim); margin-top: 2px; overflow-wrap: anywhere; }
+.bl-muted { color: var(--ink-dim); font-style: italic; }
+.bl-link { color: var(--teal-dark); font-weight: 600; text-decoration: underline; overflow-wrap: anywhere; }
+.bl-link:hover { color: var(--teal); }
+.bl-thumb {
+  width: 44px; height: 44px; object-fit: cover; border-radius: 6px;
+  border: 1px solid var(--line); background: #f1f5f9; vertical-align: middle;
+}
+.bl-chips { margin-top: 4px; }
+.bl-chip {
+  display: inline-block; padding: 1px 6px; margin: 1px 2px 1px 0; border-radius: 10px;
+  background: #f1f5f9; color: #475569; font-size: 0.62rem; white-space: nowrap;
+}
+.bl-chip-warn { background: #fef3c7; color: #92400e; }
+.bl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.bl-grid h4, .bl-panel-note h4 { margin: 10px 0 6px; font-size: 0.74rem; font-weight: 600; color: var(--ink); }
+.bl-grid h4:first-child, .bl-panel-note h4:first-child { margin-top: 0; }
+.bl-list { margin: 0; padding-left: 16px; font-size: 0.72rem; max-height: 220px; overflow-y: auto; }
+.bl-list li { margin-bottom: 3px; }
+.bl-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.bl-inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bl-input {
+  height: 30px; padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 7px;
+  font-size: 0.74rem; font-family: inherit; color: var(--ink); background: #fff; min-width: 120px;
+}
+.bl-input:focus { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(14, 144, 162, 0.15); outline: none; }
+.bl-check { display: inline-flex; align-items: center; gap: 5px; font-size: 0.7rem; color: var(--ink-dim); cursor: pointer; }
+.bl-kv { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.bl-panel { border: 1px solid var(--teal); }
+.bl-panel-note {
+  margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: #f8fafc; font-size: 0.74rem;
+}
+.bl-steps { margin: 0; padding-left: 18px; font-size: 0.76rem; line-height: 1.6; }
+.bl-examples { font-size: 0.74rem; color: var(--ink-dim); }
+.bl-editing { background: #f0fdfa; }
+
+/* Email Templates */
+.bl-wide { width: 100%; box-sizing: border-box; }
+.bl-label { display: block; margin: 8px 0 3px; font-size: 0.64rem; font-weight: 600; color: var(--ink-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.bl-textarea {
+  width: 100%; box-sizing: border-box; min-height: 260px; padding: 8px 10px;
+  border: 1px solid #cbd5e1; border-radius: 7px; font-size: 0.72rem; line-height: 1.5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); background: #fff; resize: vertical;
+}
+.bl-textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(14, 144, 162, 0.15); outline: none; }
+.bl-email {
+  margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.68rem; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 460px; overflow-y: auto; color: var(--ink);
+}
+.bl-email-subject { margin-bottom: 6px; font-size: 0.74rem; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.bl-email-edit { min-width: 0; }
+.bl-panel-note div { margin: 2px 0; }
+.bl-panel-note code { font-size: 0.68rem; background: #eef2f7; padding: 1px 4px; border-radius: 4px; }
+.bl-table td .bl-input { min-width: 0; max-width: 100%; }

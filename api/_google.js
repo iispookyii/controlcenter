@@ -594,6 +594,7 @@ module.exports = {
   oauthClient,
   gmailMode,
   getAccessToken,
+  getUserAccessToken,
   a1,
   encodeRange,
   colLetter,

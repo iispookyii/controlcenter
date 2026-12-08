@@ -1,0 +1,853 @@
+/* The Blogger Automation page (js/blogger.js): the tabs, what each button
+   sends to /api/blogger, and that nothing is sent without a preview or a
+   confirmation. The script is loaded in a vm with the smallest browser that
+   can run it.
+   Run with:  node --test tests/*.test.js */
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const ROOT = path.join(__dirname, "..");
+const SRC = fs.readFileSync(path.join(ROOT, "js/blogger.js"), "utf8");
+
+const DATA = {
+  sheetId: "1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw",
+  blogId: "7849997954804289339",
+  blogUrl: "https://www.acti-passers.com",
+  photoFolderId: "1Folder0000000000000000",
+  photoWidth: 400,
+  logoUrl: "",
+  allowOtherPhotos: false,
+  google: { sheets: "user", drive: "service-account", blogger: "user", serviceAccount: "control-center@automatic-vent-516723-r1.iam.gserviceaccount.com" },
+  settings: { membershipPassword: "123123" },
+  counts: { rows: 3, pending: 2, updated: 1, errors: 1, noPageId: 0, incomplete: 2, batches: 2, pages: 8, students: 5, pagesOutsideBatches: 3 },
+  programs: { CBLP: 4 },
+  updates: [
+    { row: 2, email: "khatrisseabo19@gmail.com", program: "CBLP", fullName: "KHATRISSE JOY U. ABO", lastName: "ABO",
+      photo: { kind: "drive", url: "https://lh3.googleusercontent.com/d/1Vgt=w400", skipped: false },
+      membershipNo: "", finalGrade: "", password: "", suggestedPassword: "",
+      pageId: "3876164650486634502", pageStatus: "Published", status: "NO CHANGE", updatedAt: "",
+      url: "https://www.acti-passers.com/p/khatrisse-joy-u-abo-cblp.html", title: "KHATRISSE JOY U. ABO, CBLP",
+      missing: ["membership number", "final grade", "password"] },
+    { row: 3, email: "hannyaguila07@gmail.com", program: "CBLP", fullName: "HANNY JOY R. AGUILA", lastName: "AGUILA",
+      photo: { kind: "drive", url: "https://lh3.googleusercontent.com/d/1MZI=w400", skipped: false },
+      membershipNo: "NCB-001234", finalGrade: "85.00%", password: "", suggestedPassword: "Agu234",
+      pageId: "1635083176937059449", pageStatus: "Published", status: "", updatedAt: "",
+      url: "https://www.acti-passers.com/p/hanny-joy-r-aguila-cblp.html", title: "HANNY JOY R. AGUILA, CBLP",
+      missing: [] },
+    { row: 4, email: "x@gmail.com", program: "CBLP", fullName: "<script>alert(1)</script>", lastName: "ALI",
+      photo: { kind: "other", url: "https://i.imgur.com/old.png", skipped: true },
+      membershipNo: "NCB-009876", finalGrade: "90%", password: "Ali876", suggestedPassword: "",
+      pageId: "8147294305584073810", pageStatus: "Published", status: "ERROR: Page not found", updatedAt: "Dec 7, 2026 9:00 AM",
+      url: "", title: "",
+      missing: [] }
+  ],
+  dates: [
+    { row: 2, program: "CBLP", batch: "CBLP BATCH", since: "December 15, 2026", sinceIso: "2026-12-15",
+      validUntil: "December 15, 2028", validUntilIso: "2028-12-15", note: "", updatedBy: "", updatedAt: "", pagesUpdated: "0",
+      matched: 2, unknown: 1, other: 1, sample: [] },
+    { row: 3, program: "CFMA", batch: "CFMA BATCH 66", since: "November 30, 2026", sinceIso: "2026-11-30",
+      validUntil: "November 30, 2028", validUntilIso: "2028-11-30", note: "moved", updatedBy: "a@b.c", updatedAt: "Dec 6, 2026 10:56 AM", pagesUpdated: "0",
+      matched: 0, unknown: 0, other: 0, sample: [] }
+  ],
+  log: [{ at: "12/7/2026 21:45:11", user: "actiinc2021@gmail.com", action: "SYNC", details: "Form 1 → SOURCE: 2422 rows" }]
+};
+
+function load(options) {
+  const opts = options || {};
+  const nodes = new Map();
+  const calls = [];
+  const confirms = [];
+  const toasts = [];
+  const listeners = {};
+
+  function node(id) {
+    if (!nodes.has(id)) {
+      nodes.set(id, { id, innerHTML: "", value: "", checked: false, disabled: false });
+    }
+    return nodes.get(id);
+  }
+
+  const root = {
+    innerHTML: "",
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    querySelector(sel) { return sel.charAt(0) === "#" ? node(sel.slice(1)) : null; },
+    contains() { return true; }
+  };
+
+  const context = {
+    console,
+    confirm: (text) => { confirms.push(text); return opts.confirm !== false; },
+    __api: {
+      blogger: async () => {
+        if (opts.loadFails) throw new Error("The Control Center cannot open the ACTI workbook (no access).");
+        return { ok: true, data: opts.data || DATA };
+      },
+      bloggerAction: async (payload) => {
+        calls.push(JSON.parse(JSON.stringify(payload)));
+        if (opts.reply) {
+          const reply = opts.reply(payload, calls.length);
+          if (reply instanceof Error) throw reply;
+          return reply;
+        }
+        return { ok: true, ...(payload.action === "update_details" ? { processed: 1, remaining: 0, nextCursor: 2, results: [] } : {}) };
+      },
+      bloggerPages: async (q) => ({ total: 8, found: 1, pages: [{ title: "HANNY JOY R. AGUILA, CBLP", program: "CBLP", pageStatus: "Published", email: "hannyaguila07@gmail.com", url: "https://www.acti-passers.com/p/hanny-joy-r-aguila-cblp.html" }] }),
+      bloggerIntake: async () => {
+        if (opts.intakeFails) throw new Error("The FOR POSTER (THIS WEEK) tab could not be read.");
+        return opts.intake || { ok: true, exists: false, tab: "FOR POSTER (THIS WEEK)", total: 0, ready: 0, blocked: 0, rows: [] };
+      },
+      bloggerEmails: async () => {
+        if (opts.emailsFails) throw new Error("The e-mail tabs could not be read.");
+        return opts.emails || EMAILS;
+      }
+    }
+  };
+  context.window = context;
+  context.globalThis = context;
+  vm.createContext(context);
+  vm.runInContext(SRC, context);
+
+  const api = context.ACTIBlogger;
+  api._test.setRoot(root);
+  const deps = {
+    api: context.__api,
+    showToast: (text, kind) => toasts.push({ text, kind }),
+    paintDrafts: (box) => { box.innerHTML = "<div>drafts here</div>"; },
+    readFile: async (file) => ({ filename: (file && file.name) || "list", base64: "U09VUkNFIEVNQUlM" })
+  };
+  api._test.setDeps(deps);
+
+  const el = (attrs) => ({
+    disabled: false,
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; }
+  });
+  const click = (attrs) => {
+    const target = el(attrs);
+    listeners.click.forEach(fn => fn({ target: { closest: () => target }, preventDefault() {} }));
+  };
+
+  return { api, root, node, calls, confirms, toasts, el, click, deps, state: api._test.state };
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+/* ---------- the page ---------- */
+
+test("the page opens on Overview with the eleven tabs and the numbers of the workbook", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  const html = t.root.innerHTML;
+  for (const label of ["Overview", "New Batch", "Email Templates", "Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts", "Setup"]) {
+    assert.ok(html.includes(">" + label + "<") || html.includes("<span>" + label + "</span>"), label);
+  }
+  assert.match(html, /Blogger Automation/);
+  assert.match(html, /Rows to update<\/div><div class="kpi-value">2/);
+  assert.match(html, /connected/);
+  assert.match(html, /View page source/, "the page says that the password is readable in the source");
+  assert.match(html, /data-act="tab" data-tab="details"/);
+  assert.equal(t.calls.length, 0);
+});
+
+test("a workbook that cannot be read is shown as such, with a way to try again", async () => {
+  const t = load({ loadFails: true });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  assert.match(t.root.innerHTML, /The ACTI workbook could not be read/);
+  assert.match(t.root.innerHTML, /no access/);
+  assert.match(t.root.innerHTML, /data-act="refresh"/);
+});
+
+test("a tab opens on a click; the Drafts tab is painted by js/app.js", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "drafts" });
+  assert.equal(t.state.tab, "drafts");
+  assert.match(t.node("blDrafts").innerHTML, /drafts here/);
+  t.click({ "data-act": "tab", "data-tab": "activity" });
+  assert.match(t.root.innerHTML, /Form 1 → SOURCE: 2422 rows/);
+  t.click({ "data-act": "tab", "data-tab": "setup" });
+  assert.match(t.root.innerHTML, /GOOGLE_OAUTH_REFRESH_TOKEN/);
+  assert.match(t.root.innerHTML, /must be an <strong>Admin<\/strong> of the blog/);
+  assert.match(t.root.innerHTML, /contributor/);
+  assert.match(t.root.innerHTML, /In production/);
+  assert.match(t.root.innerHTML, /control-center@automatic-vent-516723-r1\.iam\.gserviceaccount\.com/);
+});
+
+/* ---------- New Batch ---------- */
+
+const CHECK = {
+  ok: true, dryRun: true, total: 3, ready: 2, blocked: 1,
+  file: { name: "list.csv", kind: "csv", sheetName: "", students: 3, missingColumns: [] },
+  registration: { sheetId: "1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk", tabs: [{ title: "Mga Tugon sa Form 1", rows: 3 }], rows: 3, duplicates: [] },
+  students: [
+    { line: 2, sourceEmail: "castro.mpe@gmail.com", fullName: "Mabelle Princess Castro", displayName: "MABELLE PRINCESS CASTRO",
+      program: "NCB", batch: "153", course: "B.S. IN ACCOUNTANCY", school: "Divine Word College of San Jose",
+      photoUrl: "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400", consentYes: true, blocked: false,
+      warnings: [{ code: "photo_from_registration", text: "No picture link in the list; the picture the student uploaded is used", blocking: false }] },
+    { line: 3, sourceEmail: "x@gmail.com", fullName: "<script>alert(1)</script>", displayName: "<script>alert(1)</script>",
+      program: "CBLP", batch: "01", course: "", school: "", photoUrl: "", consentYes: true, blocked: false, warnings: [] },
+    { line: 4, sourceEmail: "nobody@gmail.com", fullName: "No Body", displayName: "NO BODY", program: "NCB", batch: "153",
+      course: "", school: "", photoUrl: "", consentYes: true, blocked: true,
+      warnings: [{ code: "not_found", text: "Not in the registration sheet", blocking: true }, { code: "no_photo", text: "No 2x2 picture", blocking: true }] }
+  ]
+};
+const SAVED = { ...CHECK, dryRun: false, created: true, tab: "FOR POSTER (THIS WEEK)", saved: 3, firstRow: 2, lastRow: 4, skipped: [] };
+const reply = (payload) => (payload.action === "intake_save" ? SAVED : CHECK);
+
+test("New Batch: a file is checked first, and only a confirmed list is saved", async () => {
+  const t = load({ reply });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  assert.match(t.root.innerHTML, /The workbook has no FOR POSTER \(THIS WEEK\) tab yet/);
+  assert.match(t.root.innerHTML, /SOURCE EMAIL, FIRST NAME, MIDDLE NAME/);
+
+  t.click({ "data-act": "intake-check" });
+  assert.match(t.root.innerHTML, /Choose the CSV or Excel file of the students first/);
+  assert.equal(t.calls.length, 0, "nothing is sent without a file");
+
+  t.api._test.CHANGES["intake-file"]({ files: [{ name: "list.csv" }] });
+  await settle();
+  assert.match(t.root.innerHTML, /list\.csv is ready/);
+
+  t.click({ "data-act": "intake-check" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "intake_check", file: { filename: "list.csv", base64: "U09VUkNFIEVNQUlM" }, program: "", batch: "" });
+  const html = t.root.innerHTML;
+  assert.match(html, /3 students/);
+  assert.match(html, /2 ready/);
+  assert.match(html, /1 need fixing/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /NEEDS FIXING/);
+  assert.match(html, /Not in the registration sheet/);
+  assert.match(html, /Registration sheet: 3 student\(s\) in 1 tab\(s\)/);
+  assert.match(html, /Nothing was written yet/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+
+  t.click({ "data-act": "intake-save" });
+  await settle();
+  assert.equal(t.confirms[0], "Save 3 student(s) to the FOR POSTER (THIS WEEK) tab of the workbook?");
+  assert.equal(t.calls[1].action, "intake_save");
+  assert.equal(t.calls[1].file.filename, "list.csv");
+  assert.match(t.root.innerHTML, /<strong>3<\/strong> row\(s\) written to the FOR POSTER \(THIS WEEK\) tab \(rows 2–4\)/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="intake-save"/, "a saved list cannot be saved again");
+  assert.match(t.toasts[t.toasts.length - 1].text, /3 student\(s\) saved to FOR POSTER \(THIS WEEK\)/);
+});
+
+test("New Batch: a list is not saved when the confirmation is refused", async () => {
+  const t = load({ reply, confirm: false });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  t.api._test.CHANGES["intake-file"]({ files: [{ name: "list.csv" }] });
+  await settle();
+  t.click({ "data-act": "intake-check" });
+  await settle();
+  t.click({ "data-act": "intake-save" });
+  await settle();
+  assert.equal(t.calls.length, 1, "only the check was sent");
+  assert.match(t.root.innerHTML, /data-act="intake-save"/);
+});
+
+test("New Batch: the students who need fixing can be listed on their own", async () => {
+  const t = load({ reply });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  t.api._test.CHANGES["intake-file"]({ files: [{ name: "list.csv" }] });
+  await settle();
+  t.click({ "data-act": "intake-check" });
+  await settle();
+  t.api._test.CHANGES["intake-blocked"]({ checked: true });
+  const only = t.node("blIntakeTable").innerHTML;
+  assert.match(only, /NO BODY/);
+  assert.doesNotMatch(only, /MABELLE PRINCESS CASTRO/);
+  t.api._test.CHANGES["intake-blocked"]({ checked: false });
+  assert.match(t.node("blIntakeTable").innerHTML, /MABELLE PRINCESS CASTRO/);
+  t.click({ "data-act": "intake-clear" });
+  assert.match(t.root.innerHTML, /no file chosen/);
+});
+
+test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of students who need fixing on the tab", async () => {
+  const rows = [
+    { row: 4, sourceEmail: "nobody@gmail.com", fullName: "No Body", displayName: "NO BODY", program: "NCB", batch: "153", course: "", school: "",
+      photoUrl: "", consentYes: true, blocked: true, warnings: [{ code: "no_photo", text: "No 2x2 picture", blocking: true }], addedAt: "Dec 8, 2026 4:15 PM" },
+    { row: 2, sourceEmail: "castro.mpe@gmail.com", fullName: "Mabelle Princess Castro", displayName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153",
+      course: "B.S. IN ACCOUNTANCY", school: "Divine Word College of San Jose", photoUrl: "https://lh3.googleusercontent.com/d/1ihw=w400",
+      consentYes: true, blocked: false, warnings: [], addedAt: "Dec 8, 2026 4:15 PM" }
+  ];
+  const t = load({ intake: { ok: true, exists: true, tab: "FOR POSTER (THIS WEEK)", total: 2, ready: 1, blocked: 1, rows } });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  const html = t.root.innerHTML;
+  assert.match(html, /2 student\(s\) in FOR POSTER \(THIS WEEK\): 1 ready, 1 need fixing/);
+  assert.match(html, /<span>New Batch<\/span><span class="badge badge-warning">1<\/span>/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /NO BODY/);
+  assert.match(html, /No 2x2 picture/);
+
+  const failing = load({ intakeFails: true });
+  await failing.api.mount(failing.root, failing.deps);
+  await settle();
+  failing.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  assert.match(failing.root.innerHTML, /The FOR POSTER \(THIS WEEK\) tab could not be read/);
+});
+
+/* ---------- Email Templates ---------- */
+
+const EMAILS = {
+  ok: true, exists: true,
+  tabs: { template: true, programs: true, institutes: true },
+  tabNames: { template: "EMAIL TEMPLATE", programs: "EMAIL PROGRAMS", institutes: "EMAIL INSTITUTES" },
+  template: {
+    passed: { row: 2, subject: "Exam Result — [Program] (PASSED)", body: "Dear [Name],\n\nYou passed the [Exam Name] with [Grade].\n[FB Group]\nBank: [Account Number]" },
+    failed: { row: 3, subject: "Exam Result — [Program] (FAILED)", body: "Dear [Name],\n\nYou did not pass the [Exam Name] held on [Exam Date]." }
+  },
+  programs: [
+    { row: 2, program: "NCB", programName: "National Certified Bookkeeper (NCB)", examName: "National Bookkeeping Examination", designation: "NCB Designation",
+      institute: "NCBI", formsLink: "http://tinyurl.com/ywyxp6wm", membershipEmail: "ncbi.membership@acti.ph", applicationSubject: "NCBI MEMBERSHIP APPLICATION", fbGroupLink: "" },
+    { row: 3, program: "CTP", programName: "Chartered Tax Professional (CTP)", examName: "Chartered Tax Professional Examination", designation: "Chartered Tax Professional (CTP) Designation",
+      institute: "IBPTP", formsLink: "http://tinyurl.com/bdebmvzw", membershipEmail: "ctp.membership@acti.ph", applicationSubject: "CTP Membership Application",
+      fbGroupLink: "https://www.facebook.com/groups/1805878252929333/?ref=share" },
+    { row: 4, program: "CFAS", programName: "Certified Fundamental Accounting Specialist (CFAS)", examName: "Certified Fundamental Accounting Specialist Examination", designation: "CFAS Designation",
+      institute: "IAT", formsLink: "", membershipEmail: "", applicationSubject: "", fbGroupLink: "" },
+    { row: 5, program: "XXX", programName: "<script>alert(1)</script>", examName: "", designation: "", institute: "GONE", formsLink: "", membershipEmail: "", applicationSubject: "", fbGroupLink: "" }
+  ],
+  institutes: [
+    { row: 2, institute: "NCBI", instituteName: "National Certified Bookkeepers Institute, Inc. (NCBI)", bankName: "EastWest Banking Corporation / EastWest Bank",
+      accountName: "National Certified Bookkeepers Institute Inc. or NCBI", accountNumber: "2000 5657 3398" },
+    { row: 3, institute: "IAT", instituteName: "Institute of Accounting Technologists, Inc. (IAT)", bankName: "EastWest Bank",
+      accountName: "Institute of Accounting Technologists Inc. or IAT", accountNumber: "2000 5750 7143" }
+  ],
+  placeholders: [
+    { name: "Name", group: "student" }, { name: "Grade", group: "student" }, { name: "Exam Date", group: "student" }, { name: "Result", group: "result" },
+    { name: "Program", group: "program" }, { name: "Program Name", group: "program" }, { name: "Exam Name", group: "program" }, { name: "Designation", group: "program" },
+    { name: "Forms Link", group: "program" }, { name: "Membership Email", group: "program" }, { name: "Application Subject", group: "program" },
+    { name: "FB Group", group: "program", optional: true },
+    { name: "Institute", group: "institute" }, { name: "Institute Name", group: "institute" }, { name: "Bank Name", group: "institute" },
+    { name: "Account Name", group: "institute" }, { name: "Account Number", group: "institute" }
+  ]
+};
+const PREVIEW = (program) => ({
+  ok: true, program, institute: program === "NCB" ? "NCBI" : "IAT", student: { name: "Juan Dela Cruz", grade: "88%", examDate: "November 29, 2026" },
+  passed: { subject: `Exam Result — ${program} (PASSED)`, body: `Dear Juan Dela Cruz,\n\nYou passed the ${program} examination with 88%.`, missing: program === "CFAS" ? ["Forms Link"] : [], unknown: [] },
+  failed: { subject: `Exam Result — ${program} (FAILED)`, body: "Dear Juan Dela Cruz,\n\nYou did not pass.", missing: [], unknown: [] }
+});
+const emailReply = (payload) => {
+  if (payload.action === "email_preview") return PREVIEW(payload.program);
+  if (payload.action === "email_setup") return { ok: true, created: ["EMAIL TEMPLATE", "EMAIL PROGRAMS", "EMAIL INSTITUTES"], ...EMAILS };
+  if (payload.action === "email_template_save") return { ok: true, result: payload.result, row: 2, created: false, subject: payload.subject, body: payload.body };
+  if (payload.action === "email_program_save") return { ok: true, row: 2, created: false, program: payload.program };
+  if (payload.action === "email_institute_save") return { ok: true, row: 2, created: false, institute: payload.institute };
+  return { ok: true };
+};
+const openEmails = async (options) => {
+  const t = load({ reply: emailReply, ...(options || {}) });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "emails" });
+  await settle();
+  await settle();
+  return t;
+};
+
+test("Email Templates: one template, the programs, the institutes, and the preview of a program", async () => {
+  const t = await openEmails();
+  const html = t.root.innerHTML;
+  assert.match(html, /One template for every program/);
+  assert.match(html, /<code>\[Name\]<\/code>/);
+  assert.match(html, /<code>\[FB Group\]<\/code> <span class="bl-muted">\(optional\)<\/span>/);
+  assert.match(html, /id="blEmailSubjectPASSED"[^>]*value="Exam Result — \[Program\] \(PASSED\)"/);
+  assert.match(html, /<textarea[^>]*id="blEmailBodyFAILED"[^>]*>Dear \[Name\],\n\nYou did not pass the \[Exam Name\] held on \[Exam Date\]\.<\/textarea>/);
+  assert.match(html, /Nothing is sent from this tab/);
+  assert.match(html, /National Certified Bookkeeper \(NCB\)/);
+  assert.match(html, /Institute of Accounting Technologists, Inc\. \(IAT\)/);
+  assert.match(html, /2000 5750 7143/);
+  assert.match(html, /<a class="bl-link" href="http:\/\/tinyurl\.com\/ywyxp6wm"/);
+  assert.match(html, /no institute/, "a program whose institute is not listed says so");
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /data-act="email-setup"/, "the tabs are in the workbook");
+
+  assert.equal(t.calls.length, 1, "opening the tab previews the first program");
+  assert.deepEqual(t.calls[0], {
+    action: "email_preview", program: "NCB", name: "Juan Dela Cruz", grade: "88%", examDate: "November 29, 2026",
+    drafts: { PASSED: { subject: "", body: "" }, FAILED: { subject: "", body: "" } }
+  });
+  assert.match(html, /Exam Result — NCB \(PASSED\)/);
+  assert.match(html, /You passed the NCB examination with 88%/);
+
+  t.api._test.CHANGES["email-program"]({ value: "CTP" });
+  await settle();
+  assert.equal(t.calls[1].program, "CTP");
+  assert.match(t.root.innerHTML, /You passed the CTP examination/);
+
+  t.api._test.CHANGES["email-program"]({ value: "CFAS" });
+  await settle();
+  assert.match(t.root.innerHTML, /\[Forms Link\] has no value/);
+  assert.equal(t.calls[2].program, "CFAS");
+});
+
+test("Email Templates: the text typed on the page is previewed, and saved only after a confirmation", async () => {
+  const t = await openEmails();
+  t.node("blEmailSubjectPASSED").value = "You passed, [Name]";
+  t.node("blEmailBodyPASSED").value = "Dear [Name],\n\nYour [Program] grade is [Grade].";
+  t.api._test.INPUTS["email-draft"]({ getAttribute: (name) => (name === "data-result" ? "PASSED" : null) });
+  t.click({ "data-act": "email-preview" });
+  await settle();
+  assert.deepEqual(t.calls[1].drafts.PASSED, { subject: "You passed, [Name]", body: "Dear [Name],\n\nYour [Program] grade is [Grade]." });
+  assert.deepEqual(t.calls[1].drafts.FAILED, { subject: "", body: "" });
+
+  t.click({ "data-act": "email-template-save", "data-result": "PASSED" });
+  await settle();
+  assert.equal(t.confirms[0], "Save the PASSED template? Every program will use it.");
+  const saved = t.calls[2];
+  assert.equal(saved.action, "email_template_save");
+  assert.equal(saved.result, "PASSED");
+  assert.equal(saved.subject, "You passed, [Name]");
+  assert.equal(saved.body, "Dear [Name],\n\nYour [Program] grade is [Grade].");
+  assert.equal(t.state.emailDraft.PASSED, null, "the saved text is no longer a draft");
+  assert.match(t.root.innerHTML, /The PASSED template was saved/);
+
+  t.click({ "data-act": "email-template-undo", "data-result": "FAILED" });
+  assert.equal(t.state.emailDraft.FAILED, null);
+
+  const refused = await openEmails({ confirm: false });
+  refused.click({ "data-act": "email-template-save", "data-result": "FAILED" });
+  await settle();
+  assert.equal(refused.calls.length, 1, "only the preview was sent");
+  assert.equal(refused.confirms[0], "Save the FAILED template? Every program will use it.");
+});
+
+test("Email Templates: a program and an institute are edited in their own row", async () => {
+  const t = await openEmails();
+  t.click({ "data-act": "email-program-edit", "data-program": "NCB" });
+  assert.match(t.root.innerHTML, /id="blEmailP_program" value="NCB" readonly/);
+  assert.match(t.root.innerHTML, /<select class="bl-input" id="blEmailP_institute"><option value="">—<\/option><option value="NCBI" selected>/);
+  assert.match(t.root.innerHTML, /data-act="email-program-edit"[^>]*disabled/, "one row is edited at a time");
+  const ncb = EMAILS.programs[0];
+  Object.keys(ncb).forEach((key) => { if (key !== "row") t.node("blEmailP_" + key).value = ncb[key]; });
+  t.node("blEmailP_membershipEmail").value = "membership@ncbi.ph";
+  t.click({ "data-act": "email-program-save" });
+  await settle();
+  assert.deepEqual(t.calls.find(c => c.action === "email_program_save"), {
+    action: "email_program_save",
+    program: { program: "NCB", programName: "National Certified Bookkeeper (NCB)", examName: "National Bookkeeping Examination", designation: "NCB Designation",
+      institute: "NCBI", formsLink: "http://tinyurl.com/ywyxp6wm", membershipEmail: "membership@ncbi.ph", applicationSubject: "NCBI MEMBERSHIP APPLICATION", fbGroupLink: "" }
+  });
+  assert.equal(t.state.emailEditProgram, "");
+  assert.match(t.root.innerHTML, /The program was saved/);
+
+  t.click({ "data-act": "email-program-add" });
+  assert.match(t.root.innerHTML, /id="blEmailP_program" value=""/);
+  t.click({ "data-act": "email-program-cancel" });
+  assert.doesNotMatch(t.root.innerHTML, /id="blEmailP_program"/);
+
+  t.click({ "data-act": "email-institute-edit", "data-institute": "IAT" });
+  assert.match(t.root.innerHTML, /id="blEmailI_institute" value="IAT" readonly/);
+  assert.match(t.root.innerHTML, /CFAS/, "the programs of the institute are shown");
+  const iat = EMAILS.institutes[1];
+  Object.keys(iat).forEach((key) => { if (key !== "row") t.node("blEmailI_" + key).value = iat[key]; });
+  t.node("blEmailI_accountNumber").value = "2000 5750 0000";
+  t.click({ "data-act": "email-institute-save" });
+  await settle();
+  assert.deepEqual(t.calls.find(c => c.action === "email_institute_save"), {
+    action: "email_institute_save",
+    institute: { institute: "IAT", instituteName: "Institute of Accounting Technologists, Inc. (IAT)", bankName: "EastWest Bank",
+      accountName: "Institute of Accounting Technologists Inc. or IAT", accountNumber: "2000 5750 0000" }
+  });
+  assert.match(t.root.innerHTML, /The institute was saved/);
+
+  const failing = await openEmails({ reply: (payload) => (payload.action === "email_program_save" ? new Error("NCB names the institute GONE, which is not in the EMAIL INSTITUTES tab.") : emailReply(payload)) });
+  failing.click({ "data-act": "email-program-edit", "data-program": "XXX" });
+  failing.click({ "data-act": "email-program-save" });
+  await settle();
+  assert.match(failing.root.innerHTML, /which is not in the EMAIL INSTITUTES tab/);
+  assert.equal(failing.state.emailEditProgram, "XXX", "the row stays open so that it can be corrected");
+});
+
+test("Email Templates: tabs that the workbook does not have yet are created after a confirmation", async () => {
+  const missing = { ...EMAILS, exists: false, tabs: { template: false, programs: true, institutes: true } };
+  const t = await openEmails({ emails: missing });
+  const html = t.root.innerHTML;
+  assert.match(html, /The workbook has no EMAIL TEMPLATE tab yet/);
+  assert.match(html, /A tab that already exists is never overwritten/);
+  assert.match(html, /data-act="email-setup"/);
+  t.click({ "data-act": "email-setup" });
+  await settle();
+  assert.match(t.confirms[0], /Create the e-mail tabs that the workbook does not have yet\?/);
+  assert.deepEqual(t.calls[1], { action: "email_setup" });
+  assert.match(t.root.innerHTML, /The e-mail tabs are ready/);
+
+  const refused = await openEmails({ emails: missing, confirm: false });
+  refused.click({ "data-act": "email-setup" });
+  await settle();
+  assert.equal(refused.calls.length, 1);
+
+  const broken = load({ emailsFails: true });
+  await broken.api.mount(broken.root, broken.deps);
+  await settle();
+  broken.click({ "data-act": "tab", "data-tab": "emails" });
+  await settle();
+  assert.match(broken.root.innerHTML, /The e-mail tabs could not be read/);
+});
+
+/* ---------- Update Details ---------- */
+
+test("Update Details lists the rows, and a name is escaped", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  const html = t.root.innerHTML;
+  assert.match(html, /KHATRISSE JOY U\. ABO/);
+  assert.match(html, /would be <code>Agu234<\/code>/);
+  assert.match(html, /not in Drive/);
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(html, /data-act="details-inspect" data-row="3"/);
+  assert.match(html, /ERROR: Page not found/);
+});
+
+test("the filter and the search box redraw only the list", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  const before = t.root.innerHTML;
+  t.api._test.CHANGES["details-filter"]({ value: "errors" });
+  const list = t.node("blDetailsList").innerHTML;
+  assert.match(list, /ERROR: Page not found/);
+  assert.doesNotMatch(list, /KHATRISSE/);
+  assert.equal(t.root.innerHTML, before, "the search box keeps its focus");
+  t.api._test.CHANGES["details-filter"]({ value: "all" });
+  t.api._test.INPUTS["details-search"]({ value: "aguila" });
+  const searched = t.node("blDetailsList").innerHTML;
+  assert.match(searched, /HANNY JOY R\. AGUILA/);
+  assert.doesNotMatch(searched, /KHATRISSE/);
+  assert.doesNotMatch(searched, /alert\(1\)/);
+});
+
+test("a preview sends a dry run; the real run asks first and can be refused", async () => {
+  const t = load({
+    reply: (payload) => (payload.dryRun
+      ? { dryRun: true, mode: payload.mode, processed: 2, remaining: 0, skipped: 0, nextCursor: 3,
+          summary: { updated: 2, unchanged: 0, errors: 0 },
+          results: [{ row: 2, fullName: "KHATRISSE JOY U. ABO", url: "https://x/y", status: "UPDATED", fields: ["picture"], notes: [], error: false, password: "" }] }
+      : { dryRun: false, mode: payload.mode, processed: 2, remaining: 0, nextCursor: 3,
+          summary: { updated: 2, unchanged: 0, errors: 0 },
+          results: [
+            { row: 2, fullName: "KHATRISSE JOY U. ABO", url: "https://x/y", status: "UPDATED", fields: ["picture"], notes: [], error: false, password: "" },
+            { row: 3, fullName: "HANNY JOY R. AGUILA", url: "https://x/z", status: "UPDATED", fields: ["password"], notes: [], error: false, password: "Agu234" }
+          ] })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  t.click({ "data-act": "details-preview", "data-mode": "pending" });
+  await settle();
+  assert.deepEqual(t.calls, [{ action: "update_details", mode: "pending", dryRun: true, limit: 40 }]);
+  assert.equal(t.confirms.length, 0, "a preview asks nothing");
+  assert.match(t.root.innerHTML, /Preview — nothing was changed/);
+  assert.match(t.root.innerHTML, /Run for real \(2 rows\)/);
+  assert.match(t.root.innerHTML, /data-act="details-run" data-mode="pending" data-cursor="0"/,
+    "the real run starts at the top, so it covers the rows that were previewed");
+
+  const refusing = load({ confirm: false });
+  await refusing.api.mount(refusing.root, refusing.deps);
+  await settle();
+  refusing.click({ "data-act": "tab", "data-tab": "details" });
+  refusing.click({ "data-act": "details-run", "data-mode": "pending", "data-cursor": "0" });
+  await settle();
+  assert.equal(refusing.calls.length, 0, "nothing is sent when the confirmation is refused");
+  assert.equal(refusing.confirms.length, 1);
+
+  t.click({ "data-act": "details-run", "data-mode": "pending", "data-cursor": "0" });
+  await settle();
+  await settle();
+  assert.deepEqual(t.calls[1], { action: "update_details", mode: "pending", cursor: 0, limit: 20 });
+  assert.equal(t.state.busy, false);
+  assert.match(t.root.innerHTML, /Updated 2, unchanged 0, errors 0\./);
+  assert.match(t.root.innerHTML, /Agu234/);
+  assert.deepEqual(t.toasts.map(x => x.kind), ["ok"]);
+});
+
+test("a long run goes on batch after batch with the cursor the server gave", async () => {
+  const t = load({
+    reply: (payload, n) => (n === 1
+      ? { processed: 20, remaining: 5, nextCursor: 21, results: Array.from({ length: 20 }, (_, i) => ({ row: i + 2, fullName: "S" + i, status: "UPDATED", fields: [], notes: [], error: false })) }
+      : { processed: 5, remaining: 0, nextCursor: 26, results: Array.from({ length: 5 }, (_, i) => ({ row: i + 22, fullName: "T" + i, status: "NO CHANGE", fields: [], notes: [], error: false })) })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  t.click({ "data-act": "details-run", "data-mode": "pending", "data-cursor": "0" });
+  await settle();
+  await settle();
+  assert.deepEqual(t.calls.map(c => c.cursor), [0, 21]);
+  assert.equal(t.state.run.results.length, 25);
+  assert.deepEqual({ ...t.state.run.summary }, { updated: 20, unchanged: 5, errors: 0 });
+});
+
+test("inspecting a row shows the page as it is next to what the sheet says", async () => {
+  const t = load({
+    reply: () => ({
+      row: 3, fullName: "HANNY JOY R. AGUILA", title: "HANNY JOY R. AGUILA, CBLP", url: "https://www.acti-passers.com/p/hanny-joy-r-aguila-cblp.html",
+      now: { photo: "https://old", membershipNo: "pending", finalGrade: "Updating…(%)", password: "123123", name: "HANNY JOY R. AGUILA", since: "October 1, 2026" },
+      wanted: { photo: "https://lh3.googleusercontent.com/d/1MZI=w400", membershipNo: "NCB-001234", finalGrade: "85.00%", password: "Agu234" },
+      changes: ["picture", "membership number", "final grade", "password"], notes: [], same: false
+    })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  t.click({ "data-act": "details-inspect", "data-row": "3" });
+  await settle();
+  assert.deepEqual(t.calls, [{ action: "inspect_row", row: 3 }]);
+  const html = t.root.innerHTML;
+  assert.match(html, /On the page now/);
+  assert.match(html, /The sheet says/);
+  assert.match(html, /would change: picture, membership number, final grade, password/);
+  assert.match(html, /<code>pending<\/code>/);
+  assert.match(html, /<code>Agu234<\/code>/);
+});
+
+test("a failed action is reported and leaves the page usable", async () => {
+  const t = load({ reply: () => new Error("Blogger is not connected yet.") });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  t.click({ "data-act": "details-inspect", "data-row": "3" });
+  await settle();
+  assert.match(t.root.innerHTML, /concerns-notice error/);
+  assert.match(t.root.innerHTML, /Blogger is not connected yet\./);
+  assert.equal(t.state.busy, false);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="details-inspect"[^>]*disabled/);
+});
+
+/* ---------- Passwords ---------- */
+
+test("Passwords explains the Del123 rule and sends what the buttons say", async () => {
+  const t = load({
+    reply: (payload) => (payload.action === "generate_passwords"
+      ? { dryRun: !!payload.dryRun, overwrite: !!payload.overwrite, count: 1, picks: [{ row: 3, fullName: "HANNY JOY R. AGUILA", password: "Agu234" }] }
+      : { row: payload.row, password: payload.password })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "passwords" });
+  const html = t.root.innerHTML;
+  assert.match(html, /first three letters of the last name/);
+  assert.match(html, /<code>Del123<\/code>/);
+  assert.match(html, /<code>Bit345<\/code>/);
+  assert.match(html, /data-act="pw-use" data-row="3" data-password="Agu234"/);
+
+  t.click({ "data-act": "pw-use", "data-row": "3", "data-password": "Agu234" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "set_password", row: 3, password: "Agu234" });
+
+  t.node("blPw2").value = "Abo999";
+  t.click({ "data-act": "pw-save", "data-row": "2" });
+  await settle();
+  assert.deepEqual(t.calls[1], { action: "set_password", row: 2, password: "Abo999" });
+
+  t.click({ "data-act": "pw-regenerate" });
+  await settle();
+  await settle();
+  assert.deepEqual(t.calls[2], { action: "generate_passwords", overwrite: true });
+  assert.match(t.confirms[0], /Replace the passwords/);
+  assert.match(t.root.innerHTML, /Written: 1 password\(s\)/);
+  assert.match(t.root.innerHTML, /HANNY JOY R\. AGUILA → <code>Agu234<\/code>/);
+});
+
+/* ---------- Update Dates ---------- */
+
+test("Update Dates previews a batch, then asks before it changes the pages", async () => {
+  const t = load({
+    reply: (payload) => (payload.action === "preview_dates"
+      ? { row: 2, program: "CBLP", batch: "CBLP BATCH", since: "December 15, 2026", validUntil: "December 15, 2028", computedUntil: true,
+          matched: [{ title: "KHATRISSE JOY U. ABO, CBLP", url: "https://x/1", match: "exact", batch: "CBLP BATCH" }],
+          unknown: [{ title: "ANGIE MAE P. ROMANDA, CBLP", url: "https://x/2" }], other: [],
+          now: [
+            { title: "KHATRISSE JOY U. ABO, CBLP", url: "https://x/1", since: "October 1, 2026", validUntil: "October 1, 2028", dateOfMembership: "October 1, 2026", error: "" },
+            { title: "HANNY JOY R. AGUILA, CBLP", url: "https://x/3", since: "", validUntil: "", dateOfMembership: "", error: "Page not found" }
+          ], nowShown: 2 }
+      : { row: 2, program: "CBLP", batch: "CBLP BATCH", since: "December 15, 2026", validUntil: "December 15, 2028",
+          updated: 1, unchanged: 0, errors: 0,
+          results: [{ title: "KHATRISSE JOY U. ABO, CBLP", url: "https://x/1", status: "UPDATED", fields: ["SINCE", "VALID UNTIL"], notes: [] }] })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "dates" });
+  assert.match(t.root.innerHTML, /CBLP BATCH/);
+  assert.match(t.root.innerHTML, /2 pages/);
+  t.click({ "data-act": "dates-preview", "data-row": "2" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "preview_dates", row: 2, byTitle: false });
+  assert.match(t.root.innerHTML, /Will be updated \(1\)/);
+  assert.match(t.root.innerHTML, /Student not in PROGRAM \(1\)/);
+  assert.match(t.root.innerHTML, /Update these 1 pages/);
+  assert.match(t.root.innerHTML, /Dates on the pages now/);
+  assert.match(t.root.innerHTML, /<td>October 1, 2026<\/td><td>October 1, 2028<\/td><td>October 1, 2026<\/td>/);
+  assert.match(t.root.innerHTML, /Page not found/);
+  assert.match(t.root.innerHTML, /VALID UNTIL is empty in the sheet: December 15, 2028 \(SINCE \+ 2 years\)/);
+
+  t.click({ "data-act": "dates-run", "data-row": "2" });
+  await settle();
+  assert.deepEqual(t.calls[1], { action: "update_dates", row: 2, byTitle: false });
+  assert.match(t.confirms[0], /Change the dates on the pages of this batch\?/);
+  assert.match(t.root.innerHTML, /1 updated, 0 already correct, 0 errors/);
+  assert.match(t.root.innerHTML, /SINCE/);
+});
+
+test("editing a batch sends the typed values", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "dates" });
+  t.click({ "data-act": "dates-edit", "data-row": "3" });
+  assert.match(t.root.innerHTML, /id="blDateSince" value="2026-11-30"/);
+  t.node("blDateProgram").value = "CFMA";
+  t.node("blDateBatch").value = "CFMA BATCH 67";
+  t.node("blDateSince").value = "2026-12-01";
+  t.node("blDateUntil").value = "2028-12-01";
+  t.node("blDateNote").value = "moved";
+  t.click({ "data-act": "dates-save", "data-row": "3" });
+  await settle();
+  assert.deepEqual(t.calls[0], {
+    action: "save_dates", row: 3, program: "CFMA", batch: "CFMA BATCH 67",
+    since: "2026-12-01", validUntil: "2028-12-01", note: "moved"
+  });
+  assert.equal(t.state.editing, 0);
+});
+
+/* ---------- Pictures ---------- */
+
+test("Pictures takes the folder id out of a Drive link and pairs what the server found", async () => {
+  const scan = {
+    folderId: "1FolderFromLink00000000", files: 3, folders: 2, rows: 2,
+    matches: [{ row: 3, fullName: "HANNY JOY R. AGUILA", program: "CBLP", fileId: "1MZI", fileName: "AGUILA HANNY JOY.png", folder: "BATCH 09", how: "contains", public: false }],
+    ambiguous: [{ row: 5, fullName: "ANGIE MAE P. ROMANDA", program: "CBLP", files: [{ fileId: "1AAA", fileName: "ROMANDA.jpg", folder: "BATCH 09" }, { fileId: "1BBB", fileName: "ROMANDA 2.jpg", folder: "BATCH 10" }] }],
+    unmatchedFiles: [{ fileId: "1CCC", fileName: "somebody-else.jpg" }],
+    rowsWithoutFile: [{ row: 6, fullName: "NO PAGE YET" }],
+    skipped: [{ fileId: "1DDD", fileName: "REYES, JUAN - DONT POST.jpg", folder: "BATCH 10" }]
+  };
+  const t = load({ reply: (payload) => (payload.action === "scan_photos" ? scan : { applied: payload.picks.length }) });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "photos" });
+  t.node("blFolder").value = "https://drive.google.com/drive/folders/1FolderFromLink00000000?usp=sharing";
+  t.click({ "data-act": "photos-scan" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "scan_photos", folderId: "1FolderFromLink00000000", all: false });
+  const html = t.root.innerHTML;
+  assert.match(html, /AGUILA HANNY JOY\.png/);
+  assert.match(html, /data-act="photos-public" data-file="1MZI"/);
+  assert.match(html, /Write 1 picture link\(s\) to the sheet/);
+  assert.match(html, /somebody-else\.jpg/);
+  assert.match(html, /3 files in 2 sub-folder\(s\)/);
+  assert.match(html, /ROMANDA 2\.jpg — BATCH 10/);
+  assert.match(html, /Left out on purpose \(1\)/);
+  assert.match(html, /REYES, JUAN - DONT POST\.jpg/);
+
+  t.api._test.CHANGES["photos-pick"]({ getAttribute: () => "5", value: "1BBB" });
+  t.click({ "data-act": "photos-apply" });
+  await settle();
+  assert.deepEqual(t.calls[1], { action: "apply_photos", picks: [{ row: 3, fileId: "1MZI" }, { row: 5, fileId: "1BBB" }] });
+  assert.deepEqual(t.calls[2], { action: "scan_photos", folderId: "1FolderFromLink00000000", all: false }, "the list is scanned again");
+  assert.match(t.confirms[0], /Write 2 picture link\(s\)/);
+});
+
+test("Pictures makes every paired picture public in batches and scans the folder again", async () => {
+  const matches = [];
+  for (let i = 0; i < 120; i++) {
+    matches.push({ row: i + 2, fullName: "STUDENT " + i, program: "CBLP", fileId: "1File" + String(i).padStart(20, "0"), fileName: "S" + i + ".png", how: "exact", public: i === 0 });
+  }
+  let scans = 0;
+  const t = load({ reply: (payload) => {
+    if (payload.action === "scan_photos") {
+      scans++;
+      return { folderId: "1FolderFromLink00000000", files: 120, rows: 120, matches: scans === 1 ? matches : matches.map(x => ({ ...x, public: true })), ambiguous: [], unmatchedFiles: [], rowsWithoutFile: [] };
+    }
+    if (payload.action === "make_photos_public") return { public: true, fileIds: payload.fileIds, failed: [] };
+    return { ok: true };
+  } });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "photos" });
+  t.node("blFolder").value = "1FolderFromLink00000000";
+  t.click({ "data-act": "photos-scan" });
+  await settle();
+  assert.match(t.root.innerHTML, /Make 119 picture\(s\) public/);
+
+  t.click({ "data-act": "photos-public-all" });
+  await settle();
+  await settle();
+  const batches = t.calls.filter(c => c.action === "make_photos_public");
+  assert.deepEqual(batches.map(b => b.fileIds.length), [50, 50, 19]);
+  assert.equal(new Set(batches.flatMap(b => b.fileIds)).size, 119, "the one that was already public is left out");
+  assert.equal(t.calls[t.calls.length - 1].action, "scan_photos");
+  assert.match(t.confirms[0], /Make 119 picture\(s\) visible/);
+  assert.deepEqual(t.toasts[t.toasts.length - 1], { text: "The pictures are public.", kind: "success" });
+  assert.doesNotMatch(t.root.innerHTML, /data-act="photos-public-all"/, "nothing is left to share");
+});
+
+/* ---------- Pages ---------- */
+
+test("Pages walks the blog until its last page and tells what it found", async () => {
+  const t = load({
+    reply: (payload, n) => (n === 1
+      ? { walked: 2000, done: false, next: { start: 2000, pageToken: "tok" }, changed: 1, notInSheet: 1900, sample: [{ row: 5, title: "ANGIE MAE P. ROMANDA, CBLP (renamed)", url: "https://x/5" }], missingSample: [] }
+      : { walked: 2500, done: true, next: null, changed: 0, notInSheet: 500, sample: [], missingSample: [{ title: "OLD STUDENT, NCB", url: "https://x/9" }] })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "pages" });
+  t.click({ "data-act": "pages-sync" });
+  await settle();
+  await settle();
+  assert.deepEqual(t.calls, [
+    { action: "sync_pages", start: 0, pageToken: "", max: 2000, dryRun: false },
+    { action: "sync_pages", start: 2000, pageToken: "tok", max: 2000, dryRun: false }
+  ]);
+  assert.match(t.root.innerHTML, /Walked 2500 pages of the blog/);
+  assert.match(t.root.innerHTML, /1<\/strong> row\(s\) refreshed/);
+  assert.match(t.root.innerHTML, /OLD STUDENT, NCB/);
+
+  t.node("blPagesQuery").value = "aguila";
+  t.click({ "data-act": "pages-search" });
+  await settle();
+  assert.match(t.root.innerHTML, /1 of 8 rows/);
+  assert.match(t.root.innerHTML, /HANNY JOY R\. AGUILA, CBLP/);
+});
+
+/* ---------- the module in the shell ---------- */
+
+test("while an action is running every button is disabled; leaving the module stops the painting", async () => {
+  let release;
+  const t = load({ reply: () => new Promise(resolve => { release = resolve; }) });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  t.click({ "data-act": "details-inspect", "data-row": "3" });
+  await settle();
+  assert.equal(t.state.busy, true);
+  assert.match(t.root.innerHTML, /Working…/);
+  assert.match(t.root.innerHTML, /data-act="refresh"disabled/);
+  t.api.unmount();
+  const before = t.root.innerHTML;
+  release({ row: 3 });
+  await settle();
+  assert.equal(t.root.innerHTML, before, "another module now owns the page");
+});

@@ -33,6 +33,10 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/_lock.js` | Short-lived lease, so two requests never create the same ticket twice |
 | `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |
 | `js/apiClient.js` | API fetch client with localStorage fallback (works offline) |
+| `js/blogger.js`, `css/blogger.css` | Blogger Automation: the eleven tabs of the module |
+| `api/blogger.js`, `api/_blogger.js` | Blogger Automation: the route and its helpers (no network in the helpers) |
+| `api/_intake.js`, `api/_xlsx.js` | Blogger Automation, New Batch: the uploaded list (CSV or .xlsx, no dependency), the registration sheet lookup and the `FOR POSTER (THIS WEEK)` tab |
+| `api/_email.js` | Blogger Automation, Email Templates: the one PASSED and one FAILED template, the programs, the institutes, and the e-mail a student would get (no network) |
 | `js/concernsReport.js` | Student Concerns **Report** tab: KPI per staff (complexity + urgency points), the lists for a date range, and the PDF |
 | `js/pdf.js` | Minimal PDF writer with no dependencies: headings, paragraphs, summary cards and tables that break across pages |
 | `vercel.json` | Routes `/api/*` to serverless functions |
@@ -65,7 +69,7 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Auto Voucher** | Vouchers with auto-save draft; posts to Cash Flow |
 | **Cash Flow** | Money-in / money-out statement |
 | **Auto Payroll** | Auto-computes gross/deductions/net for permanent staff |
-| **Blogger** | Create/update/view posts + QR code per post |
+| **Blogger Automation** | Updates the passer pages of acti-passers.com from the ACTI workbook (see [Blogger Automation](#blogger-automation)). The posts drafted in the browser, with their QR codes, are on its **Drafts** tab |
 | **File Leave** | Online filing, requests for approval, and the **staff list** (enroll staff; only a Super Admin edits or removes a staff member and gives a leave balance). Staff Enrollment is no longer a separate menu item: its roster is the "Staff List & Total Leave per Employee" tab, and `#/staff` still opens that tab. The staff list of ACTI is in `STAFF_LIST` (`js/app.js`); each person has a status (Regular / Probationary) and the date they joined. Changing the list in the code is what changes the roster everywhere. Removing someone with **Delete** keeps them removed on every device (the address is stored in the `removedStaff` collection); enrolling the same address again brings them back. The built-in admin accounts are not listed as staff. The remaining leave balance of every staff member **starts at 0**; the 5 days per year is the cap, and a balance is given with the **Balance** button. Only a **Super Admin** (`actinst.admin@gmail.com`, `dcchamie25@gmail.com`) may **edit** or **delete** a staff member: every other account sees the list as view-only, the functions refuse the action, and `/api/data/employees` and `/api/sync` refuse it as well. A Supervisor may still propose a balance and a Manager approve it |
 | **Overtime** | OT / offset requests |
 | **Student Invoices & Refunds** | Two tabs, **INVOICE** and **REFUND**, read live from the Google Sheet **REFUND AND INVOICE REQUEST**: the requests of the forms and the tracking tabs of the staff. A request can be given a status, encoded into the tracking tab (the REFUND tab computes 5%, convenience fee and refund amount) and edited; every change is written back to the sheet |
@@ -164,7 +168,7 @@ The e-mail is sent by `management@actinst.com` itself through a user OAuth refre
 
 1. Google Cloud → **APIs & Services → OAuth consent screen** (Google Auth Platform):
    - App name `ACTI Control Center`, audience **External**, authorized domain `acti.ph`, and the home page, privacy policy and terms links (required before publishing).
-   - **Data Access**: add the scope `https://www.googleapis.com/auth/gmail.send` only.
+   - **Data Access**: add the four scopes `gmail.send`, `blogger`, `drive` and `spreadsheets` (gmail.send sends the Student Concerns e-mails; the other three are for [Blogger Automation](#blogger-automation)).
    - **Audience → Publish app**, so the status is **In production**. In *Testing* the refresh token expires after 7 days. Verification is not required for internal use; the consent screen shows "Google hasn't verified this app" and the 100-user cap applies.
 2. **Clients → Create client → Web application** → name `controlcenter-web` → Authorized redirect URI `https://controlcenter.acti.ph/api/google/callback` → **Create**. Copy the **Client ID** and **Client secret**.
 3. Vercel → Environment Variables (Production, Preview, Development): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` and `CRON_SECRET`, then redeploy.
@@ -196,7 +200,8 @@ If Google answers `unauthorized_client` here, the service account's Client ID wi
 | `GOOGLE_SENDER_EMAIL` | `management@actinst.com` |
 | `GOOGLE_OAUTH_CLIENT_ID` | Client ID of the OAuth web client — e-mail |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | Client secret of the OAuth web client — e-mail |
-| `GOOGLE_OAUTH_REFRESH_TOKEN` | from `/api/google/connect?key=<CRON_SECRET>` (step 3.5) — e-mail |
+| `GOOGLE_OAUTH_REFRESH_TOKEN` | from `/api/google/connect?key=<CRON_SECRET>` (step 3.5) — e-mail, Blogger pages, Sheets, Drive |
+| `BLOGGER_SHEET_ID`, `BLOGGER_BLOG_ID`, `BLOGGER_PHOTO_FOLDER_ID`, `BLOGGER_PHOTO_WIDTH`, `BLOGGER_LOGO_URL`, `BLOGGER_ALLOW_OTHER_PHOTOS`, `BLOGGER_REGISTRATION_SHEET_ID` | optional; see [Blogger Automation](#blogger-automation) |
 | `GOOGLE_OAUTH_REDIRECT_URI` | optional; defaults to `<this site>/api/google/callback` |
 | `CONCERNS_PUBLIC_URL` | the public address of this system, e.g. `https://controlcenter-kappa.vercel.app` — used for the upload links |
 | `CONCERNS_DRIVE_FOLDER_ID` | optional; the proofs folder (defaults to the ACTI folder) |
@@ -219,6 +224,45 @@ The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel 
 | Student Submission Form | https://docs.google.com/forms/d/1W_gKHyRmAcZQ54inas9FFoKKANw-1bxQ_QzfqWPWfi4/edit?usp=drive_web&ouid=114329096568660795376 |
 | Responses Sheet (update tickets here) | https://docs.google.com/spreadsheets/d/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M/edit?gid=1256401490#gid=1256401490 |
 | Uploaded Proofs (Drive) | https://drive.google.com/drive/folders/1HMXd725essjQhkb0EIH1sgpcQkrddnnx3mF5ym2D7yUMOH15RbwZA186gVjCFZdmRbTyDDE6?usp=sharing |
+
+### Blogger Automation
+
+`api/blogger.js` (the route) + `api/_blogger.js`, `api/_intake.js` and `api/_email.js` (the helpers) + `js/blogger.js` (the page). Admins only. The page has eleven tabs, and nothing is written to a page or to the workbook without a preview or a confirmation first.
+
+The record is the workbook **"ACTI BLOGGER WORKBOOK"** (https://docs.google.com/spreadsheets/d/1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw/edit): a copy of "ACTI INTAKE PHASE 1" that management@actinst.com owns, with the same tabs (`BLOG UPDATES`, `BLOG DATES`, `FOR BLOGGER`, `PROGRAM`, `SETTINGS`, `LOG`). Google does not allow an ownership transfer from a Gmail account to a Workspace account, so the copy takes its place. The form or script that adds students to `BLOG UPDATES` must write to the copy; the original stays as it was.
+
+| Tab | What it does |
+|---|---|
+| Overview | What is connected, how many rows are waiting, how many are incomplete |
+| New Batch | The list of a new batch: upload a CSV or Excel file, look every student up in the registration sheet, see who is ready and who is not, then save the rows to the `FOR POSTER (THIS WEEK)` tab |
+| Email Templates | One PASSED and one FAILED e-mail for every program, the programs and the institutes they differ in, and a preview of the e-mail a student would get. Nothing is sent from here |
+| Update Details | Pushes the picture, membership number, final grade and password of the `BLOG UPDATES` rows to their pages (at most 40 rows per request; the page continues by itself) |
+| Passwords | Fills `PASSWORD` with the Del123 rule: the first three letters of the last name + the last three characters of the membership number (`DELA CRUZ` + `ABC123` → `Del123`) |
+| Update Dates | `SINCE`, `VALID UNTIL` and `DATE OF MEMBERSHIP` of the pages of one batch of `BLOG DATES`; `VALID UNTIL` defaults to `SINCE` + 2 years |
+| Pictures (Drive) | Pairs the files of a Drive folder and of every folder inside it with the students by file name and writes the link `lh3.googleusercontent.com/d/<id>=w400` into the `IMGUR LINK` column; makes the paired files visible to "anyone with the link" (one file, or all of them in runs of 100) |
+| Pages | Searches `FOR BLOGGER` and refreshes the title, status and link of its rows from the blog |
+| Activity | The `LOG` tab of the workbook |
+| Drafts | The posts drafted in the browser, with their QR codes |
+| Setup | The settings and how to connect Google |
+
+- **Google access.** Everything runs as the connected account (`GOOGLE_OAUTH_REFRESH_TOKEN`): the pages are edited with it, and the workbook and the picture folder are read and written with it, so both must be shared with management@actinst.com as Editor. The service account is not used unless `BLOGGER_ALLOW_SERVICE_ACCOUNT=1` is set. The connected account must be an **Admin** of the blog (Blogger → Settings → Permissions → Blog admins and authors). An Author — called "contributor" in some screens — may only edit the posts it created itself, and the passer pages were created by another account. The token needs four scopes — `gmail.send`, `blogger`, `drive`, `spreadsheets`. A token issued for `gmail.send` alone cannot edit pages: the module then says that Blogger is not connected, and the Student Concerns e-mails keep working. Run `/api/google/connect?key=<CRON_SECRET>` again to get a token with all four.
+- **New Batch (the list of students).** The file has one student per row and the columns `SOURCE EMAIL, FIRST NAME, MIDDLE NAME, LAST NAME, FULL NAME, ELIGIBILITY, COURSE, SCHOOL, ADDRESS, 2X2, CONSENT, REMARKS, PROGRAM, BATCH` (and `EXAM DATE`, `WEEK` when the list has them); the header is found by its names, so a title row above it is fine, and a list that has only the e-mail column works. Every student is looked up in the registration sheet ("ACTI ONLINE REGISTRATION V2 (Mga Tugon)", shared with management@actinst.com) by e-mail address; the legend row under the header there is not a student, and an e-mail that is listed twice takes the later registration. What the list leaves blank is taken from the registration sheet. The picture is the Google Drive link in `2X2`; when the list has none, the picture the student uploaded in the registration form is used and the row says so. A student is listed as **needs fixing** when there is no e-mail, no registration, no name, no picture, no consent to post, or the remarks say not to post. "Check list" writes nothing; "Save the list" writes to the `FOR POSTER (THIS WEEK)` tab — the list the posters of the passers are made from after the exam — and skips a student whose e-mail, program and batch are already there. That tab already has the 14 columns with `EXAM DATE` and `WEEK` after them: the columns the system needs (`ADDED AT`, `ADDED BY`, `TITLE NAME`, `PAGE ID`, …) are appended after them the first time a list is saved, and nothing that is in the tab is moved.
+- **Email Templates (the exam-result e-mails).** One PASSED template and one FAILED template are used for every program. What differs is written in square brackets in the template and filled from two tabs: `EMAIL PROGRAMS` (one row per program: program name, exam name, designation, institute, forms link, membership e-mail, application subject, Facebook group) and `EMAIL INSTITUTES` (one row per institute: its name and its bank account, shared by the programs of that institute — CFMA and CFAS, for example). The student's `[Name]`, `[Grade]` and `[Exam Date]` come from the result file. A line that uses `[FB Group]`, and the lines after it up to the next blank line, are left out for a program that has no Facebook group. The words are those of "EMAIL CONTETNT FAILED-PASSED.docx"; the tab `EMAIL TEMPLATES` of the workbook, which holds a row per program and result, is left as it is. The three tabs are created with the standard text by "Create the e-mail tabs" (a tab that already exists is never overwritten), and nothing is sent from this tab: the result step will send the same text.
+- **Page password.** It is written in the script of the page itself, so anyone can read it with "View page source". It keeps casual visitors out; it does not protect the membership number.
+- **Pictures.** A picture that is not shared with "anyone with the link" does not show on the public page. A file that could belong to two students, and a student that matches two files, are never guessed: the tab lists them for a choice. A file whose name says not to post it (`… - DONT POST.jpg`) is never paired. The folder that is scanned and every folder inside it are read, because the posters are kept as program folder → batch folder → picture. On the page the picture sits in a 1200×630 box that follows the width of the tab, the way the old Apps Script showed it.
+- **Certification logo.** The logo is never replaced with the student's picture. A logo that already shows the student's picture (left behind by an older run) loses the picture's `width`, `height` and size styles, and gets `BLOGGER_LOGO_URL` back when that variable is set.
+- **Function budget.** `/api/blogger` is the twelfth serverless function of the project; the Hobby plan allows twelve.
+
+| Variable | Default |
+|---|---|
+| `BLOGGER_SHEET_ID` | `1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw` ("ACTI BLOGGER WORKBOOK") |
+| `BLOGGER_BLOG_ID` | `7849997954804289339` |
+| `BLOGGER_PHOTO_FOLDER_ID` | `1trMQEVH7ceOpOwj4r69hFFh-IVfAghu6` — "POSTER PASSERS PER PROGRAM" in the Drive of management@actinst.com |
+| `BLOGGER_PHOTO_WIDTH` | `400` |
+| `BLOGGER_REGISTRATION_SHEET_ID` | `1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk` — "ACTI ONLINE REGISTRATION V2 (Mga Tugon)" |
+| `BLOGGER_LOGO_URL` | not set — the logo that is already on the page is kept; set it to put the right logo back on a page whose logo shows the student's picture |
+| `BLOGGER_ALLOW_OTHER_PHOTOS` | not set — a picture that is not in Drive is not pushed to the page |
+| `BLOGGER_ALLOW_SERVICE_ACCOUNT` | not set — the service account never reads the workbook or Drive; `1` allows it as a fallback when the connected account cannot |
 
 ## Design
 - Teal color scheme (`#0097a7`, `#003b3f`)

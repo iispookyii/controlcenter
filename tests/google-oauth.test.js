@@ -393,7 +393,12 @@ test("connect: redirects to Google with offline access and a signed state", asyn
   assert.equal(q.get("client_id"), OAUTH.GOOGLE_OAUTH_CLIENT_ID);
   assert.equal(q.get("redirect_uri"), "https://controlcenter.acti.ph/api/google/callback");
   assert.equal(q.get("response_type"), "code");
-  assert.equal(q.get("scope"), "https://www.googleapis.com/auth/gmail.send");
+  assert.deepEqual(q.get("scope").split(" "), [
+    "https://www.googleapis.com/auth/gmail.send",
+    "https://www.googleapis.com/auth/blogger",
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/spreadsheets"
+  ], "the token is asked for the four scopes the Control Center uses");
   assert.equal(q.get("access_type"), "offline");
   assert.equal(q.get("prompt"), "consent");
   assert.equal(q.get("client_secret"), null);
@@ -417,6 +422,13 @@ test("connect: GOOGLE_OAUTH_REDIRECT_URI overrides the request host; dry=1 retur
 
 /* ---------- callback ---------- */
 
+const ALL_SCOPES = [
+  "https://www.googleapis.com/auth/gmail.send",
+  "https://www.googleapis.com/auth/blogger",
+  "https://www.googleapis.com/auth/drive",
+  "https://www.googleapis.com/auth/spreadsheets"
+];
+
 async function stateFromConnect(route, key = "s3cret") {
   const res = await get(route, `/api/google/connect?key=${key}&dry=1`);
   return new URL(JSON.parse(res.body).authUrl).searchParams.get("state");
@@ -427,7 +439,7 @@ test("callback: exchanges the code and shows the refresh token once", async () =
   const state = await stateFromConnect(route);
   calls = [];
 
-  const res = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}&scope=${encodeURIComponent("https://www.googleapis.com/auth/gmail.send")}`);
+  const res = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}&scope=${encodeURIComponent(ALL_SCOPES.join(" "))}`);
   assert.equal(res.statusCode, 200);
   assert.equal(res.headers["cache-control"], "no-store");
   assert.match(res.headers["x-robots-tag"], /noindex/);
@@ -438,6 +450,8 @@ test("callback: exchanges the code and shows the refresh token once", async () =
   assert.ok(!res.body.includes(OAUTH.GOOGLE_OAUTH_CLIENT_SECRET), "the client secret is not shown");
   assert.ok(!res.body.includes("AUTH-CODE"), "the authorization code is not shown");
   assert.match(res.body, new RegExp(SENDER.replace(".", "\\.")), "names the mailbox that consented");
+  assert.match(res.body, /Scopes: <code>gmail\.send<\/code>, <code>blogger<\/code>, <code>drive<\/code>, <code>spreadsheets<\/code>/);
+  assert.doesNotMatch(res.body, /does <strong>not<\/strong> include/, "every scope was granted");
 
   assert.equal(tokenCalls().length, 1);
   assert.deepEqual(tokenCalls()[0].form, {
@@ -447,6 +461,15 @@ test("callback: exchanges the code and shows the refresh token once", async () =
     client_secret: OAUTH.GOOGLE_OAUTH_CLIENT_SECRET,
     redirect_uri: "https://controlcenter.acti.ph/api/google/callback"
   });
+});
+
+test("callback: a token without the Blogger scopes is flagged before it is copied", async () => {
+  const { route } = load({ ...GOOGLE_ENV, CRON_SECRET: "s3cret" });
+  const state = await stateFromConnect(route);
+  const res = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}&scope=${encodeURIComponent("https://www.googleapis.com/auth/gmail.send")}`);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /does <strong>not<\/strong> include <code>blogger<\/code>, <code>drive<\/code>, <code>spreadsheets<\/code>/);
+  assert.match(res.body, /Blogger Automation needs it/);
 });
 
 test("callback: a tampered, foreign or expired state is refused before any token request", async () => {
