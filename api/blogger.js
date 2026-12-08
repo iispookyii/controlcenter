@@ -16,6 +16,7 @@
         { action: "scan_photos", folderId?, all? }
         { action: "apply_photos", picks: [{ row, fileId }] }
         { action: "make_photo_public", fileId }
+        { action: "make_photos_public", fileIds: [fileId] }  (up to 100 at a time)
 
    What this replaces: the Apps Script "ACTI CONTROL CENTER" (Code.gs), plus
    UPDATE BLOGGER.txt and DATE UPDATE.txt. Those scripts ran inside a bound
@@ -898,13 +899,38 @@ async function applyPhotos(body, user) {
   return { applied };
 }
 
-async function makePhotoPublic(body) {
-  const id = lib.text(body.fileId);
-  if (!/^[A-Za-z0-9_-]{10,}$/.test(id)) throw lib.fail("invalid_file", "That is not a Google Drive file id.", 400);
-  try { await via("drive", "share", id); }
-  catch (e) { throw driveError(e, "Making the picture public failed"); }
-  return { fileId: id, public: true };
+const PUBLIC_BATCH = 100;
+
+/* "Anyone with the link can view" for one picture or for a list of them. A
+   picture that is not shared that way shows as a broken image on the public
+   page. One file that fails does not stop the others. */
+async function makePhotosPublic(body) {
+  const ids = [...new Set((Array.isArray(body.fileIds) ? body.fileIds : [body.fileId]).map(lib.text).filter(Boolean))];
+  if (!ids.length) throw lib.fail("nothing_to_do", "Choose at least one picture.", 400);
+  if (ids.length > PUBLIC_BATCH) throw lib.fail("too_many", `Make at most ${PUBLIC_BATCH} pictures public at a time.`, 400);
+  for (const id of ids) {
+    if (!/^[A-Za-z0-9_-]{10,}$/.test(id)) throw lib.fail("invalid_file", "That is not a Google Drive file id.", 400);
+  }
+  const done = [];
+  const failed = [];
+  for (const id of ids) {
+    try { await via("drive", "share", id); done.push(id); }
+    catch (e) {
+      if (e && e.fatal) throw e;
+      const mapped = driveError(e, "Making the picture public failed");
+      failed.push({ fileId: id, error: mapped.message, code: mapped.code || "upstream", status: mapped.status || 502 });
+    }
+  }
+  if (!done.length) {
+    const first = failed[0];
+    const error = lib.fail(first.code, first.error, first.status);
+    if (first.code === "google_reauth_required") error.fatal = true;
+    throw error;
+  }
+  return { public: true, fileId: ids.length === 1 ? done[0] : "", fileIds: done, failed };
 }
+
+const makePhotoPublic = (body) => makePhotosPublic({ fileIds: [body.fileId] });
 
 /* ---------- route ---------- */
 
@@ -919,7 +945,8 @@ const ACTIONS = {
   sync_pages: syncPages,
   scan_photos: scanPhotos,
   apply_photos: applyPhotos,
-  make_photo_public: makePhotoPublic
+  make_photo_public: makePhotoPublic,
+  make_photos_public: makePhotosPublic
 };
 
 module.exports = async (req, res) => {

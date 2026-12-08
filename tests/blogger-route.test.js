@@ -668,6 +668,34 @@ test("pages whose title carries the batch are only used when asked for", async (
   assert.deepEqual(other.json.matched, [], "the shorter name does not take the page");
 });
 
+test("many pictures are made public in one run, and one that fails does not stop the rest", async () => {
+  const m = await signedIn();
+  const empty = await post(m, { action: "make_photos_public", fileIds: [] });
+  assert.equal(empty.status, 400);
+  assert.equal(empty.json.code, "nothing_to_do");
+  const bad = await post(m, { action: "make_photos_public", fileIds: ["1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe", "../etc/passwd"] });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.code, "invalid_file");
+  const many = await post(m, { action: "make_photos_public", fileIds: Array.from({ length: 101 }, (_, i) => "1File" + String(i).padStart(20, "0")) });
+  assert.equal(many.status, 400);
+  assert.equal(many.json.code, "too_many");
+
+  const { json } = await post(m, { action: "make_photos_public", fileIds: [
+    "1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe", "1OtherFile000000000000000", "1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe", "1MissingFile0000000000000"
+  ] });
+  assert.equal(json.public, true);
+  assert.deepEqual(json.fileIds, ["1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe", "1OtherFile000000000000000"], "a file named twice is shared once");
+  assert.deepEqual(json.failed.map(f => [f.fileId, f.code, f.status]), [["1MissingFile0000000000000", "drive_not_found", 404]]);
+  const scan = await post(m, { action: "scan_photos", folderId: FOLDER, all: true });
+  assert.equal(scan.json.matches.find(x => x.row === 3).public, true);
+
+  const none = await post(m, { action: "make_photos_public", fileIds: ["1MissingFile0000000000000"] });
+  assert.equal(none.status, 404);
+  assert.equal(none.json.code, "drive_not_found");
+  const single = await post(m, { action: "make_photo_public", fileId: "1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm" });
+  assert.equal(single.json.fileId, "1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm");
+});
+
 /* ---------- pages ---------- */
 
 test("refreshing the page list only touches the rows that are in the sheet", async () => {

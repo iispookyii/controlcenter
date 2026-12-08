@@ -138,7 +138,11 @@ test("details: picture, number, grade and password change; everything else stays
   assert.equal(fields.logo, "https://i.imgur.com/kcPdz7E.png", "the certification logo is not the student's picture");
   assert.equal(fields.name, "LINY O. YSITA");
   assert.equal(fields.since, "December 15, 2026");
-  assert.match(first.content, /class="student-image"[^>]*style="[^"]*max-width: 100% !important/);
+  const pictureTag = first.content.match(/<img class="student-image"[^>]*>/)[0];
+  assert.match(pictureTag, /style="[^"]*max-width: 100% !important/);
+  assert.match(pictureTag, /object-fit: contain !important/);
+  assert.match(pictureTag, /aspect-ratio: 1200 \/ 630 !important/);
+  assert.match(pictureTag, /width="1200" height="630"/, "the box keeps the size of the old script");
   assert.equal((first.content.match(/student-image/g) || []).length, 1);
 
   const again = lib.replaceDetails(first.content, wanted);
@@ -194,6 +198,26 @@ test("details: a logo that was overwritten with the student's picture is put bac
   // A page whose logo is fine is left exactly as it is.
   const normal = lib.replaceDetails(fx.TEMPLATE, { photo }, { logoUrl: "" });
   assert.equal(normal.content.match(/<img id="certificationLogo"[^>]*>/)[0], fx.TEMPLATE.match(/<img id="certificationLogo"[^>]*>/)[0]);
+});
+
+test("photos: two links are the same picture when they are the same Drive file", () => {
+  assert.equal(lib.samePhoto("https://lh3.googleusercontent.com/d/1ABCdefGHIJ=w400", "https://lh3.googleusercontent.com/d/1ABCdefGHIJ=w1200"), true);
+  assert.equal(lib.samePhoto("https://drive.google.com/file/d/1ABCdefGHIJ/view", "https://lh3.googleusercontent.com/d/1ABCdefGHIJ=w400"), true);
+  assert.equal(lib.samePhoto("https://i.imgur.com/a.png", "https://i.imgur.com/a.png"), true);
+  assert.equal(lib.samePhoto("https://lh3.googleusercontent.com/d/1ABCdefGHIJ=w400", "https://lh3.googleusercontent.com/d/1XYZuvwRST=w400"), false);
+  assert.equal(lib.samePhoto("https://i.imgur.com/a.png", "https://i.imgur.com/b.png"), false);
+  assert.equal(lib.samePhoto("", "https://lh3.googleusercontent.com/d/1ABCdefGHIJ=w400"), false);
+  assert.equal(lib.samePhoto("https://lh3.googleusercontent.com/d/1ABCdefGHIJ=w400", ""), false);
+});
+
+test("details: a logo that shows the student's picture under another width is put back too", () => {
+  const photo = "https://lh3.googleusercontent.com/d/1NEWFILE0000000000000000=w400";
+  const broken = fx.TEMPLATE.replace(/(<img id="certificationLogo"[^>]*src=")[^"]*(")/, "$1" + photo.replace("=w400", "=w1200") + "$2");
+  assert.notEqual(broken, fx.TEMPLATE);
+  const fixed = lib.replaceDetails(broken, { photo }, { logoUrl: "https://i.imgur.com/kcPdz7E.png" });
+  assert.ok(fixed.fields.includes("logo"));
+  assert.equal(lib.readPageFields(fixed.content).logo, "https://i.imgur.com/kcPdz7E.png");
+  assert.equal(lib.readPageFields(fixed.content).photo, photo);
 });
 
 test("details: a page without the student picture says so instead of failing", () => {

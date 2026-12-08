@@ -431,6 +431,40 @@ test("Pictures takes the folder id out of a Drive link and pairs what the server
   assert.match(t.confirms[0], /Write 2 picture link\(s\)/);
 });
 
+test("Pictures makes every paired picture public in batches and scans the folder again", async () => {
+  const matches = [];
+  for (let i = 0; i < 120; i++) {
+    matches.push({ row: i + 2, fullName: "STUDENT " + i, program: "CBLP", fileId: "1File" + String(i).padStart(20, "0"), fileName: "S" + i + ".png", how: "exact", public: i === 0 });
+  }
+  let scans = 0;
+  const t = load({ reply: (payload) => {
+    if (payload.action === "scan_photos") {
+      scans++;
+      return { folderId: "1FolderFromLink00000000", files: 120, rows: 120, matches: scans === 1 ? matches : matches.map(x => ({ ...x, public: true })), ambiguous: [], unmatchedFiles: [], rowsWithoutFile: [] };
+    }
+    if (payload.action === "make_photos_public") return { public: true, fileIds: payload.fileIds, failed: [] };
+    return { ok: true };
+  } });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "photos" });
+  t.node("blFolder").value = "1FolderFromLink00000000";
+  t.click({ "data-act": "photos-scan" });
+  await settle();
+  assert.match(t.root.innerHTML, /Make 119 picture\(s\) public/);
+
+  t.click({ "data-act": "photos-public-all" });
+  await settle();
+  await settle();
+  const batches = t.calls.filter(c => c.action === "make_photos_public");
+  assert.deepEqual(batches.map(b => b.fileIds.length), [50, 50, 19]);
+  assert.equal(new Set(batches.flatMap(b => b.fileIds)).size, 119, "the one that was already public is left out");
+  assert.equal(t.calls[t.calls.length - 1].action, "scan_photos");
+  assert.match(t.confirms[0], /Make 119 picture\(s\) visible/);
+  assert.deepEqual(t.toasts[t.toasts.length - 1], { text: "The pictures are public.", kind: "success" });
+  assert.doesNotMatch(t.root.innerHTML, /data-act="photos-public-all"/, "nothing is left to share");
+});
+
 /* ---------- Pages ---------- */
 
 test("Pages walks the blog until its last page and tells what it found", async () => {

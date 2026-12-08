@@ -233,7 +233,7 @@ The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel 
 | Update Details | Pushes the picture, membership number, final grade and password of the `BLOG UPDATES` rows to their pages (at most 40 rows per request; the page continues by itself) |
 | Passwords | Fills `PASSWORD` with the Del123 rule: the first three letters of the last name + the last three characters of the membership number (`DELA CRUZ` + `ABC123` → `Del123`) |
 | Update Dates | `SINCE`, `VALID UNTIL` and `DATE OF MEMBERSHIP` of the pages of one batch of `BLOG DATES`; `VALID UNTIL` defaults to `SINCE` + 2 years |
-| Pictures (Drive) | Pairs the files of a Drive folder with the students by file name and writes the link `lh3.googleusercontent.com/d/<id>=w400` into the `IMGUR LINK` column |
+| Pictures (Drive) | Pairs the files of a Drive folder with the students by file name and writes the link `lh3.googleusercontent.com/d/<id>=w400` into the `IMGUR LINK` column; makes the paired files visible to "anyone with the link" (one file, or all of them in runs of 100) |
 | Pages | Searches `FOR BLOGGER` and refreshes the title, status and link of its rows from the blog |
 | Activity | The `LOG` tab of the workbook |
 | Drafts | The posts drafted in the browser, with their QR codes |
@@ -241,7 +241,8 @@ The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel 
 
 - **Google access.** Sheets and Drive are read with the connected account (`GOOGLE_OAUTH_REFRESH_TOKEN`) and fall back to the service account. The pages are edited only with the connected account, which must be an **Admin** of the blog (Blogger → Settings → Permissions → Blog admins and authors). An Author — called "contributor" in some screens — may only edit the posts it created itself, and the passer pages were created by another account. The token needs four scopes — `gmail.send`, `blogger`, `drive`, `spreadsheets`. A token issued for `gmail.send` alone cannot edit pages: the module then says that Blogger is not connected, and the Student Concerns e-mails keep working. Run `/api/google/connect?key=<CRON_SECRET>` again to get a token with all four.
 - **Page password.** It is written in the script of the page itself, so anyone can read it with "View page source". It keeps casual visitors out; it does not protect the membership number.
-- **Pictures.** A picture that is not shared with "anyone with the link" does not show on the public page. A file that could belong to two students, and a student that matches two files, are never guessed: the tab lists them for a choice.
+- **Pictures.** A picture that is not shared with "anyone with the link" does not show on the public page. A file that could belong to two students, and a student that matches two files, are never guessed: the tab lists them for a choice. On the page the picture sits in a 1200×630 box that follows the width of the tab, the way the old Apps Script showed it.
+- **Certification logo.** The logo is never replaced with the student's picture. A logo that already shows the student's picture (left behind by an older run) loses the picture's `width`, `height` and size styles, and gets `BLOGGER_LOGO_URL` back when that variable is set.
 - **Function budget.** `/api/blogger` is the twelfth serverless function of the project; the Hobby plan allows twelve.
 
 | Variable | Default |
@@ -250,7 +251,7 @@ The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel 
 | `BLOGGER_BLOG_ID` | `7849997954804289339` |
 | `BLOGGER_PHOTO_FOLDER_ID` | not set — the folder is typed on the Pictures tab |
 | `BLOGGER_PHOTO_WIDTH` | `400` |
-| `BLOGGER_LOGO_URL` | not set — the logo that is already on the page is kept |
+| `BLOGGER_LOGO_URL` | not set — the logo that is already on the page is kept; set it to put the right logo back on a page whose logo shows the student's picture |
 | `BLOGGER_ALLOW_OTHER_PHOTOS` | not set — a picture that is not in Drive is not pushed to the page |
 
 ## Design

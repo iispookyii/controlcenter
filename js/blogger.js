@@ -420,6 +420,28 @@ var ACTIBlogger = (function (global) {
         return res ? photosScan() : null;
       });
     },
+    "photos-public-all": function () {
+      var seen = {};
+      var list = ((state.photos && state.photos.matches) || []).filter(function (m) { return !m.public && !seen[m.fileId] && (seen[m.fileId] = true); })
+        .map(function (m) { return m.fileId; });
+      if (!list.length) return null;
+      if (!ask("Make " + list.length + " picture(s) visible to anyone with the link? They will show on the public pages.")) return null;
+      var failed = 0;
+      var chain = Promise.resolve();
+      for (var i = 0; i < list.length; i += 50) {
+        (function (batch) {
+          chain = chain.then(function () {
+            return call({ action: "make_photos_public", fileIds: batch }, { toast: "Making pictures public…" }).then(function (res) {
+              failed += res ? (res.failed || []).length : batch.length;
+            });
+          });
+        })(list.slice(i, i + 50));
+      }
+      return chain.then(function () {
+        toast(failed ? failed + " picture(s) could not be made public." : "The pictures are public.", failed ? "error" : "success");
+        return photosScan();
+      });
+    },
 
     "pages-search": function () {
       state.pagesQuery = val("blPagesQuery");
@@ -820,7 +842,9 @@ var ACTIBlogger = (function (global) {
     var notPublic = p.matches.filter(function (m) { return !m.public; }).length;
     return '<div class="card bl-panel"><div class="card-header"><h3>' + p.files + " files · " + p.matches.length + " paired · " + p.ambiguous.length +
       " need a choice · " + p.rowsWithoutFile.length + " rows without a file</h3>" +
-      '<div class="card-actions"><button class="btn-sm teal" data-act="photos-apply"' + (total && !state.busy ? "" : " disabled") + ">Write " + total + " picture link(s) to the sheet</button></div></div>" +
+      '<div class="card-actions">' +
+      (notPublic ? '<button class="btn-sm" data-act="photos-public-all"' + disabled() + ">Make " + notPublic + " picture(s) public</button>" : "") +
+      '<button class="btn-sm teal" data-act="photos-apply"' + (total && !state.busy ? "" : " disabled") + ">Write " + total + " picture link(s) to the sheet</button></div></div>" +
       '<div class="card-body">' +
       (p.matches.length
         ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Row</th><th>Student</th><th>File</th><th>Matched by</th><th>Anyone with the link?</th></tr></thead><tbody>' +
@@ -833,6 +857,7 @@ var ACTIBlogger = (function (global) {
           }).join("") + "</tbody></table></div>"
         : '<p class="hint">No file could be paired without doubt.</p>') +
       (notPublic ? '<p class="hint">A picture that is not shared with “anyone with the link” will not show on the public page. Make those ' + notPublic + " file(s) public, or ask the owner of the folder to do it.</p>" : "") +
+      (p.matches.length ? '<p class="hint">Next: <b>Update Details</b> puts the link of every row into the student picture of its page.</p>' : "") +
       (p.ambiguous.length
         ? "<h4>Needs a choice</h4><div class=\"bl-wrap\"><table class=\"bl-table\"><thead><tr><th>Row</th><th>Student</th><th>Choose the file</th></tr></thead><tbody>" +
           p.ambiguous.map(function (a) {

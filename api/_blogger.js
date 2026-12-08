@@ -47,11 +47,19 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December"
 ];
 
-/* What a student picture gets so it never overflows the 500px tab on a phone.
-   The picture keeps its own size on a wide screen. */
+/* The student picture sits in a 1200×630 box that follows the width of the
+   tab, the way the old script showed it: the attributes keep the box from
+   jumping while the picture loads and the style stops it from overflowing the
+   500px tab on a phone. */
+const PICTURE_WIDTH = 1200;
+const PICTURE_HEIGHT = 630;
 const STUDENT_IMAGE_STYLE = {
-  "max-width": "100% !important",
+  "width": "100% !important",
   "height": "auto !important",
+  "max-width": "100% !important",
+  "max-height": "none !important",
+  "object-fit": "contain !important",
+  "aspect-ratio": PICTURE_WIDTH + " / " + PICTURE_HEIGHT + " !important",
   "display": "block !important",
   "margin": "0 auto !important"
 };
@@ -662,11 +670,24 @@ function applyStudentPicture(content, src, options) {
     if (opts.fit !== false) {
       const before = next;
       next = setTagStyle(next, STUDENT_IMAGE_STYLE);
+      next = setTagAttribute(next, "width", PICTURE_WIDTH);
+      next = setTagAttribute(next, "height", PICTURE_HEIGHT);
       if (next !== before) changed = true;
     }
     return next;
   });
   return { content: out, found: true, changed };
+}
+
+/* Two links show the same picture: the same address, or the same Drive file
+   with another width (=w400 against =w1200). */
+function samePhoto(a, b) {
+  const left = text(a);
+  const right = text(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const leftId = driveFileId(left);
+  return !!leftId && leftId === driveFileId(right);
 }
 
 function removeTagAttribute(tag, name) {
@@ -709,7 +730,7 @@ function applyLogo(content, logoUrl, options) {
   const out = content.replace(LOGO_TAG, (tag) => {
     let next = tag;
     const current = getTagAttribute(next, "src");
-    if (opts.photo && current === opts.photo) {
+    if (opts.photo && samePhoto(current, opts.photo)) {
       overwritten = true;
       if (logoUrl) {
         next = setTagAttribute(next, "src", logoUrl);
@@ -881,6 +902,8 @@ module.exports = {
   DEFAULT_PHOTO_WIDTH,
   TABS,
   MONTHS,
+  PICTURE_WIDTH,
+  PICTURE_HEIGHT,
   STUDENT_IMAGE_STYLE,
   fail,
   text,
@@ -914,6 +937,7 @@ module.exports = {
   formatGrade,
   driveFileId,
   normalizePhoto,
+  samePhoto,
   esc,
   unesc,
   getTagAttribute,
