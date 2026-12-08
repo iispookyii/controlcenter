@@ -1,0 +1,264 @@
+/* The list of a new batch (api/_intake.js, api/_xlsx.js): the CSV and Excel
+   file the staff upload, the registration sheet, and what is still missing
+   before a poster can be made. Pure functions, no network.
+   Run with:  node --test tests/*.test.js */
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..");
+const intake = require(path.join(ROOT, "api/_intake.js"));
+const { readXlsx, entries } = require(path.join(ROOT, "api/_xlsx.js"));
+
+const fx = require("./intake-fixture.js");
+const { HEADERS, csv, csvRow, REG_HEADERS, regRow, REG_ROWS: REG, xlsx, zip } = fx;
+
+/* ---------- the uploaded file ---------- */
+
+test("a CSV list is read: quoted commas, CRLF, a byte-order mark and blank lines", () => {
+  const text = "\uFEFF" + csv([
+    { "SOURCE EMAIL": "castro.mpe@gmail.com", "FIRST NAME": "Mabelle Princess", "MIDDLE NAME": "N/A", "LAST NAME": "Castro",
+      "FULL NAME": "Castro, Mabelle Princess", COURSE: "B.S. IN ACCOUNTANCY", SCHOOL: "Divine Word College",
+      ADDRESS: "San Jose, Occidental Mindoro", "2X2": "https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP",
+      CONSENT: "YES", PROGRAM: "NCB", BATCH: 153 },
+    {},
+    { "SOURCE EMAIL": "abo.khatrisse@gmail.com", "FIRST NAME": "Khatrisse Joy", "LAST NAME": "Abo", CONSENT: "Yes", PROGRAM: "CBLP", BATCH: "01" }
+  ]) + "\r\n";
+  const file = intake.readList({ filename: "NCB 153.csv", text });
+  assert.equal(file.kind, "csv");
+  const list = intake.listFromRows(file.rows);
+  assert.deepEqual(Object.keys(list.fields), intake.LIST_FIELDS.map(f => f.key));
+  assert.equal(list.rows.length, 2, "the blank line is not a student");
+  assert.equal(list.rows[0].line, 2);
+  assert.equal(list.rows[0].fullName, "Castro, Mabelle Princess");
+  assert.equal(list.rows[0].address, "San Jose, Occidental Mindoro");
+  assert.equal(list.rows[0].batch, "153");
+  assert.equal(list.rows[1].line, 4);
+  assert.equal(list.rows[1].batch, "01");
+});
+
+test("a list separated by semicolons or tabs is read too", () => {
+  for (const [sep, name] of [[";", "excel.csv"], ["\t", "tab.txt"]]) {
+    const text = HEADERS.join(sep) + "\n" + ["a@b.co", "Juan", "", "Cruz", "", "", "", "", "", "", "YES", "", "NCB", "1"].join(sep);
+    const list = intake.listFromRows(intake.readList({ filename: name, text }).rows);
+    assert.equal(list.rows.length, 1, name);
+    assert.equal(list.rows[0].sourceEmail, "a@b.co", name);
+    assert.equal(list.rows[0].lastName, "Cruz", name);
+  }
+});
+
+test("the header is found by its column names, not by its position", () => {
+  const rows = [
+    ["NCB BATCH 153 — list of examinees"],
+    ["", "", ""],
+    ["Email", "Surname", "Given name", "Program", "Batch", "Picture"],
+    ["castro.mpe@gmail.com", "Castro", "Mabelle Princess", "NCB", "153", "1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP"],
+    ["abo.khatrisse@gmail.com", "Abo", "Khatrisse Joy", "CBLP", "01", ""]
+  ];
+  const list = intake.listFromRows(rows);
+  assert.equal(list.rows.length, 2);
+  assert.deepEqual(list.fields, { sourceEmail: 0, lastName: 1, firstName: 2, program: 3, batch: 4, photo: 5 });
+  assert.equal(list.rows[0].line, 4);
+  assert.equal(list.rows[1].firstName, "Khatrisse Joy");
+  assert.deepEqual(intake.listFromRows([["Name", "Course"], ["x", "y"]]).rows, [], "two unknown columns are not a header");
+});
+
+test("a list with only an e-mail column is accepted; the other columns are missing", () => {
+  const list = intake.listFromRows(intake.readList({ filename: "emails.csv", text: "EMAIL\na@b.co\nc@d.co\n" }).rows);
+  assert.equal(list.rows.length, 2);
+  assert.deepEqual(list.fields, { sourceEmail: 0 });
+  assert.equal(list.rows[0].program, "");
+});
+
+test("an .xlsx file is read: shared strings, inline text, numbers, TRUE/FALSE and the first sheet", () => {
+  const rows = [
+    HEADERS,
+    ["castro.mpe@gmail.com", "Mabelle Princess", "N/A", "Castro", "", "", "B.S. IN ACCOUNTANCY", "Divine Word College", "San Jose", "1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP", true, "", "NCB", 153],
+    ["abo.khatrisse@gmail.com", "Khatrisse Joy", "", "Abo", "", "", "", "", "", "", false, "", "CBLP", "01"]
+  ];
+  for (const options of [{ sheetName: "Batch 153" }, { deflate: true }, { inline: true }]) {
+    const file = intake.readList({ filename: "list.xlsx", base64: xlsx(rows, options).toString("base64") });
+    assert.equal(file.kind, "xlsx");
+    assert.equal(file.sheetName, options.sheetName || "Sheet1");
+    const list = intake.listFromRows(file.rows);
+    assert.equal(list.rows.length, 2, JSON.stringify(options));
+    assert.equal(list.rows[0].sourceEmail, "castro.mpe@gmail.com");
+    assert.equal(list.rows[0].consent, "TRUE");
+    assert.equal(list.rows[0].batch, "153");
+    assert.equal(list.rows[1].consent, "FALSE");
+    assert.equal(list.rows[1].batch, "01");
+  }
+  assert.equal(entries(xlsx(rows)).size, 5);
+  assert.equal(readXlsx(xlsx(rows)).rows[1][0], "castro.mpe@gmail.com");
+});
+
+test("a file that is not a workbook is refused with a plain message", () => {
+  assert.throws(() => readXlsx(Buffer.from("this is not a spreadsheet at all, just some text")), /not an \.xlsx workbook/);
+  assert.throws(() => readXlsx(Buffer.alloc(4)), /not an \.xlsx workbook/);
+  assert.throws(() => intake.readList({ filename: "list.xlsx", base64: Buffer.from("PK\u0003\u0004 not really a zip").toString("base64") }), /not an \.xlsx workbook|damaged|compression/);
+  assert.throws(() => intake.readList({}), /No file was uploaded/);
+});
+
+/* ---------- the registration sheet ---------- */
+
+test("the columns of the registration sheet are found by how their questions start", () => {
+  const cols = intake.findRegistrationColumns(REG_HEADERS);
+  assert.deepEqual(cols, { timestamp: 0, email: 1, program: 2, firstName: 4, middleName: 5, lastName: 6, eligibility: 7,
+    course: 8, school: 9, address: 10, photo: 14, consent: 15 });
+  assert.equal(intake.registrationHeaderRow(REG), 0);
+  assert.equal(intake.registrationHeaderRow([["Notes"], ["nothing here"]]), -1);
+});
+
+test("the registration sheet is indexed by e-mail; the legend row is not a student", () => {
+  const index = intake.indexRegistration([{ title: "Mga Tugon sa Form 1", rows: REG }, { title: "Notes", rows: [["Notes"], ["no e-mail column"]] }]);
+  assert.equal(index.rows, 3);
+  assert.deepEqual(index.tabs, [{ title: "Mga Tugon sa Form 1", rows: 3 }]);
+  assert.deepEqual([...index.byEmail.keys()], ["castro.mpe@gmail.com", "abo.khatrisse@gmail.com", "old.entry@gmail.com"]);
+  const castro = index.byEmail.get("castro.mpe@gmail.com");
+  assert.equal(castro.row, 3);
+  assert.equal(castro.school, "Divine Word College of San Jose");
+  assert.equal(castro.address, "San Jose, Occidental Mindoro");
+  assert.equal(castro.photo, "https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
+  assert.equal(castro.consent, "YES");
+  assert.equal(castro.eligibility, "None");
+});
+
+test("an e-mail that is listed twice takes the later registration", () => {
+  const later = regRow({ Timestamp: "9/1/2026 08:00:00", "Email Address": "castro.mpe@gmail.com", "First Name": "Mabelle", "Last Name": "Castro",
+    Course: "B.S. IN ACCOUNTANCY", "College/University": "Divine Word College of San Jose" });
+  const index = intake.indexRegistration([{ title: "Form 2", rows: [REG_HEADERS, later] }, { title: "Form 1", rows: REG }]);
+  assert.deepEqual(index.duplicates, ["castro.mpe@gmail.com"]);
+  assert.equal(index.byEmail.get("castro.mpe@gmail.com").firstName, "Mabelle");
+  assert.equal(index.byEmail.get("castro.mpe@gmail.com").tab, "Form 2");
+  const stamps = intake.indexRegistration([{ title: "Form 2", rows: [REG_HEADERS, later] }, { title: "Form 1", rows: REG }]);
+  assert.equal(stamps.byEmail.get("castro.mpe@gmail.com").timestamp, "9/1/2026 08:00:00");
+});
+
+/* ---------- the list and the registration sheet together ---------- */
+
+test("the list wins over the registration sheet; what it leaves blank is taken from there", () => {
+  const index = intake.indexRegistration([{ title: "Mga Tugon sa Form 1", rows: REG }]);
+  const list = intake.listFromRows(intake.readList({
+    filename: "list.csv",
+    text: csv([
+      { "SOURCE EMAIL": "castro.mpe@gmail.com", PROGRAM: "NCB", BATCH: "153", "2X2": "https://drive.google.com/file/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy/view" },
+      { "SOURCE EMAIL": "ABO.KHATRISSE@gmail.com", PROGRAM: "CBLP", BATCH: "01" }
+    ])
+  }).rows);
+  const merged = intake.mergeList(list.rows, index);
+  assert.equal(merged.students.length, 2);
+  assert.equal(merged.blocked.length, 0);
+
+  const [castro, abo] = merged.students;
+  assert.equal(castro.fullName, "Mabelle Princess Castro", "built from the registration sheet");
+  assert.equal(castro.displayName, "MABELLE PRINCESS CASTRO");
+  assert.equal(castro.eligibility, "", "\"None\" is not a title");
+  assert.equal(castro.course, "B.S. IN ACCOUNTANCY", "the leading space of the sheet is gone");
+  assert.equal(castro.photoFileId, "1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy", "the link of the list is the picture");
+  assert.equal(castro.photoUrl, "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w400");
+  assert.deepEqual(castro.warnings, [], "a picture link in the list needs no warning");
+
+  assert.equal(abo.sourceEmail, "abo.khatrisse@gmail.com", "e-mail addresses are compared in lower case");
+  assert.equal(abo.displayName, "KHATRISSE JOY U. ABO");
+  assert.equal(abo.eligibility, "National Certified Bookkeeper");
+  assert.equal(abo.school, "UP");
+  assert.equal(abo.photoFileId, "1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm");
+  assert.deepEqual(abo.warnings.map(w => w.code), ["photo_from_registration"]);
+  assert.equal(abo.warnings[0].blocking, false);
+});
+
+test("a student who cannot get a poster is blocked and says why", () => {
+  const index = intake.indexRegistration([{ title: "Mga Tugon sa Form 1", rows: REG }]);
+  const list = intake.listFromRows(intake.readList({
+    filename: "list.csv",
+    text: csv([
+      { "SOURCE EMAIL": "nobody@gmail.com", "FIRST NAME": "No", "LAST NAME": "Body", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" },
+      { "SOURCE EMAIL": "castro.mpe@gmail.com", "2X2": "not a link", CONSENT: "NO", PROGRAM: "NCB", BATCH: "153" },
+      { "SOURCE EMAIL": "abo.khatrisse@gmail.com", "2X2": "not a link", CONSENT: "YES", PROGRAM: "CBLP", BATCH: "01" },
+      { "FIRST NAME": "No", "LAST NAME": "Email", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" },
+      { "SOURCE EMAIL": "not-an-email", "FIRST NAME": "Bad", "LAST NAME": "Email", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" },
+      { "SOURCE EMAIL": "old.entry@gmail.com", "FIRST NAME": "Old", "LAST NAME": "Entry", "2X2": "1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP", CONSENT: "YES", REMARKS: "DONT POST", PROGRAM: "NCB", BATCH: "153" },
+      { "SOURCE EMAIL": "castro.mpe@gmail.com", "LAST NAME": "Castro", "2X2": "https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP", CONSENT: "YES", PROGRAM: "NCB" }
+    ])
+  }).rows);
+  const merged = intake.mergeList(list.rows, index);
+  const codes = merged.students.map(s => s.warnings.filter(w => w.blocking).map(w => w.code));
+  assert.deepEqual(codes, [
+    ["not_found", "no_photo"],
+    ["no_consent"],
+    [],
+    ["no_email", "no_photo"],
+    ["bad_email", "no_photo"],
+    ["no_photo", "dont_post"],
+    []
+  ]);
+  assert.deepEqual(merged.students.map(s => s.blocked), [true, true, false, true, true, true, false]);
+  assert.deepEqual(merged.students[1].warnings.map(w => w.code), ["photo_not_drive", "no_consent"]);
+  assert.equal(merged.students[1].photoFileId, "1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP", "the picture of the registration form is used instead");
+  assert.deepEqual(merged.students[6].warnings.map(w => w.code), ["no_batch"]);
+  assert.equal(merged.ready.length, 2);
+  assert.equal(merged.blocked.length, 5);
+});
+
+test("the name of a poster: FIRST NAME M. LAST NAME, without a middle name that does not apply", () => {
+  assert.equal(intake.displayName({ firstName: "Liny", middleName: "Oclarit", lastName: "Ysita" }), "LINY O. YSITA");
+  assert.equal(intake.displayName({ firstName: "Mabelle Princess", middleName: "N/A", lastName: "Castro" }), "MABELLE PRINCESS CASTRO");
+  assert.equal(intake.displayName({ firstName: "Khatrisse Joy", middleName: "", lastName: "Abo" }), "KHATRISSE JOY ABO");
+  assert.equal(intake.displayName({ fullName: "Castro, Mabelle Princess" }), "CASTRO, MABELLE PRINCESS");
+  assert.equal(intake.fullNameOf({ firstName: "Liny", middleName: "none", lastName: "Ysita" }), "Liny Ysita");
+});
+
+test("a Drive link or a Sheets link gives its id", () => {
+  assert.equal(intake.driveFileId("https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP"), "1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
+  assert.equal(intake.driveFileId("https://drive.google.com/file/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm/view?usp=sharing"), "1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm");
+  assert.equal(intake.driveFileId("https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w400"), "1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy");
+  assert.equal(intake.driveFileId("1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy"), "", "a bare id is not a link");
+  assert.equal(intake.driveFileId("not a link"), "");
+  assert.equal(intake.sheetIdFrom("https://docs.google.com/spreadsheets/d/1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk/edit#gid=0"), "1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk");
+  assert.equal(intake.sheetIdFrom("1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk"), "1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk");
+  assert.equal(intake.sheetIdFrom("not a sheet"), "");
+});
+
+/* ---------- the INTAKE tab ---------- */
+
+test("the INTAKE tab is read back by its headers", () => {
+  const values = [
+    intake.INTAKE_HEADERS,
+    ["castro.mpe@gmail.com", "Mabelle Princess", "N/A", "Castro", "Mabelle Princess Castro", "", "B.S. IN ACCOUNTANCY", "Divine Word College",
+      "San Jose", "https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP", "YES", "", "NCB", "153", "Dec 8, 2026 4:15 PM", "management@actinst.com"],
+    [],
+    ["nobody@gmail.com", "No", "", "Body", "No Body", "", "", "", "", "", "YES", "", "NCB", "153", "Dec 8, 2026 4:15 PM", "management@actinst.com",
+      "NO BODY, NCB", "1234567890", "Published", "https://www.acti-passers.com/p/no-body-ncb.html", "", "", "DONE", "", "", "DONE", "PASSED", "Dec 9, 2026", "SENT", "Dec 9, 2026"]
+  ];
+  const parsed = intake.parseIntake(values);
+  assert.equal(parsed.rows.length, 2, "the empty row is skipped");
+  assert.equal(parsed.columns.sourceEmail, 0);
+  assert.equal(parsed.columns.photo, 9);
+  assert.equal(parsed.columns.addedAt, 14);
+  assert.equal(parsed.columns.titleName, 16);
+  assert.equal(parsed.columns.emailAt, 29);
+  const [castro, nobody] = parsed.rows;
+  assert.equal(castro.row, 2);
+  assert.equal(castro.addedBy, "management@actinst.com");
+  assert.equal(castro.displayName, "MABELLE PRINCESS CASTRO");
+  assert.equal(castro.photoFileId, "1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
+  assert.deepEqual(castro.warnings, []);
+  assert.equal(nobody.row, 4);
+  assert.equal(nobody.titleName, "NO BODY, NCB");
+  assert.equal(nobody.pageId, "1234567890");
+  assert.equal(nobody.result, "PASSED");
+  assert.equal(nobody.emailStatus, "SENT");
+  assert.deepEqual(nobody.warnings.map(w => w.code), ["no_photo"]);
+  assert.equal(nobody.blocked, true);
+});
+
+test("the same student is the same e-mail, program and batch", () => {
+  const a = { sourceEmail: "Castro.MPE@gmail.com", program: "ncb", batch: "153" };
+  assert.equal(intake.intakeKey(a), intake.intakeKey({ sourceEmail: "castro.mpe@gmail.com ", program: "NCB", batch: " 153" }));
+  assert.notEqual(intake.intakeKey(a), intake.intakeKey({ ...a, batch: "154" }));
+  const values = intake.intakeValues({ sourceEmail: "a@b.co", firstName: "Juan", lastName: "Cruz", program: "NCB", batch: 153 }, "Dec 8, 2026 4:15 PM", "x@y.z");
+  assert.equal(values.length, 16);
+  assert.deepEqual(values.slice(0, 4), ["a@b.co", "Juan", "", "Cruz"]);
+  assert.deepEqual(values.slice(12), ["NCB", "153", "Dec 8, 2026 4:15 PM", "x@y.z"]);
+});

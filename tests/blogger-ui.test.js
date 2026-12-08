@@ -95,7 +95,11 @@ function load(options) {
         }
         return { ok: true, ...(payload.action === "update_details" ? { processed: 1, remaining: 0, nextCursor: 2, results: [] } : {}) };
       },
-      bloggerPages: async (q) => ({ total: 8, found: 1, pages: [{ title: "HANNY JOY R. AGUILA, CBLP", program: "CBLP", pageStatus: "Published", email: "hannyaguila07@gmail.com", url: "https://www.acti-passers.com/p/hanny-joy-r-aguila-cblp.html" }] })
+      bloggerPages: async (q) => ({ total: 8, found: 1, pages: [{ title: "HANNY JOY R. AGUILA, CBLP", program: "CBLP", pageStatus: "Published", email: "hannyaguila07@gmail.com", url: "https://www.acti-passers.com/p/hanny-joy-r-aguila-cblp.html" }] }),
+      bloggerIntake: async () => {
+        if (opts.intakeFails) throw new Error("The INTAKE tab could not be read.");
+        return opts.intake || { ok: true, exists: false, tab: "INTAKE", total: 0, ready: 0, blocked: 0, rows: [] };
+      }
     }
   };
   context.window = context;
@@ -108,7 +112,8 @@ function load(options) {
   const deps = {
     api: context.__api,
     showToast: (text, kind) => toasts.push({ text, kind }),
-    paintDrafts: (box) => { box.innerHTML = "<div>drafts here</div>"; }
+    paintDrafts: (box) => { box.innerHTML = "<div>drafts here</div>"; },
+    readFile: async (file) => ({ filename: (file && file.name) || "list", base64: "U09VUkNFIEVNQUlM" })
   };
   api._test.setDeps(deps);
 
@@ -128,12 +133,12 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 /* ---------- the page ---------- */
 
-test("the page opens on Overview with the nine tabs and the numbers of the workbook", async () => {
+test("the page opens on Overview with the ten tabs and the numbers of the workbook", async () => {
   const t = load();
   await t.api.mount(t.root, t.deps);
   await settle();
   const html = t.root.innerHTML;
-  for (const label of ["Overview", "Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts", "Setup"]) {
+  for (const label of ["Overview", "New Batch", "Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts", "Setup"]) {
     assert.ok(html.includes(">" + label + "<") || html.includes("<span>" + label + "</span>"), label);
   }
   assert.match(html, /Blogger Automation/);
@@ -168,6 +173,131 @@ test("a tab opens on a click; the Drafts tab is painted by js/app.js", async () 
   assert.match(t.root.innerHTML, /contributor/);
   assert.match(t.root.innerHTML, /In production/);
   assert.match(t.root.innerHTML, /control-center@automatic-vent-516723-r1\.iam\.gserviceaccount\.com/);
+});
+
+/* ---------- New Batch ---------- */
+
+const CHECK = {
+  ok: true, dryRun: true, total: 3, ready: 2, blocked: 1,
+  file: { name: "list.csv", kind: "csv", sheetName: "", students: 3, missingColumns: [] },
+  registration: { sheetId: "1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk", tabs: [{ title: "Mga Tugon sa Form 1", rows: 3 }], rows: 3, duplicates: [] },
+  students: [
+    { line: 2, sourceEmail: "castro.mpe@gmail.com", fullName: "Mabelle Princess Castro", displayName: "MABELLE PRINCESS CASTRO",
+      program: "NCB", batch: "153", course: "B.S. IN ACCOUNTANCY", school: "Divine Word College of San Jose",
+      photoUrl: "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400", consentYes: true, blocked: false,
+      warnings: [{ code: "photo_from_registration", text: "No picture link in the list; the picture the student uploaded is used", blocking: false }] },
+    { line: 3, sourceEmail: "x@gmail.com", fullName: "<script>alert(1)</script>", displayName: "<script>alert(1)</script>",
+      program: "CBLP", batch: "01", course: "", school: "", photoUrl: "", consentYes: true, blocked: false, warnings: [] },
+    { line: 4, sourceEmail: "nobody@gmail.com", fullName: "No Body", displayName: "NO BODY", program: "NCB", batch: "153",
+      course: "", school: "", photoUrl: "", consentYes: true, blocked: true,
+      warnings: [{ code: "not_found", text: "Not in the registration sheet", blocking: true }, { code: "no_photo", text: "No 2x2 picture", blocking: true }] }
+  ]
+};
+const SAVED = { ...CHECK, dryRun: false, created: true, saved: 3, firstRow: 2, lastRow: 4, skipped: [] };
+const reply = (payload) => (payload.action === "intake_save" ? SAVED : CHECK);
+
+test("New Batch: a file is checked first, and only a confirmed list is saved", async () => {
+  const t = load({ reply });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  assert.match(t.root.innerHTML, /The workbook has no INTAKE tab yet/);
+  assert.match(t.root.innerHTML, /SOURCE EMAIL, FIRST NAME, MIDDLE NAME/);
+
+  t.click({ "data-act": "intake-check" });
+  assert.match(t.root.innerHTML, /Choose the CSV or Excel file of the students first/);
+  assert.equal(t.calls.length, 0, "nothing is sent without a file");
+
+  t.api._test.CHANGES["intake-file"]({ files: [{ name: "list.csv" }] });
+  await settle();
+  assert.match(t.root.innerHTML, /list\.csv is ready/);
+
+  t.click({ "data-act": "intake-check" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "intake_check", file: { filename: "list.csv", base64: "U09VUkNFIEVNQUlM" }, program: "", batch: "" });
+  const html = t.root.innerHTML;
+  assert.match(html, /3 students/);
+  assert.match(html, /2 ready/);
+  assert.match(html, /1 need fixing/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /NEEDS FIXING/);
+  assert.match(html, /Not in the registration sheet/);
+  assert.match(html, /Registration sheet: 3 student\(s\) in 1 tab\(s\)/);
+  assert.match(html, /Nothing was written yet/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+
+  t.click({ "data-act": "intake-save" });
+  await settle();
+  assert.equal(t.confirms[0], "Save 3 student(s) to the INTAKE tab of the workbook?");
+  assert.equal(t.calls[1].action, "intake_save");
+  assert.equal(t.calls[1].file.filename, "list.csv");
+  assert.match(t.root.innerHTML, /<strong>3<\/strong> row\(s\) written to the INTAKE tab \(rows 2–4\)/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="intake-save"/, "a saved list cannot be saved again");
+  assert.match(t.toasts[t.toasts.length - 1].text, /3 student\(s\) saved to INTAKE/);
+});
+
+test("New Batch: a list is not saved when the confirmation is refused", async () => {
+  const t = load({ reply, confirm: false });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  t.api._test.CHANGES["intake-file"]({ files: [{ name: "list.csv" }] });
+  await settle();
+  t.click({ "data-act": "intake-check" });
+  await settle();
+  t.click({ "data-act": "intake-save" });
+  await settle();
+  assert.equal(t.calls.length, 1, "only the check was sent");
+  assert.match(t.root.innerHTML, /data-act="intake-save"/);
+});
+
+test("New Batch: the students who need fixing can be listed on their own", async () => {
+  const t = load({ reply });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  t.api._test.CHANGES["intake-file"]({ files: [{ name: "list.csv" }] });
+  await settle();
+  t.click({ "data-act": "intake-check" });
+  await settle();
+  t.api._test.CHANGES["intake-blocked"]({ checked: true });
+  const only = t.node("blIntakeTable").innerHTML;
+  assert.match(only, /NO BODY/);
+  assert.doesNotMatch(only, /MABELLE PRINCESS CASTRO/);
+  t.api._test.CHANGES["intake-blocked"]({ checked: false });
+  assert.match(t.node("blIntakeTable").innerHTML, /MABELLE PRINCESS CASTRO/);
+  t.click({ "data-act": "intake-clear" });
+  assert.match(t.root.innerHTML, /no file chosen/);
+});
+
+test("New Batch: the INTAKE tab is listed, with the number of students who need fixing on the tab", async () => {
+  const rows = [
+    { row: 4, sourceEmail: "nobody@gmail.com", fullName: "No Body", displayName: "NO BODY", program: "NCB", batch: "153", course: "", school: "",
+      photoUrl: "", consentYes: true, blocked: true, warnings: [{ code: "no_photo", text: "No 2x2 picture", blocking: true }], addedAt: "Dec 8, 2026 4:15 PM" },
+    { row: 2, sourceEmail: "castro.mpe@gmail.com", fullName: "Mabelle Princess Castro", displayName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153",
+      course: "B.S. IN ACCOUNTANCY", school: "Divine Word College of San Jose", photoUrl: "https://lh3.googleusercontent.com/d/1ihw=w400",
+      consentYes: true, blocked: false, warnings: [], addedAt: "Dec 8, 2026 4:15 PM" }
+  ];
+  const t = load({ intake: { ok: true, exists: true, tab: "INTAKE", total: 2, ready: 1, blocked: 1, rows } });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  const html = t.root.innerHTML;
+  assert.match(html, /2 student\(s\) in INTAKE: 1 ready, 1 need fixing/);
+  assert.match(html, /<span>New Batch<\/span><span class="badge badge-warning">1<\/span>/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /NO BODY/);
+  assert.match(html, /No 2x2 picture/);
+
+  const failing = load({ intakeFails: true });
+  await failing.api.mount(failing.root, failing.deps);
+  await settle();
+  failing.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  assert.match(failing.root.innerHTML, /The INTAKE tab could not be read/);
 });
 
 /* ---------- Update Details ---------- */

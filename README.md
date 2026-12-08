@@ -33,8 +33,9 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/_lock.js` | Short-lived lease, so two requests never create the same ticket twice |
 | `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |
 | `js/apiClient.js` | API fetch client with localStorage fallback (works offline) |
-| `js/blogger.js`, `css/blogger.css` | Blogger Automation: the nine tabs of the module |
+| `js/blogger.js`, `css/blogger.css` | Blogger Automation: the ten tabs of the module |
 | `api/blogger.js`, `api/_blogger.js` | Blogger Automation: the route and its helpers (no network in the helpers) |
+| `api/_intake.js`, `api/_xlsx.js` | Blogger Automation, New Batch: the uploaded list (CSV or .xlsx, no dependency), the registration sheet lookup and the `INTAKE` tab |
 | `js/concernsReport.js` | Student Concerns **Report** tab: KPI per staff (complexity + urgency points), the lists for a date range, and the PDF |
 | `js/pdf.js` | Minimal PDF writer with no dependencies: headings, paragraphs, summary cards and tables that break across pages |
 | `vercel.json` | Routes `/api/*` to serverless functions |
@@ -199,7 +200,7 @@ If Google answers `unauthorized_client` here, the service account's Client ID wi
 | `GOOGLE_OAUTH_CLIENT_ID` | Client ID of the OAuth web client — e-mail |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | Client secret of the OAuth web client — e-mail |
 | `GOOGLE_OAUTH_REFRESH_TOKEN` | from `/api/google/connect?key=<CRON_SECRET>` (step 3.5) — e-mail, Blogger pages, Sheets, Drive |
-| `BLOGGER_SHEET_ID`, `BLOGGER_BLOG_ID`, `BLOGGER_PHOTO_FOLDER_ID`, `BLOGGER_PHOTO_WIDTH`, `BLOGGER_LOGO_URL`, `BLOGGER_ALLOW_OTHER_PHOTOS` | optional; see [Blogger Automation](#blogger-automation) |
+| `BLOGGER_SHEET_ID`, `BLOGGER_BLOG_ID`, `BLOGGER_PHOTO_FOLDER_ID`, `BLOGGER_PHOTO_WIDTH`, `BLOGGER_LOGO_URL`, `BLOGGER_ALLOW_OTHER_PHOTOS`, `BLOGGER_REGISTRATION_SHEET_ID` | optional; see [Blogger Automation](#blogger-automation) |
 | `GOOGLE_OAUTH_REDIRECT_URI` | optional; defaults to `<this site>/api/google/callback` |
 | `CONCERNS_PUBLIC_URL` | the public address of this system, e.g. `https://controlcenter-kappa.vercel.app` — used for the upload links |
 | `CONCERNS_DRIVE_FOLDER_ID` | optional; the proofs folder (defaults to the ACTI folder) |
@@ -225,13 +226,14 @@ The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel 
 
 ### Blogger Automation
 
-`api/blogger.js` (the route) + `api/_blogger.js` (the helpers) + `js/blogger.js` (the page). Admins only. The page has nine tabs, and nothing is written to a page or to the workbook without a preview or a confirmation first.
+`api/blogger.js` (the route) + `api/_blogger.js` and `api/_intake.js` (the helpers) + `js/blogger.js` (the page). Admins only. The page has ten tabs, and nothing is written to a page or to the workbook without a preview or a confirmation first.
 
 The record is the workbook **"ACTI BLOGGER WORKBOOK"** (https://docs.google.com/spreadsheets/d/1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw/edit): a copy of "ACTI INTAKE PHASE 1" that management@actinst.com owns, with the same tabs (`BLOG UPDATES`, `BLOG DATES`, `FOR BLOGGER`, `PROGRAM`, `SETTINGS`, `LOG`). Google does not allow an ownership transfer from a Gmail account to a Workspace account, so the copy takes its place. The form or script that adds students to `BLOG UPDATES` must write to the copy; the original stays as it was.
 
 | Tab | What it does |
 |---|---|
 | Overview | What is connected, how many rows are waiting, how many are incomplete |
+| New Batch | The list of a new batch: upload a CSV or Excel file, look every student up in the registration sheet, see who is ready and who is not, then save the rows to the `INTAKE` tab |
 | Update Details | Pushes the picture, membership number, final grade and password of the `BLOG UPDATES` rows to their pages (at most 40 rows per request; the page continues by itself) |
 | Passwords | Fills `PASSWORD` with the Del123 rule: the first three letters of the last name + the last three characters of the membership number (`DELA CRUZ` + `ABC123` → `Del123`) |
 | Update Dates | `SINCE`, `VALID UNTIL` and `DATE OF MEMBERSHIP` of the pages of one batch of `BLOG DATES`; `VALID UNTIL` defaults to `SINCE` + 2 years |
@@ -242,6 +244,7 @@ The record is the workbook **"ACTI BLOGGER WORKBOOK"** (https://docs.google.com/
 | Setup | The settings and how to connect Google |
 
 - **Google access.** Everything runs as the connected account (`GOOGLE_OAUTH_REFRESH_TOKEN`): the pages are edited with it, and the workbook and the picture folder are read and written with it, so both must be shared with management@actinst.com as Editor. The service account is not used unless `BLOGGER_ALLOW_SERVICE_ACCOUNT=1` is set. The connected account must be an **Admin** of the blog (Blogger → Settings → Permissions → Blog admins and authors). An Author — called "contributor" in some screens — may only edit the posts it created itself, and the passer pages were created by another account. The token needs four scopes — `gmail.send`, `blogger`, `drive`, `spreadsheets`. A token issued for `gmail.send` alone cannot edit pages: the module then says that Blogger is not connected, and the Student Concerns e-mails keep working. Run `/api/google/connect?key=<CRON_SECRET>` again to get a token with all four.
+- **New Batch (the list of students).** The file has one student per row and the columns `SOURCE EMAIL, FIRST NAME, MIDDLE NAME, LAST NAME, FULL NAME, ELIGIBILITY, COURSE, SCHOOL, ADDRESS, 2X2, CONSENT, REMARKS, PROGRAM, BATCH`; the header is found by its names, so a title row above it is fine, and a list that has only the e-mail column works. Every student is looked up in the registration sheet ("ACTI ONLINE REGISTRATION V2 (Mga Tugon)", shared with management@actinst.com) by e-mail address; the legend row under the header there is not a student, and an e-mail that is listed twice takes the later registration. What the list leaves blank is taken from the registration sheet. The picture is the Google Drive link in `2X2`; when the list has none, the picture the student uploaded in the registration form is used and the row says so. A student is listed as **needs fixing** when there is no e-mail, no registration, no name, no picture, no consent to post, or the remarks say not to post. "Check list" writes nothing; "Save to INTAKE" creates the `INTAKE` tab the first time and skips a student whose e-mail, program and batch are already there.
 - **Page password.** It is written in the script of the page itself, so anyone can read it with "View page source". It keeps casual visitors out; it does not protect the membership number.
 - **Pictures.** A picture that is not shared with "anyone with the link" does not show on the public page. A file that could belong to two students, and a student that matches two files, are never guessed: the tab lists them for a choice. A file whose name says not to post it (`… - DONT POST.jpg`) is never paired. The folder that is scanned and every folder inside it are read, because the posters are kept as program folder → batch folder → picture. On the page the picture sits in a 1200×630 box that follows the width of the tab, the way the old Apps Script showed it.
 - **Certification logo.** The logo is never replaced with the student's picture. A logo that already shows the student's picture (left behind by an older run) loses the picture's `width`, `height` and size styles, and gets `BLOGGER_LOGO_URL` back when that variable is set.
@@ -253,6 +256,7 @@ The record is the workbook **"ACTI BLOGGER WORKBOOK"** (https://docs.google.com/
 | `BLOGGER_BLOG_ID` | `7849997954804289339` |
 | `BLOGGER_PHOTO_FOLDER_ID` | `1trMQEVH7ceOpOwj4r69hFFh-IVfAghu6` — "POSTER PASSERS PER PROGRAM" in the Drive of management@actinst.com |
 | `BLOGGER_PHOTO_WIDTH` | `400` |
+| `BLOGGER_REGISTRATION_SHEET_ID` | `1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk` — "ACTI ONLINE REGISTRATION V2 (Mga Tugon)" |
 | `BLOGGER_LOGO_URL` | not set — the logo that is already on the page is kept; set it to put the right logo back on a page whose logo shows the student's picture |
 | `BLOGGER_ALLOW_OTHER_PHOTOS` | not set — a picture that is not in Drive is not pushed to the page |
 | `BLOGGER_ALLOW_SERVICE_ACCOUNT` | not set — the service account never reads the workbook or Drive; `1` allows it as a fallback when the connected account cannot |

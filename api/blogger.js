@@ -17,6 +17,9 @@
         { action: "apply_photos", picks: [{ row, fileId }] }
         { action: "make_photo_public", fileId }
         { action: "make_photos_public", fileIds: [fileId] }  (up to 100 at a time)
+        { action: "intake_check", file: { filename, base64 }, program?, batch? }
+        { action: "intake_save",  file: { filename, base64 }, program?, batch? }
+   GET  /api/blogger?view=intake          -> the INTAKE tab (the list of a new batch)
 
    What this replaces: the Apps Script "ACTI CONTROL CENTER" (Code.gs), plus
    UPDATE BLOGGER.txt and DATE UPDATE.txt. Those scripts ran inside a bound
@@ -56,11 +59,15 @@
      BLOGGER_ALLOW_SERVICE_ACCOUNT  "1" lets the service account read the
                                  workbook and Drive when the connected
                                  account cannot (default: never)
+     BLOGGER_REGISTRATION_SHEET_ID registration sheet that the list of a new
+                                 batch is looked up in (default: "ACTI ONLINE
+                                 REGISTRATION V2 (Mga Tugon)")
    ========================================================================== */
 
 const { json, preflight, requireAdmin, readJson, logAudit } = require("./_lib");
 const google = require("./_google");
 const lib = require("./_blogger");
+const intake = require("./_intake");
 
 const TIMEOUT_MS = 20000;
 const CACHE_MS = 20 * 1000;
@@ -135,21 +142,28 @@ async function rawRequest(base, path, { method = "GET", token, body } = {}) {
 /* One implementation per Google product; only the way a token is obtained
    differs between the connected account and the service account. */
 function sheetsOps(token) {
-  const base = () => `/v4/spreadsheets/${encodeURIComponent(sheetId())}`;
+  const base = (id) => `/v4/spreadsheets/${encodeURIComponent(id || sheetId())}`;
   const values = (data) => (Array.isArray(data && data.values) ? data.values : []);
+  const meta = async (id) => (await rawRequest(google.sheetsBase, `${base(id)}?fields=${encodeURIComponent(META_FIELDS)}`, { token: await token() })).sheets || [];
+  const read = async (id, title, range, render) => values(await rawRequest(
+    google.sheetsBase,
+    `${base(id)}/values/${google.encodeRange(title, range)}` +
+      (render
+        ? `?valueRenderOption=${render}&majorDimension=ROWS`
+        : "?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&majorDimension=ROWS"),
+    { token: await token() }
+  ));
   return {
-    meta: async () => (await rawRequest(google.sheetsBase, `${base()}?fields=${encodeURIComponent(META_FIELDS)}`, { token: await token() })).sheets || [],
-    read: async (title, range = "A1:ZZ") => values(await rawRequest(
-      google.sheetsBase,
-      `${base()}/values/${google.encodeRange(title, range)}` +
-        "?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&majorDimension=ROWS",
-      { token: await token() }
-    )),
+    meta: () => meta(),
+    /* another workbook: readIn(id, tab, range, "FORMATTED_STRING") */
+    metaIn: (id) => meta(id),
+    read: (title, range = "A1:ZZ") => read(null, title, range),
+    readIn: (id, title, range, render) => read(id, title, range, render),
     write: async (data, option) => rawRequest(google.sheetsBase, `${base()}/values:batchUpdate`, {
       method: "POST", token: await token(), body: { valueInputOption: option, data }
     }),
     grid: async (title, rows, columns) => {
-      const sheets = await sheetsOps(token).meta();
+      const sheets = await meta();
       const found = sheets.map(s => s.properties || s).find(p => String(p.title) === String(title));
       if (!found) throw lib.fail("missing_tab", `The workbook has no "${title}" tab.`, 409);
       const have = found.gridProperties || {};
@@ -170,7 +184,21 @@ function sheetsOps(token) {
         }
       });
       return true;
-    }
+    },
+    /* a new tab in the ACTI workbook */
+    add: async (title, rows, columns) => rawRequest(google.sheetsBase, `${base()}:batchUpdate`, {
+      method: "POST", token: await token(),
+      body: {
+        requests: [{
+          addSheet: {
+            properties: {
+              title: String(title),
+              gridProperties: { rowCount: Math.max(Number(rows) || 0, 1), columnCount: Math.max(Number(columns) || 0, 1) }
+            }
+          }
+        }]
+      }
+    })
   };
 }
 
@@ -500,6 +528,8 @@ function overview(wb) {
     photoWidth: photoWidth(),
     logoUrl: logoUrl(),
     allowOtherPhotos: allowOtherPhotos(),
+    registrationSheetId: registrationSheetId(),
+    intakeTab: intake.INTAKE_TAB,
     google: {
       sheets: identity.sheets || (google.oauthClient() ? "user" : fallbackIdentity()),
       drive: identity.drive || (google.oauthClient() ? "user" : fallbackIdentity()),
@@ -1009,6 +1039,198 @@ async function makePhotosPublic(body) {
 
 const makePhotoPublic = (body) => makePhotosPublic({ fileIds: [body.fileId] });
 
+/* ---------- a new batch: the list of students ---------- */
+
+/* The staff upload a CSV or Excel list; every student is looked up in the
+   registration sheet by e-mail; the rows are saved in the INTAKE tab of the
+   ACTI workbook, which the poster, page, QR and result steps work from. */
+
+const REGISTRATION_HEAD = "A1:AZ10";
+const LIST_LIMIT = 2000;
+const UPLOAD_LIMIT = 5 * 1024 * 1024;
+const INTAKE_VIEW_LIMIT = 500;
+
+function registrationSheetId(body) {
+  const given = lib.text(body && body.registrationSheetId);
+  if (!given) return env("BLOGGER_REGISTRATION_SHEET_ID", intake.DEFAULT_REGISTRATION_SHEET_ID);
+  const id = intake.sheetIdFrom(given);
+  if (!id) throw lib.fail("invalid_sheet", "That is not a Google Sheets link or id.", 400);
+  return id;
+}
+
+function registrationError(e) {
+  if (e && e.code && e.status && e.code !== "upstream") return e;
+  const status = e && e.status;
+  const said = (e && (e.googleMessage || e.message)) || "no access";
+  if (status === 401 || status === 403 || status === 404) {
+    return lib.fail("registration_not_shared",
+      `The Control Center cannot open the registration sheet (${said}). Share it with ${who("sheets")} as Viewer or Editor, then try again.`, 403);
+  }
+  if (e && e.name === "GmailReauthRequired") return lib.fail("google_reauth_required", e.message, 401);
+  return lib.fail("upstream", `Reading the registration sheet failed: ${said}`, 502);
+}
+
+/* Every response tab of the registration sheet, by e-mail address. Only the
+   columns that are needed are read: the header row first, then the block
+   from the first to the last of those columns. */
+async function loadRegistration(id) {
+  let sheets;
+  try { sheets = await via("sheets", "metaIn", id); }
+  catch (e) { throw registrationError(e); }
+  const tabs = [];
+  for (const sheet of sheets) {
+    const title = lib.text((sheet.properties || sheet).title);
+    if (!title) continue;
+    let head;
+    try { head = await via("sheets", "readIn", id, title, REGISTRATION_HEAD, "FORMATTED_STRING"); }
+    catch (e) { continue; }                       // a chart or a tab that cannot be read as values
+    const headerAt = intake.registrationHeaderRow(head);
+    if (headerAt < 0) continue;
+    const cols = intake.findRegistrationColumns(head[headerAt]);
+    const last = lib.colLetter(Math.max(...Object.values(cols)));
+    let rows;
+    try { rows = await via("sheets", "readIn", id, title, `A${headerAt + 1}:${last}`, "FORMATTED_STRING"); }
+    catch (e) { throw registrationError(e); }
+    tabs.push({ title, rows });
+  }
+  if (!tabs.length) {
+    throw lib.fail("registration_columns",
+      "No tab of the registration sheet has an \"Email Address\" column. Check the link of the registration sheet.", 409);
+  }
+  return intake.indexRegistration(tabs);
+}
+
+/* The uploaded file -> the rows of the list. */
+function readUpload(body) {
+  const file = body && body.file;
+  if (!file || typeof file !== "object") throw lib.fail("no_file", "Choose the CSV or Excel file of the students first.", 400);
+  if (typeof file.base64 === "string" && file.base64.length > UPLOAD_LIMIT) {
+    throw lib.fail("file_too_large", "The file is too large (more than about 3.5 MB). Save the list as CSV and try again.", 413);
+  }
+  let parsed;
+  try { parsed = intake.readList(file); }
+  catch (e) { throw lib.fail("bad_file", e.message || "The file could not be read.", 400); }
+  const list = intake.listFromRows(parsed.rows);
+  if (!list.rows.length) {
+    throw lib.fail("no_students",
+      "No student was found in the file. The first row must be the header: " + intake.LIST_HEADERS.join(", ") + ".", 400);
+  }
+  if (list.rows.length > LIST_LIMIT) {
+    throw lib.fail("too_many", `The file has ${list.rows.length} students. Upload at most ${LIST_LIMIT} at a time.`, 400);
+  }
+  const program = lib.text(body.program);
+  const batch = lib.text(body.batch);
+  for (const row of list.rows) {
+    if (!row.program && program) row.program = program;
+    if (!row.batch && batch) row.batch = batch;
+  }
+  const missingColumns = intake.LIST_FIELDS.filter(f => list.fields[f.key] === undefined).map(f => f.header);
+  return { name: parsed.name, kind: parsed.kind, sheetName: parsed.sheetName || "", rows: list.rows, missingColumns };
+}
+
+function intakeSummary(upload, id, index, merged) {
+  return {
+    file: { name: upload.name, kind: upload.kind, sheetName: upload.sheetName, students: merged.students.length, missingColumns: upload.missingColumns },
+    registration: { sheetId: id, tabs: index.tabs, rows: index.rows, duplicates: index.duplicates },
+    total: merged.students.length,
+    ready: merged.ready.length,
+    blocked: merged.blocked.length,
+    students: merged.students
+  };
+}
+
+/* Reads the list and looks every student up. Nothing is written. */
+async function intakeCheck(body) {
+  const upload = readUpload(body);
+  const id = registrationSheetId(body);
+  const index = await loadRegistration(id);
+  const merged = intake.mergeList(upload.rows, index);
+  return { dryRun: true, ...intakeSummary(upload, id, index, merged) };
+}
+
+const intakeRange = (range) => `'${intake.INTAKE_TAB}'!${range}`;
+
+/* The INTAKE tab with its headers; it is created when the workbook has none. */
+async function ensureIntakeTab(extraRows) {
+  const title = intake.INTAKE_TAB;
+  const lastColumn = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
+  const sheets = await via("sheets", "meta");
+  const found = sheets.map(s => s.properties || s).find(p => String(p.title) === title);
+  if (!found) {
+    try {
+      await via("sheets", "add", title, Math.max(1000, extraRows + 1), intake.INTAKE_HEADERS.length);
+    } catch (e) {
+      if (!/already exists/i.test(String(e.googleMessage || ""))) throw sheetsError(e, "Creating the INTAKE tab failed");
+    }
+    await writeCells({ raw: [{ range: intakeRange(`A1:${lastColumn}1`), values: [intake.INTAKE_HEADERS] }], typed: [] });
+    return { ...intake.parseIntake([intake.INTAKE_HEADERS]), created: true, nextRow: 2 };
+  }
+  let values = await read(title, `A1:${lastColumn}`);
+  const heads = (values[0] || []).map(lib.normHeader);
+  const missing = intake.INTAKE_HEADERS.filter(h => !heads.includes(h));
+  if (missing.length) {
+    const start = heads.reduce((n, h, i) => (h ? i + 1 : n), 0);
+    try { await via("sheets", "grid", title, 1, start + missing.length); }
+    catch (e) { throw sheetsError(e, "Widening the INTAKE tab failed"); }
+    await writeCells({ raw: [{ range: intakeRange(`${lib.colLetter(start)}1:${lib.colLetter(start + missing.length - 1)}1`), values: [missing] }], typed: [] });
+    values = await read(title, `A1:${lastColumn}`);
+  }
+  const parsed = intake.parseIntake(values);
+  return { ...parsed, created: false, nextRow: parsed.rows.length ? parsed.rows[parsed.rows.length - 1].row + 1 : 2 };
+}
+
+/* Saves the list in the INTAKE tab. A student whose e-mail, program and batch
+   are already there is left alone and reported. */
+async function intakeSave(body, user) {
+  const upload = readUpload(body);
+  const id = registrationSheetId(body);
+  const index = await loadRegistration(id);
+  const merged = intake.mergeList(upload.rows, index);
+  const tab = await ensureIntakeTab(merged.students.length);
+  const seen = new Set(tab.rows.map(intake.intakeKey));
+  const rows = [];
+  const skipped = [];
+  for (const student of merged.students) {
+    const key = intake.intakeKey(student);
+    if (seen.has(key)) {
+      skipped.push({ line: student.line, email: student.sourceEmail, fullName: student.fullName, reason: "already in INTAKE" });
+      continue;
+    }
+    seen.add(key);
+    rows.push(intake.intakeValues(student, nowText(), user && user.email));
+  }
+  const firstRow = rows.length ? tab.nextRow : 0;
+  if (rows.length) {
+    const last = lib.colLetter(intake.LIST_HEADERS.length + 1);
+    await writeCells({ raw: [{ range: intakeRange(`A${firstRow}:${last}${firstRow + rows.length - 1}`), values: rows }], typed: [] });
+    await appendLog(user, "INTAKE", `${rows.length} students saved to INTAKE (${upload.name || "list"})`);
+  }
+  return {
+    dryRun: false, ...intakeSummary(upload, id, index, merged),
+    tab: intake.INTAKE_TAB, created: tab.created,
+    saved: rows.length, firstRow, lastRow: rows.length ? firstRow + rows.length - 1 : 0, skipped
+  };
+}
+
+/* The INTAKE tab for the page: the newest rows first. */
+async function intakeView() {
+  const lastColumn = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
+  let parsed;
+  try { parsed = intake.parseIntake(await read(intake.INTAKE_TAB, `A1:${lastColumn}`)); }
+  catch (e) {
+    if (e && e.code === "missing_tab") return { exists: false, tab: intake.INTAKE_TAB, total: 0, ready: 0, blocked: 0, rows: [] };
+    throw e;
+  }
+  const rows = parsed.rows.slice(-INTAKE_VIEW_LIMIT).reverse();
+  return {
+    exists: true, tab: intake.INTAKE_TAB,
+    total: parsed.rows.length,
+    ready: parsed.rows.filter(r => !r.blocked).length,
+    blocked: parsed.rows.filter(r => r.blocked).length,
+    rows
+  };
+}
+
 /* ---------- route ---------- */
 
 const ACTIONS = {
@@ -1023,7 +1245,9 @@ const ACTIONS = {
   scan_photos: scanPhotos,
   apply_photos: applyPhotos,
   make_photo_public: makePhotoPublic,
-  make_photos_public: makePhotosPublic
+  make_photos_public: makePhotosPublic,
+  intake_check: intakeCheck,
+  intake_save: intakeSave
 };
 
 module.exports = async (req, res) => {
@@ -1037,6 +1261,9 @@ module.exports = async (req, res) => {
     try { url = new URL(req.url || "/api/blogger", "http://localhost"); }
     catch (_) { return json(res, 400, { error: "Bad request" }); }
     try {
+      if (url.searchParams.get("view") === "intake") {
+        return json(res, 200, { ok: true, ...(await intakeView()) });
+      }
       if (url.searchParams.get("view") === "pages") {
         const wb = await loadWorkbook();
         const q = String(url.searchParams.get("q") || "").trim().toLowerCase();

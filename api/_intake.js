@@ -1,0 +1,418 @@
+/* ==========================================================================
+   CONTROL CENTER — Blogger Automation: the list of a new batch
+
+   Pure helpers (no network): reading the CSV or Excel list that the staff
+   upload, finding each student in the registration sheet by e-mail, and
+   saying what is missing before a poster can be made.
+
+   The uploaded list has these columns (any of them may be left out; what is
+   blank is taken from the registration sheet):
+     SOURCE EMAIL, FIRST NAME, MIDDLE NAME, LAST NAME, FULL NAME, ELIGIBILITY,
+     COURSE, SCHOOL, ADDRESS, 2X2, CONSENT, REMARKS, PROGRAM, BATCH
+
+   The registration sheet ("ACTI ONLINE REGISTRATION V2 (Mga Tugon)") is a
+   form-response workbook: one tab per form, a legend row under the header,
+   and one row per student. Its "2X2 ID Picture" link is the student's own
+   upload, so the picture is used exactly as the student sent it.
+   ========================================================================== */
+
+const { readXlsx } = require("./_xlsx");
+
+const DEFAULT_REGISTRATION_SHEET_ID = "1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk";
+const INTAKE_TAB = "INTAKE";
+
+const LIST_FIELDS = [
+  { key: "sourceEmail", header: "SOURCE EMAIL", match: ["SOURCEEMAIL", "EMAIL", "EMAILADDRESS", "SOURCEEMAILADDRESS"] },
+  { key: "firstName", header: "FIRST NAME", match: ["FIRSTNAME", "FIRST", "GIVENNAME"] },
+  { key: "middleName", header: "MIDDLE NAME", match: ["MIDDLENAME", "MIDDLE", "MIDDLEINITIAL"] },
+  { key: "lastName", header: "LAST NAME", match: ["LASTNAME", "LAST", "SURNAME", "FAMILYNAME"] },
+  { key: "fullName", header: "FULL NAME", match: ["FULLNAME", "NAME", "COMPLETENAME", "STUDENTNAME"] },
+  { key: "eligibility", header: "ELIGIBILITY", match: ["ELIGIBILITY", "ELIGIBILITIES", "TITLE"] },
+  { key: "course", header: "COURSE", match: ["COURSE", "DEGREE"] },
+  { key: "school", header: "SCHOOL", match: ["SCHOOL", "COLLEGE", "UNIVERSITY", "COLLEGEUNIVERSITY"] },
+  { key: "address", header: "ADDRESS", match: ["ADDRESS", "SCHOOLADDRESS", "COMPLETEADDRESS"] },
+  { key: "photo", header: "2X2", match: ["2X2", "2X2IDPICTURE", "2X2PICTURE", "2X2ID", "PHOTO", "PICTURE"] },
+  { key: "consent", header: "CONSENT", match: ["CONSENT", "CONSENTTOPOST", "CONSENTFORPOSTING"] },
+  { key: "remarks", header: "REMARKS", match: ["REMARKS", "REMARK", "NOTES", "NOTE"] },
+  { key: "program", header: "PROGRAM", match: ["PROGRAM", "PROGRAMS", "CERTIFICATIONPROGRAM", "CERTIFICATIONPROGRAMS"] },
+  { key: "batch", header: "BATCH", match: ["BATCH", "BATCHNO", "BATCHNUMBER"] }
+];
+const LIST_HEADERS = LIST_FIELDS.map(f => f.header);
+
+/* What the INTAKE tab keeps for every student after the list was saved. */
+const INTAKE_STATE = [
+  { key: "titleName", header: "TITLE NAME" },
+  { key: "pageId", header: "PAGE ID" },
+  { key: "pageStatus", header: "PAGE STATUS" },
+  { key: "liveUrl", header: "LIVE URL" },
+  { key: "posterUrl", header: "POSTER LINK" },
+  { key: "posterFileId", header: "POSTER FILE ID" },
+  { key: "posterStatus", header: "POSTER STATUS" },
+  { key: "qrUrl", header: "QR LINK" },
+  { key: "qrFileId", header: "QR FILE ID" },
+  { key: "qrStatus", header: "QR STATUS" },
+  { key: "result", header: "RESULT" },
+  { key: "resultAt", header: "RESULT AT" },
+  { key: "emailStatus", header: "EMAIL STATUS" },
+  { key: "emailAt", header: "EMAIL AT" }
+];
+const INTAKE_HEADERS = [...LIST_HEADERS, "ADDED AT", "ADDED BY", ...INTAKE_STATE.map(f => f.header)];
+
+const MATCH = new Map();
+for (const field of LIST_FIELDS) for (const alias of field.match) MATCH.set(alias, field.key);
+
+/* What the registration sheet calls each thing. The headers there are whole
+   questions, so they are recognised by how they start. */
+const REGISTRATION_TESTS = {
+  email: h => h === "EMAILADDRESS" || h === "EMAIL",
+  program: h => h === "CERTIFICATIONPROGRAMS" || h === "CERTIFICATIONPROGRAM" || h === "PROGRAM",
+  firstName: h => h === "FIRSTNAME",
+  middleName: h => h === "MIDDLENAME",
+  lastName: h => h === "LASTNAME",
+  eligibility: h => h.startsWith("TITLE"),
+  course: h => h.startsWith("COURSE"),
+  school: h => h === "COLLEGEUNIVERSITY" || h === "SCHOOL" || h === "UNIVERSITY",
+  address: h => h === "SCHOOLADDRESS" || h === "ADDRESS",
+  photo: h => h.startsWith("2X2"),
+  consent: h => h.startsWith("DOYOUGIVEYOURCONSENT") || h === "CONSENT",
+  timestamp: h => h === "TIMESTAMP"
+};
+const REG_KEYS = ["firstName", "middleName", "lastName", "eligibility", "course", "school", "address", "photo", "consent", "program"];
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const NOT_APPLICABLE = /^(n\/?a|none|-+|)$/i;
+const YES = /^(yes|y|true|1|oo|yes po|oo po)$/i;
+const NO_POST = /don'?t\s*post|do not post|huwag\s*i?\s*post/i;
+const BLOCKING = new Set(["no_email", "bad_email", "not_found", "no_name", "no_photo", "no_consent", "dont_post"]);
+
+const text = (value) => String(value === null || value === undefined ? "" : value).trim();
+const norm = (value) => text(value).normalize("NFC").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const head = (value) => text(value).toUpperCase().replace(/\s+/g, " ");
+
+/* ---------- the uploaded file ---------- */
+
+function parseCsv(input) {
+  const src = String(input || "").replace(/^\uFEFF/, "");
+  const line = src.split(/\r?\n/)[0] || "";
+  const count = (ch) => {
+    let n = 0;
+    let quoted = false;
+    for (const c of line) {
+      if (c === '"') quoted = !quoted;
+      else if (!quoted && c === ch) n++;
+    }
+    return n;
+  };
+  const delimiter = count(";") > count(",") && count(";") >= count("\t") ? ";" : count("\t") > count(",") ? "\t" : ",";
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+      } else cell += ch;
+      continue;
+    }
+    if (ch === '"') { quoted = true; continue; }
+    if (ch === delimiter) { row.push(cell); cell = ""; continue; }
+    if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && src[i + 1] === "\n") i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+      continue;
+    }
+    cell += ch;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+/* { filename, base64 } (what the browser sends) or { text } -> rows of cells. */
+function readList(input) {
+  const name = text(input && input.filename);
+  let buffer;
+  if (input && typeof input.base64 === "string" && input.base64) buffer = Buffer.from(input.base64, "base64");
+  else if (input && typeof input.text === "string") buffer = Buffer.from(input.text, "utf8");
+  else throw new Error("No file was uploaded.");
+  if (/\.xls$/i.test(name)) throw new Error("An old .xls file cannot be read. Save it as .xlsx or as CSV.");
+  const zip = buffer.length > 4 && buffer.readUInt32LE(0) === 0x04034b50;
+  if (/\.xlsx$/i.test(name) || zip) {
+    const sheet = readXlsx(buffer);
+    return { name, kind: "xlsx", sheetName: sheet.sheetName, rows: sheet.rows };
+  }
+  return { name, kind: "csv", rows: parseCsv(buffer.toString("utf8")) };
+}
+
+/* rows of cells -> { headers, fields, rows } where every row is one student
+   with the 14 keys and the line it came from. The header is the first row
+   with three known column names, or with the e-mail column. */
+function listFromRows(rows) {
+  const table = (rows || []).slice(0, 5000);
+  let headerAt = -1;
+  for (let i = 0; i < Math.min(table.length, 10); i++) {
+    const keys = (table[i] || []).map(cell => MATCH.get(norm(cell))).filter(Boolean);
+    if (keys.length >= 3 || (keys.length >= 1 && keys.includes("sourceEmail"))) { headerAt = i; break; }
+  }
+  if (headerAt < 0) return { headers: [], fields: {}, rows: [] };
+  const headers = (table[headerAt] || []).map(text);
+  const fields = {};
+  headers.forEach((header, index) => {
+    const key = MATCH.get(norm(header));
+    if (key && fields[key] === undefined) fields[key] = index;
+  });
+  const out = [];
+  for (let i = headerAt + 1; i < table.length; i++) {
+    const row = table[i] || [];
+    const student = { line: i + 1 };
+    let any = false;
+    for (const field of LIST_FIELDS) {
+      const index = fields[field.key];
+      const value = index === undefined ? "" : text(row[index]);
+      student[field.key] = value;
+      if (value) any = true;
+    }
+    if (any) out.push(student);
+  }
+  return { headers, fields, rows: out };
+}
+
+/* ---------- the registration sheet ---------- */
+
+function findRegistrationColumns(headerRow) {
+  const cols = {};
+  (headerRow || []).forEach((cell, index) => {
+    const h = norm(cell);
+    if (!h) return;
+    for (const key of Object.keys(REGISTRATION_TESTS)) {
+      if (cols[key] === undefined && REGISTRATION_TESTS[key](h)) cols[key] = index;
+    }
+  });
+  return cols;
+}
+
+/* The row of a tab that holds the column names (-1 when there is none). */
+function registrationHeaderRow(rows) {
+  const table = rows || [];
+  for (let i = 0; i < Math.min(table.length, 10); i++) {
+    if (findRegistrationColumns(table[i]).email !== undefined) return i;
+  }
+  return -1;
+}
+
+/* tabs: [{ title, rows }] -> every student of every response tab, by e-mail.
+   A row without an e-mail address (the legend under the header, notes) is not
+   a student. When an e-mail appears twice the later row wins. */
+function indexRegistration(tabs) {
+  const byEmail = new Map();
+  const duplicates = [];
+  const used = [];
+  let rows = 0;
+  for (const tab of tabs || []) {
+    const table = (tab && tab.rows) || [];
+    const headerAt = registrationHeaderRow(table);
+    if (headerAt < 0) continue;
+    const cols = findRegistrationColumns(table[headerAt]);
+    const get = (row, key) => (cols[key] === undefined ? "" : text(row[cols[key]]));
+    let found = 0;
+    for (let i = headerAt + 1; i < table.length; i++) {
+      const row = table[i] || [];
+      const email = get(row, "email").toLowerCase();
+      if (!EMAIL.test(email)) continue;
+      found++;
+      const record = { email, tab: tab.title, row: i + 1, timestamp: get(row, "timestamp") };
+      for (const key of REG_KEYS) record[key] = get(row, key);
+      const before = byEmail.get(email);
+      if (!before) { byEmail.set(email, record); continue; }
+      if (!duplicates.includes(email)) duplicates.push(email);
+      const later = Date.parse(record.timestamp);
+      const earlier = Date.parse(before.timestamp);
+      const newer = Number.isFinite(later) && Number.isFinite(earlier) ? later >= earlier : record.row >= before.row;
+      if (newer) byEmail.set(email, record);
+    }
+    if (found) { used.push({ title: tab.title, rows: found }); rows += found; }
+  }
+  return { byEmail, tabs: used, rows, duplicates };
+}
+
+/* ---------- putting the two together ---------- */
+
+function driveFileId(value) {
+  const raw = text(value);
+  const patterns = [
+    /lh3\.googleusercontent\.com\/d\/([A-Za-z0-9_-]{10,})/,
+    /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,})/,
+    /drive\.google\.com\/open\?id=([A-Za-z0-9_-]{10,})/,
+    /[?&]id=([A-Za-z0-9_-]{10,})/
+  ];
+  for (const re of patterns) {
+    const m = re.exec(raw);
+    if (m) return m[1];
+  }
+  return "";
+}
+
+/* The id of a Google Sheets link or of a bare id. */
+function sheetIdFrom(value) {
+  const raw = text(value);
+  const m = /docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{10,})/.exec(raw);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{10,}$/.test(raw) ? raw : "";
+}
+
+function fullNameOf(student) {
+  const middle = NOT_APPLICABLE.test(text(student.middleName)) ? "" : text(student.middleName);
+  return [text(student.firstName), middle, text(student.lastName)].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+}
+
+/* FIRST NAME M. LAST NAME in capitals, the way the passer pages and the
+   posters show a name. A middle name that is not applicable is left out. */
+function displayName(student) {
+  const first = text(student.firstName);
+  const middle = NOT_APPLICABLE.test(text(student.middleName)) ? "" : text(student.middleName);
+  const last = text(student.lastName);
+  if (!first && !last) return text(student.fullName).toUpperCase();
+  const initial = middle ? middle.charAt(0).toUpperCase() + "." : "";
+  return [first, initial, last].filter(Boolean).join(" ").replace(/\s+/g, " ").toUpperCase();
+}
+
+/* One student: the row of the list, what the registration sheet knows about
+   the same e-mail, and what is still missing. blocked = no poster can be made. */
+function describe(row, reg, duplicates, options) {
+  const opts = options || {};
+  const email = text(row.sourceEmail).toLowerCase();
+  const s = { ...row, sourceEmail: email };
+  for (const key of REG_KEYS) s[key] = text(row[key]) || (reg ? reg[key] : "");
+  /* The picture of the list is the one the staff chose. When the list has
+     none, or something that is not a Drive link, the picture the student
+     uploaded in the registration form is used and the row says so. */
+  let pictureNote = "";
+  if (opts.fromList !== false && reg) {
+    const own = text(row.photo);
+    if (own && !driveFileId(own) && driveFileId(reg.photo)) {
+      s.photo = reg.photo;
+      pictureNote = "photo_not_drive";
+    } else if (!own && driveFileId(reg.photo)) {
+      s.photo = reg.photo;
+      pictureNote = "photo_from_registration";
+    }
+  }
+  s.batch = text(row.batch);
+  s.remarks = text(row.remarks);
+  if (NOT_APPLICABLE.test(s.eligibility)) s.eligibility = "";
+  if (!s.fullName) s.fullName = fullNameOf(s);
+  s.displayName = displayName(s);
+  const id = driveFileId(s.photo);
+  s.photoFileId = id;
+  s.photoUrl = id ? `https://lh3.googleusercontent.com/d/${id}=w400` : "";
+  s.consentYes = YES.test(s.consent);
+  s.registrationTab = reg ? reg.tab : "";
+  const warnings = [];
+  const warn = (code, message) => warnings.push({ code, text: message, blocking: BLOCKING.has(code) });
+  if (!email) warn("no_email", "No SOURCE EMAIL");
+  else if (!EMAIL.test(email)) warn("bad_email", "The e-mail address is not valid");
+  else if (!reg && opts.looked !== false) warn("not_found", "Not in the registration sheet");
+  if (reg && (duplicates || []).includes(email)) warn("duplicate", "Two registration rows have this e-mail; the later one was used");
+  if (!s.fullName) warn("no_name", "No name");
+  else if (reg && text(row.lastName) && reg.lastName && norm(row.lastName) !== norm(reg.lastName)) {
+    warn("name_differs", `The surname of the list differs from the registration sheet (${reg.lastName})`);
+  }
+  if (!id) warn("no_photo", "No 2x2 picture");
+  else if (pictureNote === "photo_from_registration") warn("photo_from_registration", "No picture link in the list; the picture the student uploaded is used");
+  else if (pictureNote === "photo_not_drive") warn("photo_not_drive", "The 2X2 of the list is not a Google Drive link; the picture the student uploaded is used");
+  if (!s.consentYes) warn("no_consent", "No consent to post");
+  if (!s.program) warn("no_program", "No program");
+  if (!s.batch) warn("no_batch", "No batch");
+  if (NO_POST.test(s.remarks)) warn("dont_post", "The remarks say not to post");
+  s.warnings = warnings;
+  s.blocked = warnings.some(w => BLOCKING.has(w.code));
+  return s;
+}
+
+function mergeList(listRows, index) {
+  const byEmail = (index && index.byEmail) || new Map();
+  const duplicates = (index && index.duplicates) || [];
+  const students = (listRows || []).map((row) => {
+    const email = text(row.sourceEmail).toLowerCase();
+    const reg = EMAIL.test(email) ? byEmail.get(email) || null : null;
+    return describe(row, reg, duplicates, { fromList: true });
+  });
+  return { students, ready: students.filter(s => !s.blocked), blocked: students.filter(s => s.blocked) };
+}
+
+/* A row that is already in the INTAKE tab: the same checks, without the
+   registration sheet. */
+function intakeRow(row) {
+  return describe(row, null, [], { fromList: false, looked: false });
+}
+
+/* rows of cells of the INTAKE tab -> { columns, rows } */
+function parseIntake(values) {
+  const table = Array.isArray(values) ? values : [];
+  const heads = (table[0] || []).map(head);
+  const columns = {};
+  for (const field of [...LIST_FIELDS, ...INTAKE_STATE]) columns[field.key] = heads.indexOf(field.header);
+  columns.addedAt = heads.indexOf("ADDED AT");
+  columns.addedBy = heads.indexOf("ADDED BY");
+  const rows = [];
+  for (let i = 1; i < table.length; i++) {
+    const cells = table[i] || [];
+    if (!cells.some(cell => text(cell))) continue;
+    const s = { row: i + 1 };
+    for (const field of [...LIST_FIELDS, ...INTAKE_STATE]) {
+      const index = columns[field.key];
+      s[field.key] = index >= 0 ? text(cells[index]) : "";
+    }
+    s.addedAt = columns.addedAt >= 0 ? text(cells[columns.addedAt]) : "";
+    s.addedBy = columns.addedBy >= 0 ? text(cells[columns.addedBy]) : "";
+    rows.push(intakeRow(s));
+  }
+  return { columns, rows };
+}
+
+/* What makes a student the same student in the INTAKE tab. */
+function intakeKey(student) {
+  return [text(student.sourceEmail).toLowerCase(), norm(student.program), norm(student.batch)].join("|");
+}
+
+/* The 14 columns and the two bookkeeping columns of an INTAKE row, in the
+   order of INTAKE_HEADERS. */
+function intakeValues(student, addedAt, addedBy) {
+  return [
+    ...LIST_FIELDS.map(f => text(student[f.key])),
+    text(addedAt),
+    text(addedBy)
+  ];
+}
+
+module.exports = {
+  DEFAULT_REGISTRATION_SHEET_ID,
+  INTAKE_TAB,
+  LIST_FIELDS,
+  LIST_HEADERS,
+  INTAKE_STATE,
+  INTAKE_HEADERS,
+  REG_KEYS,
+  BLOCKING,
+  norm,
+  parseCsv,
+  readList,
+  listFromRows,
+  findRegistrationColumns,
+  registrationHeaderRow,
+  indexRegistration,
+  driveFileId,
+  sheetIdFrom,
+  fullNameOf,
+  displayName,
+  describe,
+  mergeList,
+  intakeRow,
+  parseIntake,
+  intakeKey,
+  intakeValues
+};

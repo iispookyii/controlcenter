@@ -217,6 +217,11 @@ export class ApiClient {
     return apiFetch("/api/blogger?view=pages&q=" + encodeURIComponent(query || ""));
   }
 
+  /* Blogger Automation: the INTAKE tab (the list of a new batch) */
+  async bloggerIntake() {
+    return apiFetch("/api/blogger?view=intake");
+  }
+
   /* Blogger Automation: update pages, passwords, dates, pictures */
   async bloggerAction(payload) {
     return apiFetch("/api/blogger", { method: "POST", body: JSON.stringify(payload) });

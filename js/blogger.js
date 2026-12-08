@@ -5,6 +5,7 @@
    through /api/blogger (api/blogger.js); nothing is kept in the browser.
 
      Overview          what is connected, what is waiting
+     New Batch         the list of a new batch: upload, check, save to INTAKE
      Update Details    picture, membership number, grade and password of a page
      Passwords         the Del123 rule: first 3 letters of the last name +
                        last 3 characters of the membership number
@@ -25,6 +26,7 @@ var ACTIBlogger = (function (global) {
 
   var TABS = [
     { key: "overview", label: "Overview" },
+    { key: "intake", label: "New Batch" },
     { key: "details", label: "Update Details" },
     { key: "passwords", label: "Passwords" },
     { key: "dates", label: "Update Dates" },
@@ -59,7 +61,14 @@ var ACTIBlogger = (function (global) {
     picks: {},           // row -> file id chosen for a doubtful pair
     pages: null,
     pagesQuery: "",
-    sync: null
+    sync: null,
+    intake: null,           // the last intake_check / intake_save answer
+    intakeFile: null,       // { filename, base64 } of the chosen file
+    intakeProgram: "",
+    intakeBatch: "",
+    intakeList: null,       // the INTAKE tab as the server lists it
+    intakeLoading: false,
+    intakeOnlyBlocked: false
   };
 
   var deps = {};
@@ -295,6 +304,165 @@ var ACTIBlogger = (function (global) {
     return call({ action: "scan_photos", folderId: folder, all: state.photosAll }, { into: "photos" });
   }
 
+  /* ---------- New Batch: the list of students ---------- */
+
+  /* A File -> { filename, base64 }. The test passes its own reader. */
+  function readFile(file) {
+    if (deps.readFile) return deps.readFile(file);
+    return new Promise(function (resolve, reject) {
+      if (typeof FileReader === "undefined") { reject(new Error("This browser cannot read the file.")); return; }
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error("The file could not be read.")); };
+      reader.onload = function () {
+        var result = String(reader.result || "");
+        var comma = result.indexOf(",");
+        resolve({ filename: (file && file.name) || "list", base64: comma >= 0 ? result.slice(comma + 1) : result });
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function intakeLoad() {
+    if (!deps.api.bloggerIntake) return Promise.resolve(null);
+    state.intakeLoading = true;
+    paint();
+    return deps.api.bloggerIntake().then(function (res) {
+      state.intakeLoading = false;
+      state.intakeList = res;
+      paint();
+      return res;
+    }).catch(function (e) {
+      state.intakeLoading = false;
+      state.notice = { text: message(e), error: true };
+      paint();
+      return null;
+    });
+  }
+
+  function intakeFileChosen(el) {
+    var file = el && el.files && el.files[0];
+    state.intake = null;
+    if (!file) { state.intakeFile = null; paint(); return null; }
+    return readFile(file).then(function (upload) {
+      state.intakeFile = upload;
+      state.notice = { text: upload.filename + " is ready. Press “Check list”.", error: false };
+      paint();
+    }).catch(function (e) {
+      state.intakeFile = null;
+      state.notice = { text: message(e), error: true };
+      paint();
+    });
+  }
+
+  function intakePayload(action) {
+    return {
+      action: action,
+      file: state.intakeFile,
+      program: state.intakeProgram,
+      batch: state.intakeBatch
+    };
+  }
+
+  function intakeCheck() {
+    if (!state.intakeFile) {
+      state.notice = { text: "Choose the CSV or Excel file of the students first.", error: true };
+      paint();
+      return null;
+    }
+    state.intake = null;
+    return call(intakePayload("intake_check"), { into: "intake", toast: "The list was checked. Nothing was written." });
+  }
+
+  function intakeSave() {
+    if (!state.intakeFile) {
+      state.notice = { text: "Choose the CSV or Excel file of the students first.", error: true };
+      paint();
+      return null;
+    }
+    var total = state.intake ? state.intake.total : 0;
+    if (!ask("Save " + (total ? total + " student(s)" : "the list") + " to the INTAKE tab of the workbook?")) return null;
+    return call(intakePayload("intake_save"), { into: "intake", toast: "The list was saved." }).then(function (res) {
+      if (!res) return null;
+      toast(res.saved + " student(s) saved to INTAKE" + (res.skipped.length ? ", " + res.skipped.length + " already there" : "") + ".", "success");
+      return intakeLoad();
+    });
+  }
+
+  function intakeStudentsTable(students) {
+    return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>#</th><th>Student</th><th>E-mail</th><th>Program / batch</th><th>Course / school</th><th>2x2</th><th>Consent</th><th>Needs</th></tr></thead><tbody>' +
+      students.map(function (s) {
+        var needs = (s.warnings || []).map(function (w) {
+          return '<span class="bl-chip' + (w.blocking ? " bl-chip-warn" : "") + '">' + esc(w.text) + "</span>";
+        }).join("");
+        return "<tr><td>" + esc(s.line || s.row) + '</td><td><div class="bl-main">' + esc(s.displayName || s.fullName || "—") + '</div><div class="bl-sub">' + esc(s.fullName || "") + "</div></td>" +
+          '<td class="bl-sub">' + esc(s.sourceEmail || "—") + "</td>" +
+          "<td>" + esc(s.program || "—") + '<div class="bl-sub">' + esc(s.batch ? "Batch " + s.batch : "no batch") + "</div></td>" +
+          '<td><div class="bl-main">' + esc(s.course || "—") + '</div><div class="bl-sub">' + esc(s.school || "") + "</div></td>" +
+          "<td>" + thumb(s.photoUrl) + "</td>" +
+          "<td>" + (s.consentYes ? '<span class="badge badge-success">YES</span>' : '<span class="badge badge-warning">NO</span>') + "</td>" +
+          "<td>" + (s.blocked ? '<span class="badge badge-error">NEEDS FIXING</span>' : '<span class="badge badge-success">READY</span>') +
+          (needs ? '<div class="bl-chips">' + needs + "</div>" : "") + "</td></tr>";
+      }).join("") + "</tbody></table></div>";
+  }
+
+  function intakeResult(r) {
+    var reg = r.registration || {};
+    var file = r.file || {};
+    var missing = file.missingColumns || [];
+    var shown = state.intakeOnlyBlocked ? r.students.filter(function (s) { return s.blocked; }) : r.students;
+    return '<div class="card"><div class="card-header"><h3>' + (r.dryRun ? "Checked: " : "Saved: ") + esc(file.name || "the list") + "</h3>" +
+      '<div class="card-actions">' + (r.dryRun ? '<button class="btn-sm teal" data-act="intake-save"' + disabled() + ">Save to INTAKE</button>" : "") +
+      '<button class="btn-sm" data-act="intake-clear">Clear</button></div></div><div class="card-body">' +
+      '<div class="bl-kv"><span class="badge badge-info">' + r.total + " students</span>" +
+      '<span class="badge badge-success">' + r.ready + " ready</span>" +
+      (r.blocked ? '<span class="badge badge-warning">' + r.blocked + " need fixing</span>" : "") +
+      (missing.length ? '<span class="badge badge-warning">not in the file: ' + esc(missing.join(", ")) + "</span>" : "") +
+      "</div>" +
+      '<p class="hint">Registration sheet: ' + reg.rows + " student(s) in " + (reg.tabs || []).length + " tab(s)" +
+      (reg.duplicates && reg.duplicates.length ? ", " + reg.duplicates.length + " e-mail(s) listed twice" : "") + ". " +
+      (r.dryRun
+        ? "Nothing was written yet."
+        : "<strong>" + r.saved + "</strong> row(s) written to the INTAKE tab" + (r.saved ? " (rows " + r.firstRow + "–" + r.lastRow + ")" : "") +
+          (r.skipped && r.skipped.length ? ", " + r.skipped.length + " already there" : "") + ".") + "</p>" +
+      (r.blocked ? '<label class="bl-check" style="margin-bottom:8px;"><input type="checkbox" data-change="intake-blocked"' + (state.intakeOnlyBlocked ? " checked" : "") + "> show only the students that need fixing</label>" : "") +
+      '<div id="blIntakeTable">' + intakeStudentsTable(shown) + "</div></div></div>";
+  }
+
+  function intakeListCard() {
+    var list = state.intakeList;
+    return '<div class="card"><div class="card-header"><h3>The INTAKE tab</h3>' +
+      '<div class="card-actions"><button class="btn-sm" data-act="intake-refresh"' + disabled() + ">" + (state.intakeLoading ? "Loading…" : "Refresh") + "</button></div></div>" +
+      '<div class="card-body">' +
+      (list
+        ? (list.exists
+          ? '<p class="hint">' + list.total + " student(s) in INTAKE: " + list.ready + " ready, " + list.blocked + " need fixing" +
+            (list.total > list.rows.length ? " (the newest " + list.rows.length + " shown)" : "") + ".</p>" + intakeStudentsTable(list.rows)
+          : '<p class="hint">The workbook has no INTAKE tab yet. It is created the first time a list is saved.</p>')
+        : '<p class="hint">Press Refresh to list the students that were saved.</p>') +
+      "</div></div>";
+  }
+
+  function intakeTab() {
+    var f = state.intakeFile;
+    return '<div class="card"><div class="card-header"><h3>Upload the list of students</h3></div><div class="card-body">' +
+      '<p class="hint">A CSV or Excel (.xlsx) file with one student per row and these columns: <code>SOURCE EMAIL, FIRST NAME, MIDDLE NAME, LAST NAME, FULL NAME, ELIGIBILITY, COURSE, SCHOOL, ADDRESS, 2X2, CONSENT, REMARKS, PROGRAM, BATCH</code>. ' +
+      "Only the e-mail is required: every student is looked up in the registration sheet by e-mail address, and what the list leaves blank is taken from there. " +
+      "Put the Google Drive link of the student's picture in <code>2X2</code>; when it is blank, the picture the student uploaded in the registration form is used. " +
+      "Nothing is written to the workbook until you press “Save to INTAKE”.</p>" +
+      '<div class="bl-inline">' +
+      '<input type="file" id="blIntakeFile" data-change="intake-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">' +
+      (f ? '<span class="badge badge-info">' + esc(f.filename) + "</span>" : '<span class="bl-muted">no file chosen</span>') +
+      "</div>" +
+      '<div class="bl-inline" style="margin-top:8px;">' +
+      '<input class="bl-input" id="blIntakeProgram" data-input="intake-program" value="' + esc(state.intakeProgram) + '" placeholder="Program (when the list has none)">' +
+      '<input class="bl-input" id="blIntakeBatch" data-input="intake-batch" value="' + esc(state.intakeBatch) + '" placeholder="Batch (when the list has none)">' +
+      '<button class="btn-sm teal" data-act="intake-check"' + disabled() + ">Check list</button>" +
+      '<button class="btn-sm" data-act="intake-clear"' + disabled() + ">Clear</button>" +
+      "</div></div></div>" +
+      (state.intake ? intakeResult(state.intake) : "") +
+      intakeListCard();
+  }
+
   /* ---------- what the buttons do ---------- */
 
   var ACTIONS = {
@@ -302,6 +470,8 @@ var ACTIBlogger = (function (global) {
       state.tab = el.getAttribute("data-tab") || "overview";
       state.notice = null;
       paint();
+      if (state.tab === "intake" && state.intakeList === null) return intakeLoad();
+      return null;
     },
     refresh: function () { return load(true); },
     back: function () { if (deps.back) deps.back(); },
@@ -443,6 +613,17 @@ var ACTIBlogger = (function (global) {
       });
     },
 
+    "intake-check": function () { return intakeCheck(); },
+    "intake-save": function () { return intakeSave(); },
+    "intake-refresh": function () { return intakeLoad(); },
+    "intake-clear": function () {
+      state.intake = null;
+      state.intakeFile = null;
+      state.intakeOnlyBlocked = false;
+      state.notice = null;
+      paint();
+    },
+
     "pages-search": function () {
       state.pagesQuery = val("blPagesQuery");
       return pagesLoad();
@@ -461,7 +642,9 @@ var ACTIBlogger = (function (global) {
     },
     "pages-query": function (el) {
       state.pagesQuery = String(el.value || "");
-    }
+    },
+    "intake-program": function (el) { state.intakeProgram = String(el.value || ""); },
+    "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); }
   };
 
   var CHANGES = {
@@ -471,7 +654,14 @@ var ACTIBlogger = (function (global) {
     },
     "dates-bytitle": function (el) { state.byTitle = !!el.checked; },
     "photos-all": function (el) { state.photosAll = !!el.checked; },
-    "photos-pick": function (el) { state.picks[el.getAttribute("data-row")] = String(el.value || ""); }
+    "photos-pick": function (el) { state.picks[el.getAttribute("data-row")] = String(el.value || ""); },
+    "intake-file": function (el) { return intakeFileChosen(el); },
+    "intake-blocked": function (el) {
+      state.intakeOnlyBlocked = !!el.checked;
+      if (state.intake) repaint("blIntakeTable", intakeStudentsTable(state.intakeOnlyBlocked
+        ? state.intake.students.filter(function (s) { return s.blocked; })
+        : state.intake.students));
+    }
   };
 
   function onClick(event) {
@@ -512,6 +702,9 @@ var ACTIBlogger = (function (global) {
     var counts = (state.data && state.data.counts) || {};
     return '<div class="module-tabs">' + TABS.map(function (t) {
       var extra = t.key === "details" && counts.pending ? '<span class="badge badge-warning">' + counts.pending + "</span>" : "";
+      if (t.key === "intake" && state.intakeList && state.intakeList.blocked) {
+        extra = '<span class="badge badge-warning">' + state.intakeList.blocked + "</span>";
+      }
       return '<button class="tab-btn' + (state.tab === t.key ? " active" : "") + '" data-act="tab" data-tab="' + t.key + '">' +
         "<span>" + esc(t.label) + "</span>" + extra + "</button>";
     }).join("") + "</div>";
@@ -536,6 +729,7 @@ var ACTIBlogger = (function (global) {
       return '<div class="empty-state"><h3>The ACTI workbook could not be read</h3><p>' + esc(state.error) + '</p>' +
         '<button class="btn-sm teal" data-act="refresh">Try again</button></div>';
     }
+    if (state.tab === "intake") return intakeTab();
     if (state.tab === "details") return detailsTab();
     if (state.tab === "passwords") return passwordsTab();
     if (state.tab === "dates") return datesTab();
@@ -946,6 +1140,7 @@ var ACTIBlogger = (function (global) {
     var rows = [
       ["Workbook", d.sheetId, "BLOGGER_SHEET_ID"],
       ["Blog", (d.blogUrl || "https://www.acti-passers.com") + " (id " + d.blogId + ")", "BLOGGER_BLOG_ID"],
+      ["Registration sheet (New Batch)", d.registrationSheetId || "not set", "BLOGGER_REGISTRATION_SHEET_ID"],
       ["Picture folder", d.photoFolderId || "not set", "BLOGGER_PHOTO_FOLDER_ID"],
       ["Picture width on the page", d.photoWidth + " px", "BLOGGER_PHOTO_WIDTH"],
       ["Certification logo", d.logoUrl || "left as it is on every page", "BLOGGER_LOGO_URL"],

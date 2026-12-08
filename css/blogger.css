@@ -24,6 +24,7 @@
   display: inline-block; padding: 1px 6px; margin: 1px 2px 1px 0; border-radius: 10px;
   background: #f1f5f9; color: #475569; font-size: 0.62rem; white-space: nowrap;
 }
+.bl-chip-warn { background: #fef3c7; color: #92400e; }
 .bl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
 .bl-grid h4, .bl-panel-note h4 { margin: 10px 0 6px; font-size: 0.74rem; font-weight: 600; color: var(--ink); }
 .bl-grid h4:first-child, .bl-panel-note h4:first-child { margin-top: 0; }

@@ -16,14 +16,16 @@ const os = require("node:os");
 const path = require("node:path");
 const { Readable } = require("node:stream");
 const fx = require("./blogger-fixture.js");
+const batch = require("./intake-fixture.js");
 const lib = require(path.join(__dirname, "..", "api/_blogger.js"));
+const intake = require(path.join(__dirname, "..", "api/_intake.js"));
 
 const ROOT = path.join(__dirname, "..");
 const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cc-blogger-test-"));
 process.chdir(WORK_DIR);
 
 const FILES = [
-  "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/_google.js", "api/_blogger.js", "api/blogger.js"
+  "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/_google.js", "api/_blogger.js", "api/_intake.js", "api/_xlsx.js", "api/blogger.js"
 ].map(p => path.join(ROOT, p));
 const ENV_KEYS = [
   "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE",
@@ -31,7 +33,8 @@ const ENV_KEYS = [
   "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REFRESH_TOKEN",
   "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "GOOGLE_SHEETS_BASE",
   "BLOGGER_SHEET_ID", "BLOGGER_BLOG_ID", "BLOGGER_LOGO_URL", "BLOGGER_PHOTO_FOLDER_ID",
-  "BLOGGER_PHOTO_WIDTH", "BLOGGER_ALLOW_OTHER_PHOTOS", "BLOGGER_ALLOW_SERVICE_ACCOUNT"
+  "BLOGGER_PHOTO_WIDTH", "BLOGGER_ALLOW_OTHER_PHOTOS", "BLOGGER_ALLOW_SERVICE_ACCOUNT",
+  "BLOGGER_REGISTRATION_SHEET_ID"
 ];
 
 const SA_EMAIL = "control-center@automatic-vent-516723-r1.iam.gserviceaccount.com";
@@ -59,6 +62,8 @@ let driveFiles;
 let driveFolders;
 let puts;
 let modes;
+let registration;
+let grids;
 
 function colToIndex(letters) {
   let n = 0;
@@ -121,32 +126,71 @@ function writeRange(tab, a1, values, typed) {
 }
 
 function sheets(req, entry, url, pathname) {
+  const rest = pathname.slice("/v4/spreadsheets/".length).split("/");
+  const id = rest[0].replace(/:batchUpdate$/, "");
+  const other = id === batch.REG_ID;
+  const book = other ? registration : sheet;
+  if (!other && id !== fx.SHEET_ID) return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
   if (modes.sheets === "forbidden") return { status: 403, body: { error: { code: 403, message: "The caller does not have permission." } } };
   if (modes.sheets === "missing") return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
   if (modes.sheets === "user-forbidden" && entry.auth === "Bearer user-token") {
     return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
   }
-  const rest = pathname.slice("/v4/spreadsheets/".length).split("/");
-  if (rest[0].endsWith(":batchUpdate")) return { body: { replies: [{}] } };
+  if (other && modes.registration === "forbidden") {
+    return { status: 403, body: { error: { code: 403, message: "The caller does not have permission." } } };
+  }
+  if (rest[0].endsWith(":batchUpdate")) {
+    for (const request of entry.json.requests || []) {
+      if (request.addSheet) {
+        const p = request.addSheet.properties;
+        if (book[p.title]) return { status: 400, body: { error: { code: 400, message: "A sheet with the name \"" + p.title + "\" already exists." } } };
+        book[p.title] = [];
+        grids[p.title] = { rowCount: p.gridProperties.rowCount, columnCount: p.gridProperties.columnCount };
+      }
+      if (request.updateSheetProperties) {
+        const p = request.updateSheetProperties.properties;
+        const title = Object.keys(book)[p.sheetId - 1];
+        if (title) grids[title] = { ...(grids[title] || { rowCount: 2000, columnCount: 26 }), ...p.gridProperties };
+      }
+    }
+    return { body: { replies: [{}] } };
+  }
   if (rest[1] === "values:batchUpdate") {
     const option = entry.json.valueInputOption;
     assert.ok(option === "RAW" || option === "USER_ENTERED", "only RAW or USER_ENTERED");
     let updated = 0;
     for (const item of entry.json.data || []) {
       const { title, a1 } = splitRange(item.range);
-      if (!sheet[title]) throw new Error(`no such tab: ${title}`);
-      writeRange(sheet[title], a1, item.values, option === "USER_ENTERED");
+      if (!book[title]) throw new Error(`no such tab: ${title}`);
+      if (!other && grids[title]) {
+        const a = parseA1(a1);
+        const lastRow = a.r2 === null ? a.r1 + item.values.length - 1 : a.r2;
+        const lastCol = a.c2 === null ? a.c1 + Math.max(...item.values.map(r => r.length)) - 1 : a.c2;
+        if (lastRow >= grids[title].rowCount || lastCol >= grids[title].columnCount) {
+          return { status: 400, body: { error: { code: 400, message: "Exceeds grid limits. Max columns: " + grids[title].columnCount } } };
+        }
+      }
+      writeRange(book[title], a1, item.values, option === "USER_ENTERED");
       updated += item.values.reduce((n, row) => n + row.length, 0);
     }
-    return { body: { spreadsheetId: fx.SHEET_ID, totalUpdatedCells: updated } };
+    return { body: { spreadsheetId: id, totalUpdatedCells: updated } };
   }
   if (rest[1] === "values") {
     const { title, a1 } = splitRange(rest.slice(2).join("/"));
-    if (!sheet[title]) return { status: 400, body: { error: { code: 400, message: `Unable to parse range: ${rest.slice(2).join("/")}` } } };
-    assert.equal(url.searchParams.get("valueRenderOption"), "UNFORMATTED_VALUE");
-    return { body: { range: rest.slice(2).join("/"), majorDimension: "ROWS", values: readRange(sheet[title], a1) } };
+    if (!book[title]) return { status: 400, body: { error: { code: 400, message: `Unable to parse range: ${rest.slice(2).join("/")}` } } };
+    const render = url.searchParams.get("valueRenderOption");
+    if (other) assert.equal(render, "FORMATTED_STRING", "the registration sheet is read as it is shown");
+    else assert.equal(render, "UNFORMATTED_VALUE");
+    return { body: { range: rest.slice(2).join("/"), majorDimension: "ROWS", values: readRange(book[title], a1) } };
   }
-  return { body: { sheets: Object.keys(sheet).map((title, i) => ({ properties: { sheetId: i + 1, title, gridProperties: { rowCount: 2000, columnCount: 26 } } })) } };
+  const gridOf = (title) => grids[title] || { rowCount: 2000, columnCount: 26 };
+  return {
+    body: {
+      sheets: Object.keys(book).map((title, i) => ({
+        properties: { sheetId: i + 1, title, gridProperties: gridOf(title) }
+      }))
+    }
+  };
 }
 
 function blogger(req, entry, url, pathname) {
@@ -249,6 +293,8 @@ function resetFixture() {
   ];
   driveFolders = [];
   puts = [];
+  registration = batch.registration();
+  grids = {};
 }
 
 before(async () => {
@@ -282,7 +328,7 @@ after(async () => {
 beforeEach(() => {
   calls = [];
   respond = googleDefault;
-  modes = { sheets: "ok", blogger: "ok", drive: "ok", token: "ok" };
+  modes = { sheets: "ok", blogger: "ok", drive: "ok", token: "ok", registration: "ok" };
   resetFixture();
   fs.rmSync(path.join(WORK_DIR, "db.json"), { force: true });
 });
@@ -341,6 +387,180 @@ const cell = (tab, a1) => {
 const pageFields = (id) => lib.readPageFields(blogPages.get(String(id)).content);
 const audit = async (m) => (await m.store.list("audit")).filter(a => String(a.action).startsWith("blogger_"));
 const lastLog = () => sheet.LOG[sheet.LOG.length - 1];
+
+/* ---------- a new batch: the list of students ---------- */
+
+const LIST = batch.LIST_CSV;
+const upload = (text, filename) => batch.upload(text, filename);
+const registrationCalls = () => calls.filter(c => c.url.includes(batch.REG_ID));
+
+test("checking a list looks every student up in the registration sheet and writes nothing", async () => {
+  const m = await signedIn();
+  const res = await post(m, { action: "intake_check", file: upload(LIST) });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.dryRun, true);
+  assert.equal(res.json.total, 3);
+  assert.equal(res.json.ready, 2);
+  assert.equal(res.json.blocked, 1);
+  assert.deepEqual(res.json.file, { name: "list.csv", kind: "csv", sheetName: "", students: 3, missingColumns: [] });
+  assert.deepEqual(res.json.registration.tabs, [{ title: "Mga Tugon sa Form 1", rows: 3 }]);
+  assert.equal(res.json.registration.sheetId, batch.REG_ID);
+
+  const [castro, abo, nobody] = res.json.students;
+  assert.equal(castro.sourceEmail, "castro.mpe@gmail.com");
+  assert.equal(castro.fullName, "Mabelle Princess Castro");
+  assert.equal(castro.displayName, "MABELLE PRINCESS CASTRO");
+  assert.equal(castro.course, "B.S. IN ACCOUNTANCY");
+  assert.equal(castro.school, "Divine Word College of San Jose");
+  assert.equal(castro.address, "San Jose, Occidental Mindoro");
+  assert.equal(castro.eligibility, "");
+  assert.equal(castro.photoFileId, "1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
+  assert.deepEqual(castro.warnings.map(w => w.code), ["photo_from_registration"]);
+  assert.equal(castro.warnings[0].blocking, false);
+  assert.equal(abo.displayName, "KHATRISSE JOY U. ABO");
+  assert.equal(abo.eligibility, "National Certified Bookkeeper");
+  assert.equal(abo.photoFileId, "1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy", "the picture link of the list is the picture");
+  assert.deepEqual(abo.warnings, []);
+  assert.deepEqual(nobody.warnings.filter(w => w.blocking).map(w => w.code), ["not_found", "no_photo"]);
+  assert.equal(nobody.blocked, true);
+
+  assert.equal(sheet.INTAKE, undefined, "a check writes nothing to the workbook");
+  const reads = registrationCalls().filter(c => c.url.includes("/values/"))
+    .map(c => decodeURIComponent(c.url.split("/values/")[1].split("?")[0]));
+  assert.deepEqual(reads, ["'Mga Tugon sa Form 1'!A1:AZ10", "'Mga Tugon sa Form 1'!A1:P", "'Notes'!A1:AZ10"],
+    "only the columns that are needed are read, and a tab without an e-mail column is skipped");
+  assert.ok(registrationCalls().every(c => c.auth === "Bearer user-token"), "the registration sheet is read as the connected account");
+});
+
+test("saving a list creates the INTAKE tab, writes the rows, and leaves a student who is already there alone", async () => {
+  const m = await signedIn();
+  const before = await get(m, "?view=intake");
+  assert.equal(before.status, 200);
+  assert.equal(before.json.exists, false);
+  assert.deepEqual(before.json.rows, []);
+
+  const res = await post(m, { action: "intake_save", file: upload(LIST) });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.created, true);
+  assert.equal(res.json.saved, 3);
+  assert.equal(res.json.firstRow, 2);
+  assert.equal(res.json.lastRow, 4);
+  assert.deepEqual(sheet.INTAKE[0], intake.INTAKE_HEADERS);
+  assert.equal(sheet.INTAKE.length, 4);
+  assert.equal(cell("INTAKE", "A2"), "castro.mpe@gmail.com");
+  assert.equal(cell("INTAKE", "B2"), "Mabelle Princess");
+  assert.equal(cell("INTAKE", "C2"), "N/A");
+  assert.equal(cell("INTAKE", "D2"), "Castro");
+  assert.equal(cell("INTAKE", "E2"), "Mabelle Princess Castro");
+  assert.equal(cell("INTAKE", "G2"), "B.S. IN ACCOUNTANCY");
+  assert.equal(cell("INTAKE", "H2"), "Divine Word College of San Jose");
+  assert.equal(cell("INTAKE", "J2"), "https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
+  assert.equal(cell("INTAKE", "K2"), "YES");
+  assert.equal(cell("INTAKE", "M2"), "NCB");
+  assert.equal(cell("INTAKE", "N2"), "153");
+  assert.match(cell("INTAKE", "O2"), /^\w{3} \d{1,2}, \d{4} \d{1,2}:\d{2} (AM|PM)$/);
+  assert.equal(cell("INTAKE", "P2"), "actinst.admin@gmail.com");
+  assert.equal(cell("INTAKE", "J3"), "https://drive.google.com/file/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy/view");
+  assert.equal(cell("INTAKE", "A4"), "nobody@gmail.com");
+  assert.equal(lastLog()[2], "INTAKE");
+  assert.match(lastLog()[3], /3 students saved to INTAKE \(list\.csv\)/);
+  assert.equal((await audit(m)).some(a => a.action === "blogger_intake_save"), true);
+
+  const again = await post(m, { action: "intake_save", file: upload(LIST) });
+  assert.equal(again.status, 200);
+  assert.equal(again.json.created, false);
+  assert.equal(again.json.saved, 0);
+  assert.equal(again.json.skipped.length, 3);
+  assert.equal(again.json.skipped[0].reason, "already in INTAKE");
+  assert.equal(sheet.INTAKE.length, 4, "nothing was written a second time");
+  assert.equal(sheet.LOG.filter(r => r[2] === "INTAKE").length, 1);
+
+  const view = await get(m, "?view=intake");
+  assert.equal(view.json.exists, true);
+  assert.equal(view.json.total, 3);
+  assert.equal(view.json.ready, 2);
+  assert.equal(view.json.blocked, 1);
+  assert.deepEqual(view.json.rows.map(r => r.row), [4, 3, 2], "the newest rows first");
+  assert.equal(view.json.rows[2].displayName, "MABELLE PRINCESS CASTRO");
+  assert.equal(view.json.rows[2].addedBy, "actinst.admin@gmail.com");
+  assert.deepEqual(view.json.rows[0].warnings.filter(w => w.blocking).map(w => w.code), ["no_photo"]);
+});
+
+test("a list that is not a list is refused before the registration sheet is opened", async () => {
+  const m = await signedIn();
+  const none = await post(m, { action: "intake_check" });
+  assert.equal(none.status, 400);
+  assert.equal(none.json.code, "no_file");
+  const noHeader = await post(m, { action: "intake_check", file: upload("name,course\nJuan,BSIT\n") });
+  assert.equal(noHeader.status, 400);
+  assert.equal(noHeader.json.code, "no_students");
+  assert.match(noHeader.json.error, /SOURCE EMAIL, FIRST NAME/);
+  const big = await post(m, { action: "intake_check", file: { filename: "big.csv", base64: "A".repeat(5 * 1024 * 1024 + 1) } });
+  assert.equal(big.status, 413);
+  assert.equal(big.json.code, "file_too_large");
+  const broken = await post(m, { action: "intake_check", file: { filename: "list.xlsx", base64: Buffer.from("PK\u0003\u0004 not a zip").toString("base64") } });
+  assert.equal(broken.status, 400);
+  assert.equal(broken.json.code, "bad_file");
+  assert.equal(registrationCalls().length, 0);
+  assert.equal(sheet.INTAKE, undefined);
+});
+
+test("an Excel list with only the e-mail works; the program and batch typed on the page fill the blanks", async () => {
+  const m = await signedIn();
+  const file = { filename: "batch.xlsx", base64: batch.xlsx([["Email"], ["castro.mpe@gmail.com"], ["ABO.KHATRISSE@gmail.com"]]).toString("base64") };
+  const res = await post(m, { action: "intake_check", file, program: "NCB", batch: "153" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.file.kind, "xlsx");
+  assert.equal(res.json.file.missingColumns.length, 13);
+  assert.equal(res.json.file.missingColumns[0], "FIRST NAME");
+  assert.equal(res.json.ready, 2);
+  assert.equal(res.json.blocked, 0);
+  assert.equal(res.json.students[0].program, "NCB");
+  assert.equal(res.json.students[0].batch, "153");
+  assert.equal(res.json.students[1].displayName, "KHATRISSE JOY U. ABO");
+  assert.equal(res.json.students[1].program, "NCB", "the program typed on the page is used when the list has none");
+});
+
+test("a registration sheet that is not shared says so, and another one can be given", async () => {
+  const m = await signedIn();
+  modes.registration = "forbidden";
+  const refused = await post(m, { action: "intake_check", file: upload(LIST) });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.json.code, "registration_not_shared");
+  assert.match(refused.json.error, /Share it with the connected Google account \(management@actinst\.com\)/);
+  modes.registration = "ok";
+
+  const link = await post(m, { action: "intake_check", file: upload(LIST), registrationSheetId: `https://docs.google.com/spreadsheets/d/${batch.REG_ID}/edit#gid=0` });
+  assert.equal(link.status, 200);
+  assert.equal(link.json.registration.sheetId, batch.REG_ID);
+  const bad = await post(m, { action: "intake_check", file: upload(LIST), registrationSheetId: "not a sheet" });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.code, "invalid_sheet");
+
+  const other = await signedIn({ BLOGGER_REGISTRATION_SHEET_ID: "1SomeOtherSheet0000000000" });
+  const missing = await post(other, { action: "intake_check", file: upload(LIST) });
+  assert.equal(missing.status, 403, "an unknown workbook is not shared");
+});
+
+test("an INTAKE tab that was made by hand gets the columns it lacks", async () => {
+  const m = await signedIn();
+  sheet.INTAKE = [
+    [...intake.LIST_HEADERS, "ADDED AT", "ADDED BY"],
+    ["old.entry@gmail.com", "Old", "", "Entry", "Old Entry", "", "", "", "", "", "YES", "", "NCB", "150", "Dec 1, 2026", "someone@acti.ph"]
+  ];
+  grids.INTAKE = { rowCount: 1000, columnCount: 16 };
+  const res = await post(m, { action: "intake_save", file: upload("SOURCE EMAIL,PROGRAM,BATCH\ncastro.mpe@gmail.com,NCB,153\n") });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.created, false);
+  assert.equal(res.json.saved, 1);
+  assert.equal(res.json.firstRow, 3);
+  assert.deepEqual(sheet.INTAKE[0], intake.INTAKE_HEADERS, "the missing headers were added after the old ones");
+  assert.equal(cell("INTAKE", "A2"), "old.entry@gmail.com", "the row that was already there is untouched");
+  assert.equal(cell("INTAKE", "P2"), "someone@acti.ph");
+  assert.equal(cell("INTAKE", "A3"), "castro.mpe@gmail.com");
+  assert.equal(cell("INTAKE", "B3"), "Mabelle Princess");
+  assert.deepEqual(grids.INTAKE, { rowCount: 1000, columnCount: 30 });
+});
 
 /* ---------- who may use it ---------- */
 
