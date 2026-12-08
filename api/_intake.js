@@ -47,6 +47,8 @@ const INTAKE_STATE = [
   { key: "liveUrl", header: "LIVE URL" },
   { key: "posterUrl", header: "POSTER LINK" },
   { key: "posterFileId", header: "POSTER FILE ID" },
+  { key: "posterFileName", header: "POSTER FILE NAME" },
+  { key: "posterFolderId", header: "POSTER FOLDER ID" },
   { key: "posterStatus", header: "POSTER STATUS" },
   { key: "qrUrl", header: "QR LINK" },
   { key: "qrFileId", header: "QR FILE ID" },

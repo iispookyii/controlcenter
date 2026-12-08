@@ -559,7 +559,7 @@ test("an INTAKE tab that was made by hand gets the columns it lacks", async () =
   assert.equal(cell("INTAKE", "P2"), "someone@acti.ph");
   assert.equal(cell("INTAKE", "A3"), "castro.mpe@gmail.com");
   assert.equal(cell("INTAKE", "B3"), "Mabelle Princess");
-  assert.deepEqual(grids.INTAKE, { rowCount: 1000, columnCount: 30 });
+  assert.deepEqual(grids.INTAKE, { rowCount: 1000, columnCount: 32 });
 });
 
 /* ---------- who may use it ---------- */

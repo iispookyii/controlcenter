@@ -223,21 +223,30 @@ test("a Drive link or a Sheets link gives its id", () => {
 /* ---------- the INTAKE tab ---------- */
 
 test("the INTAKE tab is read back by its headers", () => {
+  const line = (cells) => intake.INTAKE_HEADERS.map(h => (cells[h] === undefined ? "" : cells[h]));
   const values = [
     intake.INTAKE_HEADERS,
-    ["castro.mpe@gmail.com", "Mabelle Princess", "N/A", "Castro", "Mabelle Princess Castro", "", "B.S. IN ACCOUNTANCY", "Divine Word College",
-      "San Jose", "https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP", "YES", "", "NCB", "153", "Dec 8, 2026 4:15 PM", "management@actinst.com"],
+    line({ "SOURCE EMAIL": "castro.mpe@gmail.com", "FIRST NAME": "Mabelle Princess", "MIDDLE NAME": "N/A", "LAST NAME": "Castro",
+      "FULL NAME": "Mabelle Princess Castro", COURSE: "B.S. IN ACCOUNTANCY", SCHOOL: "Divine Word College", ADDRESS: "San Jose",
+      "2X2": "https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153",
+      "ADDED AT": "Dec 8, 2026 4:15 PM", "ADDED BY": "management@actinst.com" }),
     [],
-    ["nobody@gmail.com", "No", "", "Body", "No Body", "", "", "", "", "", "YES", "", "NCB", "153", "Dec 8, 2026 4:15 PM", "management@actinst.com",
-      "NO BODY, NCB", "1234567890", "Published", "https://www.acti-passers.com/p/no-body-ncb.html", "", "", "DONE", "", "", "DONE", "PASSED", "Dec 9, 2026", "SENT", "Dec 9, 2026"]
+    line({ "SOURCE EMAIL": "nobody@gmail.com", "FIRST NAME": "No", "LAST NAME": "Body", "FULL NAME": "No Body", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153",
+      "ADDED AT": "Dec 8, 2026 4:15 PM", "ADDED BY": "management@actinst.com",
+      "TITLE NAME": "NO BODY, NCB", "PAGE ID": "1234567890", "PAGE STATUS": "Published", "LIVE URL": "https://www.acti-passers.com/p/no-body-ncb.html",
+      "POSTER STATUS": "DONE", "QR STATUS": "DONE", RESULT: "PASSED", "RESULT AT": "Dec 9, 2026", "EMAIL STATUS": "SENT", "EMAIL AT": "Dec 9, 2026" })
   ];
   const parsed = intake.parseIntake(values);
   assert.equal(parsed.rows.length, 2, "the empty row is skipped");
+  assert.equal(intake.INTAKE_HEADERS.length, 32);
   assert.equal(parsed.columns.sourceEmail, 0);
   assert.equal(parsed.columns.photo, 9);
   assert.equal(parsed.columns.addedAt, 14);
   assert.equal(parsed.columns.titleName, 16);
-  assert.equal(parsed.columns.emailAt, 29);
+  assert.equal(parsed.columns.posterFileId, 21);
+  assert.equal(parsed.columns.posterFileName, 22);
+  assert.equal(parsed.columns.posterFolderId, 23);
+  assert.equal(parsed.columns.emailAt, 31);
   const [castro, nobody] = parsed.rows;
   assert.equal(castro.row, 2);
   assert.equal(castro.addedBy, "management@actinst.com");
@@ -247,6 +256,7 @@ test("the INTAKE tab is read back by its headers", () => {
   assert.equal(nobody.row, 4);
   assert.equal(nobody.titleName, "NO BODY, NCB");
   assert.equal(nobody.pageId, "1234567890");
+  assert.equal(nobody.posterStatus, "DONE");
   assert.equal(nobody.result, "PASSED");
   assert.equal(nobody.emailStatus, "SENT");
   assert.deepEqual(nobody.warnings.map(w => w.code), ["no_photo"]);
