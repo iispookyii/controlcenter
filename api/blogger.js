@@ -19,6 +19,16 @@
         { action: "make_photos_public", fileIds: [fileId] }  (up to 100 at a time)
         { action: "intake_check", file: { filename, base64 }, program?, batch? }
         { action: "intake_save",  file: { filename, base64 }, program?, batch? }
+        { action: "batch_generate", rows?, force?, limit? }     phase 1: titles and QR pictures
+        { action: "batch_posters", file? | rows: [{ row, posterUrl }] }
+        { action: "results_check", file, mode?: "passers" | "all", program?, batch?, passing? }
+        { action: "results_save",  file, mode?: "passers" | "all", program?, batch?, passing? }
+        { action: "results_clear", rows?, program?, batch?, confirm: true }
+        { action: "results_email_preview", rows?, program?, batch?, resend? }
+        { action: "results_email_send", rows?, program?, batch?, resend?, limit?, confirm: true }
+        { action: "blogger_preview", rows?, program?, batch?, deleteFailed?, publish? }
+        { action: "blogger_run", rows?, program?, batch?, deleteFailed?, publish?, limit?, confirm: true }
+        { action: "connection_check" }                 one read per Google product, nothing is written
         { action: "email_setup" }                      creates the e-mail tabs that are missing
         { action: "email_template_save", result, subject, body }
         { action: "email_program_save", program: { program, programName, examName, designation,
@@ -70,13 +80,25 @@
      BLOGGER_REGISTRATION_SHEET_ID registration sheet that the list of a new
                                  batch is looked up in (default: "ACTI ONLINE
                                  REGISTRATION V2 (Mga Tugon)")
+     BLOGGER_QR_FOLDER_ID        Drive folder of the QR pictures (default:
+                                 SETTINGS QR_FOLDER_ID, "QR UPLOADING")
+     BLOGGER_QR_SIZE             width of the QR pictures in pixels (default:
+                                 SETTINGS QR_SIZE, 600)
+     BLOGGER_TEMPLATE_PAGE_ID    page of the blog every new page starts from
+                                 (default: the template built into the code)
+     BLOGGER_EMAIL_FROM_NAME     name the result e-mails are sent from
+                                 (default: SETTINGS EMAIL_SENDER_NAME)
+     BLOGGER_EMAIL_REPLY_TO      Reply-To of the result e-mails (default:
+                                 SETTINGS EMAIL_REPLY_TO)
    ========================================================================== */
 
+const crypto = require("crypto");
 const { json, preflight, requireAdmin, readJson, logAudit } = require("./_lib");
 const google = require("./_google");
 const lib = require("./_blogger");
 const intake = require("./_intake");
 const email = require("./_email");
+const qr = require("./_qr");
 
 const TIMEOUT_MS = 20000;
 const CACHE_MS = 20 * 1000;
@@ -211,14 +233,66 @@ function sheetsOps(token) {
   };
 }
 
+/* A multipart upload: the metadata and the bytes in one request. */
+async function driveUpload(token, { folderId, name, mimeType, content }) {
+  const access = await token;
+  const boundary = "cc" + crypto.randomBytes(12).toString("hex");
+
+  const metadata = { name, mimeType };
+  if (folderId) metadata.parents = [folderId];
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
+      `--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
+    "utf8"
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--`, "utf8");
+  const body = Buffer.concat([head, Buffer.isBuffer(content) ? content : Buffer.from(content), tail]);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(
+      `${google.apiBase}/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${access}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+        signal: controller.signal,
+        body
+      }
+    );
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+    if (!res.ok) throw uploadError(googleError("/upload/drive/v3/files", res.status, data));
+    return { id: data.id, name: data.name || name, url: data.webViewLink || `https://drive.google.com/file/d/${data.id}/view` };
+  } catch (e) {
+    if (e && e.name === "AbortError") throw lib.fail("timeout", "Google did not answer within 20 seconds. Try again.", 504);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function driveOps(token) {
+  const call = async (path, options) => rawRequest(google.apiBase, path, { ...(options || {}), token: await token() });
   return {
-    get: async (path) => rawRequest(google.apiBase, path, { token: await token() }),
-    share: async (fileId) => rawRequest(
-      google.apiBase,
+    get: (path) => call(path),
+    share: (fileId) => call(
       `/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`,
-      { method: "POST", token: await token(), body: { type: "anyone", role: "reader" } }
-    )
+      { method: "POST", body: { type: "anyone", role: "reader" } }
+    ),
+    list: (query, fields) => call(
+      `/drive/v3/files?q=${encodeURIComponent(query)}&fields=${encodeURIComponent("nextPageToken," + (fields || "files(id,name)"))}` +
+      "&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true"
+    ),
+    createFolder: (name, parentId) => call(
+      "/drive/v3/files?supportsAllDrives=true&fields=id,name",
+      { method: "POST", body: { name, mimeType: "application/vnd.google-apps.folder", parents: [parentId] } }
+    ),
+    trash: (fileId) => call(
+      `/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,trashed`,
+      { method: "PATCH", body: { trashed: true } }
+    ),
+    upload: ({ folderId, name, mimeType, content }) => driveUpload(token(), { folderId, name, mimeType, content })
   };
 }
 
@@ -299,6 +373,7 @@ function sheetsError(e, what, title) {
       `A tab of the ACTI workbook is missing or was renamed (${title || "BLOG UPDATES, BLOG DATES, FOR BLOGGER, PROGRAM, SETTINGS, LOG"}).`, 409);
   }
   if (e && e.name === "GmailReauthRequired") return lib.fail("google_reauth_required", e.message, 401);
+  if (e && e.name === "GmailNotConfiguredError") return lib.fail("gmail_not_configured", e.message, 503);
   return lib.fail("upstream", `${what}: ${said}`, 502);
 }
 
@@ -313,6 +388,7 @@ function driveError(e, what) {
   }
   if (status === 404) return lib.fail("drive_not_found", "That Drive folder or file was not found. Check the link or the id.", 404);
   if (e && e.name === "GmailReauthRequired") return lib.fail("google_reauth_required", e.message, 401);
+  if (e && e.name === "GmailNotConfiguredError") return lib.fail("gmail_not_configured", e.message, 503);
   return lib.fail("upstream", `${what}: ${said}`, 502);
 }
 
@@ -388,6 +464,8 @@ async function bloggerCall(path, options = {}) {
 
 const getPage = async (id) => bloggerCall(`/pages/${encodeURIComponent(id)}`);
 const putPage = (id, payload) => bloggerCall(`/pages/${encodeURIComponent(id)}`, { method: "PUT", body: payload });
+const createPage = (payload) => bloggerCall("/pages", { method: "POST", body: payload });
+const deletePage = (id) => bloggerCall(`/pages/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 /* Runs worker() over the items, a few at a time. An error that means "Google
    refused everything" (no access, expired token) stops the run; a problem with
@@ -451,6 +529,17 @@ async function loadWorkbook() {
     settings: lib.parseSettings(settings),
     log: Array.isArray(log) ? log : []
   };
+}
+
+/* What the caller of a Drive upload gets when Google refuses: the message of
+   Google, with the status. */
+function uploadError(e) {
+  if (e && e.code && e.status) return e;
+  const out = lib.fail("upstream", "Saving the file to Google Drive failed: " + ((e && e.message) || "no answer"), 502);
+  /* the status stays: 401 and 403 let the other identity try */
+  if (e && e.status) out.status = e.status;
+  if (e && e.googleMessage) out.googleMessage = e.googleMessage;
+  return out;
 }
 
 /* LOG: TIMESTAMP, USER, ACTION, DETAILS. Never lets a failure break an action. */
@@ -565,6 +654,39 @@ function wantedPhoto(row) {
   if (photo.kind === "other" && !allowOtherPhotos()) return { url: "", note: "the picture is not a Google Drive link, so it was left out" };
   if (photo.kind === "none") return { url: "", note: "" };
   return { url: photo.url, note: "" };
+}
+
+/* The picture of the page of a student of the tab: the poster when its
+   Google Drive file can be opened, the 2x2 picture otherwise.
+   state.posters remembers the files that were checked in this run and
+   state.shared the files that were opened to anyone with the link, so that
+   the page shows the picture to every visitor of the blog. */
+async function pagePicture(row, state) {
+  const photo = wantedPhoto(row);
+  const id = intake.driveFileId(row.posterUrl);
+  if (!id) {
+    const note = row.posterUrl && photo.url ? "the 2x2 picture is used: the poster link is not a Google Drive link" : "";
+    return { url: photo.url, note: photo.note || note, from: photo.url ? "2x2" : "", facts: null };
+  }
+  const cache = state && state.posters;
+  let facts = cache ? cache.get(id) : null;
+  if (!facts) {
+    facts = await posterFacts(row.posterUrl);
+    if (cache) cache.set(id, facts);
+  }
+  if (facts.posterStatus !== "READY") {
+    const note = photo.url
+      ? "the poster could not be opened; the 2x2 picture is used"
+      : "the poster could not be opened, and there is no 2x2 picture";
+    return { url: photo.url, note: photo.note || note, from: photo.url ? "2x2" : "", facts };
+  }
+  let note = "";
+  if (state && state.shared && !state.shared.has(id)) {
+    state.shared.add(id);
+    try { await via("drive", "share", id); }
+    catch (_) { note = "the poster could not be opened to everyone with the link; it may not show on the page"; }
+  }
+  return { url: lib.normalizePhoto(row.posterUrl, photoWidth()).url, note, from: "poster", facts };
 }
 
 async function updateOneRow(row, dryRun) {
@@ -1421,6 +1543,1015 @@ async function emailPreview(body) {
   return { program: program.program, institute: program.institute, student, passed: one("PASSED"), failed: one("FAILED") };
 }
 
+/* ---------- a new batch: the three phases ---------- */
+
+/* Phase 1  the list is in the tab: the title of every page and the QR picture
+            of its address are made, and the finished posters are linked.
+   Phase 2  the results are uploaded and the result e-mails are sent.
+   Phase 3  Blogger: a page is made for every passer, and the pages that are
+            already there are brought up to date.
+   Every phase is one request with a dry run, and works on the rows of the
+   "FOR POSTER (THIS WEEK)" tab. Moving from one phase to the next sends
+   nothing and writes nothing. */
+
+const QR_RUN = 12;
+const MAIL_RUN = 10;
+const BLOG_RUN = 12;
+const RUN_LIMIT = (value, fallback) => Math.min(MAX_BATCH, Math.max(1, Math.floor(Number(value)) || fallback));
+
+const studentBase = (row) => ({
+  row: row.row,
+  fullName: row.displayName || row.fullName || "",
+  email: row.sourceEmail || "",
+  program: row.program || "",
+  batch: row.batch || ""
+});
+
+/* The rows of the tab a phase works on: the row numbers that were given, or
+   the program and batch typed on the page. */
+function scopeRows(rows, body) {
+  const wanted = Array.isArray(body.rows) && body.rows.length
+    ? new Set(body.rows.map(Number).filter(n => Number.isInteger(n) && n > 0))
+    : null;
+  const program = lib.normProgram(body.program);
+  const batch = lib.normBatch(body.batch);
+  return (rows || []).filter(r => {
+    if (wanted) return wanted.has(r.row);
+    if (program && lib.normProgram(r.program) !== program) return false;
+    if (batch && !lib.sameBatch(r.batch, batch)) return false;
+    return true;
+  });
+}
+
+/* values: { key: value } -> the cells of one row of a tab, in its own columns */
+function cellsFor(tab, columns, row, values) {
+  const out = [];
+  for (const key of Object.keys(values)) {
+    const range = lib.cellRange(tab, columns, row, key);
+    if (range) out.push({ range, values: [[values[key]]] });
+  }
+  return out;
+}
+const intakeCells = (columns, row, values) => cellsFor(intake.INTAKE_TAB, columns, row, values);
+
+/* The tab as it is, without creating or widening it. */
+async function readIntakeTab() {
+  const lastColumn = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
+  try { return intake.parseIntake(await read(intake.INTAKE_TAB, `A1:${lastColumn}`)); }
+  catch (e) {
+    if (e && e.code === "missing_tab") return { columns: {}, rows: [] };
+    throw e;
+  }
+}
+
+/* body.file -> the rows of the uploaded CSV or Excel file. */
+function uploadRows(body, what) {
+  const file = body && body.file;
+  if (!file || typeof file !== "object") throw lib.fail("no_file", `Choose the CSV or Excel file of ${what} first.`, 400);
+  if (typeof file.base64 === "string" && file.base64.length > UPLOAD_LIMIT) {
+    throw lib.fail("file_too_large", "The file is too large (more than about 3.5 MB). Save it as CSV and try again.", 413);
+  }
+  try { return intake.readList(file); }
+  catch (e) { throw lib.fail("bad_file", e.message || "The file could not be read.", 400); }
+}
+
+const shortSaid = (e) => String((e && (e.googleMessage || e.message)) || "unknown error").slice(0, 80);
+
+/* ---------- phase 1: titles and QR pictures ---------- */
+
+const looksLikeDriveId = (value) => /^[A-Za-z0-9_-]{20,}$/.test(String(value || "").trim());
+
+/* The folder of the QR pictures. SETTINGS writes the name of the folder
+   ("QR UPLOADING") where an id is needed: the built-in id is used then. */
+function qrRootId(settings) {
+  const fromEnv = env("BLOGGER_QR_FOLDER_ID", "");
+  if (fromEnv) return fromEnv;
+  const fromSettings = settings && settings.QR_FOLDER_ID;
+  return looksLikeDriveId(fromSettings) ? String(fromSettings).trim() : lib.DEFAULT_QR_FOLDER_ID;
+}
+
+function qrSize(settings) {
+  const size = Number(process.env.BLOGGER_QR_SIZE) || Number(settings && settings.QR_SIZE) || lib.DEFAULT_QR_SIZE;
+  return Math.min(2000, Math.max(100, Math.round(size)));
+}
+
+/* "NCB" + "153" -> "NCB BATCH 153", the way the folders in QR UPLOADING are named */
+function qrFolderName(program, batch) {
+  const p = lib.normProgram(program);
+  const b = lib.normBatch(batch);
+  if (!b) return p;
+  if (/^\d+$/.test(b)) return `${p} BATCH ${b}`;
+  if (/^BATCH\b/.test(b)) return `${p} ${b}`;
+  if (b.startsWith(p + " ")) return b;
+  return `${p} ${b}`;
+}
+
+/* The name of the QR file: SURNAME.png, SURNAME_F.png when another student of
+   the folder has the same surname. */
+function qrFileName(row, files, used) {
+  const key = intake.intakeKey(row);
+  const letters = (value) => lib.text(value).normalize("NFC").toUpperCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const surname = letters(row.lastName) || "STUDENT";
+  const initial = letters(row.firstName).charAt(0);
+  const lower = (value) => lib.text(value).toLowerCase();
+  const mine = new Set((files || []).filter(f => String(f.id) === String(row.qrFileId)).map(f => lower(f.name)));
+  const others = (files || []).filter(f => String(f.id) !== String(row.qrFileId));
+  const free = (name) => {
+    const owner = used.get(lower(name));
+    if (owner && owner !== key) return false;
+    if (mine.has(lower(name))) return true;      // the student's own picture: it is replaced
+    return !others.some(f => lower(f.name) === lower(name));
+  };
+  const base = `${surname}.png`;
+  if (free(base)) return base;
+  if (initial && free(`${surname}_${initial}.png`)) return `${surname}_${initial}.png`;
+  for (let n = 2; n < 100; n++) if (free(`${surname}_${n}.png`)) return `${surname}_${n}.png`;
+  return `${surname}_${Date.now()}.png`;
+}
+
+async function driveQuery(query, fields, what) {
+  try {
+    const data = await via("drive", "list", query, fields || "files(id,name)");
+    return Array.isArray(data.files) ? data.files : [];
+  } catch (e) { throw driveError(e, what || "Listing the Drive folder failed"); }
+}
+
+/* The folders of QR UPLOADING, read once for a run. */
+async function qrState(settings) {
+  const rootId = qrRootId(settings);
+  const root = await driveQuery(
+    `'${rootId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+    "files(id,name)", "Opening the QR folder failed");
+  return { rootId, root, folders: new Map(), files: new Map(), used: new Map(), size: qrSize(settings) };
+}
+
+/* Makes the QR picture of an address and saves it in the folder of the
+   student's program and batch. The picture it replaces goes to the trash. */
+async function saveQr(row, url, state) {
+  const folderName = qrFolderName(row.program, row.batch);
+  let folderId = state.folders.get(folderName);
+  if (!folderId) {
+    const found = state.root.find(f => lib.text(f.name).toUpperCase() === folderName.toUpperCase());
+    if (found) folderId = String(found.id);
+    else {
+      try { const made = await via("drive", "createFolder", folderName, state.rootId); folderId = String(made.id || ""); }
+      catch (e) { throw driveError(e, `Creating the folder "${folderName}" failed`); }
+    }
+    if (!folderId) throw lib.fail("drive_error", `The folder "${folderName}" could not be created.`, 502);
+    state.folders.set(folderName, folderId);
+  }
+  if (!state.files.has(folderId)) {
+    state.files.set(folderId, await driveQuery(`'${folderId}' in parents and trashed = false`, "files(id,name)", "Listing the QR folder failed"));
+  }
+  const files = state.files.get(folderId);
+  const name = qrFileName(row, files, state.used);
+  const picture = qr.render(url, state.size);
+  let file;
+  try { file = await via("drive", "upload", { folderId, name, mimeType: "image/png", content: picture.png }); }
+  catch (e) { throw driveError(e, "Saving the QR picture failed"); }
+  try { await via("drive", "share", file.id); } catch (_) { /* the staff can still open it */ }
+  if (row.qrFileId && String(row.qrFileId) !== String(file.id)) {
+    try { await via("drive", "trash", row.qrFileId); } catch (_) { /* the old picture stays in Drive */ }
+  }
+  state.used.set(name.toLowerCase(), intake.intakeKey(row));
+  files.push({ id: file.id, name });
+  return { folder: folderName, fileName: name, qrUrl: file.url, qrFileId: String(file.id), qrStatus: "SAVED", pixels: picture.width };
+}
+
+/* The title of the page and the QR picture of its address, for the students
+   of the tab that have none yet. */
+async function batchGenerate(body, user) {
+  const tab = await ensureIntakeTab(0);
+  if (!tab.rows.length) {
+    throw lib.fail("no_batch", `There is no student in ${intake.INTAKE_TAB} yet. Upload the list of the batch first.`, 409);
+  }
+  const settings = lib.parseSettings(await read(lib.TABS.settings, "A:B"));
+  const blogUrl = settings.BLOG_URL || "";
+  if (!blogUrl) throw lib.fail("no_blog_url", "The SETTINGS tab has no BLOG_URL, so the address of the pages is not known.", 409);
+  const state = await qrState(settings);
+  const force = body.force === true;
+  const inScope = scopeRows(tab.rows, body);
+  const skipped = [];
+  const todo = [];
+  const noPoster = [];
+  for (const row of inScope) {
+    const base = studentBase(row);
+    const title = intake.titleNameOf(row);
+    const url = intake.pageUrl(blogUrl, title);
+    if (!row.posterUrl) noPoster.push(base);
+    const stop = row.warnings.find(w => ["no_email", "bad_email", "no_name", "no_program", "no_consent", "dont_post"].includes(w.code));
+    if (stop) { skipped.push({ ...base, reason: stop.text.toLowerCase() }); continue; }
+    if (!force && row.qrStatus === "SAVED" && row.qrUrl && row.qrPageUrl === url) {
+      skipped.push({ ...base, reason: "the QR picture is already saved" });
+      continue;
+    }
+    todo.push({ row, base, title, url });
+  }
+  const batch = todo.slice(0, RUN_LIMIT(body.limit, QR_RUN));
+  const remaining = todo.length - batch.length;
+  const raw = [];
+  const students = [];
+  let qrSaved = 0;
+  let qrFailed = 0;
+  for (const item of batch) {
+    const { row, base, title, url } = item;
+    const cells = { titleName: title, qrPageUrl: url };
+    const notes = [];
+    if (!row.photoFileId) notes.push("no 2x2 picture");
+    if (!row.posterUrl) notes.push("no poster");
+    try {
+      const made = await saveQr(row, url, state);
+      cells.qrUrl = made.qrUrl;
+      cells.qrFileId = made.qrFileId;
+      cells.qrStatus = made.qrStatus;
+      qrSaved++;
+      students.push({ ...base, title, url, status: "SAVED", qrUrl: made.qrUrl, qrFileId: made.qrFileId, fileName: made.fileName, folder: made.folder, notes });
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      const said = shortSaid(e);
+      cells.qrUrl = "";
+      cells.qrFileId = "";
+      cells.qrStatus = "ERROR: " + said;
+      qrFailed++;
+      students.push({ ...base, title, url, status: "ERROR: " + said, notes });
+    }
+    raw.push(...intakeCells(tab.columns, row.row, cells));
+  }
+  if (raw.length) await writeCells({ raw, typed: [] }, intake.INTAKE_TAB);
+  const summary = { titles: batch.length, qrSaved, qrFailed, noPoster: noPoster.length };
+  if (batch.length) await appendLog(user, "GENERATE DETAILS", `${summary.titles} title(s), ${qrSaved} QR saved, ${qrFailed} failed`);
+  return {
+    processed: batch.length, remaining, done: remaining === 0,
+    qrFolder: state.rootId, blogUrl, summary, skipped, noPoster, students
+  };
+}
+
+/* What the tab says about a poster link. */
+async function posterFacts(posterUrl) {
+  const id = intake.driveFileId(posterUrl);
+  if (!id) return { posterFileId: "", posterFileName: "", posterFolderId: "", posterStatus: "CHECK LINK" };
+  try {
+    const meta = await via("drive", "get", `/drive/v3/files/${encodeURIComponent(id)}?fields=id,name,parents,trashed&supportsAllDrives=true`);
+    if (meta && meta.trashed) return { posterFileId: id, posterFileName: "", posterFolderId: "", posterStatus: "CHECK LINK" };
+    return {
+      posterFileId: id,
+      posterFileName: lib.text(meta && meta.name),
+      posterFolderId: lib.text(meta && Array.isArray(meta.parents) ? meta.parents[0] : ""),
+      posterStatus: "READY"
+    };
+  } catch (e) {
+    if (e && e.fatal) throw e;
+    return { posterFileId: id, posterFileName: "", posterFolderId: "", posterStatus: "CHECK LINK" };
+  }
+}
+
+/* The link of the finished poster of every student: a file with an e-mail
+   and a POSTER LINK column, or the links typed next to the students. */
+async function batchPosters(body, user) {
+  const tab = await ensureIntakeTab(0);
+  const entries = [];
+  if (body.file && typeof body.file === "object") {
+    const parsed = uploadRows(body, "the posters");
+    const list = intake.listFromRows(parsed.rows);
+    if (!list.rows.length) {
+      throw lib.fail("bad_file", "No student was found in the file. It needs an e-mail column (EMAIL or SOURCE EMAIL) and a POSTER LINK column.", 400);
+    }
+    const hasPoster = list.headers.some(h => intake.POSTER_FIELDS.some(f => f.match.includes(intake.norm(h))));
+    if (!hasPoster) throw lib.fail("no_poster_column", "The file has no POSTER LINK column.", 400);
+    for (const r of list.rows) {
+      if (!r.posterUrl) continue;
+      entries.push({ line: r.line, email: lib.text(r.sourceEmail).toLowerCase(), program: r.program, batch: r.batch, posterUrl: r.posterUrl });
+    }
+  }
+  const byRow = [];
+  for (const given of Array.isArray(body.rows) ? body.rows : []) {
+    const row = Number(given && given.row);
+    const posterUrl = lib.text(given && given.posterUrl);
+    if (!posterUrl) continue;
+    byRow.push({ row, posterUrl });
+  }
+  if (!entries.length && !byRow.length) {
+    throw lib.fail("nothing_to_do", "Choose the file with the poster links, or paste a poster link next to a student.", 400);
+  }
+  const agree = (a, b) => !lib.text(a) || !lib.text(b) || lib.normProgram(a) === lib.normProgram(b);
+  const batchAgree = (a, b) => !lib.text(a) || !lib.text(b) || lib.sameBatch(a, b);
+  const rows = [];
+  const unmatched = [];
+  const ambiguous = [];
+  const raw = [];
+  const save = async (row, posterUrl) => {
+    const facts = await posterFacts(posterUrl);
+    raw.push(...intakeCells(tab.columns, row.row, { posterUrl, ...facts }));
+    rows.push({ ...studentBase(row), posterUrl, ...facts });
+  };
+  for (const entry of entries) {
+    const found = tab.rows.filter(r => lib.normEmail(r.sourceEmail) === entry.email && agree(entry.program, r.program) && batchAgree(entry.batch, r.batch));
+    if (!found.length) { unmatched.push({ line: entry.line, email: entry.email, fullName: "", reason: "no student with this e-mail in the tab" }); continue; }
+    if (found.length > 1) { ambiguous.push({ line: entry.line, email: entry.email, rows: found.map(r => r.row), reason: "more than one student matches" }); continue; }
+    await save(found[0], entry.posterUrl);
+  }
+  for (const given of byRow) {
+    const row = findRow(tab.rows, given.row, "row");
+    await save(row, given.posterUrl);
+  }
+  if (raw.length) {
+    await writeCells({ raw, typed: [] }, intake.INTAKE_TAB);
+    await appendLog(user, "POSTERS", `${rows.length} poster link(s) saved`);
+  }
+  return { saved: rows.length, rows, unmatched, ambiguous };
+}
+
+/* ---------- phase 2: the results ---------- */
+
+function readResults(body) {
+  const parsed = uploadRows(body, "the results");
+  const list = intake.resultsFromRows(parsed.rows);
+  if (!list.rows.length) {
+    throw lib.fail("no_students",
+      "No student was found in the file. The first row must be the header, with an e-mail column (EMAIL) and a RESULT or GRADE column.", 400);
+  }
+  return { name: parsed.name, kind: parsed.kind, rows: list.rows };
+}
+
+/* The file against the tab: who passed, who failed, and who is not in the file. */
+async function resultsPlan(body, forWrite) {
+  const upload = readResults(body);
+  const tab = forWrite ? await ensureIntakeTab(0) : await readIntakeTab();
+  const program = lib.normProgram(body.program);
+  const batch = lib.normBatch(body.batch);
+  const given = Array.isArray(body.rows) && body.rows.length;
+  if (!given && !program && !batch) {
+    const keys = new Set(tab.rows.map(r => `${intake.norm(r.program)}|${intake.norm(r.batch)}`));
+    if (keys.size > 1) {
+      throw lib.fail("scope_required",
+        `The ${intake.INTAKE_TAB} tab has students of ${keys.size} different program and batch combinations. Choose the program and the batch this file is for.`, 400);
+    }
+  }
+  const inScope = scopeRows(tab.rows, body);
+  const passing = Number(body.passing) > 0 ? Number(body.passing) : intake.PASSING_GRADE;
+  const withResult = [];
+  const noResult = [];
+  for (const r of upload.rows) {
+    const result = intake.resultOf(r, passing);
+    if (result) withResult.push(r);
+    else noResult.push({ line: r.line, email: r.sourceEmail, fullName: r.fullName, reason: "no result and no grade" });
+  }
+  const found = intake.matchResults(withResult, inScope, { passing });
+  const matched = found.matched.map(m => ({
+    line: m.line, row: m.row, fullName: m.student.displayName || m.student.fullName, email: m.student.sourceEmail,
+    program: m.student.program, batch: m.student.batch, result: m.result, grade: m.grade, examDate: m.examDate, matchedBy: m.matchedBy
+  }));
+  const touched = new Set(matched.map(m => m.row));
+  /* A student who is in the file but has no result is not "absent": the file
+     simply does not say what the result is. */
+  const inFile = new Set(intake.matchResults(noResult, inScope, { passing }).matched.map(m => m.row));
+  const failedByAbsence = inScope.filter(r => !touched.has(r.row) && !inFile.has(r.row))
+    .map(r => ({ ...studentBase(r), reason: "not in the file" }));
+  const passed = matched.filter(m => m.result === "PASSED");
+  const failed = matched.filter(m => m.result === "FAILED");
+  const mode = body.mode === "all" ? "all" : "passers";
+  return {
+    tab, mode, passing, inScope,
+    file: { name: upload.name, kind: upload.kind, students: upload.rows.length },
+    total: upload.rows.length, passed: passed.length, failed: failed.length,
+    matched, failedByAbsence, noResult, unmatched: found.unmatched, ambiguous: found.ambiguous,
+    toSave: mode === "all" ? [...passed, ...failed] : passed,
+    absence: mode === "all" ? failedByAbsence : []
+  };
+}
+
+const resultsAnswer = (plan, dryRun, saved) => ({
+  dryRun, mode: plan.mode, file: plan.file, passing: plan.passing,
+  total: plan.total, passed: plan.passed, failed: plan.failed,
+  matched: plan.matched, failedByAbsence: plan.failedByAbsence, noResult: plan.noResult,
+  unmatched: plan.unmatched, ambiguous: plan.ambiguous,
+  ...(dryRun ? {} : { saved })
+});
+
+async function resultsCheck(body) {
+  return resultsAnswer(await resultsPlan(body, false), true, 0);
+}
+
+async function resultsSave(body, user) {
+  const plan = await resultsPlan(body, true);
+  const at = nowText();
+  const raw = [];
+  for (const m of plan.toSave) {
+    const cells = { result: m.result, grade: lib.formatGrade(m.grade), resultAt: at };
+    const row = plan.tab.rows.find(r => r.row === m.row);
+    if (m.examDate && row && !row.examDate) cells.examDate = m.examDate;
+    raw.push(...intakeCells(plan.tab.columns, m.row, cells));
+  }
+  for (const s of plan.absence) raw.push(...intakeCells(plan.tab.columns, s.row, { result: "FAILED", grade: "", resultAt: at }));
+  const saved = plan.toSave.length + plan.absence.length;
+  if (raw.length) {
+    await writeCells({ raw, typed: [] }, intake.INTAKE_TAB);
+    await appendLog(user, "RESULTS", `${saved} result(s) saved (${plan.mode}) from ${plan.file.name || "a file"}`);
+  }
+  return resultsAnswer(plan, false, saved);
+}
+
+/* Takes the results of the chosen students back, so that another file can be
+   uploaded. The e-mail status goes with them. */
+async function resultsClear(body, user) {
+  if (body.confirm !== true) throw lib.fail("confirm_required", "Clearing the results is confirmed with confirm: true.", 400);
+  const tab = await ensureIntakeTab(0);
+  const inScope = scopeRows(tab.rows, body);
+  const withResult = inScope.filter(r => r.result || r.grade || r.emailStatus);
+  const raw = [];
+  for (const row of withResult) {
+    raw.push(...intakeCells(tab.columns, row.row, { result: "", grade: "", resultAt: "", emailStatus: "", emailAt: "" }));
+  }
+  if (raw.length) {
+    await writeCells({ raw, typed: [] }, intake.INTAKE_TAB);
+    await appendLog(user, "RESULTS", `${raw.length} result(s) cleared`);
+  }
+  return { cleared: withResult.length, rows: withResult.map(studentBase) };
+}
+
+/* ---------- phase 2: the result e-mails ---------- */
+
+function mailFrom(settings) {
+  return {
+    email: google.senderEmail(),
+    name: env("BLOGGER_EMAIL_FROM_NAME", (settings && settings.EMAIL_SENDER_NAME) || "ACTI Board of Examination"),
+    replyTo: env("BLOGGER_EMAIL_REPLY_TO", (settings && settings.EMAIL_REPLY_TO) || "")
+  };
+}
+
+/* SETTINGS EMAIL_APPEND_PASSWORD = ON adds the password of the page to the
+   e-mail: the one in BLOG UPDATES, the one the rule makes from the last name
+   and the membership number, or the membership password of SETTINGS. */
+function pagePassword(row, update, settings) {
+  if (update && update.password) return lib.sanitizePassword(update.password);
+  if (update && update.membershipNo) return lib.sanitizePassword(lib.generatePassword(row.lastName, update.membershipNo));
+  return lib.sanitizePassword(settings.MEMBERSHIP_PASSWORD || "");
+}
+
+function appendPassword(text, password) {
+  return password ? `${text}\n\nPassword: ${password}` : text;
+}
+
+/* The tab "EMAIL TEMPLATES" of the workbook: one row per program and
+   result. It is the text the staff already use, so the result e-mails take
+   their subject and body from it when the tab "EMAIL TEMPLATE" is not there. */
+async function workbookTemplates() {
+  const out = new Map();
+  let rows;
+  try { rows = await read("EMAIL TEMPLATES", "A:D"); }
+  catch (e) {
+    if (e && e.code === "missing_tab") return out;
+    throw e;
+  }
+  for (const r of rows.slice(1)) {
+    const program = lib.normProgram(r[0]);
+    const result = lib.text(r[1]).toUpperCase();
+    const subject = lib.text(r[2]);
+    const body = lib.text(r[3]);
+    if (!program || !result || !subject || !body) continue;
+    const key = `${program}|${result}`;
+    if (!out.has(key)) out.set(key, { subject, body });
+  }
+  return out;
+}
+
+/* What every student with a result would be sent. */
+async function mailPlan(body) {
+  const [tab, view, wb, own] = await Promise.all([readIntakeTab(), emailView(), loadWorkbook(), workbookTemplates()]);
+  const perProgram = !view.tabs.template && own.size > 0;
+  const settings = wb.settings;
+  const from = mailFrom(settings);
+  const resend = body.resend === true;
+  const append = /^(1|true|yes|on)$/i.test(lib.text(settings.EMAIL_APPEND_PASSWORD));
+  const updates = new Map();
+  for (const u of wb.updates.rows) {
+    const key = `${lib.normEmail(u.email)}|${lib.normProgram(u.program)}`;
+    if (!updates.has(key)) updates.set(key, u);
+  }
+  const students = [];
+  for (const row of scopeRows(tab.rows, body)) {
+    const result = lib.text(row.result).toUpperCase();
+    if (!result) continue;
+    const base = { ...studentBase(row), result, grade: row.grade };
+    const sent = /^SENT$/i.test(lib.text(row.emailStatus));
+    const key = `${lib.normProgram(row.program)}|${result}`;
+    const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program)) || (perProgram && own.has(key) ? {} : null);
+    const template = (perProgram && own.get(key)) || view.template[result.toLowerCase()] || {};
+    const reasons = [];
+    if (!intake.isEmail(row.sourceEmail)) reasons.push("no e-mail address");
+    if (!program) reasons.push(`${row.program || "the program"} is not in the e-mail programs`);
+    if (!lib.text(template.subject) || !lib.text(template.body)) reasons.push(`no ${result} template`);
+    let mail = { subject: "", body: "" };
+    if (!reasons.length) {
+      const institute = view.institutes.find(i => i.institute === program.institute) || {};
+      const rendered = email.render(template, {
+        result,
+        student: {
+          name: row.fullName || row.displayName,
+          firstName: intake.firstNameOf(row),
+          grade: lib.formatGrade(row.grade) || row.grade,
+          examDate: row.examDate
+        },
+        program, institute
+      });
+      mail = { subject: rendered.subject, body: rendered.body };
+      if (rendered.missing.length) reasons.push(`the e-mail is missing: ${rendered.missing.join(", ")}`);
+    }
+    if (reasons.length) {
+      students.push({ ...base, state: "blocked", reason: reasons.join("; "), subject: mail.subject, body: mail.body });
+      continue;
+    }
+    const update = updates.get(`${lib.normEmail(row.sourceEmail)}|${lib.normProgram(row.program)}`);
+    const password = append ? pagePassword(row, update, settings) : "";
+    students.push({
+      ...base, state: sent && !resend ? "sent" : "ready",
+      reason: sent && !resend ? "already sent" : "",
+      subject: mail.subject, body: appendPassword(mail.body, password)
+    });
+  }
+  const count = (state) => students.filter(s => s.state === state).length;
+  return { tab, from, total: students.length, ready: count("ready"), blocked: count("blocked"), sent: count("sent"), students };
+}
+
+const mailAnswer = (plan) => ({
+  total: plan.total, ready: plan.ready, blocked: plan.blocked, sent: plan.sent, from: plan.from, students: plan.students
+});
+
+async function resultsEmailPreview(body) {
+  return mailAnswer(await mailPlan(body));
+}
+
+function mimeHeader(value) {
+  const raw = String(value === null || value === undefined ? "" : value).replace(/[\r\n]+/g, " ").trim();
+  if (!raw) return "";
+  return /^[\x20-\x7E]*$/.test(raw) ? raw : `=?UTF-8?B?${Buffer.from(raw, "utf8").toString("base64")}?=`;
+}
+
+function mimeAddress(name, email) {
+  const mail = String(email || "").trim();
+  const display = String(name || "").replace(/["\\]/g, "").trim();
+  return display ? `${mimeHeader(display)} <${mail}>` : mail;
+}
+
+/* The whole message, ready for the Gmail API. */
+function resultMime({ from, fromName, to, subject, text, replyTo }) {
+  const body = Buffer.from(String(text || "").replace(/\r\n?/g, "\n"), "utf8").toString("base64").replace(/(.{76})/g, "$1\r\n");
+  const headers = [
+    `From: ${mimeAddress(fromName, from)}`,
+    `To: ${mimeAddress("", to)}`,
+    `Subject: ${mimeHeader(subject)}`,
+    "MIME-Version: 1.0",
+    "X-Mailer: ACTI Control Center"
+  ];
+  if (replyTo) headers.push(`Reply-To: ${mimeAddress("", replyTo)}`);
+  return headers.join("\r\n") + "\r\n" +
+    "Content-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + body + "\r\n";
+}
+
+const base64url = (value) => Buffer.from(value, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+const MAIL_FATAL = new Set(["gmail_not_configured", "gmail_reauth_required", "gmail_unauthorized"]);
+
+/* What is written in the tab when a message is not sent. */
+function mailErrorText(e) {
+  const said = String((e && (e.googleMessage || e.message)) || e || "unknown error");
+  return e && (e.status === 401 || e.status === 403) ? "Gmail refused the message: " + said : said;
+}
+
+/* An error that will repeat for every student: the run stops there. */
+function mailFatal(e) {
+  const code = e && e.code;
+  if (MAIL_FATAL.has(code)) return { code, status: code === "gmail_reauth_required" ? 401 : code === "gmail_not_configured" ? 503 : 403 };
+  if (e && (e.status === 401 || e.status === 403)) return { code: "gmail_forbidden", status: 403 };
+  return null;
+}
+
+async function resultsEmailSend(body, user) {
+  if (body.confirm !== true) throw lib.fail("confirm_required", "Sending the results is confirmed with confirm: true.", 400);
+  const plan = await mailPlan(body);
+  const from = plan.from;
+  if (!from.email) throw lib.fail("gmail_not_configured", "E-mail is not connected (GOOGLE_SENDER_EMAIL is missing).", 503);
+  const todo = plan.students.filter(s => s.state === "ready");
+  const batch = todo.slice(0, RUN_LIMIT(body.limit, MAIL_RUN));
+  const remaining = todo.length - batch.length;
+  const results = [];
+  let sent = 0;
+  let failed = 0;
+  for (const s of batch) {
+    const at = nowText();
+    let status = "SENT";
+    let error = "";
+    let fatal = "";
+    try {
+      await google.gmailSend(base64url(resultMime({
+        from: from.email, fromName: from.name, to: s.email, subject: s.subject, text: s.body, replyTo: from.replyTo
+      })));
+      sent++;
+    } catch (e) {
+      error = mailErrorText(e);
+      status = "ERROR: " + error.slice(0, 80);
+      failed++;
+      fatal = mailFatal(e);
+    }
+    try { await writeCells({ raw: intakeCells(plan.tab.columns, s.row, { emailStatus: status, emailAt: at }), typed: [] }, intake.INTAKE_TAB); }
+    catch (_) { /* the mail itself is what matters */ }
+    results.push({ row: s.row, fullName: s.fullName, email: s.email, result: s.result, status, at, error });
+    if (fatal) throw lib.fail(fatal.code, `${sent} e-mail(s) sent. Google then refused: ${error}`, fatal.status);
+  }
+  if (batch.length) await appendLog(user, "RESULT EMAILS", `${sent} sent, ${failed} failed`);
+  return { sent, failed, processed: batch.length, blocked: plan.blocked, remaining, done: remaining === 0, from, results };
+}
+
+/* ---------- phase 3: Blogger ---------- */
+
+const pageStatusLabel = (status) => (/^LIVE$/i.test(String(status || "")) ? "Published" : "Draft");
+
+/* The dates of a batch: the BLOG DATES row, else what SETTINGS says. */
+function datesFor(dateRow, settings) {
+  if (dateRow) {
+    const since = lib.formatDate(dateRow.since);
+    const until = lib.formatDate(dateRow.validUntil) || lib.formatDate(lib.addYears(dateRow.since, 2));
+    if (since) return { since, until, from: "BLOG DATES", batch: lib.text(dateRow.batch) };
+  }
+  const since = lib.formatDate(settings.MEMBERSHIP_START);
+  const until = lib.formatDate(settings.MEMBERSHIP_END) || lib.formatDate(lib.addYears(settings.MEMBERSHIP_START, 2));
+  return { since, until, from: "SETTINGS", batch: "" };
+}
+
+/* The page a student already has: the one the tab names, then FOR BLOGGER by
+   e-mail and program, then BLOG UPDATES, then the same title. */
+function findExistingPage(row, title, wb) {
+  const gone = (status) => /^deleted$/i.test(lib.text(status));
+  if (row.pageId && !gone(row.pageStatus)) return { pageId: String(row.pageId), from: "the tab", page: null };
+  const email = lib.normEmail(row.sourceEmail);
+  const program = lib.normProgram(row.program);
+  const pages = wb.pages.rows.filter(p => p.pageId && !gone(p.pageStatus));
+  const byEmail = pages.filter(p => email && lib.normEmail(p.email) === email && lib.normProgram(p.program) === program);
+  if (byEmail.length === 1) return { pageId: String(byEmail[0].pageId), from: "FOR BLOGGER (e-mail)", page: byEmail[0] };
+  if (byEmail.length > 1) return { pageId: "", from: "", page: null, ambiguous: byEmail.map(p => String(p.pageId)) };
+  const inUpdates = wb.updates.rows.filter(u => u.pageId && email && lib.normEmail(u.email) === email &&
+    lib.normProgram(u.program) === program && !gone(u.pageStatus));
+  if (inUpdates.length === 1) return { pageId: String(inUpdates[0].pageId), from: "BLOG UPDATES (e-mail)", page: null };
+  const byTitle = pages.filter(p => lib.normName(p.title) === lib.normName(title));
+  if (byTitle.length === 1) return { pageId: String(byTitle[0].pageId), from: "FOR BLOGGER (title)", page: byTitle[0] };
+  return { pageId: "", from: "", page: null };
+}
+
+/* The content of the template page of the blog, when one is configured. */
+async function templateContent() {
+  const id = env("BLOGGER_TEMPLATE_PAGE_ID", "");
+  if (!id) return { content: "", note: "" };
+  try { return { content: String((await getPage(id)).content || ""), note: "" }; }
+  catch (e) {
+    if (e && e.fatal) throw e;
+    return { content: "", note: "the template page could not be read; the built-in template is used" };
+  }
+}
+
+/* What an existing page gets from the tab: the picture of the list, the
+   name, the program, the grade and the dates of the batch. The membership
+   number and the password are left as they are: they come from the
+   membership application, not from the list. */
+function updateContent(content, row, item, picture) {
+  const notes = [];
+  const fields = [];
+  let out = String(content || "");
+  const photo = picture || wantedPhoto(row);
+  const details = lib.replaceDetails(out, { photo: photo.url, finalGrade: lib.formatGrade(row.grade) }, { logoUrl: logoUrl() });
+  out = details.content;
+  fields.push(...details.fields);
+  notes.push(...details.notes);
+  if (photo.note) notes.push(photo.note);
+  for (const [label, value, name] of [["NAME", row.displayName, "name"], ["CERTIFICATION PROGRAM", item.programName, "certification program"]]) {
+    if (!lib.text(value)) continue;
+    const set = lib.setCell(out, label, value);
+    out = set.content;
+    if (set.changed) fields.push(name);
+    else if (!set.found) notes.push(`no ${label} on the page`);
+  }
+  const dates = lib.replaceDates(out, item.since, item.until);
+  out = dates.content;
+  fields.push(...dates.fields);
+  notes.push(...dates.notes);
+  return { content: out, fields, notes, changed: out !== String(content || "") };
+}
+
+/* What phase 3 would do with every student of the tab. */
+async function bloggerPlan(body) {
+  const [tab, wb, view] = await Promise.all([readIntakeTab(), loadWorkbook(), emailView()]);
+  const settings = wb.settings;
+  const template = await templateContent();
+  const publish = body.publish === true;
+  const items = [];
+  for (const row of scopeRows(tab.rows, body)) {
+    const result = lib.text(row.result).toUpperCase();
+    const base = { ...studentBase(row), result, grade: row.grade };
+    const item = { ...base, action: "skip", pageId: "", title: "", url: "", status: "", fields: [], notes: [], student: row };
+    items.push(item);
+    if (!result) { item.notes.push("no result yet: upload the results first"); continue; }
+    if (!row.program) { item.notes.push("no program"); continue; }
+    if (!row.displayName) { item.notes.push("no name"); continue; }
+    const title = row.titleName || intake.titleNameOf(row);
+    item.title = title;
+    item.url = intake.pageUrl(settings.BLOG_URL || "", title);
+    if (template.note) item.notes.push(template.note);
+    if (!row.posterUrl) item.notes.push("no poster");
+    else if (!intake.driveFileId(row.posterUrl)) item.notes.push("the poster link is not a Google Drive link");
+    if (!row.photoFileId) item.notes.push("no 2x2 picture");
+    const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program));
+    item.programName = program ? program.programName : "";
+    if (!program) item.notes.push(`${row.program} is not in the e-mail programs; the program name of the template is kept`);
+    const dateRow = lib.dateRowFor(row.program, row.batch, wb.dates.rows);
+    const dates = datesFor(dateRow, settings);
+    item.since = dates.since;
+    item.until = dates.until;
+    if (dates.from === "SETTINGS") item.notes.push("no row for this batch in BLOG DATES; the dates of SETTINGS are used");
+    else if (!lib.sameBatch(row.batch, dates.batch) && lib.batchNumber(row.batch)) item.notes.push(`the dates of the BLOG DATES row "${dates.batch}" are used`);
+    const found = findExistingPage(row, title, wb);
+    if (found.ambiguous) { item.notes.push("more than one page has this e-mail and program"); continue; }
+    item.pageId = found.pageId;
+    item.foundFrom = found.from;
+    if (result === "FAILED") {
+      if (body.deleteFailed === true && found.pageId) item.action = "delete";
+      else item.notes.push(found.pageId ? "failed; the page is kept (delete is off)" : "failed");
+      continue;
+    }
+    item.action = found.pageId ? "update" : "create";
+    item.status = found.pageId ? "" : (publish ? "Published" : "Draft");
+  }
+  /* The picture every page would get: the poster when it can be opened */
+  await runPages(items, async (item) => {
+    item.picture = await pagePicture(item.student, null);
+    item.pictureFrom = item.picture.from;
+  });
+  /* What would change on the pages that are already there */
+  const updates = items.filter(i => i.action === "update");
+  const pages = await runPages(updates, async (item) => {
+    try { return await getPage(item.pageId); }
+    catch (e) { if (e && e.fatal) throw e; return { error: e }; }
+  });
+  updates.forEach((item, index) => {
+    const page = pages[index];
+    if (!page || page.error) {
+      const status = page && page.error && page.error.status;
+      if (status === 404) {
+        item.action = "create";
+        item.pageId = "";
+        item.status = publish ? "Published" : "Draft";
+        item.notes.push("the page the tab names is no longer on the blog; a new page is made");
+      } else item.notes.push("the page could not be read: " + shortError(page && page.error));
+      return;
+    }
+    item.page = page;
+    item.url = lib.text(page.url) || item.url;
+    item.status = pageStatusLabel(page.status);
+    const next = updateContent(page.content, item.student, item, item.picture);
+    item.fields = next.fields;
+    item.notes.push(...next.notes);
+  });
+  const counts = { create: 0, update: 0, delete: 0, skip: 0 };
+  for (const item of items) counts[item.action]++;
+  return { tab, wb, settings, template: template.content, publish, items, counts };
+}
+
+const bloggerItem = (item) => {
+  const out = { ...item };
+  delete out.student;
+  delete out.page;
+  delete out.picture;
+  return out;
+};
+
+/* The next free row of a tab (the header is row 1). */
+async function nextRowOf(title) {
+  const rows = await read(title, "A:A");
+  return rows.length + 1;
+}
+
+async function bloggerRun(body, user) {
+  if (body.confirm !== true) throw lib.fail("confirm_required", "Updating Blogger is confirmed with confirm: true.", 400);
+  const plan = await bloggerPlan(body);
+  const { tab, wb, settings } = plan;
+  const todo = plan.items.filter(i => i.action !== "skip");
+  const batch = todo.slice(0, RUN_LIMIT(body.limit, BLOG_RUN));
+  const remaining = todo.length - batch.length;
+  const state = { qr: null, posters: new Map(), shared: new Set() };
+  for (const item of plan.items) {
+    const id = item.picture && item.picture.facts && item.picture.facts.posterFileId;
+    if (id) state.posters.set(id, item.picture.facts);
+  }
+  const next = { pages: 0, updates: 0 };
+  const results = [];
+  const summary = { created: 0, updated: 0, unchanged: 0, deleted: 0, errors: 0 };
+  for (const item of batch) {
+    const row = item.student;
+    const result = { ...studentBase(row), result: item.result, action: item.action, status: "", pageId: item.pageId, url: item.url, title: item.title, pictureFrom: item.pictureFrom || "", fields: [], notes: [...item.notes], error: "" };
+    const cells = {};
+    const raw = [];
+    try {
+      /* the picture is checked again, and opened to anyone with the link */
+      const photo = item.action === "delete" ? null : await pagePicture(row, state);
+      if (photo && photo.facts && photo.facts.posterStatus !== row.posterStatus) {
+        cells.posterFileId = photo.facts.posterFileId;
+        cells.posterFileName = photo.facts.posterFileName;
+        cells.posterFolderId = photo.facts.posterFolderId;
+        cells.posterStatus = photo.facts.posterStatus;
+      }
+      if (item.action === "create") {
+        const made = lib.newPageContent({
+          photo: photo.url,
+          name: row.displayName,
+          programName: item.programName,
+          membershipNo: "pending",
+          finalGrade: lib.formatGrade(row.grade),
+          password: settings.MEMBERSHIP_PASSWORD || "",
+          since: item.since,
+          until: item.until
+        }, { logoUrl: logoUrl(), template: plan.template });
+        result.notes.push(...made.notes);
+        if (photo.note) result.notes.push(photo.note);
+        const page = await createPage({ title: item.title, content: made.content, status: plan.publish ? "LIVE" : "DRAFT" });
+        const pageId = String((page && page.id) || "");
+        if (!pageId) throw new Error("Blogger did not answer with a page id");
+        const url = lib.text(page.url) || item.url;
+        const status = pageStatusLabel(page.status || (plan.publish ? "LIVE" : "DRAFT"));
+        result.pageId = pageId;
+        result.url = url;
+        result.status = "CREATED";
+        summary.created++;
+        cells.titleName = item.title;
+        cells.pageId = pageId;
+        cells.pageStatus = status;
+        cells.liveUrl = url;
+        cells.qrPageUrl = url;
+        if (!row.qrUrl || row.qrPageUrl !== url) {
+          state.qr = state.qr || await qrState(settings);
+          const qrMade = await saveQr(row, url, state.qr);
+          cells.qrUrl = qrMade.qrUrl;
+          cells.qrFileId = qrMade.qrFileId;
+          cells.qrStatus = qrMade.qrStatus;
+          result.notes.push(row.qrUrl ? "the QR picture was made again for the address of the page" : "the QR picture was made");
+        }
+        if (!next.pages) next.pages = await nextRowOf(lib.TABS.pages);
+        await growGrid(lib.TABS.pages, next.pages);
+        raw.push(...cellsFor(lib.TABS.pages, wb.pages.columns, next.pages, {
+          title: item.title, fullName: row.displayName, pageStatus: status, pageId, url,
+          email: row.sourceEmail, program: row.program, result: "PASSED"
+        }));
+        next.pages++;
+        const known = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(u.program) === lib.normProgram(row.program));
+        const values = { pageId, pageStatus: status, status: "NEW PAGE", updatedAt: nowText() };
+        if (known) raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, known.row, values));
+        else {
+          if (!next.updates) next.updates = await nextRowOf(lib.TABS.updates);
+          await growGrid(lib.TABS.updates, next.updates);
+          raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, next.updates, {
+            email: row.sourceEmail, program: row.program, fullName: row.displayName, lastName: row.lastName,
+            photo: photo.url, membershipNo: "", finalGrade: lib.formatGrade(row.grade), password: "", ...values
+          }));
+          next.updates++;
+        }
+      } else if (item.action === "update") {
+        const page = item.page;
+        const full = !!row.pageId;
+        const nextContent = updateContent(page.content, row, item, photo);
+        result.fields = nextContent.fields;
+        result.notes.push(...nextContent.notes);
+        const title = full ? item.title : lib.text(page.title);
+        if (nextContent.changed || title !== lib.text(page.title)) {
+          await putPage(item.pageId, { title, content: nextContent.content });
+          result.status = "UPDATED";
+          summary.updated++;
+        } else {
+          result.status = "NO CHANGE";
+          summary.unchanged++;
+        }
+        const url = lib.text(page.url) || item.url;
+        const status = pageStatusLabel(page.status);
+        result.url = url;
+        result.title = title;
+        cells.titleName = title;
+        cells.pageId = item.pageId;
+        cells.pageStatus = status;
+        cells.liveUrl = url;
+        cells.qrPageUrl = url;
+        if (row.qrUrl && row.qrPageUrl !== url) {
+          state.qr = state.qr || await qrState(settings);
+          const qrMade = await saveQr(row, url, state.qr);
+          cells.qrUrl = qrMade.qrUrl;
+          cells.qrFileId = qrMade.qrFileId;
+          cells.qrStatus = qrMade.qrStatus;
+          result.notes.push("the QR picture was made again for the address of the page");
+        }
+        const listed = wb.pages.rows.find(p => String(p.pageId) === String(item.pageId));
+        if (listed) {
+          raw.push(...cellsFor(lib.TABS.pages, wb.pages.columns, listed.row, { title, pageStatus: status, url }));
+        } else {
+          if (!next.pages) next.pages = await nextRowOf(lib.TABS.pages);
+          await growGrid(lib.TABS.pages, next.pages);
+          raw.push(...cellsFor(lib.TABS.pages, wb.pages.columns, next.pages, {
+            title, fullName: row.displayName, pageStatus: status, pageId: item.pageId, url,
+            email: row.sourceEmail, program: row.program, result: "PASSED"
+          }));
+          next.pages++;
+        }
+        const known = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(u.program) === lib.normProgram(row.program));
+        const picture = photo.url;
+        const values = { pageId: item.pageId, pageStatus: status, status: result.status, updatedAt: nowText(), finalGrade: lib.formatGrade(row.grade) };
+        /* the picture of the list is the picture of the page; a list without a picture leaves the column alone */
+        if (full || picture) values.photo = picture;
+        if (known) raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, known.row, values));
+        else {
+          if (!next.updates) next.updates = await nextRowOf(lib.TABS.updates);
+          await growGrid(lib.TABS.updates, next.updates);
+          raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, next.updates, {
+            email: row.sourceEmail, program: row.program, fullName: row.displayName, lastName: row.lastName,
+            photo: picture || lib.readPageFields(page.content).photo, membershipNo: "", password: "",
+            ...values
+          }));
+          next.updates++;
+        }
+      } else if (item.action === "delete") {
+        await deletePage(item.pageId);
+        if (row.qrFileId) {
+          try { await via("drive", "trash", row.qrFileId); } catch (_) { /* the picture stays in Drive */ }
+        }
+        result.status = "DELETED";
+        result.url = "";
+        summary.deleted++;
+        cells.pageStatus = "Deleted";
+        cells.pageId = "";
+        cells.liveUrl = "";
+        cells.qrUrl = "";
+        cells.qrFileId = "";
+        cells.qrPageUrl = "";
+        cells.qrStatus = row.qrFileId ? "DELETED" : row.qrStatus;
+        const listed = wb.pages.rows.find(p => String(p.pageId) === String(item.pageId));
+        if (listed) raw.push(...cellsFor(lib.TABS.pages, wb.pages.columns, listed.row, { pageStatus: "Deleted" }));
+        for (const u of wb.updates.rows.filter(x => String(x.pageId) === String(item.pageId))) {
+          raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, u.row, { pageStatus: "Deleted", status: "DELETED" }));
+        }
+      }
+      raw.push(...intakeCells(tab.columns, row.row, cells));
+      if (raw.length) await writeCells({ raw, typed: [] });
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      result.status = "ERROR: " + shortSaid(e);
+      result.error = String((e && e.message) || e);
+      summary.errors++;
+    }
+    results.push(result);
+  }
+  if (batch.length) {
+    await appendLog(user, "BLOGGER",
+      `${summary.created} created, ${summary.updated} updated, ${summary.unchanged} unchanged, ${summary.deleted} deleted, ${summary.errors} error(s)`);
+  }
+  return {
+    dryRun: false, counts: plan.counts, summary, processed: batch.length, remaining, done: remaining === 0,
+    results, skipped: plan.items.filter(i => i.action === "skip").map(bloggerItem)
+  };
+}
+
+/* Makes room for one more row in a tab. */
+async function growGrid(title, row) {
+  try { await via("sheets", "grid", title, row, 1); }
+  catch (e) { throw sheetsError(e, `Making room in the ${title} tab failed`, title); }
+}
+
+async function bloggerPreview(body) {
+  const plan = await bloggerPlan(body);
+  return { dryRun: true, counts: plan.counts, items: plan.items.map(bloggerItem) };
+}
+
+/* ---------- is Google connected? ---------- */
+
+/* One read per product, nothing is written: what works and what has to be
+   connected again. */
+async function connectionCheck() {
+  const out = {};
+  try {
+    const rows = await read(lib.TABS.settings, "A:B");
+    out.sheets = { ok: true, identity: identity.sheets || "user", rows: rows.length };
+  } catch (e) { out.sheets = { ok: false, error: e.message, code: e.code || "" }; }
+  try {
+    const files = await driveQuery(`'${qrRootId({})}' in parents and trashed = false`, "files(id,name)", "Opening the QR folder failed");
+    out.drive = { ok: true, identity: identity.drive || "user", files: files.length };
+  } catch (e) { out.drive = { ok: false, error: e.message, code: e.code || "" }; }
+  try {
+    const blog = await bloggerCall("");
+    out.blogger = { ok: true, name: lib.text(blog.name), url: lib.text(blog.url), pages: Number(blog.pages && blog.pages.totalItems) || 0 };
+  } catch (e) { out.blogger = { ok: false, error: e.message, code: e.code || "" }; }
+  try {
+    const token = await google.getUserAccessToken(false);
+    const profile = await rawRequest(google.apiBase, "/gmail/v1/users/me/profile", { token });
+    out.gmail = { ok: true, email: lib.text(profile.emailAddress) };
+  } catch (e) {
+    const code = e && e.code ? e.code : e && (e.status === 401 || e.status === 403) ? "gmail_forbidden" : "";
+    out.gmail = { ok: false, error: (e && e.message) || "no answer", code };
+  }
+  return out;
+}
+
 /* ---------- route ---------- */
 
 const ACTIONS = {
@@ -1438,6 +2569,16 @@ const ACTIONS = {
   make_photos_public: makePhotosPublic,
   intake_check: intakeCheck,
   intake_save: intakeSave,
+  batch_generate: batchGenerate,
+  batch_posters: batchPosters,
+  results_check: resultsCheck,
+  results_save: resultsSave,
+  results_clear: resultsClear,
+  results_email_preview: resultsEmailPreview,
+  results_email_send: resultsEmailSend,
+  blogger_preview: bloggerPreview,
+  blogger_run: bloggerRun,
+  connection_check: connectionCheck,
   email_setup: emailSetup,
   email_template_save: emailTemplateSave,
   email_program_save: emailProgramSave,
@@ -1502,7 +2643,7 @@ module.exports = async (req, res) => {
     cache = { data: null, at: 0 }; // the workbook changed: the next GET reads it again
     const s = result.summary;
     const meta = s && typeof s === "object"
-      ? `${s.updated} updated, ${s.unchanged} unchanged, ${s.errors} errors`
+      ? Object.keys(s).map(key => `${s[key]} ${key}`).join(", ")
       : String(s || "");
     await logAudit(check.user, `blogger_${action}`, action, meta);
     return json(res, 200, { ok: true, ...result });

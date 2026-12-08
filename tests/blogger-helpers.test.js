@@ -448,3 +448,91 @@ test("photos: the name forms a picture may carry", () => {
   assert.equal(lib.fileBase("ABO, KHATRISSE (2).JPG"), "ABO KHATRISSE");
   assert.equal(lib.fileBase("no-extension"), "NO EXTENSION");
 });
+
+/* ---------- a new batch ---------- */
+
+test("a new batch: the BLOG DATES row of a program and batch", () => {
+  const rows = lib.parseDates(fx.DATES).rows;
+  const batchOf = (program, batch) => (lib.dateRowFor(program, batch, rows) || {}).batch;
+  assert.equal(batchOf("CBLP", "CBLP BATCH 09"), "CBLP BATCH 09");
+  assert.equal(batchOf("CBLP", "BATCH 09"), "BATCH 09", "the row that says exactly that");
+  assert.equal(batchOf("CBLP", "09"), "BATCH 09", "a bare number is the batch of that program");
+  assert.equal(batchOf("cblp", "CBLP BATCH"), "CBLP BATCH");
+  assert.equal(batchOf("CBLP", "10"), "CBLP BATCH", "a batch that is not listed yet takes the row without a number");
+  assert.equal(batchOf("NCB", "151"), "NCB BATCH 151");
+  assert.equal(batchOf("NCB", "NCB BATCH 151"), "NCB BATCH 151");
+  assert.equal(batchOf("NCB", "153"), "NCB BATCH", "the next batch of the program");
+  assert.equal(batchOf("NCB", "NCB BATCH 153"), "NCB BATCH");
+  assert.equal(batchOf("NCB", "BATCH 153"), "NCB BATCH");
+  assert.equal(batchOf("NCB", ""), "NCB BATCH");
+  assert.equal(batchOf("NCB", "150"), undefined, "an older batch does not take the dates of the next one");
+  assert.equal(batchOf("CFMA", "66"), "CFMA BATCH 66");
+  assert.equal(batchOf("CPS", "38"), undefined, "a program that is not in the tab");
+  assert.equal(lib.dateRowFor("", "153", rows), null);
+  assert.equal(lib.dateRowFor("NCB", "153", []), null);
+
+  assert.equal(lib.batchNumber("NCB BATCH 153"), "153");
+  assert.equal(lib.batchNumber("BATCH 09"), "9");
+  assert.equal(lib.batchNumber("CBLP BATCH 09 (46371)"), "9");
+  assert.equal(lib.batchNumber("NCB BATCH"), "");
+  assert.equal(lib.sameBatch("153", "NCB BATCH 153"), true);
+  assert.equal(lib.sameBatch("BATCH 09", "CBLP BATCH 09"), true);
+  assert.equal(lib.sameBatch("NCB BATCH", "NCB BATCH"), true);
+  assert.equal(lib.sameBatch("NCB BATCH", "NCB BATCH 153"), false);
+  assert.equal(lib.sameBatch("153", "NCB BATCH 151"), false);
+  assert.equal(lib.sameBatch("09", "CBLP BATCH 10"), false);
+  assert.equal(lib.sameBatch("", ""), true);
+});
+
+test("a new batch: the content of a new page starts from the template", () => {
+  assert.equal(lib.PAGE_TEMPLATE, fx.TEMPLATE, "the built-in template is the page template of the blog");
+  const made = lib.newPageContent({
+    photo: "https://lh3.googleusercontent.com/d/1abc=w400",
+    name: "MABELLE PRINCESS CASTRO",
+    programName: "National Certified Bookkeeper",
+    membershipNo: "pending",
+    finalGrade: "88.00%",
+    password: "123123",
+    since: "December 15, 2026",
+    until: "December 15, 2028"
+  });
+  assert.deepEqual(made.notes, []);
+  const fields = lib.readPageFields(made.content);
+  assert.equal(fields.photo, "https://lh3.googleusercontent.com/d/1abc=w400");
+  assert.equal(fields.logo, "https://i.imgur.com/kcPdz7E.png");
+  assert.equal(fields.name, "MABELLE PRINCESS CASTRO");
+  assert.equal(fields.program, "National Certified Bookkeeper");
+  assert.equal(fields.membershipNo, "pending");
+  assert.equal(fields.finalGrade, "88.00%");
+  assert.equal(fields.password, "123123");
+  assert.equal(fields.since, "December 15, 2026");
+  assert.equal(fields.validUntil, "December 15, 2028");
+  assert.equal(fields.dateOfMembership, "December 15, 2026");
+
+  const blank = lib.newPageContent({ name: "NO BODY" });
+  assert.equal(lib.readPageFields(blank.content).photo, lib.BLANK_IMAGE);
+  assert.equal(lib.readPageFields(blank.content).membershipNo, "pending", "the template says pending");
+  assert.equal(lib.readPageFields(blank.content).finalGrade, "Updating…(%)");
+
+  const other = lib.newPageContent({ name: "ROSE MAY DONAN", since: "January 1, 2027" }, { template: "<p>no cells here</p>" });
+  assert.equal(other.content, "<p>no cells here</p>");
+  assert.deepEqual(other.notes, ["no student picture on the template", "no NAME on the template", "no SINCE on the template", "no DATE OF MEMBERSHIP on the template"]);
+
+  assert.equal(lib.DEFAULT_QR_FOLDER_ID, "135kJ6uzuOXWnLm6hi2FHzJAFOoVI6CT5");
+  assert.equal(lib.DEFAULT_QR_SIZE, 600);
+});
+
+test("a new batch: a cell is set by its label, and only by its label", () => {
+  const set = lib.setCell(fx.TEMPLATE, "NAME", "ROSE MAY DONAN");
+  assert.equal(set.changed, true);
+  assert.equal(set.found, true);
+  assert.equal(lib.readPageFields(set.content).name, "ROSE MAY DONAN");
+  assert.equal(lib.readPageFields(set.content).program, "National Certified Bookkeeper");
+  const same = lib.setCell(set.content, "NAME", "ROSE MAY DONAN");
+  assert.equal(same.changed, false);
+  const missing = lib.setCell(fx.TEMPLATE, "NOT A LABEL", "x");
+  assert.equal(missing.found, false);
+  assert.equal(missing.content, fx.TEMPLATE);
+  const escaped = lib.setCell(fx.TEMPLATE, "NAME", "A & B <C>");
+  assert.equal(lib.readPageFields(escaped.content).name, "A & B <C>");
+});

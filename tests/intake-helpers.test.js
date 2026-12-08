@@ -239,7 +239,7 @@ test("the FOR POSTER (THIS WEEK) tab is read back by its headers", () => {
   const parsed = intake.parseIntake(values);
   assert.equal(parsed.rows.length, 2, "the empty row is skipped");
   assert.equal(intake.INTAKE_TAB, "FOR POSTER (THIS WEEK)");
-  assert.equal(intake.INTAKE_HEADERS.length, 34);
+  assert.equal(intake.INTAKE_HEADERS.length, 36);
   assert.deepEqual(intake.INTAKE_HEADERS.slice(12, 18), ["PROGRAM", "BATCH", "EXAM DATE", "WEEK", "ADDED AT", "ADDED BY"]);
   assert.equal(parsed.columns.sourceEmail, 0);
   assert.equal(parsed.columns.photo, 9);
@@ -251,7 +251,13 @@ test("the FOR POSTER (THIS WEEK) tab is read back by its headers", () => {
   assert.equal(parsed.columns.posterFileId, 23);
   assert.equal(parsed.columns.posterFileName, 24);
   assert.equal(parsed.columns.posterFolderId, 25);
-  assert.equal(parsed.columns.emailAt, 33);
+  assert.equal(parsed.columns.qrFileId, 28);
+  assert.equal(parsed.columns.qrStatus, 29);
+  assert.equal(parsed.columns.qrPageUrl, 30);
+  assert.equal(parsed.columns.result, 31);
+  assert.equal(parsed.columns.grade, 32);
+  assert.equal(parsed.columns.resultAt, 33);
+  assert.equal(parsed.columns.emailAt, 35);
   const [castro, nobody] = parsed.rows;
   assert.equal(castro.row, 2);
   assert.equal(castro.addedBy, "management@actinst.com");
@@ -314,4 +320,29 @@ test("a new row is written in the order of the tab's own headers", () => {
   const other = intake.intakeRowValues(["SOURCE EMAIL", "SOMETHING ELSE", "LAST NAME", "PROGRAM", "REMARKS", "ADDED BY"], student, "Dec 8, 2026 4:15 PM", "x@y.z");
   assert.deepEqual(other, ["a@b.co", "", "Cruz", "NCB", "", "x@y.z"]);
   assert.deepEqual(intake.intakeRowValues([], student, "Dec 8, 2026 4:15 PM", "x@y.z"), []);
+});
+
+test("the result of a row of the results file: the word, or the grade against the passing grade", () => {
+  assert.equal(intake.resultOf({ result: "passed" }), "PASSED");
+  assert.equal(intake.resultOf({ result: "FAIL" }), "FAILED");
+  assert.equal(intake.resultOf({ result: "88" }), "", "a number in the RESULT column is not a result");
+  assert.equal(intake.resultOf({ grade: "88" }), "PASSED");
+  assert.equal(intake.resultOf({ grade: "88%" }), "PASSED");
+  assert.equal(intake.resultOf({ grade: "0.88" }), "PASSED");
+  assert.equal(intake.resultOf({ grade: "74.9" }), "FAILED");
+  assert.equal(intake.resultOf({ grade: "75" }), "PASSED");
+  assert.equal(intake.resultOf({ grade: "80" }, 85), "FAILED", "another passing grade");
+  assert.equal(intake.resultOf({ grade: "80" }, 80), "PASSED");
+  assert.equal(intake.resultOf({ grade: "" }), "");
+  assert.equal(intake.resultOf({ grade: "n/a" }), "");
+  assert.equal(intake.resultOf({}), "");
+  assert.equal(intake.resultOf(null), "");
+  assert.equal(intake.PASSING_GRADE, 75);
+  const m = intake.matchResults([{ line: 2, sourceEmail: "a@b.co", grade: "80" }], [{ row: 2, sourceEmail: "a@b.co", fullName: "A B", program: "NCB", batch: "153" }], { passing: 85 });
+  assert.equal(m.matched[0].result, "FAILED");
+  assert.equal(intake.titleNameOf({ firstName: "Mabelle Princess", middleName: "N/A", lastName: "Castro", program: "ncb" }), "MABELLE PRINCESS CASTRO, NCB");
+  assert.equal(intake.pageUrl("https://www.acti-passers.com/", "MABELLE PRINCESS CASTRO, NCB"), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+  assert.equal(intake.pageSlug("ÑORA M. LÓPEZ, NCB"), "ñora-m-lópez-ncb");
+  assert.equal(intake.firstNameOf({ firstName: "Mabelle Princess" }), "Mabelle Princess");
+  assert.equal(intake.firstNameOf({ fullName: "Juan Dela Cruz" }), "Juan");
 });

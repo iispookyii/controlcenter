@@ -52,6 +52,11 @@ const LIST_EXTRA = [
   { key: "week", header: "WEEK", match: ["WEEK"] }
 ];
 
+/* The link of the finished poster, when the list itself already has it. */
+const POSTER_FIELDS = [
+  { key: "posterUrl", header: "POSTER LINK", match: ["POSTERLINK", "POSTER", "POSTERURL", "PUBMAT", "PUBMATLINK", "POSTERPICTURE"] }
+];
+
 /* What the tab keeps for every student after the list was saved. */
 const INTAKE_STATE = [
   { key: "titleName", header: "TITLE NAME" },
@@ -66,7 +71,9 @@ const INTAKE_STATE = [
   { key: "qrUrl", header: "QR LINK" },
   { key: "qrFileId", header: "QR FILE ID" },
   { key: "qrStatus", header: "QR STATUS" },
+  { key: "qrPageUrl", header: "QR PAGE URL" },
   { key: "result", header: "RESULT" },
+  { key: "grade", header: "GRADE" },
   { key: "resultAt", header: "RESULT AT" },
   { key: "emailStatus", header: "EMAIL STATUS" },
   { key: "emailAt", header: "EMAIL AT" }
@@ -182,7 +189,7 @@ function listFromRows(rows) {
   headers.forEach((header, index) => {
     const key = MATCH.get(norm(header));
     if (key && fields[key] === undefined) fields[key] = index;
-    const optional = LIST_EXTRA.find(f => f.match.includes(norm(header)));
+    const optional = [...LIST_EXTRA, ...POSTER_FIELDS].find(f => f.match.includes(norm(header)));
     if (optional && extra[optional.key] === undefined) extra[optional.key] = index;
   });
   const out = [];
@@ -197,7 +204,7 @@ function listFromRows(rows) {
       if (value) any = true;
     }
     if (any) {
-      for (const field of LIST_EXTRA) {
+      for (const field of [...LIST_EXTRA, ...POSTER_FIELDS]) {
         student[field.key] = extra[field.key] === undefined ? "" : text(row[extra[field.key]]);
       }
       out.push(student);
@@ -421,7 +428,7 @@ function intakeValues(student, addedAt, addedBy) {
    out, and the empty cells at the end are not written. */
 function intakeRowValues(heads, student, addedAt, addedBy) {
   const known = new Map();
-  for (const field of [...LIST_FIELDS, ...LIST_EXTRA]) known.set(field.header, text(student[field.key]));
+  for (const field of [...LIST_FIELDS, ...LIST_EXTRA, ...POSTER_FIELDS]) known.set(field.header, text(student[field.key]));
   known.set("ADDED AT", text(addedAt));
   known.set("ADDED BY", text(addedBy));
   const out = [];
@@ -434,12 +441,193 @@ function intakeRowValues(heads, student, addedAt, addedBy) {
   return out;
 }
 
+/* ---------- names and page addresses ---------- */
+
+const isEmail = (value) => EMAIL.test(text(value).toLowerCase());
+
+/* The name a student is called in an e-mail: the first name, or the first
+   word of the full name. */
+function firstNameOf(student) {
+  const first = text(student && student.firstName);
+  if (first) return first;
+  return text(student && student.fullName).split(/\s+/)[0] || "";
+}
+
+/* The title of the page: FIRST M. LAST, PROGRAM */
+function titleNameOf(student) {
+  const name = displayName(student);
+  const program = text(student && student.program).toUpperCase();
+  return [name, program].filter(Boolean).join(", ");
+}
+
+/* The last part of a page address: the title in small letters, with a dash
+   where there is a space or a punctuation mark. Letters such as ñ stay. */
+function pageSlug(title) {
+  return text(title).normalize("NFC").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/* The address a page will have: https://www.acti-passers.com/p/<slug>.html */
+function pageUrl(blogUrl, title) {
+  const base = text(blogUrl).replace(/\/+$/, "");
+  const slug = pageSlug(title);
+  return base && slug ? `${base}/p/${slug}.html` : "";
+}
+
+/* ---------- the file of the results ---------- */
+
+/* What the columns of the results file may be called. */
+const RESULT_FIELDS = [
+  { key: "sourceEmail", header: "EMAIL", match: ["EMAIL", "EMAILADDRESS", "SOURCEEMAIL", "STUDENTEMAIL"] },
+  { key: "firstName", header: "FIRST NAME", match: ["FIRSTNAME", "FIRST", "GIVENNAME"] },
+  { key: "middleName", header: "MIDDLE NAME", match: ["MIDDLENAME", "MIDDLE", "MIDDLEINITIAL"] },
+  { key: "lastName", header: "LAST NAME", match: ["LASTNAME", "LAST", "SURNAME", "FAMILYNAME"] },
+  { key: "fullName", header: "FULL NAME", match: ["FULLNAME", "NAME", "COMPLETENAME", "STUDENTNAME"] },
+  { key: "grade", header: "GRADE", match: ["GRADE", "FINALGRADE", "SCORE", "PERCENTAGE", "RATING", "OVERALLGRADE", "AVERAGE"] },
+  { key: "result", header: "RESULT", match: ["RESULT", "STATUS", "PASSED", "PASSFAIL", "OUTCOME"] },
+  { key: "examDate", header: "EXAM DATE", match: ["EXAMDATE", "DATEOFEXAM", "EXAMINATIONDATE", "DATE"] },
+  { key: "program", header: "PROGRAM", match: ["PROGRAM", "PROGRAMS", "CERTIFICATIONPROGRAM", "CERTIFICATIONPROGRAMS"] },
+  { key: "batch", header: "BATCH", match: ["BATCH", "BATCHNO", "BATCHNUMBER"] },
+  { key: "posterUrl", header: "POSTER LINK", match: ["POSTERLINK", "POSTER", "POSTERURL", "PUBMAT", "PUBMATLINK", "POSTERPICTURE"] }
+];
+const RESULT_HEADERS = RESULT_FIELDS.map(f => f.header);
+const RESULT_MATCH = new Map();
+for (const field of RESULT_FIELDS) for (const alias of field.match) RESULT_MATCH.set(alias, field.key);
+const PASSING_GRADE = 75;
+
+/* rows of cells -> { headers, fields, rows }. The header is the first row
+   with the e-mail column, or with two known column names. */
+function resultsFromRows(rows) {
+  const table = (rows || []).slice(0, 5000);
+  let headerAt = -1;
+  for (let i = 0; i < Math.min(table.length, 10); i++) {
+    const keys = (table[i] || []).map(cell => RESULT_MATCH.get(norm(cell))).filter(Boolean);
+    if (keys.includes("sourceEmail") || keys.length >= 2) { headerAt = i; break; }
+  }
+  if (headerAt < 0) return { headers: [], fields: {}, rows: [] };
+  const headers = (table[headerAt] || []).map(text);
+  const fields = {};
+  headers.forEach((header, index) => {
+    const key = RESULT_MATCH.get(norm(header));
+    if (key && fields[key] === undefined) fields[key] = index;
+  });
+  const out = [];
+  for (let i = headerAt + 1; i < table.length; i++) {
+    const row = table[i] || [];
+    const student = { line: i + 1 };
+    let any = false;
+    for (const field of RESULT_FIELDS) {
+      const index = fields[field.key];
+      const value = index === undefined ? "" : text(row[index]);
+      student[field.key] = field.key === "sourceEmail" ? value.toLowerCase() : value;
+      if (value) any = true;
+    }
+    if (!student.fullName) student.fullName = fullNameOf(student);
+    if (any) out.push(student);
+  }
+  return { headers, fields, rows: out };
+}
+
+/* What the file says about the exam -> "PASSED" | "FAILED" | "" */
+function normalizeResult(value) {
+  const v = norm(value);
+  if (!v) return "";
+  if (/^(PASSED|PASS|PASSER|QUALIFIED|OK)$/.test(v)) return "PASSED";
+  if (/^(FAILED|FAIL|FAILURE|NOTPASSED|NONPASSER|DIDNOTPASS|NOTQUALIFIED|RETAKE|RETAKER)$/.test(v)) return "FAILED";
+  return "";
+}
+
+/* A grade -> "PASSED" | "FAILED" | "". "88", "88%" and "0.88" are the same
+   grade; a grade that is not a number says nothing. */
+function resultFromGrade(value, passing) {
+  const raw = text(value).replace(/[%,\s]/g, "");
+  if (!raw) return "";
+  const number = Number(raw);
+  if (!Number.isFinite(number)) return "";
+  const limit = Number(passing) > 0 ? Number(passing) : PASSING_GRADE;
+  const percent = number > 0 && number <= 1 ? number * 100 : number;
+  return percent >= limit ? "PASSED" : "FAILED";
+}
+
+/* What the file says about one row: "PASSED", "FAILED" or "". */
+function resultOf(row, passing) {
+  return normalizeResult(row && row.result) || resultFromGrade(row && row.grade, passing);
+}
+
+/* The ways a name may be written in the file. */
+function nameKeys(student) {
+  const first = text(student.firstName);
+  const last = text(student.lastName);
+  const keys = [norm(student.fullName), norm(displayName(student))];
+  if (first || last) { keys.push(norm(first + last)); keys.push(norm(last + first)); }
+  return [...new Set(keys.filter(Boolean))];
+}
+
+/* The rows of the result file against the rows of the tab.
+   A student is found by e-mail first, then by name; a program or batch the
+   file names must agree with the tab. Returns what matched and what did not. */
+function matchResults(resultRows, intakeRows, options) {
+  const passing = options && Number(options.passing) > 0 ? Number(options.passing) : PASSING_GRADE;
+  const byEmail = new Map();
+  const byName = new Map();
+  for (const row of intakeRows || []) {
+    const email = text(row.sourceEmail).toLowerCase();
+    if (email) { if (!byEmail.has(email)) byEmail.set(email, []); byEmail.get(email).push(row); }
+    for (const key of nameKeys(row)) { if (!byName.has(key)) byName.set(key, []); byName.get(key).push(row); }
+  }
+  const agree = (a, b) => !text(a) || !text(b) || norm(a) === norm(b);
+  const matched = [];
+  const unmatched = [];
+  const ambiguous = [];
+  const used = new Map();
+  for (const r of resultRows || []) {
+    const email = text(r.sourceEmail).toLowerCase();
+    let candidates = email && byEmail.has(email) ? byEmail.get(email) : [];
+    let matchedBy = "email";
+    if (!candidates.length) {
+      const hit = nameKeys(r).map(key => byName.get(key)).find(Boolean);
+      if (hit) { candidates = hit; matchedBy = "name"; }
+    }
+    candidates = candidates.filter(c => agree(r.program, c.program) && agree(r.batch, c.batch));
+    const entry = {
+      line: r.line, email, fullName: text(r.fullName), grade: text(r.grade), examDate: text(r.examDate),
+      program: text(r.program), batch: text(r.batch),
+      result: resultOf(r, passing)
+    };
+    if (!candidates.length) {
+      unmatched.push({ ...entry, reason: email ? "no student with this e-mail in the tab" : "no e-mail, and no name that matches a student" });
+      continue;
+    }
+    if (candidates.length > 1) {
+      ambiguous.push({ ...entry, rows: candidates.map(c => c.row), reason: "more than one student matches" });
+      continue;
+    }
+    const student = candidates[0];
+    if (used.has(student.row)) {
+      ambiguous.push({ ...entry, rows: [student.row], reason: `row ${student.row} is already set by line ${used.get(student.row)}` });
+      continue;
+    }
+    used.set(student.row, r.line);
+    matched.push({
+      ...entry, row: student.row, matchedBy,
+      student: {
+        row: student.row, sourceEmail: text(student.sourceEmail), fullName: text(student.fullName),
+        displayName: displayName(student), program: text(student.program), batch: text(student.batch),
+        result: text(student.result), grade: text(student.grade)
+      }
+    });
+  }
+  return { matched, unmatched, ambiguous };
+}
+
 module.exports = {
   DEFAULT_REGISTRATION_SHEET_ID,
   INTAKE_TAB,
   LIST_FIELDS,
   LIST_HEADERS,
   LIST_EXTRA,
+  POSTER_FIELDS,
   INTAKE_STATE,
   INTAKE_HEADERS,
   REG_KEYS,
@@ -448,6 +636,19 @@ module.exports = {
   parseCsv,
   readList,
   listFromRows,
+  isEmail,
+  firstNameOf,
+  titleNameOf,
+  pageSlug,
+  pageUrl,
+  RESULT_FIELDS,
+  RESULT_HEADERS,
+  PASSING_GRADE,
+  resultsFromRows,
+  normalizeResult,
+  resultFromGrade,
+  resultOf,
+  matchResults,
   findRegistrationColumns,
   registrationHeaderRow,
   indexRegistration,

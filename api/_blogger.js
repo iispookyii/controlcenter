@@ -669,10 +669,23 @@ const STUDENT_IMAGE_ALT = /<img\b[^>]*\balt=["']Student Image["'][^>]*>/i;
 const LOGO_TAG = /<img\b[^>]*\bid=["']certificationLogo["'][^>]*>/i;
 
 /* <td>LABEL:</td><td>value</td> — the label may sit at the start of its cell
-   and may be wrapped in a tag. */
-function cellPattern(label) {
+   and may be wrapped in a tag. strict: the label must be the whole text of
+   its cell, so "NAME" never lands on a "FULL NAME" cell. */
+function cellPattern(label, strict) {
   const words = label.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*");
-  return new RegExp("((?:<td[^>]*>\\s*(?:<[^>]+>\\s*)*)?" + words + ":\\s*<\\/td>\\s*<td[^>]*>)([^<]*)", "i");
+  const prefix = "(?:<td[^>]*>\\s*(?:<[^>]+>\\s*)*)" + (strict ? "" : "?");
+  return new RegExp("(" + prefix + words + ":\\s*<\\/td>\\s*<td[^>]*>)([^<]*)", "i");
+}
+
+/* Sets the value next to a label. -> { content, found, changed } */
+function setCell(content, label, value) {
+  const original = String(content === null || content === undefined ? "" : content);
+  const re = cellPattern(label, true);
+  const m = re.exec(original);
+  if (!m) return { content: original, found: false, changed: false };
+  const wanted = esc(value);
+  if (m[2] === wanted) return { content: original, found: true, changed: false };
+  return { content: original.replace(re, (_, prefix) => prefix + wanted), found: true, changed: true };
 }
 
 function readCell(content, label) {
@@ -880,6 +893,213 @@ function readPageFields(content) {
   };
 }
 
+/* ---------- a new page ---------- */
+
+/* "QR UPLOADING" in the Drive of management@actinst.com: one folder per
+   program and batch with the QR picture of every page. */
+const DEFAULT_QR_FOLDER_ID = "135kJ6uzuOXWnLm6hi2FHzJAFOoVI6CT5";
+const DEFAULT_QR_SIZE = 600;
+
+/* Shown until the picture of the student is set: one transparent pixel. */
+const BLANK_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+/* The page every new page starts from, the same HTML as the template page of
+   the blog. BLOGGER_TEMPLATE_PAGE_ID names that page; this is what is used
+   when it is not set or cannot be read. */
+const PAGE_TEMPLATE = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<style id="blogger-comments-css">
+body { font-family: Arial, sans-serif; text-align: center; padding: 20px; background-color: #f9f9f9; }
+.tabs { display: flex; justify-content: center; margin-bottom: 20px; }
+.tab-button { background: #444; color: white; border: none; padding: 10px 20px; margin: 0 5px; cursor: pointer; font-size: 16px; border-radius: 5px; }
+.tab-button.active { background: #d9534f; }
+.tab-content { display: none; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 0 10px rgba(0,0,0,0.1); max-width: 500px; margin: auto; text-align: left; }
+.tab-content.active { display: block; }
+.membership-table { width: 100%; max-width: 400px; margin: 10px auto; border-collapse: collapse; }
+.membership-table td { padding: 3px 5px; vertical-align: middle; }
+.membership-table td:first-child { font-weight: bold; text-align: right; padding-right: 10px; }
+.membership-table td:last-child { text-align: left; }
+#passwordContainer { display: none; margin-top: 10px; }
+#passwordInput { padding: 10px; width: 100px; font-size: 14px; text-align: center; border: 1px solid #ccc; border-radius: 6px; margin-top: 10px; }
+#submitButton { background-color: #28a745; color: white; border: none; padding: 6px 12px; font-size: 12px; border-radius: 5px; cursor: pointer; margin-top: 5px; }
+#submitButton:hover { background-color: #218838; }
+.validity-note { font-style: italic; font-weight: bold; margin-top: 10px; text-align: center; }
+.certification-logo { display: block; width: 96px; height: 96px; margin: 10px auto; }
+#comments, .comments, .comments-block, .comment-thread, #comment-holder, .comment-form, .comment-replybox-thread, .comment-footer, #comment-post-message, iframe[src*='comment'] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="tabs">
+  <button class="tab-button active" onclick="openTab('student', this)">Member Profile</button>
+  <button class="tab-button" id="membershipBtn" onclick="showPasswordInput()">Membership Information</button>
+</div>
+<div class="tab-content active" id="student">
+  <img class="student-image" src="https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w400" alt="Student Image">
+  <table class="membership-table">
+    <tr><td>MEMBERSHIP STATUS:</td><td>In Good Standing</td></tr>
+    <tr><td>SINCE:</td><td>December 15, 2026</td></tr>
+    <tr><td>VALID UNTIL:</td><td>December 15, 2028</td></tr>
+  </table>
+</div>
+<div class="tab-content" id="membership">
+  <img id="certificationLogo" class="certification-logo" src="https://i.imgur.com/kcPdz7E.png" alt="Certification Logo" style="display: block;">
+  <table class="membership-table">
+    <tr><td>NAME:</td><td>LINY O. YSITA</td></tr>
+    <tr><td>CERTIFICATION PROGRAM:</td><td id="certificationProgram">National Certified Bookkeeper</td></tr>
+    <tr><td>MEMBERSHIP NUMBER:</td><td>pending</td></tr>
+    <tr><td>DATE OF MEMBERSHIP:</td><td>December 15, 2026</td></tr>
+    <tr><td>MEMBERSHIP STATUS:</td><td>In Good Standing</td></tr>
+    <tr><td>FINAL GRADE:</td><td>Updating…(%)</td></tr>
+  </table>
+  <p class="validity-note"><strong>Valid for two (2) years from the date of membership or renewal.</strong></p>
+</div>
+<div id="passwordContainer">
+  <p>Enter the password from your exam results email.</p>
+  <input type="password" id="passwordInput" placeholder="Enter password">
+  <button id="submitButton" onclick="checkPassword()">Submit</button>
+</div>
+<script>
+let passwordEntered = false;
+let attempts = 0;
+function showPasswordInput() {
+  if (!passwordEntered) {
+    document.getElementById("passwordContainer").style.display = "block";
+  } else {
+    openTab('membership', document.getElementById("membershipBtn"));
+  }
+}
+function checkPassword() {
+  let passwordInput = document.getElementById("passwordInput");
+  let membershipBtn = document.getElementById("membershipBtn");
+  let passwordContainer = document.getElementById("passwordContainer");
+  const correctPassword = '123123';
+  if (passwordInput.value === correctPassword) {
+    alert("Access Granted! Showing Membership Information.");
+    passwordContainer.style.display = "none";
+    passwordInput.value = "";
+    passwordEntered = true;
+    openTab('membership', membershipBtn);
+    attempts = 0;
+  } else {
+    attempts++;
+    alert("Incorrect password. You have " + (3 - attempts) + " attempts left.");
+    if (attempts >= 3) {
+      alert("Too many failed attempts. Please try again later.");
+      membershipBtn.disabled = true;
+      setTimeout(() => { membershipBtn.disabled = false; attempts = 0; }, 86400000);
+    }
+    passwordInput.value = "";
+  }
+}
+function openTab(tabId, button) {
+  document.querySelectorAll(".tab-content").forEach(tab => tab.classList.remove("active"));
+  document.getElementById(tabId).classList.add("active");
+  document.querySelectorAll(".tab-button").forEach(btn => btn.classList.remove("active"));
+  button.classList.add("active");
+}
+</script>
+</body>
+</html>`;
+
+/* The content of a new page: the template with this student's details.
+   data: { photo, name, programName, membershipNo, finalGrade, password,
+           since, until } — an empty field keeps what the template says.
+   options: { logoUrl, template } — template is the content of the template
+   page of the blog when it could be read.
+   -> { content, notes } */
+function newPageContent(data, options) {
+  const opts = options || {};
+  const d = data || {};
+  const notes = [];
+  let out = String(opts.template || PAGE_TEMPLATE);
+
+  const picture = applyStudentPicture(out, text(d.photo) || BLANK_IMAGE);
+  out = picture.content;
+  if (!picture.found) notes.push("no student picture on the template");
+
+  const cells = [
+    ["NAME", d.name],
+    ["CERTIFICATION PROGRAM", d.programName],
+    ["MEMBERSHIP NUMBER", d.membershipNo],
+    ["FINAL GRADE", d.finalGrade],
+    ["SINCE", d.since],
+    ["VALID UNTIL", d.until],
+    ["DATE OF MEMBERSHIP", d.since]
+  ];
+  for (const [label, value] of cells) {
+    if (!text(value)) continue;
+    const set = setCell(out, label, value);
+    out = set.content;
+    if (!set.found) notes.push(`no ${label} on the template`);
+  }
+
+  if (text(d.password)) {
+    const re = /correctPassword\s*=\s*(?:"[^"]*"|'[^']*')/;
+    if (!re.test(out)) notes.push("no correctPassword on the template");
+    else out = out.replace(re, () => "correctPassword = " + JSON.stringify(String(d.password)));
+  }
+
+  const logo = applyLogo(out, opts.logoUrl, { photo: text(d.photo) });
+  out = logo.content;
+  if (opts.logoUrl && !logo.found) notes.push("no certification logo on the template");
+
+  return { content: out, notes };
+}
+
+/* The number at the end of a batch name ("153" of "NCB BATCH 153", "09" of
+   "CBLP BATCH 09"); "" when it has none. A note in parentheses is not a
+   batch number. */
+function batchNumber(value) {
+  const raw = normBatch(value).replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const m = /(\d+)\s*$/.exec(raw);
+  return m ? String(Number(m[1])) : "";
+}
+
+/* Two ways of writing the same batch: "153", "BATCH 153" and "NCB BATCH 153"
+   are one batch, "NCB BATCH 151" and "NCB BATCH 152" are two. */
+function sameBatch(a, b) {
+  const x = normBatch(a);
+  const y = normBatch(b);
+  if (!x || !y) return !x && !y;
+  if (x === y) return true;
+  const nx = batchNumber(x);
+  const ny = batchNumber(y);
+  if (!nx || !ny || nx !== ny) return false;
+  const tx = x.replace(/\d+\s*$/, "").trim();
+  const ty = y.replace(/\d+\s*$/, "").trim();
+  return !tx || !ty || tx === ty || tx.endsWith(ty) || ty.endsWith(tx);
+}
+
+/* The BLOG DATES row of a program and batch:
+     1. the batch as it is written ("NCB BATCH" = "NCB BATCH");
+     2. the batch with a number ("NCB BATCH" ~ "NCB BATCH 153");
+     3. the same batch number ("153" ~ "NCB BATCH 153", "BATCH 09" ~ "CBLP BATCH 09");
+     4. the row without a number: the batch that comes after the numbered ones.
+   null when the tab has no row for the program. */
+function dateRowFor(program, batch, dateRows) {
+  const wanted = normProgram(program);
+  if (!wanted) return null;
+  const rows = (dateRows || []).filter(r => normProgram(r.program) === wanted);
+  if (!rows.length) return null;
+  const exact = rows.find(r => batchRelation(batch, r.batch) === "exact");
+  if (exact) return exact;
+  const numbered = rows.find(r => batchRelation(batch, r.batch) === "numbered");
+  if (numbered) return numbered;
+  const number = batchNumber(batch);
+  if (number) {
+    const same = rows.find(r => batchNumber(r.batch) === number && sameBatch(batch, r.batch));
+    if (same) return same;
+  }
+  const plain = rows.find(r => { const b = normBatch(r.batch); return !b || b === "ALL" || !batchNumber(b); });
+  if (!plain) return null;
+  /* An older batch never falls back on the row of the next one: its number
+     must be newer than every numbered row. */
+  if (!number) return plain;
+  const newest = rows.map(r => Number(batchNumber(r.batch))).filter(n => n > 0).reduce((a, b) => Math.max(a, b), 0);
+  return Number(number) > newest ? plain : null;
+}
+
 /* Only what Blogger accepts on a page update. The read-only fields of the
    answer (etag, author, blog, published, updated, url, selfLink, replies,
    status) make it refuse the request. */
@@ -926,6 +1146,8 @@ module.exports = {
   DEFAULT_BLOG_ID,
   DEFAULT_PHOTO_WIDTH,
   DEFAULT_PHOTO_FOLDER_ID,
+  DEFAULT_QR_FOLDER_ID,
+  DEFAULT_QR_SIZE,
   TABS,
   MONTHS,
   PICTURE_WIDTH,
@@ -974,12 +1196,19 @@ module.exports = {
   removeTagStyle,
   LOGO_STYLE_PROPS,
   cellPattern,
+  setCell,
   readCell,
   applyStudentPicture,
   applyLogo,
   replaceDetails,
   replaceDates,
   readPageFields,
+  PAGE_TEMPLATE,
+  BLANK_IMAGE,
+  newPageContent,
+  batchNumber,
+  sameBatch,
+  dateRowFor,
   pagePayload,
   isDone,
   planDetails,

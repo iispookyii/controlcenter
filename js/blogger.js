@@ -5,8 +5,9 @@
    through /api/blogger (api/blogger.js); nothing is kept in the browser.
 
      Overview          what is connected, what is waiting
-     New Batch         the list of a new batch: upload, check, save to the
-                       FOR POSTER (THIS WEEK) tab
+     New Batch         a new batch in three steps: 1 the list, the titles, the
+                       QR pictures and the posters; 2 the results and the
+                       result e-mails; 3 Blogger, the pages themselves
      Email Templates   one PASSED and one FAILED e-mail for every program,
                        the programs, the institutes, and a preview
      Update Details    picture, membership number, grade and password of a page
@@ -73,6 +74,22 @@ var ACTIBlogger = (function (global) {
     intakeList: null,       // the FOR POSTER (THIS WEEK) tab as the server lists it
     intakeLoading: false,
     intakeOnlyBlocked: false,
+    phase: 1,               // the step of New Batch that is open
+    gen: null,              // the last batch_generate answer
+    posterFile: null,       // { filename, base64 } of the file with the poster links
+    posters: null,          // the last batch_posters answer
+    resultsFile: null,      // { filename, base64 } of the file with the results
+    results: null,          // the last results_check / results_save answer
+    resultsProgram: "",
+    resultsBatch: "",
+    resultsMode: "passers",
+    mail: null,             // the last results_email_preview answer
+    mailSend: null,         // the last results_email_send answer
+    mailResend: false,
+    blogger: null,          // the last blogger_preview / blogger_run answer
+    bloggerDeleteFailed: false,
+    bloggerPublish: false,
+    connection: null,       // the last connection_check answer
     emails: null,           // the e-mail template, the programs and the institutes
     emailsLoading: false,
     emailProgram: "",       // the program of the preview
@@ -381,6 +398,12 @@ var ACTIBlogger = (function (global) {
     };
   }
 
+  function resultsPayload(action) {
+    return {
+      action: action, file: state.resultsFile, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode
+    };
+  }
+
   function intakeCheck() {
     if (!state.intakeFile) {
       state.notice = { text: "Choose the CSV or Excel file of the students first.", error: true };
@@ -407,8 +430,9 @@ var ACTIBlogger = (function (global) {
     });
   }
 
-  function intakeStudentsTable(students) {
-    return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>#</th><th>Student</th><th>E-mail</th><th>Program / batch</th><th>Course / school</th><th>2x2</th><th>Consent</th><th>Needs</th></tr></thead><tbody>' +
+  function intakeStudentsTable(students, withPosters) {
+    return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>#</th><th>Student</th><th>E-mail</th><th>Program / batch</th><th>Course / school</th><th>2x2</th><th>Consent</th><th>Needs</th>' +
+      (withPosters ? "<th>Poster</th>" : "") + "</tr></thead><tbody>" +
       students.map(function (s) {
         var needs = (s.warnings || []).map(function (w) {
           return '<span class="bl-chip' + (w.blocking ? " bl-chip-warn" : "") + '">' + esc(w.text) + "</span>";
@@ -420,7 +444,8 @@ var ACTIBlogger = (function (global) {
           "<td>" + thumb(s.photoUrl) + "</td>" +
           "<td>" + (s.consentYes ? '<span class="badge badge-success">YES</span>' : '<span class="badge badge-warning">NO</span>') + "</td>" +
           "<td>" + (s.blocked ? '<span class="badge badge-error">NEEDS FIXING</span>' : '<span class="badge badge-success">READY</span>') +
-          (needs ? '<div class="bl-chips">' + needs + "</div>" : "") + "</td></tr>";
+          (needs ? '<div class="bl-chips">' + needs + "</div>" : "") + "</td>" +
+          (withPosters ? posterCell(s) : "") + "</tr>";
       }).join("") + "</tbody></table></div>";
   }
 
@@ -456,13 +481,380 @@ var ACTIBlogger = (function (global) {
       (list
         ? (list.exists
           ? '<p class="hint">' + list.total + " student(s) in " + esc(name) + ": " + list.ready + " ready, " + list.blocked + " need fixing" +
-            (list.total > list.rows.length ? " (the newest " + list.rows.length + " shown)" : "") + ".</p>" + intakeStudentsTable(list.rows)
+            (list.total > list.rows.length ? " (the newest " + list.rows.length + " shown)" : "") + ".</p>" + intakeStudentsTable(list.rows, true)
           : '<p class="hint">The workbook has no ' + esc(name) + " tab yet. It is created the first time a list is saved.</p>")
         : '<p class="hint">Press Refresh to list the students that were saved.</p>') +
       "</div></div>";
   }
 
-  function intakeTab() {
+  /* ---------- New Batch: the three steps ---------- */
+
+  var PHASES = [
+    { n: 1, label: "List and details" },
+    { n: 2, label: "Results and e-mail" },
+    { n: 3, label: "Blogger" }
+  ];
+  var FILE_ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+  function phaseBar() {
+    return '<div class="bl-phases" role="navigation" aria-label="The steps of a new batch">' +
+      PHASES.map(function (p) {
+        var cls = "bl-phase" + (p.n === state.phase ? " active" : p.n < state.phase ? " done" : "");
+        return '<button class="' + cls + '" data-act="phase" data-phase="' + p.n + '"' + disabled() +
+          (p.n === state.phase ? ' aria-current="step"' : "") + ">" +
+          '<span class="bl-phase-n">' + p.n + "</span><span>" + esc(p.label) + "</span></button>";
+      }).join('<span class="bl-phase-arrow" aria-hidden="true">→</span>') + "</div>";
+  }
+
+  function phaseFoot() {
+    var prev = PHASES[state.phase - 2];
+    var next = PHASES[state.phase];
+    return '<div class="bl-phase-foot">' +
+      (prev ? '<button class="btn-sm" data-act="phase" data-phase="' + prev.n + '"' + disabled() + ">← " + prev.n + ". " + esc(prev.label) + "</button>" : "<span></span>") +
+      (next ? '<button class="btn-sm teal" data-act="phase" data-phase="' + next.n + '"' + disabled() + ">Next " + state.phase + " → " + next.n + ". " + esc(next.label) + "</button>" : "<span></span>") +
+      "</div>";
+  }
+
+  /* Moving from one step to the next sends nothing and writes nothing. */
+  function goPhase(n) {
+    var wanted = Number(n);
+    if (!(wanted >= 1 && wanted <= PHASES.length)) return null;
+    state.phase = wanted;
+    state.notice = null;
+    paint();
+    return state.intakeList === null ? intakeLoad() : null;
+  }
+
+  var countBadge = function (n, label, kind) {
+    return n ? '<span class="badge ' + (kind || "badge-info") + '">' + n + " " + esc(label) + "</span>" : "";
+  };
+
+  var sayList = function (list, what) {
+    if (!list || !list.length) return "";
+    return '<p class="hint">' + esc(what) + ": " + list.map(function (x) {
+      return esc((x.fullName || x.email || "a student") + (x.reason ? " (" + x.reason + ")" : ""));
+    }).join("; ") + ".</p>";
+  };
+
+  /* A file chosen in a step: { filename, base64 } kept in state[key]. */
+  function fileChosen(el, key, hint) {
+    var file = el && el.files && el.files[0];
+    if (key === "resultsFile") state.results = null;
+    if (!file) { state[key] = null; paint(); return null; }
+    return readFile(file).then(function (upload) {
+      state[key] = upload;
+      state.notice = { text: upload.filename + " is ready. " + hint, error: false };
+      paint();
+    }).catch(function (e) {
+      state[key] = null;
+      state.notice = { text: message(e), error: true };
+      paint();
+    });
+  }
+
+  var fileBadge = function (upload) {
+    return upload ? '<span class="badge badge-info">' + esc(upload.filename) + "</span>" : '<span class="bl-muted">no file chosen</span>';
+  };
+
+  /* A long run, batch after batch, until the server says there is nothing left.
+     into: the state key that is shown; sum: add up the numbers of every batch. */
+  function runLoop(action, payload, into, sum, finish) {
+    var all = { processed: 0, results: [], students: [] };
+    var body = { action: action };
+    var lastRemaining = Infinity;
+    var rounds = 0;
+    Object.keys(payload || {}).forEach(function (k) { body[k] = payload[k]; });
+    var step = function () {
+      return deps.api.bloggerAction(body).then(function (res) {
+        var out = {};
+        Object.keys(res).forEach(function (k) { out[k] = res[k]; });
+        out.processed = all.processed + (res.processed || 0);
+        out.results = all.results.concat(res.results || []);
+        out.students = all.students.concat(res.students || []);
+        if (sum && res.summary) {
+          out.summary = {};
+          Object.keys(res.summary).forEach(function (k) { out.summary[k] = res.summary[k] + ((all.summary && all.summary[k]) || 0); });
+        }
+        if (typeof res.sent === "number") out.sent = (all.sent || 0) + res.sent;
+        if (typeof res.failed === "number") out.failed = (all.failed || 0) + res.failed;
+        all = out;
+        state[into] = out;
+        state.progress = { done: out.processed, total: out.processed + (res.remaining || 0) };
+        paint();
+        /* A batch that does not bring the number left down (a student whose page
+           cannot be written, say) stops the run instead of trying for ever. */
+        if (res.remaining > 0 && res.processed > 0 && res.remaining < lastRemaining && rounds < 200) {
+          lastRemaining = res.remaining;
+          rounds++;
+          return step();
+        }
+        state.busy = false;
+        state.progress = null;
+        var said = finish(out);
+        if (out.remaining > 0) said.text += " " + out.remaining + " left: press the button again to go on.";
+        state.notice = { text: said.text, error: said.error };
+        toast(said.text, said.error ? "error" : "ok");
+        paint();
+        return intakeLoad();
+      }).catch(function (e) {
+        state.busy = false;
+        state.progress = null;
+        state.notice = { text: message(e), error: true };
+        paint();
+        return null;
+      });
+    };
+    state.busy = true;
+    state.notice = null;
+    state.progress = { done: 0, total: 0 };
+    paint();
+    return step();
+  }
+
+  var afterIntake = function (res) { return res ? intakeLoad() : null; };
+
+  /* ----- step 1: titles, QR pictures, posters ----- */
+
+  function genView(r) {
+    if (!r) return "";
+    var students = r.students || [];
+    var saved = students.filter(function (x) { return x.status === "SAVED"; }).length;
+    var failed = students.length - saved;
+    return '<div class="bl-kv">' +
+      '<span class="badge badge-info">' + students.length + " title(s)</span>" +
+      '<span class="badge badge-success">' + saved + " QR saved</span>" +
+      countBadge(failed, "failed", "badge-error") +
+      countBadge((r.noPoster || []).length, "without a poster yet", "badge-warning") + "</div>" +
+      sayList(r.skipped, "Left out") +
+      (students.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Title of the page</th><th>Address</th><th>QR picture</th><th>Status</th><th>Notes</th></tr></thead><tbody>' +
+        students.map(function (x) {
+          return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email) + "</div></td>" +
+            "<td>" + esc(x.title) + "</td><td>" + link(x.url, x.url) + "</td>" +
+            "<td>" + (x.qrUrl ? link(x.qrUrl, x.fileName || "picture") : '<span class="bl-muted">—</span>') + "</td>" +
+            "<td>" + badge(x.status) + "</td><td>" + chips(x.notes) + "</td></tr>";
+        }).join("") + "</tbody></table></div>" : "");
+  }
+
+  function genCard() {
+    return '<div class="card"><div class="card-header"><h3>Titles and QR pictures</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="gen-run" data-force="0"' + disabled() + ">Make the titles and QR pictures</button>" +
+      '<button class="btn-sm" data-act="gen-run" data-force="1"' + disabled() + ">Make them again</button>" +
+      "</div></div>" +
+      '<div class="card-body"><p class="hint">Every student gets the title of their page (FIRST M. LAST, PROGRAM) and the QR picture of its address, ' +
+      "saved in <code>QR UPLOADING / PROGRAM BATCH N / SURNAME.png</code>. A student who already has both is left alone. " +
+      "The 2x2 picture of the list goes into the poster; the poster is what the page shows later.</p>" +
+      genView(state.gen) + "</div></div>";
+  }
+
+  function posterView(r) {
+    if (!r) return "";
+    return '<div class="bl-kv">' + countBadge(r.saved, "poster link(s) saved", "badge-success") +
+      countBadge((r.unmatched || []).length, "not in the tab", "badge-warning") +
+      countBadge((r.ambiguous || []).length, "match more than one student", "badge-warning") + "</div>" +
+      sayList(r.unmatched, "Not in the tab") + sayList(r.ambiguous, "More than one student matches");
+  }
+
+  function posterCard() {
+    return '<div class="card"><div class="card-header"><h3>Posters</h3>' +
+      '<div class="card-actions"><button class="btn-sm teal" data-act="poster-save"' + disabled() + ">Save the poster links</button></div></div>" +
+      '<div class="card-body"><p class="hint">A CSV or Excel file with an e-mail column (EMAIL or SOURCE EMAIL) and a POSTER LINK column: ' +
+      "the Google Drive link of the finished poster of each student. A student is found by e-mail. " +
+      "You can also paste one link next to a student in the list below and press Save.</p>" +
+      '<div class="bl-inline"><input type="file" id="blPosterFile" data-change="poster-file" accept="' + FILE_ACCEPT + '">' +
+      fileBadge(state.posterFile) + "</div>" +
+      posterView(state.posters) + "</div></div>";
+  }
+
+  function posterCell(s) {
+    var state_ = s.posterStatus ? ' <span class="badge ' + (s.posterStatus === "READY" ? "badge-success" : "badge-warning") + '">' + esc(s.posterStatus) + "</span>" : "";
+    return "<td>" + (s.posterUrl ? link(s.posterUrl, s.posterFileName || "poster") + state_ : "") +
+      '<div class="bl-inline"><input class="bl-input bl-wide" id="blPoster' + s.row + '" value="' + esc(s.posterUrl || "") + '" placeholder="Google Drive link of the poster">' +
+      '<button class="btn-sm" data-act="poster-row" data-row="' + s.row + '"' + disabled() + ">Save</button></div></td>";
+  }
+
+  /* ----- step 2: results and e-mail ----- */
+
+  function resultsView(r) {
+    if (!r) return "";
+    var f = r.file || {};
+    var matched = r.matched || [];
+    var lists = [
+      ["Not in the file (saved as failed when everything is saved)", r.failedByAbsence || []],
+      ["In the file, but without a result or a grade", r.noResult || []],
+      ["Not in the tab", r.unmatched || []],
+      ["More than one student matches", r.ambiguous || []]
+    ];
+    return '<div class="bl-kv">' +
+      '<span class="badge badge-info">' + (r.dryRun ? "checked: " : "saved: ") + esc(f.name || "the file") + "</span>" +
+      '<span class="badge badge-info">' + r.total + " in the file</span>" +
+      '<span class="badge badge-success">' + r.passed + " passed</span>" +
+      countBadge(r.failed, "failed", "badge-error") +
+      '<span class="badge badge-info">' + matched.length + " matched</span>" +
+      countBadge((r.failedByAbsence || []).length, "not in the file", "badge-warning") +
+      countBadge((r.noResult || []).length, "without a result", "badge-warning") +
+      countBadge((r.unmatched || []).length, "not in the tab", "badge-warning") +
+      countBadge((r.ambiguous || []).length, "ambiguous", "badge-warning") + "</div>" +
+      (r.dryRun
+        ? '<p class="hint">Nothing was written. “Save the results” writes ' + (r.mode === "all" ? "the passers, the failures and the students who are not in the file" : "the passers") + " to the tab.</p>"
+        : '<p class="hint"><strong>' + r.saved + "</strong> result(s) written to the tab.</p>") +
+      (matched.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>E-mail</th><th>Program / batch</th><th>Result</th><th>Grade</th><th>Exam date</th><th>Found by</th></tr></thead><tbody>' +
+        matched.map(function (x) {
+          return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || "—") + "</div></td><td class=\"bl-sub\">" + esc(x.email) + "</td>" +
+            "<td>" + esc(x.program || "—") + '<div class="bl-sub">' + esc(x.batch ? "Batch " + x.batch : "") + "</div></td>" +
+            "<td>" + badge(x.result === "PASSED" ? "UPDATED" : x.result === "FAILED" ? "ERROR: FAILED" : "") + "</td>" +
+            "<td>" + esc(x.grade || "—") + "</td><td>" + esc(x.examDate || "—") + "</td><td>" + esc(x.matchedBy) + "</td></tr>";
+        }).join("") + "</tbody></table></div>" : "") +
+      lists.map(function (pair) { return sayList(pair[1], pair[0]); }).join("");
+  }
+
+  function resultsCard() {
+    return '<div class="card"><div class="card-header"><h3>Results</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="results-check"' + disabled() + ">Check the results</button>" +
+      '<button class="btn-sm" data-act="results-save"' + disabled() + ">Save the results</button>" +
+      '<button class="btn-sm" data-act="results-clear"' + disabled() + ">Clear the results</button>" +
+      "</div></div>" +
+      '<div class="card-body"><p class="hint">A CSV or Excel file with an e-mail column (EMAIL) and a GRADE or RESULT column; ' +
+      "FULL NAME, EXAM DATE, PROGRAM and BATCH are used when they are there. A grade of 75 or more is PASSED. " +
+      "A student is found by e-mail first, then by name. “Check” writes nothing.</p>" +
+      '<div class="bl-inline"><input type="file" id="blResultsFile" data-change="results-file" accept="' + FILE_ACCEPT + '">' +
+      fileBadge(state.resultsFile) + "</div>" +
+      '<div class="bl-inline" style="margin-top:8px;">' +
+      '<input class="bl-input" id="blResultsProgram" data-input="results-program" value="' + esc(state.resultsProgram) + '" placeholder="Program (when the tab has several)">' +
+      '<input class="bl-input" id="blResultsBatch" data-input="results-batch" value="' + esc(state.resultsBatch) + '" placeholder="Batch">' +
+      '<select class="bl-input" data-change="results-mode">' +
+      '<option value="passers"' + (state.resultsMode === "passers" ? " selected" : "") + ">save the passers only</option>" +
+      '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">save the passers, the failures and those not in the file</option>" +
+      "</select></div>" +
+      resultsView(state.results) + "</div></div>";
+  }
+
+  var mailState = function (s) {
+    if (s.state === "ready") return '<span class="badge badge-success">READY</span>';
+    if (s.state === "sent") return '<span class="badge badge-info">SENT</span>';
+    return '<span class="badge badge-error">CANNOT BE SENT</span>';
+  };
+
+  function mailView(r) {
+    if (!r) return "";
+    var students = r.students || [];
+    var from = r.from || {};
+    return '<div class="bl-kv"><span class="badge badge-info">' + r.total + " with a result</span>" +
+      '<span class="badge badge-success">' + r.ready + " ready</span>" +
+      countBadge(r.blocked, "cannot be sent", "badge-error") +
+      countBadge(r.sent, "already sent") + "</div>" +
+      (from.email ? '<p class="hint">From ' + esc(from.name || "") + " &lt;" + esc(from.email) + "&gt;" + (from.replyTo ? ", replies to " + esc(from.replyTo) : "") + ".</p>" : "") +
+      (students.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Result</th><th>State</th><th>Subject</th><th>Message</th></tr></thead><tbody>' +
+        students.map(function (s) {
+          return "<tr><td><div class=\"bl-main\">" + esc(s.fullName || "—") + '</div><div class="bl-sub">' + esc(s.email) + "</div></td>" +
+            "<td>" + esc(s.result) + "</td><td>" + mailState(s) + (s.reason ? '<div class="bl-sub">' + esc(s.reason) + "</div>" : "") + "</td>" +
+            "<td>" + esc(s.subject || "—") + "</td>" +
+            '<td><details class="bl-mail-body"><summary>read</summary><pre class="bl-email">' + esc(s.body || "") + "</pre></details></td></tr>";
+        }).join("") + "</tbody></table></div>" : "");
+  }
+
+  function mailSendView(r) {
+    if (!r) return "";
+    var results = r.results || [];
+    return '<div class="bl-kv">' + countBadge(r.sent, "sent", "badge-success") +
+      countBadge(r.failed, "failed", "badge-error") +
+      countBadge(r.blocked, "cannot be sent", "badge-warning") + "</div>" +
+      (results.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>E-mail</th><th>Status</th><th>When</th><th>Error</th></tr></thead><tbody>' +
+        results.map(function (x) {
+          return "<tr><td>" + esc(x.fullName || "—") + '</td><td class="bl-sub">' + esc(x.email) + "</td><td>" + badge(x.status) + "</td>" +
+            "<td>" + esc(x.at) + "</td><td>" + esc(x.error || "") + "</td></tr>";
+        }).join("") + "</tbody></table></div>" : "");
+  }
+
+  function mailCard() {
+    return '<div class="card"><div class="card-header"><h3>Result e-mails</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="mail-preview"' + disabled() + ">Preview the e-mails</button>" +
+      '<button class="btn-sm" data-act="mail-send"' + disabled() + ">Send the e-mails</button>" +
+      "</div></div>" +
+      '<div class="card-body"><p class="hint">Every student with a result gets the e-mail of their program (Email Templates tab). ' +
+      "The preview shows what would be sent; nothing is sent until you press “Send the e-mails” and confirm. " +
+      "A student who already received it is not sent it again.</p>" +
+      '<label class="bl-check"><input type="checkbox" data-change="mail-resend"' + (state.mailResend ? " checked" : "") + "> send again to the students who already received it</label>" +
+      mailView(state.mail) + mailSendView(state.mailSend) + "</div></div>";
+  }
+
+  /* ----- step 3: Blogger ----- */
+
+  var actionBadge = function (action) {
+    if (action === "create") return '<span class="badge badge-success">CREATE</span>';
+    if (action === "update") return '<span class="badge badge-info">UPDATE</span>';
+    if (action === "delete") return '<span class="badge badge-error">DELETE</span>';
+    return '<span class="badge badge-warning">SKIP</span>';
+  };
+
+  function bloggerView(r) {
+    if (!r) return "";
+    var c = r.counts || {};
+    var items = r.items || r.results || [];
+    var s = r.summary;
+    var picture = function (x) {
+      if (x.pictureFrom === "poster") return '<div class="bl-sub">picture: the poster</div>';
+      if (x.pictureFrom === "2x2") return '<div class="bl-sub">picture: the 2x2</div>';
+      return "";
+    };
+    var page = function (x) {
+      if (x.action === "create" && !x.pageId) {
+        return '<span class="bl-muted">a new page (' + (x.status === "Published" ? "published" : "draft") + ")</span>" +
+          (x.url ? '<div class="bl-sub">' + link(x.url, x.url) + "</div>" : "") + picture(x);
+      }
+      return (x.url ? link(x.url, x.title || x.url) : '<span class="bl-muted">—</span>') + picture(x);
+    };
+    return '<div class="bl-kv">' +
+      '<span class="badge badge-success">' + (c.create || 0) + " to create</span>" +
+      '<span class="badge badge-info">' + (c.update || 0) + " to update</span>" +
+      countBadge(c.delete, "to delete", "badge-error") +
+      countBadge(c.skip, "skipped", "badge-warning") + "</div>" +
+      (s ? '<div class="bl-kv">' + countBadge(s.created, "created", "badge-success") + countBadge(s.updated, "updated", "badge-success") +
+        countBadge(s.unchanged, "unchanged") + countBadge(s.deleted, "deleted", "badge-error") + countBadge(s.errors, "error(s)", "badge-error") + "</div>" : "") +
+      (items.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Result</th><th>What</th><th>Page</th><th>Notes</th></tr></thead><tbody>' +
+        items.map(function (x) {
+          return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email) + "</div></td>" +
+            "<td>" + esc(x.result || "—") + "</td><td>" + (r.dryRun ? actionBadge(x.action) + (x.status ? ' <span class="bl-sub">' + esc(x.status) + "</span>" : "") : badge(x.status)) + "</td>" +
+            "<td>" + page(x) + "</td><td>" + chips(x.notes) + (x.fields && x.fields.length ? '<div class="bl-sub">sets: ' + esc(x.fields.join(", ")) + "</div>" : "") + "</td></tr>";
+        }).join("") + "</tbody></table></div>" : "");
+  }
+
+  function connectionView(r) {
+    if (!r) return "";
+    var who = function (x) { return x.identity === "service-account" ? "the service account" : "the connected account"; };
+    var row = function (label, x, okText) {
+      return "<tr><th>" + esc(label) + '</th><td><span class="badge ' + (x.ok ? "badge-success" : "badge-error") + '">' +
+        (x.ok ? esc(okText(x)) : "not working") + "</span></td><td>" + (x.ok ? "" : esc(x.error || "")) + "</td></tr>";
+    };
+    return '<div class="bl-panel-note"><table class="bl-table"><tbody>' +
+      row("Workbook", r.sheets || {}, function (x) { return x.rows + " rows of SETTINGS, read as " + who(x); }) +
+      row("QR folder", r.drive || {}, function (x) { return x.files + " file(s) in the folder, read as " + who(x); }) +
+      row("Blog", r.blogger || {}, function (x) { return x.name + ", " + x.pages + " page(s)"; }) +
+      row("E-mail", r.gmail || {}, function (x) { return x.email; }) +
+      "</tbody></table></div>";
+  }
+
+  function bloggerCard() {
+    return '<div class="card"><div class="card-header"><h3>Update Blogger</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="blogger-preview"' + disabled() + ">Preview</button>" +
+      '<button class="btn-sm" data-act="blogger-run"' + disabled() + ">Update Blogger</button>" +
+      '<button class="btn-sm" data-act="connection-check"' + disabled() + ">Check the Google connection</button>" +
+      "</div></div>" +
+      '<div class="card-body"><p class="hint">A page is made for every passer who has none, and the pages that are already there get the picture, the name, ' +
+      "the program, the grade and the dates of this batch. New pages are drafts unless you publish them. " +
+      "The membership number stays “pending” until the membership application is processed. " +
+      "Preview first: a preview changes nothing.</p>" +
+      '<div class="bl-inline">' +
+      '<label class="bl-check"><input type="checkbox" data-change="blogger-delete"' + (state.bloggerDeleteFailed ? " checked" : "") + "> delete the page of a student who failed</label>" +
+      '<label class="bl-check"><input type="checkbox" data-change="blogger-publish"' + (state.bloggerPublish ? " checked" : "") + "> publish the new pages right away</label>" +
+      "</div>" +
+      connectionView(state.connection) + bloggerView(state.blogger) + "</div></div>";
+  }
+
+  function phaseOne() {
     var f = state.intakeFile;
     return '<div class="card"><div class="card-header"><h3>Upload the list of students</h3></div><div class="card-body">' +
       '<p class="hint">A CSV or Excel (.xlsx) file with one student per row and these columns: <code>SOURCE EMAIL, FIRST NAME, MIDDLE NAME, LAST NAME, FULL NAME, ELIGIBILITY, COURSE, SCHOOL, ADDRESS, 2X2, CONSENT, REMARKS, PROGRAM, BATCH</code>. ' +
@@ -472,7 +864,7 @@ var ACTIBlogger = (function (global) {
       "The rows are saved in the <code>FOR POSTER (THIS WEEK)</code> tab of the workbook, the list the posters of the passers are made from after the exam. " +
       "Nothing is written to the workbook until you press “Save the list”.</p>" +
       '<div class="bl-inline">' +
-      '<input type="file" id="blIntakeFile" data-change="intake-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">' +
+      '<input type="file" id="blIntakeFile" data-change="intake-file" accept="' + FILE_ACCEPT + '">' +
       (f ? '<span class="badge badge-info">' + esc(f.filename) + "</span>" : '<span class="bl-muted">no file chosen</span>') +
       "</div>" +
       '<div class="bl-inline" style="margin-top:8px;">' +
@@ -482,7 +874,21 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm" data-act="intake-clear"' + disabled() + ">Clear</button>" +
       "</div></div></div>" +
       (state.intake ? intakeResult(state.intake) : "") +
-      intakeListCard();
+      intakeListCard() + genCard() + posterCard();
+  }
+
+  function phaseTwo() {
+    return resultsCard() + mailCard();
+  }
+
+  function phaseThree() {
+    return bloggerCard();
+  }
+
+  function intakeTab() {
+    return phaseBar() +
+      (state.phase === 1 ? phaseOne() : state.phase === 2 ? phaseTwo() : phaseThree()) +
+      phaseFoot();
   }
 
   /* ---------- Email Templates ---------- */
@@ -706,6 +1112,99 @@ var ACTIBlogger = (function (global) {
     },
     refresh: function () { return load(true); },
     back: function () { if (deps.back) deps.back(); },
+
+    phase: function (el) { return goPhase(el.getAttribute("data-phase")); },
+
+    "gen-run": function (el) {
+      var force = el.getAttribute("data-force") === "1";
+      if (!ask(force
+        ? "Make the titles and the QR pictures again for every student? The QR pictures that are replaced go to the trash of Drive."
+        : "Make the title and the QR picture of every student who has none yet?")) return null;
+      return runLoop("batch_generate", { force: force }, "gen", false, function (r) {
+        var students = r.students || [];
+        var saved = students.filter(function (x) { return x.status === "SAVED"; }).length;
+        var failed = students.length - saved;
+        return { text: students.length + " title(s): " + saved + " QR picture(s) saved" + (failed ? ", " + failed + " failed" : "") + ".", error: failed > 0 };
+      });
+    },
+    "poster-save": function () {
+      if (!state.posterFile) {
+        state.notice = { text: "Choose the file with the poster links first.", error: true };
+        paint();
+        return null;
+      }
+      return call({ action: "batch_posters", file: state.posterFile }, { into: "posters", toast: "The poster links were saved." }).then(afterIntake);
+    },
+    "poster-row": function (el) {
+      var row = Number(el.getAttribute("data-row"));
+      var posterUrl = val("blPoster" + row).trim();
+      if (!posterUrl) {
+        state.notice = { text: "Paste the Google Drive link of the poster first.", error: true };
+        paint();
+        return null;
+      }
+      return call({ action: "batch_posters", rows: [{ row: row, posterUrl: posterUrl }] }, { into: "posters", toast: "The poster link was saved." }).then(afterIntake);
+    },
+    "results-check": function () {
+      if (!state.resultsFile) {
+        state.notice = { text: "Choose the CSV or Excel file of the results first.", error: true };
+        paint();
+        return null;
+      }
+      return call(resultsPayload("results_check"), { into: "results", toast: "The results were checked. Nothing was written." });
+    },
+    "results-save": function () {
+      if (!state.resultsFile) {
+        state.notice = { text: "Choose the CSV or Excel file of the results first.", error: true };
+        paint();
+        return null;
+      }
+      var tab = (state.data && state.data.intakeTab) || "FOR POSTER (THIS WEEK)";
+      if (!ask("Save the results of " + state.resultsFile.filename + " to the " + tab + " tab of the workbook?")) return null;
+      return call(resultsPayload("results_save"), { into: "results", toast: "The results were saved." }).then(afterIntake);
+    },
+    "results-clear": function () {
+      if (!ask("Take the results of the chosen program and batch back, so that another file can be uploaded?")) return null;
+      return call({ action: "results_clear", program: state.resultsProgram, batch: state.resultsBatch, confirm: true }, { toast: "The results were cleared." })
+        .then(function (res) {
+          state.results = null;
+          state.mail = null;
+          state.mailSend = null;
+          paint();
+          return afterIntake(res);
+        });
+    },
+    "mail-preview": function () {
+      return call({ action: "results_email_preview", program: state.resultsProgram, batch: state.resultsBatch, resend: state.mailResend }, { into: "mail", quiet: true });
+    },
+    "mail-send": function () {
+      var ready = state.mail ? state.mail.ready : 0;
+      if (!ask("Send the result e-mail" + (ready ? " to " + ready + " student(s)" : "") + "? This cannot be undone.")) return null;
+      return runLoop("results_email_send", { program: state.resultsProgram, batch: state.resultsBatch, resend: state.mailResend, confirm: true }, "mailSend", false, function (r) {
+        return {
+          text: r.sent + " e-mail(s) sent" + (r.failed ? ", " + r.failed + " failed" : "") + (r.blocked ? ", " + r.blocked + " could not be sent" : "") + ".",
+          error: r.failed > 0
+        };
+      });
+    },
+    "blogger-preview": function () {
+      return call({ action: "blogger_preview", deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish }, { into: "blogger", toast: "Preview ready. Nothing was changed." });
+    },
+    "blogger-run": function () {
+      var c = state.blogger && state.blogger.counts;
+      var what = c ? c.create + " page(s) created, " + c.update + " updated" + (c.delete ? ", " + c.delete + " deleted" : "") : "the pages created and updated";
+      if (!ask("Update Blogger: " + what + "?" + (state.bloggerPublish ? " The new pages are published right away." : " The new pages are drafts."))) return null;
+      return runLoop("blogger_run", { deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish, confirm: true }, "blogger", true, function (r) {
+        var s = r.summary || {};
+        return {
+          text: "Created " + (s.created || 0) + ", updated " + (s.updated || 0) + ", unchanged " + (s.unchanged || 0) + ", deleted " + (s.deleted || 0) + ", errors " + (s.errors || 0) + ".",
+          error: (s.errors || 0) > 0
+        };
+      });
+    },
+    "connection-check": function () {
+      return call({ action: "connection_check" }, { into: "connection", toast: "The Google connection was checked." });
+    },
 
     "details-preview": function (el) {
       state.inspect = null;
@@ -947,6 +1446,8 @@ var ACTIBlogger = (function (global) {
     },
     "intake-program": function (el) { state.intakeProgram = String(el.value || ""); },
     "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); },
+    "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
+    "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     "email-name": function (el) { state.emailName = String(el.value || ""); },
     "email-grade": function (el) { state.emailGrade = String(el.value || ""); },
     "email-examdate": function (el) { state.emailExamDate = String(el.value || ""); },
@@ -968,6 +1469,12 @@ var ACTIBlogger = (function (global) {
     "photos-all": function (el) { state.photosAll = !!el.checked; },
     "photos-pick": function (el) { state.picks[el.getAttribute("data-row")] = String(el.value || ""); },
     "intake-file": function (el) { return intakeFileChosen(el); },
+    "poster-file": function (el) { return fileChosen(el, "posterFile", "Press “Save the poster links”."); },
+    "results-file": function (el) { return fileChosen(el, "resultsFile", "Press “Check the results”."); },
+    "results-mode": function (el) { state.resultsMode = el.value === "all" ? "all" : "passers"; },
+    "mail-resend": function (el) { state.mailResend = !!el.checked; },
+    "blogger-delete": function (el) { state.bloggerDeleteFailed = !!el.checked; },
+    "blogger-publish": function (el) { state.bloggerPublish = !!el.checked; },
     "email-program": function (el) {
       state.emailProgram = String(el.value || "");
       return emailPreviewRun();
