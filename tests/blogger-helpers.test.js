@@ -415,6 +415,30 @@ test("photos: a file is paired with a student only when there is no doubt", () =
   assert.deepEqual(m.unmatchedFiles.map(f => f.id), ["f8"]);
 });
 
+test("photos: a picture marked not to post is never paired, and a short name is not a match", () => {
+  const rows = [
+    { row: 2, fullName: "LINY O. YSITA", lastName: "YSITA" },
+    { row: 3, fullName: "ANNA ALIMOZAMAN", lastName: "ALIMOZAMAN" },
+    { row: 4, fullName: "FLORIAN BALDEVIA", lastName: "BALDEVIA" }
+  ];
+  const files = [
+    { id: "f1", name: "LINY.jpg", folder: "BATCH 153" },
+    { id: "f2", name: "ALIMOZAMAN, ANNA - DONT POST.jpg" },
+    { id: "f3", name: "BALDEVIA, SIR FLORIAN - Don't post.jpg" },
+    { id: "f4", name: "YSITA, LINY.jpg", folder: "BATCH 153" }
+  ];
+  const m = lib.matchPhotos(rows, files);
+  assert.deepEqual(m.matches.map(x => [x.row.row, x.file.id, x.file.folder]), [[2, "f4", "BATCH 153"]]);
+  assert.deepEqual(m.skippedFiles.map(f => f.id), ["f2", "f3"]);
+  assert.deepEqual(m.unmatchedFiles.map(f => f.id), ["f1"]);
+  assert.deepEqual(m.rowsWithoutFile.map(r => r.row), [3, 4]);
+  assert.equal(lib.noPostFile("ALIMOZAMAN, ANNA - DONT POST.jpg"), true);
+  assert.equal(lib.noPostFile("Dela Cruz, Jun Mark - do not post.png"), true);
+  assert.equal(lib.noPostFile("HINDI IPOST - REYES, JUAN.jpg"), true);
+  assert.equal(lib.noPostFile("POST, ANNA.jpg"), false);
+  assert.equal(lib.noPostFile("YSITA, LINY.jpg"), false);
+});
+
 test("photos: the name forms a picture may carry", () => {
   assert.deepEqual(lib.photoCandidates({ fullName: "KHATRISSE JOY U. ABO", lastName: "ABO" }),
     ["KHATRISSEJOYUABO", "ABOKHATRISSEJOYU", "ABOKHATRISSE", "ABO"]);

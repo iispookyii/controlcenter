@@ -840,17 +840,20 @@ var ACTIBlogger = (function (global) {
     var chosen = Object.keys(state.picks).filter(function (row) { return state.picks[row]; });
     var total = p.matches.length + chosen.length;
     var notPublic = p.matches.filter(function (m) { return !m.public; }).length;
-    return '<div class="card bl-panel"><div class="card-header"><h3>' + p.files + " files · " + p.matches.length + " paired · " + p.ambiguous.length +
+    var skipped = p.skipped || [];
+    var where = function (f) { return f && f.folder ? ' <span class="bl-sub">' + esc(f.folder) + "</span>" : ""; };
+    return '<div class="card bl-panel"><div class="card-header"><h3>' + p.files + " files" + (p.folders ? " in " + p.folders + " sub-folder(s)" : "") + " · " + p.matches.length + " paired · " + p.ambiguous.length +
       " need a choice · " + p.rowsWithoutFile.length + " rows without a file</h3>" +
       '<div class="card-actions">' +
       (notPublic ? '<button class="btn-sm" data-act="photos-public-all"' + disabled() + ">Make " + notPublic + " picture(s) public</button>" : "") +
       '<button class="btn-sm teal" data-act="photos-apply"' + (total && !state.busy ? "" : " disabled") + ">Write " + total + " picture link(s) to the sheet</button></div></div>" +
       '<div class="card-body">' +
+      (p.truncated ? '<p class="hint"><b>Not everything was read.</b> The folder holds more pictures or folders than one scan takes. Scan the folder of one program or one batch instead.</p>' : "") +
       (p.matches.length
         ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Row</th><th>Student</th><th>File</th><th>Matched by</th><th>Anyone with the link?</th></tr></thead><tbody>' +
           p.matches.map(function (m) {
             return "<tr><td>" + m.row + '</td><td><div class="bl-main">' + esc(m.fullName) + '</div><div class="bl-sub">' + esc(m.program) + "</div></td>" +
-              '<td><a class="bl-link" href="https://drive.google.com/file/d/' + esc(m.fileId) + '/view" target="_blank" rel="noopener noreferrer">' + esc(m.fileName) + "</a></td>" +
+              '<td><a class="bl-link" href="https://drive.google.com/file/d/' + esc(m.fileId) + '/view" target="_blank" rel="noopener noreferrer">' + esc(m.fileName) + "</a>" + where(m) + "</td>" +
               '<td><span class="bl-chip">' + esc(m.how) + "</span></td>" +
               "<td>" + (m.public ? '<span class="badge badge-success">yes</span>'
                 : '<span class="badge badge-warning">no</span> <button class="btn-sm" data-act="photos-public" data-file="' + esc(m.fileId) + '"' + disabled() + ">Make public</button>") + "</td></tr>";
@@ -863,9 +866,13 @@ var ACTIBlogger = (function (global) {
           p.ambiguous.map(function (a) {
             return "<tr><td>" + a.row + "</td><td>" + esc(a.fullName) + '</td><td><select class="bl-input" data-change="photos-pick" data-row="' + a.row + '"><option value="">—</option>' +
               a.files.map(function (f) {
-                return '<option value="' + esc(f.fileId) + '"' + (state.picks[a.row] === f.fileId ? " selected" : "") + ">" + esc(f.fileName) + "</option>";
+                return '<option value="' + esc(f.fileId) + '"' + (state.picks[a.row] === f.fileId ? " selected" : "") + ">" + esc(f.fileName) + (f.folder ? " — " + esc(f.folder) : "") + "</option>";
               }).join("") + "</select></td></tr>";
           }).join("") + "</tbody></table></div>"
+        : "") +
+      (skipped.length
+        ? "<h4>Left out on purpose (" + skipped.length + ")</h4>" + pageList(skipped) +
+          '<p class="hint">The file name of these pictures says not to post them, so they are never paired.</p>'
         : "") +
       '<div class="bl-grid" style="margin-top:12px;">' +
       "<div><h4>Rows without a picture file (" + p.rowsWithoutFile.length + ")</h4>" + pageList(p.rowsWithoutFile) + "</div>" +
@@ -877,7 +884,7 @@ var ACTIBlogger = (function (global) {
     var g = (state.data && state.data.google) || {};
     var reader = g.drive === "service-account" ? g.serviceAccount : "the connected Google account";
     return '<div class="card"><div class="card-header"><h3>Student pictures from Google Drive</h3></div><div class="card-body">' +
-      '<p class="hint">The picture of a page is a Google Drive file. Paste the folder that holds the pictures: the files are paired with the students by their file name, and nothing is written until you say so. The column of the sheet is still named IMGUR LINK; it now holds Drive links.</p>' +
+      '<p class="hint">The picture of a page is a Google Drive file. Paste the folder that holds the pictures: it and every folder inside it (the program and batch folders) are read, and the files are paired with the students by their file name. Nothing is written until you say so. The column of the sheet is still named IMGUR LINK; it now holds Drive links.</p>' +
       '<div class="bl-inline">' +
       '<input class="bl-input" id="blFolder" style="min-width:320px" value="' + esc(state.folderId) + '" placeholder="Drive folder link or id">' +
       '<label class="bl-check"><input type="checkbox" data-change="photos-all"' + (state.photosAll ? " checked" : "") + "> include rows that already have a picture</label>" +

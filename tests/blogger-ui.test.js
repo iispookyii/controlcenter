@@ -403,11 +403,12 @@ test("editing a batch sends the typed values", async () => {
 
 test("Pictures takes the folder id out of a Drive link and pairs what the server found", async () => {
   const scan = {
-    folderId: "1FolderFromLink00000000", files: 3, rows: 2,
-    matches: [{ row: 3, fullName: "HANNY JOY R. AGUILA", program: "CBLP", fileId: "1MZI", fileName: "AGUILA HANNY JOY.png", how: "contains", public: false }],
-    ambiguous: [{ row: 5, fullName: "ANGIE MAE P. ROMANDA", program: "CBLP", files: [{ fileId: "1AAA", fileName: "ROMANDA.jpg" }, { fileId: "1BBB", fileName: "ROMANDA 2.jpg" }] }],
+    folderId: "1FolderFromLink00000000", files: 3, folders: 2, rows: 2,
+    matches: [{ row: 3, fullName: "HANNY JOY R. AGUILA", program: "CBLP", fileId: "1MZI", fileName: "AGUILA HANNY JOY.png", folder: "BATCH 09", how: "contains", public: false }],
+    ambiguous: [{ row: 5, fullName: "ANGIE MAE P. ROMANDA", program: "CBLP", files: [{ fileId: "1AAA", fileName: "ROMANDA.jpg", folder: "BATCH 09" }, { fileId: "1BBB", fileName: "ROMANDA 2.jpg", folder: "BATCH 10" }] }],
     unmatchedFiles: [{ fileId: "1CCC", fileName: "somebody-else.jpg" }],
-    rowsWithoutFile: [{ row: 6, fullName: "NO PAGE YET" }]
+    rowsWithoutFile: [{ row: 6, fullName: "NO PAGE YET" }],
+    skipped: [{ fileId: "1DDD", fileName: "REYES, JUAN - DONT POST.jpg", folder: "BATCH 10" }]
   };
   const t = load({ reply: (payload) => (payload.action === "scan_photos" ? scan : { applied: payload.picks.length }) });
   await t.api.mount(t.root, t.deps);
@@ -422,6 +423,10 @@ test("Pictures takes the folder id out of a Drive link and pairs what the server
   assert.match(html, /data-act="photos-public" data-file="1MZI"/);
   assert.match(html, /Write 1 picture link\(s\) to the sheet/);
   assert.match(html, /somebody-else\.jpg/);
+  assert.match(html, /3 files in 2 sub-folder\(s\)/);
+  assert.match(html, /ROMANDA 2\.jpg — BATCH 10/);
+  assert.match(html, /Left out on purpose \(1\)/);
+  assert.match(html, /REYES, JUAN - DONT POST\.jpg/);
 
   t.api._test.CHANGES["photos-pick"]({ getAttribute: () => "5", value: "1BBB" });
   t.click({ "data-act": "photos-apply" });

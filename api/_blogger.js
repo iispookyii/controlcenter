@@ -32,6 +32,9 @@
 const DEFAULT_SHEET_ID = "18RkOjQvqMqAcZPD-YRymzCr8DNXgtOkoZqacVIWZ5C0";
 const DEFAULT_BLOG_ID = "7849997954804289339";
 const DEFAULT_PHOTO_WIDTH = 400;
+/* "POSTER PASSERS PER PROGRAM" in the Drive of management@actinst.com: one
+   folder per program, each with one folder per batch. */
+const DEFAULT_PHOTO_FOLDER_ID = "1trMQEVH7ceOpOwj4r69hFFh-IVfAghu6";
 
 const TABS = {
   updates: "BLOG UPDATES",
@@ -416,16 +419,28 @@ function fileBase(name) {
   return normName(String(name || "").replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/\s*\(\d+\)\s*$/, ""));
 }
 
+/* A file name that says the picture must not be published ("ALIMOZAMAN, ANNA -
+   DONT POST.jpg", "BALDEVIA, SIR FLORIAN - Don't post.jpg"). normName turns
+   "DON'T" into "DON T". */
+const NO_POST = /(?:^|\s)(?:(?:DONT|DON T|DO NOT|NEVER)\s+POST(?:ING)?|NOT\s+FOR\s+POST(?:ING)?|HINDI\s+(?:I)?POST)(?:\s|$)/;
+const noPostFile = (name) => NO_POST.test(fileBase(name));
+
 /* Pairs the pictures of a Drive folder with the rows of BLOG UPDATES.
    A file matches a row when its name is one of the row's candidate names
-   (how: "exact") or contains one of at least 8 characters ("contains").
+   (how: "exact") or when one name contains the other and the shorter one is
+   at least 8 characters long ("contains").
    A file that fits two rows, or a row that fits two files, is left for the
-   staff to decide: nothing is guessed. */
+   staff to decide: nothing is guessed. A file whose name says not to post it
+   is never paired; it comes back in skippedFiles. */
 function matchPhotos(rows, files) {
+  const all = (files || []).map(f => ({
+    id: String(f.id || ""), name: text(f.name), folder: text(f.folder),
+    key: fileBase(f.name), flat: compact(fileBase(f.name))
+  }));
+  const skippedFiles = all.filter(f => f.id && f.flat && noPostFile(f.name));
+  const list = all.filter(f => f.id && f.flat && !noPostFile(f.name));
   const exact = new Map();      // candidate key -> files
-  const list = (files || []).map(f => ({ id: String(f.id || ""), name: text(f.name), key: fileBase(f.name), flat: compact(fileBase(f.name)) }));
   for (const file of list) {
-    if (!file.id || !file.flat) continue;
     if (!exact.has(file.flat)) exact.set(file.flat, []);
     exact.get(file.flat).push(file);
   }
@@ -437,11 +452,15 @@ function matchPhotos(rows, files) {
       for (const file of exact.get(key) || []) found.set(file.id, { file, how: "exact" });
     }
     if (!found.size) {
+      /* Only a name long enough to mean one person may pair by containment:
+         a file called "LINY.jpg" must not land on "YSITA LINY O". */
       for (const file of list) {
-        if (!file.flat) continue;
         for (const key of candidates) {
-          if (key.length < 8) continue;
-          if (file.flat.includes(key) || key.includes(file.flat)) { found.set(file.id, { file, how: "contains" }); break; }
+          if (file.flat.includes(key)) {
+            if (key.length >= 8) { found.set(file.id, { file, how: "contains" }); break; }
+          } else if (file.flat.length >= 8 && key.includes(file.flat)) {
+            found.set(file.id, { file, how: "contains" }); break;
+          }
         }
       }
     }
@@ -469,8 +488,8 @@ function matchPhotos(rows, files) {
     }
   }
   // files that fit nobody: the ones in a doubtful pair are listed with it
-  const unmatchedFiles = list.filter(f => f.id && f.flat && !claimed.has(f.id));
-  return { matches, ambiguous, unmatchedFiles, rowsWithoutFile };
+  const unmatchedFiles = list.filter(f => !claimed.has(f.id));
+  return { matches, ambiguous, unmatchedFiles, rowsWithoutFile, skippedFiles };
 }
 
 /* ---------- dates ---------- */
@@ -900,6 +919,7 @@ module.exports = {
   DEFAULT_SHEET_ID,
   DEFAULT_BLOG_ID,
   DEFAULT_PHOTO_WIDTH,
+  DEFAULT_PHOTO_FOLDER_ID,
   TABS,
   MONTHS,
   PICTURE_WIDTH,
@@ -926,6 +946,7 @@ module.exports = {
   assignByTitle,
   photoCandidates,
   fileBase,
+  noPostFile,
   matchPhotos,
   toDate,
   formatDate,

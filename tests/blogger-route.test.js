@@ -56,6 +56,7 @@ let respond;
 let sheet;
 let blogPages;
 let driveFiles;
+let driveFolders;
 let puts;
 let modes;
 
@@ -180,7 +181,14 @@ function drive(req, entry, url, pathname) {
     const folder = /'([^']+)' in parents/.exec(q);
     assert.ok(folder, "the query names the parent folder");
     assert.match(q, /mimeType contains 'image\/'/);
-    return { body: { files: driveFiles.filter(f => f.folder === folder[1]).map(f => ({ id: f.id, name: f.name, permissions: f.permissions })) } };
+    const files = driveFiles.filter(f => f.folder === folder[1])
+      .map(f => ({ id: f.id, name: f.name, mimeType: f.mimeType || "image/jpeg", permissions: f.permissions }));
+    if (/google-apps\.folder/.test(q)) {
+      for (const sub of driveFolders.filter(f => f.folder === folder[1])) {
+        files.push({ id: sub.id, name: sub.name, mimeType: "application/vnd.google-apps.folder", permissions: [] });
+      }
+    }
+    return { body: { files } };
   }
   if (rest[0] === "files" && rest[2] === "permissions") {
     const file = driveFiles.find(f => f.id === rest[1]);
@@ -239,6 +247,7 @@ function resetFixture() {
     { id: "1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe", name: "AGUILA HANNY JOY.png", folder: FOLDER, permissions: [{ type: "user", role: "owner" }] },
     { id: "1OtherFile000000000000000", name: "somebody-else.jpg", folder: FOLDER, permissions: [] }
   ];
+  driveFolders = [];
   puts = [];
 }
 
@@ -756,7 +765,32 @@ test("scanning a Drive folder pairs the pictures with the rows that have none", 
   ]);
   assert.deepEqual(everything.json.ambiguous, []);
   assert.deepEqual(everything.json.rowsWithoutFile.map(r => r.row), [4, 5, 6, 8]);
-  assert.equal((await post(m, { action: "scan_photos" })).status, 400);
+  const byDefault = await post(m, { action: "scan_photos" });
+  assert.equal(byDefault.status, 200, "the folder of the posters is the default");
+  assert.equal(byDefault.json.folderId, lib.DEFAULT_PHOTO_FOLDER_ID);
+  assert.equal(byDefault.json.files, 0);
+});
+
+test("the scan reads the folders inside the picture folder and leaves out the pictures that say not to post", async () => {
+  const m = await signedIn();
+  const SUB = "1BatchFolder00000000000000";
+  driveFolders = [{ id: SUB, name: "BATCH 09", folder: FOLDER }];
+  driveFiles.push(
+    { id: "1AbieraFile00000000000000", name: "ABIERA, FRANCIA P..jpg", folder: SUB, permissions: [{ type: "anyone", role: "reader" }] },
+    { id: "1RomanFile0000000000000000", name: "ROMANDA, ANGIE MAE - DONT POST.jpg", folder: SUB, permissions: [] },
+    { id: "1ShortFile0000000000000000", name: "BAI.jpg", folder: SUB, permissions: [] }
+  );
+  const { json } = await post(m, { action: "scan_photos", folderId: FOLDER, all: true });
+  assert.equal(json.folders, 1);
+  assert.equal(json.files, 6);
+  assert.deepEqual(json.matches.map(x => [x.row, x.fileName, x.folder, x.public]), [
+    [2, "ABO, KHATRISSE JOY U.JPG", "", true],
+    [3, "AGUILA HANNY JOY.png", "", false],
+    [8, "ABIERA, FRANCIA P..jpg", "BATCH 09", true]
+  ]);
+  assert.deepEqual(json.skipped.map(f => f.fileName), ["ROMANDA, ANGIE MAE - DONT POST.jpg"]);
+  assert.ok(json.unmatchedFiles.some(f => f.fileName === "BAI.jpg"), "a first name alone is nobody's picture");
+  assert.deepEqual(json.rowsWithoutFile.map(r => r.row), [4, 5, 6]);
 });
 
 test("the chosen pictures are written as Drive links, and a picture can be made public", async () => {

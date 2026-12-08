@@ -47,7 +47,9 @@
      BLOGGER_BLOG_ID             blog id (default: acti-passers.com)
      BLOGGER_LOGO_URL            certification logo; a Drive link is accepted.
                                  Empty = the logo on the pages is left alone.
-     BLOGGER_PHOTO_FOLDER_ID     Drive folder with the student pictures
+     BLOGGER_PHOTO_FOLDER_ID     Drive folder with the student pictures and
+                                 the folders inside it (default: "POSTER
+                                 PASSERS PER PROGRAM" of management@actinst.com)
      BLOGGER_PHOTO_WIDTH         picture width on the page (default 400)
      BLOGGER_ALLOW_OTHER_PHOTOS  "1" also accepts pictures that are not in Drive
      BLOGGER_ALLOW_SERVICE_ACCOUNT  "1" lets the service account read the
@@ -74,7 +76,7 @@ const env = (name, fallback) => {
 const sheetId = () => env("BLOGGER_SHEET_ID", lib.DEFAULT_SHEET_ID);
 const blogId = () => env("BLOGGER_BLOG_ID", lib.DEFAULT_BLOG_ID);
 const logoUrl = () => env("BLOGGER_LOGO_URL", "");
-const photoFolderId = () => env("BLOGGER_PHOTO_FOLDER_ID", "");
+const photoFolderId = () => env("BLOGGER_PHOTO_FOLDER_ID", lib.DEFAULT_PHOTO_FOLDER_ID);
 const photoWidth = () => Number(process.env.BLOGGER_PHOTO_WIDTH) || lib.DEFAULT_PHOTO_WIDTH;
 const allowOtherPhotos = () => /^(1|true|yes|on)$/i.test(String(process.env.BLOGGER_ALLOW_OTHER_PHOTOS || ""));
 const serviceAccountEmail = () => {
@@ -352,7 +354,7 @@ const putPage = (id, payload) => bloggerCall(`/pages/${encodeURIComponent(id)}`,
 /* Runs worker() over the items, a few at a time. An error that means "Google
    refused everything" (no access, expired token) stops the run; a problem with
    one page is that page's result. */
-async function runPages(items, worker) {
+async function runPages(items, worker, limit = CONCURRENCY) {
   const results = new Array(items.length);
   let next = 0;
   let fatal = null;
@@ -371,7 +373,7 @@ async function runPages(items, worker) {
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, loop));
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, loop));
   if (fatal) throw fatal;
   return results;
 }
@@ -853,50 +855,104 @@ async function syncPages(body, user) {
 
 /* ---------- pictures in Drive ---------- */
 
-async function listImages(folder) {
+const IMAGE_LIMIT = 50000;
+const FOLDER_LIMIT = 1000;
+const FOLDER_CONCURRENCY = 8;
+const DRIVE_LIST_FIELDS = "nextPageToken,files(id,name,mimeType,permissions(type,role))";
+
+/* One page after the other of one folder: its pictures and its folders. */
+async function listFolder(folder, take) {
+  const query = `'${folder.replace(/'/g, "\\'")}' in parents and trashed = false and ` +
+    "(mimeType contains 'image/' or mimeType = 'application/vnd.google-apps.folder')";
   const files = [];
   let pageToken = "";
-  const query = `'${folder.replace(/'/g, "\\'")}' in parents and trashed = false and mimeType contains 'image/'`;
   do {
     const path = `/drive/v3/files?q=${encodeURIComponent(query)}` +
-      `&fields=${encodeURIComponent("nextPageToken,files(id,name,permissions(type,role))")}` +
+      `&fields=${encodeURIComponent(DRIVE_LIST_FIELDS)}` +
       "&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true" +
       (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
     let data;
     try { data = await via("drive", "get", path); }
     catch (e) { throw driveError(e, "Listing the Drive folder failed"); }
-    for (const f of data.files || []) {
-      files.push({
-        id: String(f.id),
-        name: String(f.name || ""),
-        public: (f.permissions || []).some(p => p.type === "anyone")
-      });
-    }
+    for (const f of data.files || []) files.push(f);
     pageToken = data.nextPageToken || "";
-  } while (pageToken && files.length < 5000);
-  return files;
+  } while (pageToken && files.length < take);
+  return { files, more: !!pageToken };
+}
+
+/* The pictures of a folder and of every folder inside it. The posters are kept
+   as "POSTER PASSERS PER PROGRAM" / program / batch / picture, so the folder
+   itself usually holds no picture at all. */
+async function listImages(folder) {
+  const images = [];
+  const seen = new Set([folder]);
+  let queue = [{ id: folder, name: "" }];
+  let truncated = false;
+  while (queue.length && !truncated) {
+    const level = queue;
+    queue = [];
+    const listed = await runPages(level, async (item) => {
+      try {
+        const out = await listFolder(item.id, IMAGE_LIMIT);
+        return { item, files: out.files, more: out.more };
+      } catch (e) {
+        return { item, error: e };
+      }
+    }, FOLDER_CONCURRENCY);
+    const next = [];
+    for (const entry of listed) {
+      if (entry.error) {
+        /* A folder that vanished while the scan ran is not a problem; anything
+           else (no access, not found at the top) is the answer to the scan. */
+        if (entry.item.id === folder || entry.error.status !== 404 || entry.error.fatal) throw entry.error;
+        continue;
+      }
+      for (const f of entry.files) {
+        const id = String(f.id || "");
+        if (!id || seen.has(id)) continue;
+        const mime = String(f.mimeType || "");
+        if (mime.startsWith("application/vnd.google-apps.")) {
+          if (seen.size < FOLDER_LIMIT) { seen.add(id); next.push({ id, name: String(f.name || "") }); }
+          else truncated = true;
+        } else if (mime.startsWith("image/")) {
+          images.push({
+            id,
+            name: String(f.name || ""),
+            folder: entry.item.name,
+            public: (f.permissions || []).some(p => p.type === "anyone")
+          });
+        }
+      }
+      if (entry.more || images.length >= IMAGE_LIMIT) truncated = true;
+    }
+    queue = next;
+  }
+  return { files: images, folders: Math.max(0, seen.size - 1), truncated };
 }
 
 async function scanPhotos(body) {
   const folder = String(body.folderId || "").trim() || photoFolderId();
   if (!folder) throw lib.fail("no_folder", "Enter the Drive folder that holds the student pictures.", 400);
-  const files = await listImages(folder);
+  const listing = await listImages(folder);
+  const files = listing.files;
   const wb = await loadWorkbook();
   const rows = wb.updates.rows.filter(r => body.all === true || !r.photo);
   const m = lib.matchPhotos(rows, files);
   const isPublic = new Map(files.map(f => [f.id, f.public]));
   return {
-    folderId: folder, files: files.length, rows: rows.length,
+    folderId: folder, files: files.length, folders: listing.folders, truncated: listing.truncated,
+    rows: rows.length,
     matches: m.matches.map(x => ({
       row: x.row.row, fullName: x.row.fullName, program: x.row.program,
-      fileId: x.file.id, fileName: x.file.name, how: x.how, public: !!isPublic.get(x.file.id)
+      fileId: x.file.id, fileName: x.file.name, folder: x.file.folder, how: x.how, public: !!isPublic.get(x.file.id)
     })),
     ambiguous: m.ambiguous.map(x => ({
       row: x.row.row, fullName: x.row.fullName, program: x.row.program,
-      files: x.files.map(f => ({ fileId: f.id, fileName: f.name }))
+      files: x.files.map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder }))
     })),
-    unmatchedFiles: m.unmatchedFiles.slice(0, 300).map(f => ({ fileId: f.id, fileName: f.name })),
-    rowsWithoutFile: m.rowsWithoutFile.map(r => ({ row: r.row, fullName: r.fullName, program: r.program }))
+    unmatchedFiles: m.unmatchedFiles.slice(0, 300).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder })),
+    rowsWithoutFile: m.rowsWithoutFile.map(r => ({ row: r.row, fullName: r.fullName, program: r.program })),
+    skipped: m.skippedFiles.slice(0, 100).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder }))
   };
 }
 
