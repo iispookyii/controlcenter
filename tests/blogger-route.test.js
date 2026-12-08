@@ -20,6 +20,19 @@ const batch = require("./intake-fixture.js");
 const lib = require(path.join(__dirname, "..", "api/_blogger.js"));
 const intake = require(path.join(__dirname, "..", "api/_intake.js"));
 const email = require(path.join(__dirname, "..", "api/_email.js"));
+const { readPng, readQr } = require("./qr-fixture.js");
+
+/* the number of dark pixels under a code of the given size */
+function inkUnderCode(picture, size) {
+  const top = Math.round(size * 480 / 600);
+  let dark = 0;
+  for (let y = top; y < picture.height; y++) {
+    for (let x = 0; x < picture.width; x++) {
+      if (picture.data[(y * picture.width + x) * 4] < 128) dark++;
+    }
+  }
+  return dark;
+}
 
 const ROOT = path.join(__dirname, "..");
 const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cc-blogger-test-"));
@@ -37,7 +50,7 @@ const ENV_KEYS = [
   "BLOGGER_SHEET_ID", "BLOGGER_BLOG_ID", "BLOGGER_LOGO_URL", "BLOGGER_PHOTO_FOLDER_ID",
   "BLOGGER_PHOTO_WIDTH", "BLOGGER_ALLOW_OTHER_PHOTOS", "BLOGGER_ALLOW_SERVICE_ACCOUNT",
   "BLOGGER_REGISTRATION_SHEET_ID", "BLOGGER_QR_FOLDER_ID", "BLOGGER_QR_SIZE", "BLOGGER_TEMPLATE_PAGE_ID",
-  "BLOGGER_EMAIL_FROM_NAME", "BLOGGER_EMAIL_REPLY_TO"
+  "BLOGGER_EMAIL_FROM_NAME", "BLOGGER_EMAIL_REPLY_TO", "BLOGGER_QR_REPLACE"
 ];
 
 const SA_EMAIL = "control-center@automatic-vent-516723-r1.iam.gserviceaccount.com";
@@ -256,18 +269,38 @@ function drive(req, entry, url, pathname) {
   if (modes.drive === "user-forbidden" && entry.auth === "Bearer user-token") {
     return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
   }
-  if (pathname === "/upload/drive/v3/files") {
-    assert.equal(req.method, "POST");
+  if (pathname === "/upload/drive/v3/files" || /^\/upload\/drive\/v3\/files\/[^/]+$/.test(pathname)) {
+    const over = pathname !== "/upload/drive/v3/files";
+    assert.equal(req.method, over ? "PATCH" : "POST");
     assert.equal(url.searchParams.get("uploadType"), "multipart");
     const boundary = /boundary=([^;\s]+)/.exec(req.headers["content-type"] || "")[1];
+    assert.match(req.headers["content-type"] || "", /^multipart\/related; boundary=cc[0-9a-f]{24}$/, "the upload is multipart/related");
+    assert.ok(entry.raw.indexOf(Buffer.from("--" + boundary + "\r\n", "latin1")) === 0, "the body starts with the boundary");
+    assert.ok(entry.raw.subarray(-(boundary.length + 6)).equals(Buffer.from("\r\n--" + boundary + "--", "latin1")), "and ends with it");
     const parts = entry.body.split("--" + boundary);
     const meta = JSON.parse(parts[1].slice(parts[1].indexOf("{"), parts[1].lastIndexOf("}") + 1));
-    const png = Buffer.from(parts[2].slice(parts[2].indexOf("\r\n\r\n") + 4), "binary");
+    const png = entry.raw.subarray(entry.raw.indexOf(Buffer.from("\r\n\r\n", "latin1"), entry.raw.indexOf(Buffer.from("\r\n\r\n", "latin1")) + 4) + 4);
     assert.equal(png.slice(1, 4).toString("latin1"), "PNG", "a QR picture is a PNG");
     assert.ok(png.length > 200 && png.length < 200000, "the PNG has a sensible size");
+    if (over) {
+      const id = decodeURIComponent(pathname.split("/").pop());
+      const file = driveFiles.find(f => f.id === id);
+      if (!file || file.trashed) return { status: 404, body: { error: { code: 404, message: "File not found." } } };
+      assert.ok(Object.keys(meta).every(k => k === "description" || k === "name"), "only the description, and the name when it is renamed, change");
+      assert.match(meta.description, /^https:\/\/www\.acti-passers\.com\/p\//, "the file says which page it is the picture of");
+      const renamed = meta.name && meta.name !== file.name;
+      if (meta.name) file.name = meta.name;
+      file.bytes = png.length;
+      file.description = meta.description;
+      file.mimeType = "image/png";
+      file.png = png;
+      uploads.push({ id, name: file.name, folder: file.folder, bytes: png.length, description: meta.description, over: true, renamed: Boolean(renamed) });
+      return { body: { id, name: file.name, webViewLink: "https://drive.google.com/file/d/" + id + "/view" } };
+    }
+    assert.ok(meta.name && meta.parents && meta.mimeType, "a new file has a name, a folder and a type");
     const id = "1Qr" + String(++driveSeq).padStart(30, "0");
-    driveFiles.push({ id, name: meta.name, folder: meta.parents[0], mimeType: meta.mimeType, permissions: [], bytes: png.length });
-    uploads.push({ id, name: meta.name, folder: meta.parents[0], bytes: png.length });
+    driveFiles.push({ id, name: meta.name, folder: meta.parents[0], mimeType: meta.mimeType, description: meta.description, permissions: [], bytes: png.length, png });
+    uploads.push({ id, name: meta.name, folder: meta.parents[0], bytes: png.length, description: meta.description, over: false, renamed: false });
     return { body: { id, name: meta.name, webViewLink: "https://drive.google.com/file/d/" + id + "/view" } };
   }
   const rest = pathname.slice("/drive/v3/".length).split("/");
@@ -283,7 +316,9 @@ function drive(req, entry, url, pathname) {
     const folder = /'([^']+)' in parents/.exec(q);
     assert.ok(folder, "the query names the parent folder");
     let files = driveFiles.filter(f => f.folder === folder[1]).map(f => ({
-      id: f.id, name: f.name, mimeType: mimeOf(f), permissions: f.permissions, ...(f.trashed ? { trashed: true } : {})
+      id: f.id, name: f.name, mimeType: mimeOf(f), permissions: f.permissions,
+      ...(f.description ? { description: f.description } : {}),
+      ...(f.trashed ? { trashed: true } : {})
     }));
     if (/google-apps\.folder/.test(q)) {
       files = files.concat(driveFolders.filter(f => f.folder === folder[1]).map(f => ({
@@ -352,7 +387,7 @@ function googleDefault(req, entry) {
   }
   if (pathname.startsWith("/v4/spreadsheets/")) return sheets(req, entry, new URL(req.url, "http://x"), pathname);
   if (pathname.startsWith("/blogger/v3/blogs/")) return blogger(req, entry, new URL(req.url, "http://x"), pathname);
-  if (pathname.startsWith("/drive/v3/") || pathname === "/upload/drive/v3/files") return drive(req, entry, new URL(req.url, "http://x"), pathname);
+  if (pathname.startsWith("/drive/v3/") || pathname.startsWith("/upload/drive/v3/files")) return drive(req, entry, new URL(req.url, "http://x"), pathname);
   if (pathname.startsWith("/gmail/v1/")) return gmail(req, entry, new URL(req.url, "http://x"), pathname);
   return { status: 404, body: { error: { code: 404, message: "not found" } } };
 }
@@ -405,14 +440,18 @@ function resetFixture() {
 
 before(async () => {
   server = http.createServer((req, res) => {
-    let body = "";
-    req.on("data", chunk => { body += chunk; });
+    const chunks = [];
+    req.on("data", chunk => { chunks.push(chunk); });
     req.on("end", () => {
+      /* the body is kept as bytes: the uploads are pictures */
+      const raw = Buffer.concat(chunks);
+      /* text is kept as UTF-8, pictures as bytes */
+      const body = /multipart\/related/.test(req.headers["content-type"] || "") ? raw.toString("latin1") : raw.toString("utf8");
       let json = null;
       try { json = body ? JSON.parse(body) : null; } catch (_) { /* form body */ }
       const entry = {
         method: req.method, url: req.url, auth: req.headers.authorization || "",
-        form: Object.fromEntries(new URLSearchParams(body)), body, json
+        form: Object.fromEntries(new URLSearchParams(body)), body, raw, json
       };
       calls.push(entry);
       let reply;
@@ -1517,11 +1556,12 @@ test("unknown actions and bad rows are refused", async () => {
 
 /* ---------- a new batch: the three phases ---------- */
 
-const PHASE1 = batch.csv([
+const PHASE1_ROWS = [
   { "SOURCE EMAIL": "castro.mpe@gmail.com", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" },
   { "SOURCE EMAIL": "abo.khatrisse@gmail.com", "2X2": "https://drive.google.com/file/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy/view", CONSENT: "Yes", PROGRAM: "NCB", BATCH: "153" },
   { "SOURCE EMAIL": "nobody@gmail.com", "FIRST NAME": "No", "LAST NAME": "Body", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" }
-]);
+];
+const PHASE1 = batch.csv(PHASE1_ROWS);
 const PHASE3 = batch.csv([
   { "SOURCE EMAIL": "castro.mpe@gmail.com", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" },
   { "SOURCE EMAIL": "abo.khatrisse@gmail.com", "2X2": "https://drive.google.com/file/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy/view", CONSENT: "Yes", PROGRAM: "NCB", BATCH: "153" },
@@ -1576,7 +1616,19 @@ test("phase 1: the title and the QR picture of every student are made and writte
   assert.deepEqual(uploads.map(u => [u.name, u.folder]), [
     ["CASTRO.png", driveFolders[0].id], ["ABO.png", driveFolders[0].id], ["BODY.png", driveFolders[0].id]
   ]);
-  assert.ok(uploads.every(u => u.bytes > 500 && u.bytes < 5000), "a QR picture is a small PNG");
+  assert.ok(uploads.every(u => u.bytes > 5000 && u.bytes < 60000), "a QR picture with the caption is a PNG of about 25 KB");
+  assert.deepEqual(uploads.map(u => u.description), [
+    "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html",
+    "https://www.acti-passers.com/p/khatrisse-joy-u-abo-ncb.html",
+    "https://www.acti-passers.com/p/no-body-ncb.html"
+  ], "every picture says which page it is the picture of");
+  for (const [i, title] of ["MABELLE PRINCESS CASTRO, NCB", "KHATRISSE JOY U. ABO, NCB", "NO BODY, NCB"].entries()) {
+    const picture = readPng(driveFiles.find(f => f.id === uploads[i].id).png);
+    assert.equal(picture.width, 600);
+    assert.equal(picture.height, 600);
+    assert.equal(readQr(driveFiles.find(f => f.id === uploads[i].id).png), uploads[i].description, `${title}: the picture scans to the page`);
+    assert.ok(inkUnderCode(picture, 600) > 200, `${title}: the name and the program are written under the code`);
+  }
   const firstIds = res.json.students.map(s => s.qrFileId);
   assert.deepEqual(trashed, []);
   assert.deepEqual(lastLog().slice(1, 3), ["actinst.admin@gmail.com", "GENERATE DETAILS"]);
@@ -1592,8 +1644,13 @@ test("phase 1: the title and the QR picture of every student are made and writte
   assert.equal(forced.json.remaining, 1);
   assert.equal(forced.json.done, false);
   assert.equal(uploads.length, 5);
-  assert.deepEqual(trashed, firstIds.slice(0, 2), "the pictures that were replaced went to the trash");
-  assert.deepEqual(uploads.slice(3).map(u => u.name), ["CASTRO.png", "ABO.png"]);
+  assert.deepEqual(trashed, [], "the pictures were written over in place");
+  assert.deepEqual(uploads.slice(3).map(u => [u.id, u.name, u.over]), [[firstIds[0], "CASTRO.png", true], [firstIds[1], "ABO.png", true]]);
+  assert.deepEqual(forced.json.students.map(s => s.notes), [["no poster"], ["no poster"]]);
+  assert.ok(forced.json.students.every(s => !s.notes.includes("the picture already in the folder was written over")), "these are the students' own pictures");
+  assert.equal(driveFiles.filter(f => f.folder === driveFolders[0].id && !f.trashed).length, 3, "still three pictures in the folder");
+  assert.match(cell(TAB, "AB2"), new RegExp("/" + firstIds[0] + "/view$"));
+  assert.match(cell(TAB, "AC2"), new RegExp("^" + firstIds[0] + "$"));
 
   const view = await get(m, "?view=intake");
   assert.equal(view.json.rows[0].titleName, "NO BODY, NCB", "the newest row comes first");
@@ -1613,6 +1670,89 @@ test("phase 1: SETTINGS names the QR folder instead of giving its id, and the fo
   const elsewhere = await post(other, { action: "batch_generate", force: true });
   assert.equal(elsewhere.json.qrFolder, "1OtherQrFolder00000000000");
   assert.deepEqual(driveFolders.map(f => f.folder), [QR_FOLDER, "1OtherQrFolder00000000000"]);
+});
+
+test("phase 1: the picture already in the batch folder under the student's name is written over; one of another page or another student is left alone", async () => {
+  const m = await withTab(undefined, batch.csv([...PHASE1_ROWS,
+    { "SOURCE EMAIL": "fourth@gmail.com", "FIRST NAME": "Fourth", "LAST NAME": "Student", CONSENT: "NO", PROGRAM: "NCB", BATCH: "153" }
+  ]));
+  const SUB = "1BatchFolder00000000000000";
+  const OLD = { castro: "1OldCastro00000000000000000", abo: "1OtherAbo000000000000000000", body: "1OtherBody0000000000000000" };
+  driveFolders = [{ id: SUB, name: "NCB BATCH 153", folder: QR_FOLDER }];
+  driveFiles.push(
+    { id: OLD.castro, name: "CASTRO.png", folder: SUB, mimeType: "image/png", permissions: [], bytes: 900, png: Buffer.from("old tool") },
+    { id: OLD.abo, name: "ABO.png", folder: SUB, mimeType: "image/png", description: "https://www.acti-passers.com/p/somebody-else-ncb.html", permissions: [], bytes: 900, png: Buffer.from("somebody else") },
+    { id: OLD.body, name: "BODY.png", folder: SUB, mimeType: "image/png", permissions: [], bytes: 900, png: Buffer.from("another student") }
+  );
+  /* the row of the student who does not consent points to the third picture */
+  sheet[TAB][4][28] = OLD.body;
+
+  const res = await post(m, { action: "batch_generate" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.processed, 3);
+  assert.deepEqual(res.json.skipped.map(s => s.reason), ["no consent to post"]);
+  const WROTE_OVER = "the picture already in the folder was written over";
+  assert.deepEqual(res.json.students.map(s => [s.fileName, s.qrFileId, s.notes.includes(WROTE_OVER)]), [
+    ["CASTRO.png", OLD.castro, true],
+    ["ABO_K.png", uploads[1].id, false],
+    ["BODY_N.png", uploads[2].id, false]
+  ]);
+  assert.deepEqual(uploads.map(u => [u.name, u.folder, u.over]), [["CASTRO.png", SUB, true], ["ABO_K.png", SUB, false], ["BODY_N.png", SUB, false]]);
+  assert.equal(uploads[0].description, "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+  assert.equal(readQr(driveFiles.find(f => f.id === OLD.castro).png), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+  assert.equal(driveFiles.find(f => f.id === OLD.castro).bytes, uploads[0].bytes);
+  assert.deepEqual(driveFiles.filter(f => [OLD.abo, OLD.body].includes(f.id)).map(f => f.png.toString()), ["somebody else", "another student"], "the other two pictures are as they were");
+  assert.equal(driveFiles.filter(f => f.folder === SUB && !f.trashed).length, 5);
+  assert.deepEqual(trashed, []);
+  assert.equal(cell(TAB, "AC2"), OLD.castro);
+  assert.equal(cell(TAB, "AB2"), "https://drive.google.com/file/d/" + OLD.castro + "/view");
+  assert.equal(cell(TAB, "AD2"), "SAVED");
+});
+
+test("phase 1: with QR_REPLACE_EXISTING off the picture already in the folder stays, and the new one is saved beside it", async () => {
+  const m = await withTab();
+  sheet.SETTINGS.push(["QR_REPLACE_EXISTING", "OFF"]);
+  const SUB = "1BatchFolder00000000000000";
+  const OLD = "1OldCastro00000000000000000";
+  driveFolders = [{ id: SUB, name: "NCB BATCH 153", folder: QR_FOLDER }];
+  driveFiles.push({ id: OLD, name: "CASTRO.png", folder: SUB, mimeType: "image/png", permissions: [], bytes: 900, png: Buffer.from("old tool") });
+  const res = await post(m, { action: "batch_generate" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.students.map(s => s.fileName), ["CASTRO_M.png", "ABO.png", "BODY.png"]);
+  assert.deepEqual(uploads.map(u => u.over), [false, false, false]);
+  assert.equal(driveFiles.find(f => f.id === OLD).png.toString(), "old tool");
+  assert.deepEqual(trashed, []);
+  assert.ok(res.json.students.every(s => !s.notes.includes("the picture already in the folder was written over")));
+  assert.equal(cell(TAB, "AC2"), uploads[0].id);
+
+  /* the environment has its say before the tab */
+  resetFixture();
+  const on = await withTab({ BLOGGER_QR_REPLACE: "1" });
+  sheet.SETTINGS.push(["QR_REPLACE_EXISTING", "OFF"]);
+  driveFolders = [{ id: SUB, name: "NCB BATCH 153", folder: QR_FOLDER }];
+  driveFiles.push({ id: OLD, name: "CASTRO.png", folder: SUB, mimeType: "image/png", permissions: [], bytes: 900, png: Buffer.from("old tool") });
+  const again = await post(on, { action: "batch_generate" });
+  assert.equal(again.status, 200);
+  assert.deepEqual(again.json.students.map(s => s.fileName), ["CASTRO.png", "ABO.png", "BODY.png"]);
+  assert.equal(uploads[0].id, OLD, "written over in place");
+  assert.equal(readQr(driveFiles.find(f => f.id === OLD).png), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+});
+
+test("phase 1: the size of the picture comes from SETTINGS or the environment, and is never under 200 pixels", async () => {
+  const m = await withTab();
+  sheet.SETTINGS = sheet.SETTINGS.map(r => (r[0] === "QR_SIZE" ? [r[0], "1000"] : r));
+  const res = await post(m, { action: "batch_generate" });
+  assert.equal(res.status, 200);
+  assert.equal(uploads.length, 3);
+  for (const u of uploads) assert.equal(readPng(driveFiles.find(f => f.id === u.id).png).width, 1000);
+  assert.equal(readQr(driveFiles.find(f => f.id === uploads[0].id).png), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+
+  const small = await withTab({ BLOGGER_QR_SIZE: "100" });
+  const again = await post(small, { action: "batch_generate", force: true });
+  assert.equal(again.status, 200);
+  assert.equal(uploads.length, 6);
+  for (const u of uploads.slice(3)) assert.equal(readPng(driveFiles.find(f => f.id === u.id).png).width, 200, "a dense code is unreadable under 200 pixels");
+  assert.equal(readQr(driveFiles.find(f => f.id === uploads[3].id).png), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
 });
 
 test("phase 1: a student without a name, a program or the consent is left out, and the Drive folder is reported when it is not shared", async () => {
@@ -2001,7 +2141,11 @@ test("phase 3: the preview says what would be done, and the run makes the pages,
   assert.equal(cell(TAB, "AE5"), "https://www.acti-passers.com/p/old-address.html");
   assert.equal(uploads.length, 5, "the QR picture was made again for the address of the page");
   assert.equal(uploads[4].name, "DONAN.png");
-  assert.deepEqual(trashed, [qrIds[1], qrIds[0]], "the QR picture of the deleted page, then the one of the old address, went to the trash");
+  assert.equal(uploads[4].id, qrIds[0], "the picture of the old address was written over: same file");
+  assert.equal(uploads[4].over, true);
+  assert.equal(uploads[4].description, "https://www.acti-passers.com/p/old-address.html");
+  assert.equal(readQr(driveFiles.find(f => f.id === qrIds[0]).png), "https://www.acti-passers.com/p/old-address.html");
+  assert.deepEqual(trashed, [qrIds[1]], "only the QR picture of the deleted page went to the trash");
   assert.equal(sheet["FOR BLOGGER"][7][4], "https://www.acti-passers.com/p/old-address.html");
   assert.equal(sheet["FOR BLOGGER"][7][2], "Draft");
   const donanRow = sheet["BLOG UPDATES"].find(r => r[0] === "donanrosemay@gmail.com");

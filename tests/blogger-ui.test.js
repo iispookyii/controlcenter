@@ -1004,7 +1004,7 @@ test("New Batch step 1: the titles and QR pictures are made after a confirmation
 
   t.click({ "data-act": "gen-run", "data-force": "1" });
   await idle(t);
-  assert.match(t.confirms[1], /go to the trash of Drive/);
+  assert.match(t.confirms[1], /written over in place/);
   assert.deepEqual(t.calls[1], { action: "batch_generate", force: true });
   assert.deepEqual(t.calls[2], { action: "batch_generate", force: true }, "the run goes on until nothing is left");
 

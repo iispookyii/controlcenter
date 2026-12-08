@@ -642,7 +642,9 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm" data-act="gen-run" data-force="1"' + disabled() + ">Make them again</button>" +
       "</div></div>" +
       '<div class="card-body"><p class="hint">Every student gets the title of their page (FIRST M. LAST, PROGRAM) and the QR picture of its address, ' +
-      "saved in <code>QR UPLOADING / PROGRAM BATCH N / SURNAME.png</code>. A student who already has both is left alone. " +
+      "with the name and the program under the code, saved in <code>QR UPLOADING / PROGRAM BATCH N / SURNAME.png</code>. " +
+      "Nothing is downloaded: the pictures go straight to the Drive folder. A student who already has both is left alone. " +
+      "A picture that is already in the folder under the student's name is written over, so the links to it stay. " +
       "The 2x2 picture of the list goes into the poster; the poster is what the page shows later.</p>" +
       genView(state.gen) + "</div></div>";
   }
@@ -1123,7 +1125,7 @@ var ACTIBlogger = (function (global) {
     "gen-run": function (el) {
       var force = el.getAttribute("data-force") === "1";
       if (!ask(force
-        ? "Make the titles and the QR pictures again for every student? The QR pictures that are replaced go to the trash of Drive."
+        ? "Make the titles and the QR pictures again for every student? The pictures are written over in place: the links to them stay."
         : "Make the title and the QR picture of every student who has none yet?")) return null;
       return runLoop("batch_generate", { force: force }, "gen", false, function (r) {
         var students = r.students || [];

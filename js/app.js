@@ -1604,7 +1604,7 @@ function renderQR(text, containerId) {
       container.innerHTML = `<div style="padding:20px;font-size:0.82rem;">QR Code: ${escapeHtml(text)}</div>`;
       return;
     }
-    const qr = QRCode.encode(text, { type: 4, ecLevel: 1 });
+    const qr = QRCode.encode(text, { ecLevel: 1 });   // 1 = L; the smallest version that fits
     const size = qr.moduleCount;
     const scale = 5;
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
