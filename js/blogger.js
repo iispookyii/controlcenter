@@ -447,7 +447,8 @@ var ACTIBlogger = (function (global) {
     return '<div class="card"><div class="card-header"><h3>Upload the list of students</h3></div><div class="card-body">' +
       '<p class="hint">A CSV or Excel (.xlsx) file with one student per row and these columns: <code>SOURCE EMAIL, FIRST NAME, MIDDLE NAME, LAST NAME, FULL NAME, ELIGIBILITY, COURSE, SCHOOL, ADDRESS, 2X2, CONSENT, REMARKS, PROGRAM, BATCH</code>. ' +
       "Only the e-mail is required: every student is looked up in the registration sheet by e-mail address, and what the list leaves blank is taken from there. " +
-      "Put the Google Drive link of the student's picture in <code>2X2</code>; when it is blank, the picture the student uploaded in the registration form is used. " +
+      "Put the Google Drive link of the student's 2x2 picture in <code>2X2</code>; when it is blank, the 2x2 the student uploaded in the registration form is used. " +
+      "The 2x2 goes into the student's poster, and the poster is the picture of the student's page. " +
       "Nothing is written to the workbook until you press “Save to INTAKE”.</p>" +
       '<div class="bl-inline">' +
       '<input type="file" id="blIntakeFile" data-change="intake-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">' +
