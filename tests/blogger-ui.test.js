@@ -928,7 +928,7 @@ const phaseReply = () => {
     return {
       ok: true,
       sheets: { ok: true, identity: "user", rows: 10 },
-      drive: { ok: true, identity: "service-account", files: 3 },
+      drive: { ok: true, identity: "service-account", fallback: true, files: 3 },
       blogger: { ok: true, name: "ACTI Passers", url: "https://www.acti-passers.com", pages: 1234 },
       gmail: { ok: false, error: "Request had insufficient authentication scopes.", code: "gmail_forbidden" }
     };
@@ -1126,6 +1126,7 @@ test("New Batch step 3: Update Blogger previews first, then asks before it chang
   html = t.root.innerHTML;
   assert.match(html, /10 rows of SETTINGS, read as the connected account/);
   assert.match(html, /3 file\(s\) in the folder, read as the service account/);
+  assert.match(html, /the connected account has no permission for this; connect Google again to use management@actinst\.com/);
   assert.match(html, /ACTI Passers, 1234 page\(s\)/);
   assert.match(html, /not working/);
   assert.match(html, /Request had insufficient authentication scopes\./);
