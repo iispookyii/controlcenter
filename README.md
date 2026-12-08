@@ -33,6 +33,8 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/_lock.js` | Short-lived lease, so two requests never create the same ticket twice |
 | `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |
 | `js/apiClient.js` | API fetch client with localStorage fallback (works offline) |
+| `js/blogger.js`, `css/blogger.css` | Blogger Automation: the nine tabs of the module |
+| `api/blogger.js`, `api/_blogger.js` | Blogger Automation: the route and its helpers (no network in the helpers) |
 | `js/concernsReport.js` | Student Concerns **Report** tab: KPI per staff (complexity + urgency points), the lists for a date range, and the PDF |
 | `js/pdf.js` | Minimal PDF writer with no dependencies: headings, paragraphs, summary cards and tables that break across pages |
 | `vercel.json` | Routes `/api/*` to serverless functions |
@@ -65,7 +67,7 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Auto Voucher** | Vouchers with auto-save draft; posts to Cash Flow |
 | **Cash Flow** | Money-in / money-out statement |
 | **Auto Payroll** | Auto-computes gross/deductions/net for permanent staff |
-| **Blogger** | Create/update/view posts + QR code per post |
+| **Blogger Automation** | Updates the passer pages of acti-passers.com from the ACTI workbook (see [Blogger Automation](#blogger-automation)). The posts drafted in the browser, with their QR codes, are on its **Drafts** tab |
 | **File Leave** | Online filing, requests for approval, and the **staff list** (enroll staff; only a Super Admin edits or removes a staff member and gives a leave balance). Staff Enrollment is no longer a separate menu item: its roster is the "Staff List & Total Leave per Employee" tab, and `#/staff` still opens that tab. The staff list of ACTI is in `STAFF_LIST` (`js/app.js`); each person has a status (Regular / Probationary) and the date they joined. Changing the list in the code is what changes the roster everywhere. Removing someone with **Delete** keeps them removed on every device (the address is stored in the `removedStaff` collection); enrolling the same address again brings them back. The built-in admin accounts are not listed as staff. The remaining leave balance of every staff member **starts at 0**; the 5 days per year is the cap, and a balance is given with the **Balance** button. Only a **Super Admin** (`actinst.admin@gmail.com`, `dcchamie25@gmail.com`) may **edit** or **delete** a staff member: every other account sees the list as view-only, the functions refuse the action, and `/api/data/employees` and `/api/sync` refuse it as well. A Supervisor may still propose a balance and a Manager approve it |
 | **Overtime** | OT / offset requests |
 | **Student Invoices & Refunds** | Two tabs, **INVOICE** and **REFUND**, read live from the Google Sheet **REFUND AND INVOICE REQUEST**: the requests of the forms and the tracking tabs of the staff. A request can be given a status, encoded into the tracking tab (the REFUND tab computes 5%, convenience fee and refund amount) and edited; every change is written back to the sheet |
@@ -164,7 +166,7 @@ The e-mail is sent by `management@actinst.com` itself through a user OAuth refre
 
 1. Google Cloud → **APIs & Services → OAuth consent screen** (Google Auth Platform):
    - App name `ACTI Control Center`, audience **External**, authorized domain `acti.ph`, and the home page, privacy policy and terms links (required before publishing).
-   - **Data Access**: add the scope `https://www.googleapis.com/auth/gmail.send` only.
+   - **Data Access**: add the four scopes `gmail.send`, `blogger`, `drive` and `spreadsheets` (gmail.send sends the Student Concerns e-mails; the other three are for [Blogger Automation](#blogger-automation)).
    - **Audience → Publish app**, so the status is **In production**. In *Testing* the refresh token expires after 7 days. Verification is not required for internal use; the consent screen shows "Google hasn't verified this app" and the 100-user cap applies.
 2. **Clients → Create client → Web application** → name `controlcenter-web` → Authorized redirect URI `https://controlcenter.acti.ph/api/google/callback` → **Create**. Copy the **Client ID** and **Client secret**.
 3. Vercel → Environment Variables (Production, Preview, Development): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` and `CRON_SECRET`, then redeploy.
@@ -196,7 +198,8 @@ If Google answers `unauthorized_client` here, the service account's Client ID wi
 | `GOOGLE_SENDER_EMAIL` | `management@actinst.com` |
 | `GOOGLE_OAUTH_CLIENT_ID` | Client ID of the OAuth web client — e-mail |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | Client secret of the OAuth web client — e-mail |
-| `GOOGLE_OAUTH_REFRESH_TOKEN` | from `/api/google/connect?key=<CRON_SECRET>` (step 3.5) — e-mail |
+| `GOOGLE_OAUTH_REFRESH_TOKEN` | from `/api/google/connect?key=<CRON_SECRET>` (step 3.5) — e-mail, Blogger pages, Sheets, Drive |
+| `BLOGGER_SHEET_ID`, `BLOGGER_BLOG_ID`, `BLOGGER_PHOTO_FOLDER_ID`, `BLOGGER_PHOTO_WIDTH`, `BLOGGER_LOGO_URL`, `BLOGGER_ALLOW_OTHER_PHOTOS` | optional; see [Blogger Automation](#blogger-automation) |
 | `GOOGLE_OAUTH_REDIRECT_URI` | optional; defaults to `<this site>/api/google/callback` |
 | `CONCERNS_PUBLIC_URL` | the public address of this system, e.g. `https://controlcenter-kappa.vercel.app` — used for the upload links |
 | `CONCERNS_DRIVE_FOLDER_ID` | optional; the proofs folder (defaults to the ACTI folder) |
@@ -219,6 +222,36 @@ The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel 
 | Student Submission Form | https://docs.google.com/forms/d/1W_gKHyRmAcZQ54inas9FFoKKANw-1bxQ_QzfqWPWfi4/edit?usp=drive_web&ouid=114329096568660795376 |
 | Responses Sheet (update tickets here) | https://docs.google.com/spreadsheets/d/1yMDupmNXt94IUvJ6NpC2YFSZVEbs0roVvXqcna7QM7M/edit?gid=1256401490#gid=1256401490 |
 | Uploaded Proofs (Drive) | https://drive.google.com/drive/folders/1HMXd725essjQhkb0EIH1sgpcQkrddnnx3mF5ym2D7yUMOH15RbwZA186gVjCFZdmRbTyDDE6?usp=sharing |
+
+### Blogger Automation
+
+`api/blogger.js` (the route) + `api/_blogger.js` (the helpers) + `js/blogger.js` (the page). Admins only. The page has nine tabs, and nothing is written to a page or to the workbook without a preview or a confirmation first.
+
+| Tab | What it does |
+|---|---|
+| Overview | What is connected, how many rows are waiting, how many are incomplete |
+| Update Details | Pushes the picture, membership number, final grade and password of the `BLOG UPDATES` rows to their pages (at most 40 rows per request; the page continues by itself) |
+| Passwords | Fills `PASSWORD` with the Del123 rule: the first three letters of the last name + the last three characters of the membership number (`DELA CRUZ` + `ABC123` → `Del123`) |
+| Update Dates | `SINCE`, `VALID UNTIL` and `DATE OF MEMBERSHIP` of the pages of one batch of `BLOG DATES`; `VALID UNTIL` defaults to `SINCE` + 2 years |
+| Pictures (Drive) | Pairs the files of a Drive folder with the students by file name and writes the link `lh3.googleusercontent.com/d/<id>=w400` into the `IMGUR LINK` column |
+| Pages | Searches `FOR BLOGGER` and refreshes the title, status and link of its rows from the blog |
+| Activity | The `LOG` tab of the workbook |
+| Drafts | The posts drafted in the browser, with their QR codes |
+| Setup | The settings and how to connect Google |
+
+- **Google access.** Sheets and Drive are read with the connected account (`GOOGLE_OAUTH_REFRESH_TOKEN`) and fall back to the service account. The pages are edited only with the connected account, which must be an author of the blog. The token needs four scopes — `gmail.send`, `blogger`, `drive`, `spreadsheets`. A token issued for `gmail.send` alone cannot edit pages: the module then says that Blogger is not connected, and the Student Concerns e-mails keep working. Run `/api/google/connect?key=<CRON_SECRET>` again to get a token with all four.
+- **Page password.** It is written in the script of the page itself, so anyone can read it with "View page source". It keeps casual visitors out; it does not protect the membership number.
+- **Pictures.** A picture that is not shared with "anyone with the link" does not show on the public page. A file that could belong to two students, and a student that matches two files, are never guessed: the tab lists them for a choice.
+- **Function budget.** `/api/blogger` is the twelfth serverless function of the project; the Hobby plan allows twelve.
+
+| Variable | Default |
+|---|---|
+| `BLOGGER_SHEET_ID` | `18RkOjQvqMqAcZPD-YRymzCr8DNXgtOkoZqacVIWZ5C0` |
+| `BLOGGER_BLOG_ID` | `7849997954804289339` |
+| `BLOGGER_PHOTO_FOLDER_ID` | not set — the folder is typed on the Pictures tab |
+| `BLOGGER_PHOTO_WIDTH` | `400` |
+| `BLOGGER_LOGO_URL` | not set — the logo that is already on the page is kept |
+| `BLOGGER_ALLOW_OTHER_PHOTOS` | not set — a picture that is not in Drive is not pushed to the page |
 
 ## Design
 - Teal color scheme (`#0097a7`, `#003b3f`)

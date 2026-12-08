@@ -207,6 +207,21 @@ export class ApiClient {
     return apiFetch("/api/billing", { method: "POST", body: JSON.stringify(payload) });
   }
 
+  /* Blogger Automation: the ACTI workbook, read by the server */
+  async blogger(refresh) {
+    return apiFetch("/api/blogger" + (refresh ? "?refresh=1" : ""));
+  }
+
+  /* Blogger Automation: the pages listed in the FOR BLOGGER tab */
+  async bloggerPages(query) {
+    return apiFetch("/api/blogger?view=pages&q=" + encodeURIComponent(query || ""));
+  }
+
+  /* Blogger Automation: update pages, passwords, dates, pictures */
+  async bloggerAction(payload) {
+    return apiFetch("/api/blogger", { method: "POST", body: JSON.stringify(payload) });
+  }
+
   /* Student Concerns: the text of the automatic e-mails */
   async concernsTemplates() {
     return apiFetch("/api/concerns/templates");

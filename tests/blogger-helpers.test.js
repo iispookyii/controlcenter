@@ -1,0 +1,371 @@
+/* The Blogger page template and the ACTI workbook: the pure helpers of
+   api/_blogger.js, checked against the real page of the blog and the real
+   rows of the workbook.
+   Run with:  node --test tests/*.test.js */
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..");
+const lib = require(path.join(ROOT, "api/_blogger.js"));
+const fx = require("./blogger-fixture.js");
+
+const cell = (tab, row, key) => {
+  const cols = lib.columns(tab[0], {
+    status: ["STATUS"], password: ["PASSWORD"], photo: ["IMGUR LINK"], updatedAt: ["UPDATED AT"]
+  }, "tab");
+  return tab[row - 1][cols[key]];
+};
+
+/* ---------- dates ---------- */
+
+test("dates: a Sheets serial number, a typed date and an ISO date all read the same", () => {
+  assert.equal(lib.formatDate(46326), "October 31, 2026");
+  assert.equal(lib.formatDate("October 31, 2026"), "October 31, 2026");
+  assert.equal(lib.formatDate("2026-10-31"), "October 31, 2026");
+  assert.equal(lib.formatDate("10/31/2026"), "October 31, 2026");
+  assert.equal(lib.isoDate(46326), "2026-10-31");
+  assert.equal(lib.formatDate("soon"), "");
+  assert.equal(lib.formatDate(""), "");
+  assert.equal(lib.formatDate(0), "", "an empty cell is not 1899-12-30");
+});
+
+test("dates: the default end date is two years after the start", () => {
+  assert.equal(lib.formatDate(lib.addYears(46326, 2)), "October 31, 2028");
+  assert.equal(lib.formatDate(lib.addYears("2024-02-29", 2)), "February 28, 2026");
+  assert.equal(lib.addYears("", 2), null);
+});
+
+test("dates: every batch of the real BLOG DATES tab reads its dates", () => {
+  const { rows } = lib.parseDates(fx.DATES);
+  assert.deepEqual(rows.map(r => [r.program, r.batch, lib.formatDate(r.since), lib.formatDate(r.validUntil)]), [
+    ["CBLP", "BATCH 09", "October 31, 2026", "October 31, 2028"],
+    ["CBLP", "CBLP BATCH 09", "October 31, 2026", "October 31, 2028"],
+    ["CFMA", "CFMA BATCH 66", "November 30, 2026", "November 30, 2028"],
+    ["NCB", "NCB BATCH 151", "November 15, 2026", "November 15, 2028"],
+    ["NCB", "NCB BATCH", "December 15, 2026", "December 15, 2028"],
+    ["CBLP", "CBLP BATCH", "December 15, 2026", "December 15, 2028"]
+  ]);
+});
+
+/* ---------- password ---------- */
+
+test("password: Del123 = first three letters of the last name + last three of the membership number", () => {
+  assert.equal(lib.generatePassword("ABO", "NCB-001234"), "Abo234");
+  assert.equal(lib.generatePassword("DELA CRUZ", "ABC123"), "Del123");
+  assert.equal(lib.generatePassword("dela cruz", "abc123"), "Del123");
+  assert.equal(lib.generatePassword("BITO-ON", "12345"), "Bit345");
+  assert.equal(lib.generatePassword("O'BRIEN", "X98765"), "Obr765");
+  assert.equal(lib.generatePassword("MIÑOZA", "12"), "Miñ12");
+  assert.equal(lib.generatePassword("", "ABC123"), "", "no last name, no password");
+  assert.equal(lib.generatePassword("ABO", ""), "", "no membership number, no password");
+  assert.equal(lib.generatePassword("123", "ABC123"), "", "a number is not a name");
+});
+
+test("password: nothing that could end the page script survives", () => {
+  assert.equal(lib.sanitizePassword("Del123"), "Del123");
+  assert.equal(lib.sanitizePassword("</script><script>alert(1)"), "scriptscriptalert1");
+  assert.equal(lib.sanitizePassword("a b;c'd\"e"), "abcde");
+  assert.equal(lib.sanitizePassword("x".repeat(80)).length, 40);
+});
+
+/* ---------- grade, picture ---------- */
+
+test("grade: a fraction becomes a percentage, a written grade is kept", () => {
+  assert.equal(lib.formatGrade(0.85), "85.00%");
+  assert.equal(lib.formatGrade(85), "85.00%");
+  assert.equal(lib.formatGrade("85%"), "85%");
+  assert.equal(lib.formatGrade("Passed"), "Passed");
+  assert.equal(lib.formatGrade(""), "");
+  assert.equal(lib.formatGrade(0), "0.00%");
+});
+
+test("picture: every kind of Google Drive link becomes the address a page can load", () => {
+  const id = "1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm";
+  const same = `https://lh3.googleusercontent.com/d/${id}=w400`;
+  for (const link of [
+    same,
+    `https://drive.google.com/open?id=${id}`,
+    `https://drive.google.com/file/d/${id}/view?usp=sharing`,
+    `https://drive.usercontent.google.com/download?id=${id}&export=view`,
+    id
+  ]) {
+    const photo = lib.normalizePhoto(link, 400);
+    assert.equal(photo.kind, "drive", link);
+    assert.equal(photo.fileId, id, link);
+    assert.equal(photo.url, same, link);
+  }
+  assert.equal(lib.normalizePhoto("https://i.imgur.com/old.png", 400).kind, "other");
+  assert.equal(lib.normalizePhoto("https://i.imgur.com/old.png", 400).url, "https://i.imgur.com/old.png");
+  assert.deepEqual(lib.normalizePhoto("", 400), { kind: "none", url: "", fileId: "", original: "" });
+  assert.equal(lib.normalizePhoto("not a link", 400).kind, "none");
+  assert.equal(lib.normalizePhoto(id, 1200).url, `https://lh3.googleusercontent.com/d/${id}=w1200`);
+});
+
+/* ---------- the page template ---------- */
+
+test("template: what the live page shows is read back", () => {
+  assert.deepEqual(lib.readPageFields(fx.TEMPLATE), {
+    photo: "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w400",
+    logo: "https://i.imgur.com/kcPdz7E.png",
+    name: "LINY O. YSITA",
+    program: "National Certified Bookkeeper",
+    membershipNo: "pending",
+    since: "December 15, 2026",
+    validUntil: "December 15, 2028",
+    dateOfMembership: "December 15, 2026",
+    finalGrade: "Updating…(%)",
+    password: "123123"
+  });
+});
+
+test("details: picture, number, grade and password change; everything else stays", () => {
+  const wanted = {
+    photo: "https://lh3.googleusercontent.com/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm=w400",
+    membershipNo: "NCB-001234",
+    finalGrade: "85.00%",
+    password: "Del123"
+  };
+  const first = lib.replaceDetails(fx.TEMPLATE, wanted);
+  assert.deepEqual(first.fields, ["picture", "membership number", "final grade", "password"]);
+  assert.deepEqual(first.notes, []);
+  const fields = lib.readPageFields(first.content);
+  assert.equal(fields.photo, wanted.photo);
+  assert.equal(fields.membershipNo, "NCB-001234");
+  assert.equal(fields.finalGrade, "85.00%");
+  assert.equal(fields.password, "Del123");
+  assert.equal(fields.logo, "https://i.imgur.com/kcPdz7E.png", "the certification logo is not the student's picture");
+  assert.equal(fields.name, "LINY O. YSITA");
+  assert.equal(fields.since, "December 15, 2026");
+  assert.match(first.content, /class="student-image"[^>]*style="[^"]*max-width: 100% !important/);
+  assert.equal((first.content.match(/student-image/g) || []).length, 1);
+
+  const again = lib.replaceDetails(first.content, wanted);
+  assert.deepEqual(again.fields, [], "a second run finds nothing to change");
+  assert.equal(again.changed, false);
+});
+
+test("details: an empty field leaves the page as it is, and a value is escaped", () => {
+  const only = lib.replaceDetails(fx.TEMPLATE, { finalGrade: "90%" });
+  assert.deepEqual(only.fields, ["final grade"]);
+  assert.equal(lib.readPageFields(only.content).membershipNo, "pending");
+  assert.equal(lib.readPageFields(only.content).photo, lib.readPageFields(fx.TEMPLATE).photo);
+  const escaped = lib.replaceDetails(fx.TEMPLATE, { membershipNo: "A<B & C" });
+  assert.equal(lib.readPageFields(escaped.content).membershipNo, "A<B & C");
+  assert.match(escaped.content, /<td>A&lt;B &amp; C<\/td>/);
+});
+
+test("details: the logo only moves when one is configured", () => {
+  const untouched = lib.replaceDetails(fx.TEMPLATE, { finalGrade: "90%" }, { logoUrl: "" });
+  assert.equal(lib.readPageFields(untouched.content).logo, "https://i.imgur.com/kcPdz7E.png");
+  const moved = lib.replaceDetails(fx.TEMPLATE, { finalGrade: "90%" }, { logoUrl: "https://lh3.googleusercontent.com/d/LOGO=w96" });
+  assert.deepEqual(moved.fields, ["final grade", "logo"]);
+  assert.equal(lib.readPageFields(moved.content).logo, "https://lh3.googleusercontent.com/d/LOGO=w96");
+  assert.equal(lib.readPageFields(moved.content).photo, lib.readPageFields(fx.TEMPLATE).photo);
+});
+
+test("details: a page without the student picture says so instead of failing", () => {
+  const result = lib.replaceDetails("<html><body>plain</body></html>", { photo: "https://x/y=w400", finalGrade: "90%" });
+  assert.deepEqual(result.fields, []);
+  assert.deepEqual(result.notes, ["no student picture on the page", "no FINAL GRADE on the page"]);
+});
+
+test("dates: SINCE, VALID UNTIL and DATE OF MEMBERSHIP change together", () => {
+  const first = lib.replaceDates(fx.TEMPLATE, "October 31, 2026", "October 31, 2028");
+  assert.deepEqual(first.fields, ["SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
+  const fields = lib.readPageFields(first.content);
+  assert.equal(fields.since, "October 31, 2026");
+  assert.equal(fields.validUntil, "October 31, 2028");
+  assert.equal(fields.dateOfMembership, "October 31, 2026");
+  assert.equal(fields.membershipNo, "pending", "the other cells are not touched");
+  assert.deepEqual(lib.replaceDates(first.content, "October 31, 2026", "October 31, 2028").fields, []);
+});
+
+test("page payload: only what Blogger accepts on an update", () => {
+  const page = fx.page("3876164650486634502", "KHATRISSE JOY U. ABO, CBLP");
+  assert.deepEqual(lib.pagePayload(page, "<p>new</p>"), { title: "KHATRISSE JOY U. ABO, CBLP", content: "<p>new</p>" });
+});
+
+/* ---------- the tabs ---------- */
+
+test("tabs: the columns are found by their header, blank lines are skipped", () => {
+  const updates = lib.parseUpdates(fx.UPDATES);
+  assert.deepEqual(updates.columns, {
+    email: 0, program: 1, fullName: 2, lastName: 3, photo: 4, membershipNo: 5, finalGrade: 6,
+    password: 7, pageId: 8, pageStatus: 9, status: 10, updatedAt: 11
+  });
+  assert.deepEqual(updates.rows.map(r => r.row), [2, 3, 4, 5, 6, 8]);
+  assert.equal(updates.rows[1].finalGrade, 0.85, "a grade typed as 85% stays a number in the sheet");
+  assert.equal(updates.rows[3].lastName, "", "ANGIE MAE P. ROMANDA has no last name in the sheet");
+  assert.deepEqual(lib.parsePages(fx.PAGES).rows.map(r => r.row), [2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(lib.parseStudents(fx.STUDENTS).rows.map(r => r.row), [2, 3, 4, 5, 6]);
+  assert.equal(lib.parseSettings(fx.SETTINGS).MEMBERSHIP_PASSWORD, "123123");
+});
+
+test("tabs: a renamed header is reported, not guessed", () => {
+  const broken = fx.UPDATES.map(r => r.slice());
+  broken[0][5] = "MEMBERSHIP ID";
+  assert.throws(() => lib.parseUpdates(broken), (e) => e.code === "missing_column" && /MEMBERSHIP NO/.test(e.message));
+  const renamed = fx.DATES.map(r => r.slice());
+  renamed[0][2] = "START";
+  assert.throws(() => lib.parseDates(renamed), (e) => e.code === "missing_column" && /SINCE/.test(e.message));
+  const alias = fx.UPDATES.map(r => r.slice());
+  alias[0][5] = "CERT NO";
+  assert.equal(lib.parseUpdates(alias).columns.membershipNo, 5, "a known alternative name is accepted");
+  const noted = fx.DATES.map(r => r.slice());
+  noted[0][2] = "SINCE OF MEMBERSHIP";
+  assert.equal(lib.parseDates(noted).columns.since, 2, "a header with a note in parentheses still matches");
+});
+
+test("cells: a write goes to the column of the header", () => {
+  const cols = lib.parseUpdates(fx.UPDATES).columns;
+  assert.equal(lib.cellRange("BLOG UPDATES", cols, 5, "status"), "'BLOG UPDATES'!K5");
+  assert.equal(lib.cellRange("BLOG UPDATES", cols, 5, "password"), "'BLOG UPDATES'!H5");
+  assert.equal(lib.cellRange("BLOG UPDATES", cols, 5, "nope"), "");
+  assert.equal(lib.colLetter(0), "A");
+  assert.equal(lib.colLetter(25), "Z");
+  assert.equal(lib.colLetter(26), "AA");
+});
+
+test("plan: pending skips what is already UPDATED; a row without a Page ID is counted", () => {
+  const { rows } = lib.parseUpdates(fx.UPDATES);
+  const pending = lib.planDetails(rows, { mode: "pending" });
+  assert.deepEqual(pending.plan.map(r => r.row), [2, 3, 5, 8], "row 4 is UPDATED, row 6 has no Page ID");
+  assert.equal(pending.skipped, 1);
+  assert.deepEqual(lib.planDetails(rows, { mode: "all" }).plan.map(r => r.row), [2, 3, 4, 5, 8]);
+  assert.deepEqual(lib.planDetails(rows, { mode: "pending", cursor: 3 }).plan.map(r => r.row), [5, 8]);
+  assert.deepEqual(lib.planDetails(rows, { mode: "pending", only: [4, 8] }).plan.map(r => r.row), [4, 8],
+    "a chosen row runs even when it is marked UPDATED");
+});
+
+test("plan: what a row still needs", () => {
+  assert.deepEqual(lib.missingFields({ photo: "", membershipNo: "", finalGrade: "", password: "" }),
+    ["photo", "membership number", "final grade", "password"]);
+  assert.deepEqual(lib.missingFields({ photo: "x", membershipNo: "1", finalGrade: 0, password: "Abo123" }), []);
+});
+
+/* ---------- which pages a batch covers ---------- */
+
+/* The real BLOG DATES tab (program, batch) and the real GROUPS of PROGRAM */
+const REAL_DATES = [
+  ["CBLP", "BATCH 09"], ["CBLP", "CBLP BATCH 09"], ["CIAS", "CIAS BATCH 45"], ["CPS", "CPS BATCH 38"],
+  ["CFAS", "CFAS BATCH 01"], ["CFRS", "CFRS BATCH 22"], ["CJB", "CJB BATCH 25"], ["NCB", "NCB BATCH 151"],
+  ["CFMA", "CFMA BATCH 66"], ["CAS", "CAS BATCH 59"], ["CTP", "CTP BATCH 60"], ["CSA", "CSA BATCH 17"],
+  ["NCB", "NCB BATCH 152"], ["CBLP", "CBLP BATCH"], ["CIAS", "CIAS BATCH"], ["CPS", "CPS BATCH"],
+  ["CJB", "CJB BATCH"], ["CFAS", "CFAS BATCH"], ["CFAS", "CFAS BATCH 02"], ["CPS", "CPS BATCH 40"],
+  ["CFRS", "CFRS BATCH"], ["NCB", "NCB BATCH"]
+];
+const REAL_GROUPS = {
+  "CAS BATCH": 24, "CBLP BATCH": 31, "CFAS BATCH": 2, "CFAS BATCH 02": 14, "CFMA BATCH": 31,
+  "CFRS BATCH": 13, "CIAS BATCH": 56, "CJB BATCH": 15, "CPS BATCH": 44, "CPS BATCH 40": 1,
+  "CSA BATCH 17": 28, "CTP BATCH": 20, "NCB BATCH": 238
+};
+
+test("batches: every student of PROGRAM lands on exactly one batch of BLOG DATES", () => {
+  const dateRows = REAL_DATES.map(([program, batch], i) => ({ row: i + 2, program, batch }));
+  const students = [];
+  const pages = [];
+  for (const [group, count] of Object.entries(REAL_GROUPS)) {
+    const program = group.split(" ")[0];
+    for (let i = 0; i < count; i++) {
+      const email = `${group.replace(/\s+/g, "").toLowerCase()}${i}@example.com`;
+      students.push({ email, group });
+      pages.push({ pageId: `${group}-${i}`, title: `STUDENT ${i}, ${program}`, email, program, url: "" });
+    }
+  }
+  const byEmail = lib.studentsByEmail(students);
+  const expected = {
+    "CBLP|BATCH 09": 0, "CBLP|CBLP BATCH 09": 0, "CBLP|CBLP BATCH": 31,
+    "CIAS|CIAS BATCH 45": 0, "CIAS|CIAS BATCH": 56,
+    "CPS|CPS BATCH 38": 0, "CPS|CPS BATCH": 44, "CPS|CPS BATCH 40": 1,
+    "CFAS|CFAS BATCH 01": 0, "CFAS|CFAS BATCH": 2, "CFAS|CFAS BATCH 02": 14,
+    "CFRS|CFRS BATCH 22": 0, "CFRS|CFRS BATCH": 13,
+    "CJB|CJB BATCH 25": 0, "CJB|CJB BATCH": 15,
+    "NCB|NCB BATCH 151": 0, "NCB|NCB BATCH 152": 0, "NCB|NCB BATCH": 238,
+    "CFMA|CFMA BATCH 66": 31, "CAS|CAS BATCH 59": 24, "CTP|CTP BATCH 60": 20, "CSA|CSA BATCH 17": 28
+  };
+  const seen = new Map();
+  for (const d of dateRows) {
+    const m = lib.matchPages(d, pages, byEmail, dateRows);
+    assert.equal(m.matched.length, expected[`${d.program}|${d.batch}`], `${d.program} ${d.batch}`);
+    assert.equal(m.unknown.length, 0, `${d.program} ${d.batch}: every page of the program has a batch`);
+    for (const p of m.matched) {
+      assert.equal(seen.has(p.pageId), false, `${p.pageId} is claimed twice`);
+      seen.set(p.pageId, `${d.program} ${d.batch}`);
+    }
+  }
+  assert.equal(seen.size, 517);
+  assert.equal(lib.matchPages(dateRows[0], pages, byEmail, dateRows).matched[0], undefined);
+});
+
+test("batches: the plain name never lands on the older numbered batch", () => {
+  const dateRows = [
+    { row: 2, program: "NCB", batch: "NCB BATCH 151" },
+    { row: 3, program: "NCB", batch: "NCB BATCH" }
+  ];
+  const pages = [{ pageId: "p1", title: "ROSE MAY G. DONAN, NCB", email: "a@example.com", program: "NCB", url: "" }];
+  const byEmail = lib.studentsByEmail([{ email: "a@example.com", group: "NCB BATCH" }]);
+  assert.equal(lib.matchPages(dateRows[0], pages, byEmail, dateRows).matched.length, 0);
+  assert.equal(lib.matchPages(dateRows[1], pages, byEmail, dateRows).matched.length, 1);
+  // without a row for the plain name, "NCB BATCH" is the numbered one
+  assert.equal(lib.matchPages(dateRows[0], pages, byEmail, [dateRows[0]]).matched[0].match, "numbered");
+});
+
+test("batches: a page whose title carries the batch is only used when asked for", () => {
+  const dateRows = [
+    { row: 2, program: "CBLP", batch: "BATCH 09" },
+    { row: 3, program: "CBLP", batch: "CBLP BATCH 09" }
+  ];
+  const pages = [{ pageId: "p1", title: "MARK ANGELO CBLP BATCH 09 M. CASTILLO", email: "mark@example.com", program: "CBLP", url: "" }];
+  const byEmail = lib.studentsByEmail([]);
+  assert.equal(lib.matchPages(dateRows[1], pages, byEmail, dateRows).unknown.length, 1);
+  const owner = lib.assignByTitle(pages, dateRows);
+  assert.equal(owner.get("p1"), 3, "the longer batch name owns the page");
+  assert.equal(lib.matchPages(dateRows[1], pages, byEmail, dateRows, { byTitle: owner }).matched[0].match, "title");
+  assert.equal(lib.matchPages(dateRows[0], pages, byEmail, dateRows, { byTitle: owner }).matched.length, 0);
+});
+
+/* ---------- pictures in a Drive folder ---------- */
+
+test("photos: a file is paired with a student only when there is no doubt", () => {
+  const rows = [
+    { row: 2, fullName: "KHATRISSE JOY U. ABO", lastName: "ABO" },
+    { row: 3, fullName: "HANNY JOY R. AGUILA", lastName: "AGUILA" },
+    { row: 4, fullName: "BAI JASMERAH V. ALI", lastName: "ALI" },
+    { row: 5, fullName: "ANGIE MAE P. ROMANDA", lastName: "ROMANDA" },
+    { row: 6, fullName: "FRANCIA P. ABIERA", lastName: "ABIERA" },
+    { row: 7, fullName: "JUN MARK DELA CRUZ", lastName: "DELA CRUZ" }
+  ];
+  const files = [
+    { id: "f1", name: "ABO, KHATRISSE JOY U.JPG" },
+    { id: "f2", name: "AGUILA_HANNY_JOY_2x2.png" },
+    { id: "f3", name: "ALI BAI JASMERAH (1).jpg" },
+    { id: "f4", name: "ROMANDA ANGIE MAE.jpg" },
+    { id: "f5", name: "ABIERA FRANCIA.jpeg" },
+    { id: "f6", name: "DELA CRUZ JUN MARK.jpg" },
+    { id: "f7", name: "ABIERA.jpg" },       // fits two students
+    { id: "f8", name: "someone-else.jpg" }
+  ];
+  const m = lib.matchPhotos(rows, files);
+  const byRow = new Map(m.matches.map(x => [x.row.row, x]));
+  assert.deepEqual([...byRow.keys()], [2, 3, 4, 5, 7]);
+  assert.equal(byRow.get(2).how, "exact");
+  assert.equal(byRow.get(3).how, "contains", "AGUILA_HANNY_JOY_2x2 carries the first name too");
+  assert.equal(byRow.get(4).file.id, "f3");
+  assert.equal(byRow.get(7).file.id, "f6", "a compound surname keeps its order");
+  assert.deepEqual(m.ambiguous.map(x => x.row.row), [6], "ABIERA.jpg fits both ABIERA and DELA CRUZ");
+  assert.deepEqual(m.ambiguous[0].files.map(f => f.id), ["f5", "f7"]);
+  assert.deepEqual(m.rowsWithoutFile, []);
+  assert.deepEqual(m.unmatchedFiles.map(f => f.id), ["f8"]);
+});
+
+test("photos: the name forms a picture may carry", () => {
+  assert.deepEqual(lib.photoCandidates({ fullName: "KHATRISSE JOY U. ABO", lastName: "ABO" }),
+    ["KHATRISSEJOYUABO", "ABOKHATRISSEJOYU", "ABOKHATRISSE", "ABO"]);
+  assert.deepEqual(lib.photoCandidates({ fullName: "JUN MARK DELA CRUZ", lastName: "DELA CRUZ" }),
+    ["JUNMARKDELACRUZ", "DELACRUZJUNMARK", "DELACRUZJUN", "DELACRUZ"]);
+  assert.deepEqual(lib.photoCandidates({ fullName: "ANGIE MAE P. ROMANDA", lastName: "" }), ["ANGIEMAEPROMANDA"]);
+  assert.equal(lib.fileBase("ABO, KHATRISSE (2).JPG"), "ABO KHATRISSE");
+  assert.equal(lib.fileBase("no-extension"), "NO EXTENSION");
+});

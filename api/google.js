@@ -4,9 +4,16 @@
      GET /api/google/connect?key=<CRON_SECRET>     -> Google's consent screen
      GET /api/google/callback?code=...&state=...   -> shows the refresh token once
 
-   The refresh token lets this system send the Student Concerns notices from
-   management@actinst.com without a Workspace admin. Put it in Vercel as
-   GOOGLE_OAUTH_REFRESH_TOKEN, then redeploy.
+   The refresh token lets this system act as management@actinst.com without a
+   Workspace admin: it sends the Student Concerns notices (gmail.send) and, for
+   the Blogger Automation module, edits the passer pages (blogger), reads and
+   writes the ACTI workbook (spreadsheets) and lists the student pictures
+   (drive). Put it in Vercel as GOOGLE_OAUTH_REFRESH_TOKEN, then redeploy.
+
+   A token only carries the scopes it was consented with. The token that is in
+   Vercel today was issued for gmail.send alone: run the connect link again to
+   get one with all four. Until then the Student Concerns notices keep working,
+   and Blogger Automation says that Blogger is not connected.
 
    Environment:
      CRON_SECRET                 guards /api/google/connect (required)
@@ -25,7 +32,13 @@ const { json } = require("./_lib");
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = String(process.env.GOOGLE_TOKEN_URL || "https://oauth2.googleapis.com/token").trim();
 const API_BASE = String(process.env.GOOGLE_API_BASE || "https://www.googleapis.com").replace(/\/+$/, "");
-const SCOPE = "https://www.googleapis.com/auth/gmail.send";
+const SCOPES = [
+  "https://www.googleapis.com/auth/gmail.send",
+  "https://www.googleapis.com/auth/blogger",
+  "https://www.googleapis.com/auth/drive",
+  "https://www.googleapis.com/auth/spreadsheets"
+];
+const SCOPE = SCOPES.join(" ");
 const STATE_TTL_MS = 15 * 60 * 1000;
 const TIMEOUT_MS = 20000;
 
@@ -227,6 +240,18 @@ async function callback(req, res, url) {
     if (me.ok) who = String(me.data.emailAddress || "");
   } catch (_) { /* the token is still valid; the name is only a hint */ }
 
+  // What did Google actually grant? A token only carries the scopes that were
+  // ticked on the consent screen; one that lacks `blogger` cannot edit pages.
+  const shortScope = (s) => String(s).replace("https://www.googleapis.com/auth/", "");
+  const granted = String(url.searchParams.get("scope") || "").split(/\s+/).filter(Boolean);
+  const missingScopes = granted.length ? SCOPES.filter(s => !granted.includes(s)) : [];
+  const scopeLine = (granted.length ? granted : SCOPES).map(s => esc(shortScope(s))).join("</code>, <code>");
+  const scopeWarn = missingScopes.length
+    ? `<p class="warn">This token does <strong>not</strong> include <code>${missingScopes.map(s => esc(shortScope(s))).join("</code>, <code>")}</code>.
+         Blogger Automation needs it. Tick every box on Google's consent screen and run the connect link again;
+         until then this token works only for the parts that were granted.</p>`
+    : "";
+
   const sender = String(process.env.GOOGLE_SENDER_EMAIL || "").trim();
   const mismatch = who && sender && who.toLowerCase() !== sender.toLowerCase()
     ? `<p class="warn">This token belongs to <strong>${esc(who)}</strong>, but the notices are configured to be sent from
@@ -242,8 +267,9 @@ async function callback(req, res, url) {
        if(navigator.clipboard){navigator.clipboard.writeText(t.value);}else{document.execCommand('copy');}
        this.textContent='Copied';">Copy</button>
      ${mismatch}
+     ${scopeWarn}
      <p class="hint" style="margin-top:14px;">Authorized account: <strong>${esc(who || "unknown")}</strong> ·
-        Scope: <code>gmail.send</code></p>
+        Scopes: <code>${scopeLine}</code></p>
      <p class="hint">This page shows the token only once. Reloading it will not show it again, and it is not stored anywhere.
         If it is lost or revoked, run <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code> again.</p>`);
 }

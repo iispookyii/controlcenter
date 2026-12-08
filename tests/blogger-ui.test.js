@@ -1,0 +1,471 @@
+/* The Blogger Automation page (js/blogger.js): the tabs, what each button
+   sends to /api/blogger, and that nothing is sent without a preview or a
+   confirmation. The script is loaded in a vm with the smallest browser that
+   can run it.
+   Run with:  node --test tests/*.test.js */
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const ROOT = path.join(__dirname, "..");
+const SRC = fs.readFileSync(path.join(ROOT, "js/blogger.js"), "utf8");
+
+const DATA = {
+  sheetId: "18RkOjQvqMqAcZPD-YRymzCr8DNXgtOkoZqacVIWZ5C0",
+  blogId: "7849997954804289339",
+  blogUrl: "https://www.acti-passers.com",
+  photoFolderId: "1Folder0000000000000000",
+  photoWidth: 400,
+  logoUrl: "",
+  allowOtherPhotos: false,
+  google: { sheets: "user", drive: "service-account", blogger: "user", serviceAccount: "control-center@automatic-vent-516723-r1.iam.gserviceaccount.com" },
+  settings: { membershipPassword: "123123" },
+  counts: { rows: 3, pending: 2, updated: 1, errors: 1, noPageId: 0, incomplete: 2, batches: 2, pages: 8, students: 5, pagesOutsideBatches: 3 },
+  programs: { CBLP: 4 },
+  updates: [
+    { row: 2, email: "khatrisseabo19@gmail.com", program: "CBLP", fullName: "KHATRISSE JOY U. ABO", lastName: "ABO",
+      photo: { kind: "drive", url: "https://lh3.googleusercontent.com/d/1Vgt=w400", skipped: false },
+      membershipNo: "", finalGrade: "", password: "", suggestedPassword: "",
+      pageId: "3876164650486634502", pageStatus: "Published", status: "NO CHANGE", updatedAt: "",
+      url: "https://www.acti-passers.com/p/khatrisse-joy-u-abo-cblp.html", title: "KHATRISSE JOY U. ABO, CBLP",
+      missing: ["membership number", "final grade", "password"] },
+    { row: 3, email: "hannyaguila07@gmail.com", program: "CBLP", fullName: "HANNY JOY R. AGUILA", lastName: "AGUILA",
+      photo: { kind: "drive", url: "https://lh3.googleusercontent.com/d/1MZI=w400", skipped: false },
+      membershipNo: "NCB-001234", finalGrade: "85.00%", password: "", suggestedPassword: "Agu234",
+      pageId: "1635083176937059449", pageStatus: "Published", status: "", updatedAt: "",
+      url: "https://www.acti-passers.com/p/hanny-joy-r-aguila-cblp.html", title: "HANNY JOY R. AGUILA, CBLP",
+      missing: [] },
+    { row: 4, email: "x@gmail.com", program: "CBLP", fullName: "<script>alert(1)</script>", lastName: "ALI",
+      photo: { kind: "other", url: "https://i.imgur.com/old.png", skipped: true },
+      membershipNo: "NCB-009876", finalGrade: "90%", password: "Ali876", suggestedPassword: "",
+      pageId: "8147294305584073810", pageStatus: "Published", status: "ERROR: Page not found", updatedAt: "Dec 7, 2026 9:00 AM",
+      url: "", title: "",
+      missing: [] }
+  ],
+  dates: [
+    { row: 2, program: "CBLP", batch: "CBLP BATCH", since: "December 15, 2026", sinceIso: "2026-12-15",
+      validUntil: "December 15, 2028", validUntilIso: "2028-12-15", note: "", updatedBy: "", updatedAt: "", pagesUpdated: "0",
+      matched: 2, unknown: 1, other: 1, sample: [] },
+    { row: 3, program: "CFMA", batch: "CFMA BATCH 66", since: "November 30, 2026", sinceIso: "2026-11-30",
+      validUntil: "November 30, 2028", validUntilIso: "2028-11-30", note: "moved", updatedBy: "a@b.c", updatedAt: "Dec 6, 2026 10:56 AM", pagesUpdated: "0",
+      matched: 0, unknown: 0, other: 0, sample: [] }
+  ],
+  log: [{ at: "12/7/2026 21:45:11", user: "actiinc2021@gmail.com", action: "SYNC", details: "Form 1 → SOURCE: 2422 rows" }]
+};
+
+function load(options) {
+  const opts = options || {};
+  const nodes = new Map();
+  const calls = [];
+  const confirms = [];
+  const toasts = [];
+  const listeners = {};
+
+  function node(id) {
+    if (!nodes.has(id)) {
+      nodes.set(id, { id, innerHTML: "", value: "", checked: false, disabled: false });
+    }
+    return nodes.get(id);
+  }
+
+  const root = {
+    innerHTML: "",
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    querySelector(sel) { return sel.charAt(0) === "#" ? node(sel.slice(1)) : null; },
+    contains() { return true; }
+  };
+
+  const context = {
+    console,
+    confirm: (text) => { confirms.push(text); return opts.confirm !== false; },
+    __api: {
+      blogger: async () => {
+        if (opts.loadFails) throw new Error("The Control Center cannot open the ACTI workbook (no access).");
+        return { ok: true, data: opts.data || DATA };
+      },
+      bloggerAction: async (payload) => {
+        calls.push(JSON.parse(JSON.stringify(payload)));
+        if (opts.reply) {
+          const reply = opts.reply(payload, calls.length);
+          if (reply instanceof Error) throw reply;
+          return reply;
+        }
+        return { ok: true, ...(payload.action === "update_details" ? { processed: 1, remaining: 0, nextCursor: 2, results: [] } : {}) };
+      },
+      bloggerPages: async (q) => ({ total: 8, found: 1, pages: [{ title: "HANNY JOY R. AGUILA, CBLP", program: "CBLP", pageStatus: "Published", email: "hannyaguila07@gmail.com", url: "https://www.acti-passers.com/p/hanny-joy-r-aguila-cblp.html" }] })
+    }
+  };
+  context.window = context;
+  context.globalThis = context;
+  vm.createContext(context);
+  vm.runInContext(SRC, context);
+
+  const api = context.ACTIBlogger;
+  api._test.setRoot(root);
+  const deps = {
+    api: context.__api,
+    showToast: (text, kind) => toasts.push({ text, kind }),
+    paintDrafts: (box) => { box.innerHTML = "<div>drafts here</div>"; }
+  };
+  api._test.setDeps(deps);
+
+  const el = (attrs) => ({
+    disabled: false,
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; }
+  });
+  const click = (attrs) => {
+    const target = el(attrs);
+    listeners.click.forEach(fn => fn({ target: { closest: () => target }, preventDefault() {} }));
+  };
+
+  return { api, root, node, calls, confirms, toasts, el, click, deps, state: api._test.state };
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+/* ---------- the page ---------- */
+
+test("the page opens on Overview with the nine tabs and the numbers of the workbook", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  const html = t.root.innerHTML;
+  for (const label of ["Overview", "Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts", "Setup"]) {
+    assert.ok(html.includes(">" + label + "<") || html.includes("<span>" + label + "</span>"), label);
+  }
+  assert.match(html, /Blogger Automation/);
+  assert.match(html, /Rows to update<\/div><div class="kpi-value">2/);
+  assert.match(html, /connected/);
+  assert.match(html, /View page source/, "the page says that the password is readable in the source");
+  assert.match(html, /data-act="tab" data-tab="details"/);
+  assert.equal(t.calls.length, 0);
+});
+
+test("a workbook that cannot be read is shown as such, with a way to try again", async () => {
+  const t = load({ loadFails: true });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  assert.match(t.root.innerHTML, /The ACTI workbook could not be read/);
+  assert.match(t.root.innerHTML, /no access/);
+  assert.match(t.root.innerHTML, /data-act="refresh"/);
+});
+
+test("a tab opens on a click; the Drafts tab is painted by js/app.js", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "drafts" });
+  assert.equal(t.state.tab, "drafts");
+  assert.match(t.node("blDrafts").innerHTML, /drafts here/);
+  t.click({ "data-act": "tab", "data-tab": "activity" });
+  assert.match(t.root.innerHTML, /Form 1 → SOURCE: 2422 rows/);
+  t.click({ "data-act": "tab", "data-tab": "setup" });
+  assert.match(t.root.innerHTML, /GOOGLE_OAUTH_REFRESH_TOKEN/);
+  assert.match(t.root.innerHTML, /In production/);
+  assert.match(t.root.innerHTML, /control-center@automatic-vent-516723-r1\.iam\.gserviceaccount\.com/);
+});
+
+/* ---------- Update Details ---------- */
+
+test("Update Details lists the rows, and a name is escaped", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  const html = t.root.innerHTML;
+  assert.match(html, /KHATRISSE JOY U\. ABO/);
+  assert.match(html, /would be <code>Agu234<\/code>/);
+  assert.match(html, /not in Drive/);
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(html, /data-act="details-inspect" data-row="3"/);
+  assert.match(html, /ERROR: Page not found/);
+});
+
+test("the filter and the search box redraw only the list", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  const before = t.root.innerHTML;
+  t.api._test.CHANGES["details-filter"]({ value: "errors" });
+  const list = t.node("blDetailsList").innerHTML;
+  assert.match(list, /ERROR: Page not found/);
+  assert.doesNotMatch(list, /KHATRISSE/);
+  assert.equal(t.root.innerHTML, before, "the search box keeps its focus");
+  t.api._test.CHANGES["details-filter"]({ value: "all" });
+  t.api._test.INPUTS["details-search"]({ value: "aguila" });
+  const searched = t.node("blDetailsList").innerHTML;
+  assert.match(searched, /HANNY JOY R\. AGUILA/);
+  assert.doesNotMatch(searched, /KHATRISSE/);
+  assert.doesNotMatch(searched, /alert\(1\)/);
+});
+
+test("a preview sends a dry run; the real run asks first and can be refused", async () => {
+  const t = load({
+    reply: (payload) => (payload.dryRun
+      ? { dryRun: true, mode: payload.mode, processed: 2, remaining: 0, skipped: 0, nextCursor: 3,
+          summary: { updated: 2, unchanged: 0, errors: 0 },
+          results: [{ row: 2, fullName: "KHATRISSE JOY U. ABO", url: "https://x/y", status: "UPDATED", fields: ["picture"], notes: [], error: false, password: "" }] }
+      : { dryRun: false, mode: payload.mode, processed: 2, remaining: 0, nextCursor: 3,
+          summary: { updated: 2, unchanged: 0, errors: 0 },
+          results: [
+            { row: 2, fullName: "KHATRISSE JOY U. ABO", url: "https://x/y", status: "UPDATED", fields: ["picture"], notes: [], error: false, password: "" },
+            { row: 3, fullName: "HANNY JOY R. AGUILA", url: "https://x/z", status: "UPDATED", fields: ["password"], notes: [], error: false, password: "Agu234" }
+          ] })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  t.click({ "data-act": "details-preview", "data-mode": "pending" });
+  await settle();
+  assert.deepEqual(t.calls, [{ action: "update_details", mode: "pending", dryRun: true, limit: 40 }]);
+  assert.equal(t.confirms.length, 0, "a preview asks nothing");
+  assert.match(t.root.innerHTML, /Preview — nothing was changed/);
+  assert.match(t.root.innerHTML, /Run for real \(2 rows\)/);
+  assert.match(t.root.innerHTML, /data-act="details-run" data-mode="pending" data-cursor="0"/,
+    "the real run starts at the top, so it covers the rows that were previewed");
+
+  const refusing = load({ confirm: false });
+  await refusing.api.mount(refusing.root, refusing.deps);
+  await settle();
+  refusing.click({ "data-act": "tab", "data-tab": "details" });
+  refusing.click({ "data-act": "details-run", "data-mode": "pending", "data-cursor": "0" });
+  await settle();
+  assert.equal(refusing.calls.length, 0, "nothing is sent when the confirmation is refused");
+  assert.equal(refusing.confirms.length, 1);
+
+  t.click({ "data-act": "details-run", "data-mode": "pending", "data-cursor": "0" });
+  await settle();
+  await settle();
+  assert.deepEqual(t.calls[1], { action: "update_details", mode: "pending", cursor: 0, limit: 20 });
+  assert.equal(t.state.busy, false);
+  assert.match(t.root.innerHTML, /Updated 2, unchanged 0, errors 0\./);
+  assert.match(t.root.innerHTML, /Agu234/);
+  assert.deepEqual(t.toasts.map(x => x.kind), ["ok"]);
+});
+
+test("a long run goes on batch after batch with the cursor the server gave", async () => {
+  const t = load({
+    reply: (payload, n) => (n === 1
+      ? { processed: 20, remaining: 5, nextCursor: 21, results: Array.from({ length: 20 }, (_, i) => ({ row: i + 2, fullName: "S" + i, status: "UPDATED", fields: [], notes: [], error: false })) }
+      : { processed: 5, remaining: 0, nextCursor: 26, results: Array.from({ length: 5 }, (_, i) => ({ row: i + 22, fullName: "T" + i, status: "NO CHANGE", fields: [], notes: [], error: false })) })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  t.click({ "data-act": "details-run", "data-mode": "pending", "data-cursor": "0" });
+  await settle();
+  await settle();
+  assert.deepEqual(t.calls.map(c => c.cursor), [0, 21]);
+  assert.equal(t.state.run.results.length, 25);
+  assert.deepEqual({ ...t.state.run.summary }, { updated: 20, unchanged: 5, errors: 0 });
+});
+
+test("inspecting a row shows the page as it is next to what the sheet says", async () => {
+  const t = load({
+    reply: () => ({
+      row: 3, fullName: "HANNY JOY R. AGUILA", title: "HANNY JOY R. AGUILA, CBLP", url: "https://www.acti-passers.com/p/hanny-joy-r-aguila-cblp.html",
+      now: { photo: "https://old", membershipNo: "pending", finalGrade: "Updating…(%)", password: "123123", name: "HANNY JOY R. AGUILA", since: "October 1, 2026" },
+      wanted: { photo: "https://lh3.googleusercontent.com/d/1MZI=w400", membershipNo: "NCB-001234", finalGrade: "85.00%", password: "Agu234" },
+      changes: ["picture", "membership number", "final grade", "password"], notes: [], same: false
+    })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  t.click({ "data-act": "details-inspect", "data-row": "3" });
+  await settle();
+  assert.deepEqual(t.calls, [{ action: "inspect_row", row: 3 }]);
+  const html = t.root.innerHTML;
+  assert.match(html, /On the page now/);
+  assert.match(html, /The sheet says/);
+  assert.match(html, /would change: picture, membership number, final grade, password/);
+  assert.match(html, /<code>pending<\/code>/);
+  assert.match(html, /<code>Agu234<\/code>/);
+});
+
+test("a failed action is reported and leaves the page usable", async () => {
+  const t = load({ reply: () => new Error("Blogger is not connected yet.") });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  t.click({ "data-act": "details-inspect", "data-row": "3" });
+  await settle();
+  assert.match(t.root.innerHTML, /concerns-notice error/);
+  assert.match(t.root.innerHTML, /Blogger is not connected yet\./);
+  assert.equal(t.state.busy, false);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="details-inspect"[^>]*disabled/);
+});
+
+/* ---------- Passwords ---------- */
+
+test("Passwords explains the Del123 rule and sends what the buttons say", async () => {
+  const t = load({
+    reply: (payload) => (payload.action === "generate_passwords"
+      ? { dryRun: !!payload.dryRun, overwrite: !!payload.overwrite, count: 1, picks: [{ row: 3, fullName: "HANNY JOY R. AGUILA", password: "Agu234" }] }
+      : { row: payload.row, password: payload.password })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "passwords" });
+  const html = t.root.innerHTML;
+  assert.match(html, /first three letters of the last name/);
+  assert.match(html, /<code>Del123<\/code>/);
+  assert.match(html, /<code>Bit345<\/code>/);
+  assert.match(html, /data-act="pw-use" data-row="3" data-password="Agu234"/);
+
+  t.click({ "data-act": "pw-use", "data-row": "3", "data-password": "Agu234" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "set_password", row: 3, password: "Agu234" });
+
+  t.node("blPw2").value = "Abo999";
+  t.click({ "data-act": "pw-save", "data-row": "2" });
+  await settle();
+  assert.deepEqual(t.calls[1], { action: "set_password", row: 2, password: "Abo999" });
+
+  t.click({ "data-act": "pw-regenerate" });
+  await settle();
+  await settle();
+  assert.deepEqual(t.calls[2], { action: "generate_passwords", overwrite: true });
+  assert.match(t.confirms[0], /Replace the passwords/);
+  assert.match(t.root.innerHTML, /Written: 1 password\(s\)/);
+  assert.match(t.root.innerHTML, /HANNY JOY R\. AGUILA → <code>Agu234<\/code>/);
+});
+
+/* ---------- Update Dates ---------- */
+
+test("Update Dates previews a batch, then asks before it changes the pages", async () => {
+  const t = load({
+    reply: (payload) => (payload.action === "preview_dates"
+      ? { row: 2, program: "CBLP", batch: "CBLP BATCH", since: "December 15, 2026", validUntil: "December 15, 2028",
+          matched: [{ title: "KHATRISSE JOY U. ABO, CBLP", url: "https://x/1", match: "exact", batch: "CBLP BATCH" }],
+          unknown: [{ title: "ANGIE MAE P. ROMANDA, CBLP", url: "https://x/2" }], other: [] }
+      : { row: 2, program: "CBLP", batch: "CBLP BATCH", since: "December 15, 2026", validUntil: "December 15, 2028",
+          updated: 1, unchanged: 0, errors: 0,
+          results: [{ title: "KHATRISSE JOY U. ABO, CBLP", url: "https://x/1", status: "UPDATED", fields: ["SINCE", "VALID UNTIL"], notes: [] }] })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "dates" });
+  assert.match(t.root.innerHTML, /CBLP BATCH/);
+  assert.match(t.root.innerHTML, /2 pages/);
+  t.click({ "data-act": "dates-preview", "data-row": "2" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "preview_dates", row: 2, byTitle: false });
+  assert.match(t.root.innerHTML, /Will be updated \(1\)/);
+  assert.match(t.root.innerHTML, /Student not in PROGRAM \(1\)/);
+  assert.match(t.root.innerHTML, /Update these 1 pages/);
+
+  t.click({ "data-act": "dates-run", "data-row": "2" });
+  await settle();
+  assert.deepEqual(t.calls[1], { action: "update_dates", row: 2, byTitle: false });
+  assert.match(t.confirms[0], /Change the dates on the pages of this batch\?/);
+  assert.match(t.root.innerHTML, /1 updated, 0 already correct, 0 errors/);
+  assert.match(t.root.innerHTML, /SINCE/);
+});
+
+test("editing a batch sends the typed values", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "dates" });
+  t.click({ "data-act": "dates-edit", "data-row": "3" });
+  assert.match(t.root.innerHTML, /id="blDateSince" value="2026-11-30"/);
+  t.node("blDateProgram").value = "CFMA";
+  t.node("blDateBatch").value = "CFMA BATCH 67";
+  t.node("blDateSince").value = "2026-12-01";
+  t.node("blDateUntil").value = "2028-12-01";
+  t.node("blDateNote").value = "moved";
+  t.click({ "data-act": "dates-save", "data-row": "3" });
+  await settle();
+  assert.deepEqual(t.calls[0], {
+    action: "save_dates", row: 3, program: "CFMA", batch: "CFMA BATCH 67",
+    since: "2026-12-01", validUntil: "2028-12-01", note: "moved"
+  });
+  assert.equal(t.state.editing, 0);
+});
+
+/* ---------- Pictures ---------- */
+
+test("Pictures takes the folder id out of a Drive link and pairs what the server found", async () => {
+  const scan = {
+    folderId: "1FolderFromLink00000000", files: 3, rows: 2,
+    matches: [{ row: 3, fullName: "HANNY JOY R. AGUILA", program: "CBLP", fileId: "1MZI", fileName: "AGUILA HANNY JOY.png", how: "contains", public: false }],
+    ambiguous: [{ row: 5, fullName: "ANGIE MAE P. ROMANDA", program: "CBLP", files: [{ fileId: "1AAA", fileName: "ROMANDA.jpg" }, { fileId: "1BBB", fileName: "ROMANDA 2.jpg" }] }],
+    unmatchedFiles: [{ fileId: "1CCC", fileName: "somebody-else.jpg" }],
+    rowsWithoutFile: [{ row: 6, fullName: "NO PAGE YET" }]
+  };
+  const t = load({ reply: (payload) => (payload.action === "scan_photos" ? scan : { applied: payload.picks.length }) });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "photos" });
+  t.node("blFolder").value = "https://drive.google.com/drive/folders/1FolderFromLink00000000?usp=sharing";
+  t.click({ "data-act": "photos-scan" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "scan_photos", folderId: "1FolderFromLink00000000", all: false });
+  const html = t.root.innerHTML;
+  assert.match(html, /AGUILA HANNY JOY\.png/);
+  assert.match(html, /data-act="photos-public" data-file="1MZI"/);
+  assert.match(html, /Write 1 picture link\(s\) to the sheet/);
+  assert.match(html, /somebody-else\.jpg/);
+
+  t.api._test.CHANGES["photos-pick"]({ getAttribute: () => "5", value: "1BBB" });
+  t.click({ "data-act": "photos-apply" });
+  await settle();
+  assert.deepEqual(t.calls[1], { action: "apply_photos", picks: [{ row: 3, fileId: "1MZI" }, { row: 5, fileId: "1BBB" }] });
+  assert.deepEqual(t.calls[2], { action: "scan_photos", folderId: "1FolderFromLink00000000", all: false }, "the list is scanned again");
+  assert.match(t.confirms[0], /Write 2 picture link\(s\)/);
+});
+
+/* ---------- Pages ---------- */
+
+test("Pages walks the blog until its last page and tells what it found", async () => {
+  const t = load({
+    reply: (payload, n) => (n === 1
+      ? { walked: 2000, done: false, next: { start: 2000, pageToken: "tok" }, changed: 1, notInSheet: 1900, sample: [{ row: 5, title: "ANGIE MAE P. ROMANDA, CBLP (renamed)", url: "https://x/5" }], missingSample: [] }
+      : { walked: 2500, done: true, next: null, changed: 0, notInSheet: 500, sample: [], missingSample: [{ title: "OLD STUDENT, NCB", url: "https://x/9" }] })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "pages" });
+  t.click({ "data-act": "pages-sync" });
+  await settle();
+  await settle();
+  assert.deepEqual(t.calls, [
+    { action: "sync_pages", start: 0, pageToken: "", max: 2000, dryRun: false },
+    { action: "sync_pages", start: 2000, pageToken: "tok", max: 2000, dryRun: false }
+  ]);
+  assert.match(t.root.innerHTML, /Walked 2500 pages of the blog/);
+  assert.match(t.root.innerHTML, /1<\/strong> row\(s\) refreshed/);
+  assert.match(t.root.innerHTML, /OLD STUDENT, NCB/);
+
+  t.node("blPagesQuery").value = "aguila";
+  t.click({ "data-act": "pages-search" });
+  await settle();
+  assert.match(t.root.innerHTML, /1 of 8 rows/);
+  assert.match(t.root.innerHTML, /HANNY JOY R\. AGUILA, CBLP/);
+});
+
+/* ---------- the module in the shell ---------- */
+
+test("while an action is running every button is disabled; leaving the module stops the painting", async () => {
+  let release;
+  const t = load({ reply: () => new Promise(resolve => { release = resolve; }) });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  t.click({ "data-act": "details-inspect", "data-row": "3" });
+  await settle();
+  assert.equal(t.state.busy, true);
+  assert.match(t.root.innerHTML, /Working…/);
+  assert.match(t.root.innerHTML, /data-act="refresh"disabled/);
+  t.api.unmount();
+  const before = t.root.innerHTML;
+  release({ row: 3 });
+  await settle();
+  assert.equal(t.root.innerHTML, before, "another module now owns the page");
+});
