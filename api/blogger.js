@@ -233,13 +233,17 @@ function sheetsOps(token) {
   };
 }
 
-/* A multipart upload: the metadata and the bytes in one request. */
-async function driveUpload(token, { folderId, name, mimeType, content }) {
+/* A multipart upload: the metadata and the bytes in one request. With a
+   fileId the bytes replace the content of a file that is already in Drive:
+   the file keeps its id and its place, and its name unless rename is set. */
+async function driveUpload(token, { fileId, folderId, name, rename, mimeType, content, description }) {
   const access = await token;
   const boundary = "cc" + crypto.randomBytes(12).toString("hex");
 
-  const metadata = { name, mimeType };
-  if (folderId) metadata.parents = [folderId];
+  const metadata = fileId ? {} : { name, mimeType };
+  if (folderId && !fileId) metadata.parents = [folderId];
+  if (fileId && rename && name) metadata.name = name;
+  if (description) metadata.description = description;
   const head = Buffer.from(
     `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
       `--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
@@ -251,9 +255,10 @@ async function driveUpload(token, { folderId, name, mimeType, content }) {
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const res = await fetch(
-      `${google.apiBase}/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink`,
+      `${google.apiBase}/upload/drive/v3/files${fileId ? `/${encodeURIComponent(fileId)}` : ""}` +
+        "?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink",
       {
-        method: "POST",
+        method: fileId ? "PATCH" : "POST",
         headers: { Authorization: `Bearer ${access}`, "Content-Type": `multipart/related; boundary=${boundary}` },
         signal: controller.signal,
         body
@@ -292,7 +297,8 @@ function driveOps(token) {
       `/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,trashed`,
       { method: "PATCH", body: { trashed: true } }
     ),
-    upload: ({ folderId, name, mimeType, content }) => driveUpload(token(), { folderId, name, mimeType, content })
+    upload: ({ folderId, name, mimeType, content, description }) => driveUpload(token(), { folderId, name, mimeType, content, description }),
+    update: ({ fileId, name, rename, mimeType, content, description }) => driveUpload(token(), { fileId, name, rename, mimeType, content, description })
   };
 }
 
@@ -1635,7 +1641,17 @@ function qrRootId(settings) {
 
 function qrSize(settings) {
   const size = Number(process.env.BLOGGER_QR_SIZE) || Number(settings && settings.QR_SIZE) || lib.DEFAULT_QR_SIZE;
-  return Math.min(2000, Math.max(100, Math.round(size)));
+  /* Under 200 pixels the dots of a dense code are too small to be read. */
+  return Math.min(2000, Math.max(200, Math.round(size)));
+}
+
+/* A picture that is already in the batch folder under the student's name is
+   written over, unless SETTINGS QR_REPLACE_EXISTING (or the environment
+   BLOGGER_QR_REPLACE) says OFF: then the new picture is saved under the next
+   free name and the old one stays. */
+function qrReplace(settings) {
+  const said = lib.text(env("BLOGGER_QR_REPLACE", "") || (settings && settings.QR_REPLACE_EXISTING)).toLowerCase();
+  return !/^(0|false|no|off)$/.test(said);
 }
 
 /* "NCB" + "153" -> "NCB BATCH 153", the way the folders in QR UPLOADING are named */
@@ -1650,26 +1666,52 @@ function qrFolderName(program, batch) {
 }
 
 /* The name of the QR file: SURNAME.png, SURNAME_F.png when another student of
-   the folder has the same surname. */
-function qrFileName(row, files, used) {
+   the folder has the same surname. Returns { name, file, mine }: file is the
+   picture the bytes are written into (null for a new file), mine tells
+   whether that picture is the one the student's row already points to.
+   A picture of another student is never written over. */
+function qrFileName(row, files, state, url) {
   const key = intake.intakeKey(row);
   const letters = (value) => lib.text(value).normalize("NFC").toUpperCase().replace(/[^\p{L}\p{N}]/gu, "");
   const surname = letters(row.lastName) || "STUDENT";
   const initial = letters(row.firstName).charAt(0);
   const lower = (value) => lib.text(value).toLowerCase();
-  const mine = new Set((files || []).filter(f => String(f.id) === String(row.qrFileId)).map(f => lower(f.name)));
-  const others = (files || []).filter(f => String(f.id) !== String(row.qrFileId));
+  const list = files || [];
+  const own = row.qrFileId ? list.find(f => String(f.id) === String(row.qrFileId)) : null;
+  const others = list.filter(f => f !== own);
+  /* A picture under the student's name may be written over when it is the
+     student's own; when it says in its description that it is the picture of
+     this page; or when it is a picture of the old tool that says nothing and
+     the student has no picture yet. Replacing can be turned off. */
+  const writable = (f) => {
+    if (f === own) return true;
+    const holder = state.claimed.get(String(f.id));
+    if (holder && holder !== key) return false;
+    if (!state.replace) return false;
+    const said = lib.text(f.description);
+    if (said) return said === url;
+    return !own;
+  };
   const free = (name) => {
-    const owner = used.get(lower(name));
-    if (owner && owner !== key) return false;
-    if (mine.has(lower(name))) return true;      // the student's own picture: it is replaced
-    return !others.some(f => lower(f.name) === lower(name));
+    const owner = state.used.get(lower(name));
+    if (owner && owner !== key) return null;
+    const there = others.find(f => lower(f.name) === lower(name));
+    if (there) return writable(there) ? { name, file: there, mine: false } : null;
+    return { name, file: own, mine: Boolean(own) };
   };
   const base = `${surname}.png`;
-  if (free(base)) return base;
-  if (initial && free(`${surname}_${initial}.png`)) return `${surname}_${initial}.png`;
-  for (let n = 2; n < 100; n++) if (free(`${surname}_${n}.png`)) return `${surname}_${n}.png`;
-  return `${surname}_${Date.now()}.png`;
+  const first = free(base);
+  if (first) return first;
+  if (initial) {
+    const second = free(`${surname}_${initial}.png`);
+    if (second) return second;
+  }
+  for (let n = 2; n < 100; n++) {
+    const next = free(`${surname}_${n}.png`);
+    if (next) return next;
+  }
+  if (own) return { name: own.name, file: own, mine: true };
+  return { name: `${surname}_${Date.now()}.png`, file: null, mine: false };
 }
 
 async function driveQuery(query, fields, what) {
@@ -1679,17 +1721,26 @@ async function driveQuery(query, fields, what) {
   } catch (e) { throw driveError(e, what || "Listing the Drive folder failed"); }
 }
 
-/* The folders of QR UPLOADING, read once for a run. */
-async function qrState(settings) {
+/* The folders of QR UPLOADING, read once for a run. claimed maps the id of a
+   picture to the student whose row points to it. */
+async function qrState(settings, rows) {
   const rootId = qrRootId(settings);
   const root = await driveQuery(
     `'${rootId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
     "files(id,name)", "Opening the QR folder failed");
-  return { rootId, root, folders: new Map(), files: new Map(), used: new Map(), size: qrSize(settings) };
+  const claimed = new Map();
+  for (const row of rows || []) {
+    if (row && row.qrFileId) claimed.set(String(row.qrFileId), intake.intakeKey(row));
+  }
+  return { rootId, root, folders: new Map(), files: new Map(), used: new Map(), claimed, size: qrSize(settings), replace: qrReplace(settings) };
 }
 
-/* Makes the QR picture of an address and saves it in the folder of the
-   student's program and batch. The picture it replaces goes to the trash. */
+/* Makes the QR picture of an address — the code, with the student's name and
+   program under it — and saves it in the folder of the student's program and
+   batch. A picture that is already in the folder under the student's name is
+   written over: it keeps its id, so every link to it shows the new picture,
+   and Drive keeps the old bytes in the file's history. The picture the
+   student's row pointed to before goes to the trash. */
 async function saveQr(row, url, state) {
   const folderName = qrFolderName(row.program, row.batch);
   let folderId = state.folders.get(folderName);
@@ -1704,21 +1755,30 @@ async function saveQr(row, url, state) {
     state.folders.set(folderName, folderId);
   }
   if (!state.files.has(folderId)) {
-    state.files.set(folderId, await driveQuery(`'${folderId}' in parents and trashed = false`, "files(id,name)", "Listing the QR folder failed"));
+    state.files.set(folderId, await driveQuery(`'${folderId}' in parents and trashed = false`, "files(id,name,description)", "Listing the QR folder failed"));
   }
   const files = state.files.get(folderId);
-  const name = qrFileName(row, files, state.used);
-  const picture = qr.render(url, state.size);
+  const { name, file: there, mine } = qrFileName(row, files, state, url);
+  const caption = intake.titleNameOf(row);
+  const picture = qr.render(url, state.size, { caption });
   let file;
-  try { file = await via("drive", "upload", { folderId, name, mimeType: "image/png", content: picture.png }); }
-  catch (e) { throw driveError(e, "Saving the QR picture failed"); }
+  try {
+    file = there
+      ? await via("drive", "update", { fileId: there.id, name, rename: there.name !== name, mimeType: "image/png", content: picture.png, description: url })
+      : await via("drive", "upload", { folderId, name, mimeType: "image/png", content: picture.png, description: url });
+  } catch (e) { throw driveError(e, "Saving the QR picture failed"); }
   try { await via("drive", "share", file.id); } catch (_) { /* the staff can still open it */ }
   if (row.qrFileId && String(row.qrFileId) !== String(file.id)) {
     try { await via("drive", "trash", row.qrFileId); } catch (_) { /* the old picture stays in Drive */ }
   }
   state.used.set(name.toLowerCase(), intake.intakeKey(row));
-  files.push({ id: file.id, name });
-  return { folder: folderName, fileName: name, qrUrl: file.url, qrFileId: String(file.id), qrStatus: "SAVED", pixels: picture.width };
+  const listed = files.find(f => String(f.id) === String(file.id));
+  if (listed) { listed.description = url; listed.name = name; }
+  else files.push({ id: file.id, name, description: url });
+  return {
+    folder: folderName, fileName: name, qrUrl: file.url, qrFileId: String(file.id), qrStatus: "SAVED",
+    pixels: picture.width, caption, replaced: Boolean(there), tookOver: Boolean(there && !mine)
+  };
 }
 
 /* The title of the page and the QR picture of its address, for the students
@@ -1731,7 +1791,7 @@ async function batchGenerate(body, user) {
   const settings = lib.parseSettings(await read(lib.TABS.settings, "A:B"));
   const blogUrl = settings.BLOG_URL || "";
   if (!blogUrl) throw lib.fail("no_blog_url", "The SETTINGS tab has no BLOG_URL, so the address of the pages is not known.", 409);
-  const state = await qrState(settings);
+  const state = await qrState(settings, tab.rows);
   const force = body.force === true;
   const inScope = scopeRows(tab.rows, body);
   const skipped = [];
@@ -1767,6 +1827,7 @@ async function batchGenerate(body, user) {
       cells.qrUrl = made.qrUrl;
       cells.qrFileId = made.qrFileId;
       cells.qrStatus = made.qrStatus;
+      if (made.tookOver) notes.push("the picture already in the folder was written over");
       qrSaved++;
       students.push({ ...base, title, url, status: "SAVED", qrUrl: made.qrUrl, qrFileId: made.qrFileId, fileName: made.fileName, folder: made.folder, notes });
     } catch (e) {
@@ -2388,12 +2449,13 @@ async function bloggerRun(body, user) {
         cells.liveUrl = url;
         cells.qrPageUrl = url;
         if (!row.qrUrl || row.qrPageUrl !== url) {
-          state.qr = state.qr || await qrState(settings);
+          state.qr = state.qr || await qrState(settings, plan.tab.rows);
           const qrMade = await saveQr(row, url, state.qr);
           cells.qrUrl = qrMade.qrUrl;
           cells.qrFileId = qrMade.qrFileId;
           cells.qrStatus = qrMade.qrStatus;
           result.notes.push(row.qrUrl ? "the QR picture was made again for the address of the page" : "the QR picture was made");
+          if (qrMade.tookOver) result.notes.push("the picture already in the folder was written over");
         }
         if (!next.pages) next.pages = await nextRowOf(lib.TABS.pages);
         await growGrid(lib.TABS.pages, next.pages);
@@ -2439,12 +2501,13 @@ async function bloggerRun(body, user) {
         cells.liveUrl = url;
         cells.qrPageUrl = url;
         if (row.qrUrl && row.qrPageUrl !== url) {
-          state.qr = state.qr || await qrState(settings);
+          state.qr = state.qr || await qrState(settings, plan.tab.rows);
           const qrMade = await saveQr(row, url, state.qr);
           cells.qrUrl = qrMade.qrUrl;
           cells.qrFileId = qrMade.qrFileId;
           cells.qrStatus = qrMade.qrStatus;
           result.notes.push("the QR picture was made again for the address of the page");
+          if (qrMade.tookOver) result.notes.push("the picture already in the folder was written over");
         }
         const listed = wb.pages.rows.find(p => String(p.pageId) === String(item.pageId));
         if (listed) {
