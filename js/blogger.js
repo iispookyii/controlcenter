@@ -943,7 +943,7 @@ var ACTIBlogger = (function (global) {
       ["Picture width on the page", d.photoWidth + " px", "BLOGGER_PHOTO_WIDTH"],
       ["Certification logo", d.logoUrl || "left as it is on every page", "BLOGGER_LOGO_URL"],
       ["Pictures that are not in Drive", d.allowOtherPhotos ? "accepted" : "skipped", "BLOGGER_ALLOW_OTHER_PHOTOS"],
-      ["Service account", g.serviceAccount || "not configured", "GOOGLE_SERVICE_ACCOUNT_JSON"]
+      ["Service account", (g.serviceAccount || "not configured") + (g.serviceAccountAllowed ? " (fallback allowed)" : " (not used: everything runs as the connected account)"), "GOOGLE_SERVICE_ACCOUNT_JSON"]
     ];
     return '<div class="card"><div class="card-header"><h3>Settings</h3></div><div class="card-body">' +
       '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>What</th><th>Value</th><th>Vercel variable</th></tr></thead><tbody>' +

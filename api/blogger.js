@@ -32,12 +32,15 @@
                the Blogger API does not accept a service account. The account
                must be an Admin of the blog: a Blogger Author ("contributor")
                may only edit the posts it created itself.
-     Sheets    the connected account when it has the Sheets scope, otherwise
-     Drive     the service account. Whichever answered last is used first.
+     Sheets    the connected account, and only the connected account: the
+     Drive     workbook and the picture folder must be shared with
+               management@actinst.com as Editor. The service account is not
+               used, so nothing silently runs under another identity; set
+               BLOGGER_ALLOW_SERVICE_ACCOUNT=1 to allow it as a fallback.
    The account of the connect flow needs the scopes gmail.send, blogger, drive
    and spreadsheets (api/google.js). Until it is connected again the old token
-   only has gmail.send: the workbook and Drive then use the service account,
-   and Blogger reports that it is not connected.
+   only has gmail.send: the module then says that Google is not connected
+   instead of reading the workbook as the service account.
 
    Environment (all optional):
      BLOGGER_SHEET_ID            workbook (default: the ACTI workbook)
@@ -47,6 +50,9 @@
      BLOGGER_PHOTO_FOLDER_ID     Drive folder with the student pictures
      BLOGGER_PHOTO_WIDTH         picture width on the page (default 400)
      BLOGGER_ALLOW_OTHER_PHOTOS  "1" also accepts pictures that are not in Drive
+     BLOGGER_ALLOW_SERVICE_ACCOUNT  "1" lets the service account read the
+                                 workbook and Drive when the connected
+                                 account cannot (default: never)
    ========================================================================== */
 
 const { json, preflight, requireAdmin, readJson, logAudit } = require("./_lib");
@@ -197,12 +203,25 @@ function userCannot(e) {
 }
 
 /* Runs op() with the first identity that can do it. */
+/* Everything Google in this module runs as the connected account
+   (management@actinst.com). The service account is only a fallback when
+   BLOGGER_ALLOW_SERVICE_ACCOUNT says so. */
+function serviceAccountAllowed() {
+  return /^(1|true|yes|on)$/i.test(String(process.env.BLOGGER_ALLOW_SERVICE_ACCOUNT || "").trim());
+}
+
+function fallbackIdentity() {
+  return serviceAccountAllowed() && google.isConfigured() ? "service-account" : "none";
+}
+
 async function via(kind, op, ...args) {
   const can = [];
   if (google.oauthClient()) can.push("user");
-  if (google.isConfigured()) can.push("service-account");
+  if (fallbackIdentity() === "service-account") can.push("service-account");
   if (!can.length) {
-    throw lib.fail("not_configured", "Google is not configured on the server (no connected account and no service account).", 503);
+    throw lib.fail("not_configured", serviceAccountAllowed()
+      ? "Google is not configured on the server (no connected account and no service account)."
+      : "Google is not connected as management@actinst.com yet. Open /api/google/connect?key=<CRON_SECRET>, sign in as management@actinst.com, and put the new refresh token in Vercel as GOOGLE_OAUTH_REFRESH_TOKEN.", 503);
   }
   const order = identity[kind] && can.includes(identity[kind])
     ? [identity[kind], ...can.filter(x => x !== identity[kind])]
@@ -223,8 +242,8 @@ async function via(kind, op, ...args) {
 
 function who(kind) {
   if (identity[kind] === "service-account") return `the service account ${serviceAccountEmail() || "(not configured)"}`;
-  if (identity[kind] === "user") return "the connected Google account";
-  return google.oauthClient() ? "the connected Google account" : `the service account ${serviceAccountEmail() || "(not configured)"}`;
+  if (identity[kind] === "user" || google.oauthClient()) return "the connected Google account (management@actinst.com)";
+  return fallbackIdentity() === "service-account" ? `the service account ${serviceAccountEmail() || "(not configured)"}` : "management@actinst.com";
 }
 
 function sheetsError(e, what) {
@@ -479,10 +498,11 @@ function overview(wb) {
     logoUrl: logoUrl(),
     allowOtherPhotos: allowOtherPhotos(),
     google: {
-      sheets: identity.sheets || (google.oauthClient() ? "user" : google.isConfigured() ? "service-account" : "none"),
-      drive: identity.drive || (google.oauthClient() ? "user" : google.isConfigured() ? "service-account" : "none"),
+      sheets: identity.sheets || (google.oauthClient() ? "user" : fallbackIdentity()),
+      drive: identity.drive || (google.oauthClient() ? "user" : fallbackIdentity()),
       blogger: google.oauthClient() ? "user" : "none",
-      serviceAccount: serviceAccountEmail()
+      serviceAccount: serviceAccountEmail(),
+      serviceAccountAllowed: serviceAccountAllowed()
     },
     settings: {
       membershipPassword: wb.settings.MEMBERSHIP_PASSWORD || "",

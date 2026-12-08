@@ -239,7 +239,7 @@ The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel 
 | Drafts | The posts drafted in the browser, with their QR codes |
 | Setup | The settings and how to connect Google |
 
-- **Google access.** Sheets and Drive are read with the connected account (`GOOGLE_OAUTH_REFRESH_TOKEN`) and fall back to the service account. The pages are edited only with the connected account, which must be an **Admin** of the blog (Blogger → Settings → Permissions → Blog admins and authors). An Author — called "contributor" in some screens — may only edit the posts it created itself, and the passer pages were created by another account. The token needs four scopes — `gmail.send`, `blogger`, `drive`, `spreadsheets`. A token issued for `gmail.send` alone cannot edit pages: the module then says that Blogger is not connected, and the Student Concerns e-mails keep working. Run `/api/google/connect?key=<CRON_SECRET>` again to get a token with all four.
+- **Google access.** Everything runs as the connected account (`GOOGLE_OAUTH_REFRESH_TOKEN`): the pages are edited with it, and the workbook and the picture folder are read and written with it, so both must be shared with management@actinst.com as Editor. The service account is not used unless `BLOGGER_ALLOW_SERVICE_ACCOUNT=1` is set. The connected account must be an **Admin** of the blog (Blogger → Settings → Permissions → Blog admins and authors). An Author — called "contributor" in some screens — may only edit the posts it created itself, and the passer pages were created by another account. The token needs four scopes — `gmail.send`, `blogger`, `drive`, `spreadsheets`. A token issued for `gmail.send` alone cannot edit pages: the module then says that Blogger is not connected, and the Student Concerns e-mails keep working. Run `/api/google/connect?key=<CRON_SECRET>` again to get a token with all four.
 - **Page password.** It is written in the script of the page itself, so anyone can read it with "View page source". It keeps casual visitors out; it does not protect the membership number.
 - **Pictures.** A picture that is not shared with "anyone with the link" does not show on the public page. A file that could belong to two students, and a student that matches two files, are never guessed: the tab lists them for a choice. On the page the picture sits in a 1200×630 box that follows the width of the tab, the way the old Apps Script showed it.
 - **Certification logo.** The logo is never replaced with the student's picture. A logo that already shows the student's picture (left behind by an older run) loses the picture's `width`, `height` and size styles, and gets `BLOGGER_LOGO_URL` back when that variable is set.
@@ -253,6 +253,7 @@ The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel 
 | `BLOGGER_PHOTO_WIDTH` | `400` |
 | `BLOGGER_LOGO_URL` | not set — the logo that is already on the page is kept; set it to put the right logo back on a page whose logo shows the student's picture |
 | `BLOGGER_ALLOW_OTHER_PHOTOS` | not set — a picture that is not in Drive is not pushed to the page |
+| `BLOGGER_ALLOW_SERVICE_ACCOUNT` | not set — the service account never reads the workbook or Drive; `1` allows it as a fallback when the connected account cannot |
 
 ## Design
 - Teal color scheme (`#0097a7`, `#003b3f`)

@@ -31,7 +31,7 @@ const ENV_KEYS = [
   "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REFRESH_TOKEN",
   "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "GOOGLE_SHEETS_BASE",
   "BLOGGER_SHEET_ID", "BLOGGER_BLOG_ID", "BLOGGER_LOGO_URL", "BLOGGER_PHOTO_FOLDER_ID",
-  "BLOGGER_PHOTO_WIDTH", "BLOGGER_ALLOW_OTHER_PHOTOS"
+  "BLOGGER_PHOTO_WIDTH", "BLOGGER_ALLOW_OTHER_PHOTOS", "BLOGGER_ALLOW_SERVICE_ACCOUNT"
 ];
 
 const SA_EMAIL = "control-center@automatic-vent-516723-r1.iam.gserviceaccount.com";
@@ -778,8 +778,8 @@ test("the chosen pictures are written as Drive links, and a picture can be made 
 
 /* ---------- what the staff are told when Google refuses ---------- */
 
-test("Blogger is not connected: the workbook still opens, the pages do not", async () => {
-  const m = await signedIn({ GOOGLE_OAUTH_CLIENT_ID: "", GOOGLE_OAUTH_CLIENT_SECRET: "", GOOGLE_OAUTH_REFRESH_TOKEN: "" });
+test("Blogger is not connected: with the fallback allowed the workbook still opens, the pages do not", async () => {
+  const m = await signedIn({ GOOGLE_OAUTH_CLIENT_ID: "", GOOGLE_OAUTH_CLIENT_SECRET: "", GOOGLE_OAUTH_REFRESH_TOKEN: "", BLOGGER_ALLOW_SERVICE_ACCOUNT: "1" });
   const overview = await get(m, "?refresh=1");
   assert.equal(overview.status, 200);
   assert.equal(overview.json.data.google.blogger, "none");
@@ -791,14 +791,42 @@ test("Blogger is not connected: the workbook still opens, the pages do not", asy
   assert.match(run.json.error, /\/api\/google\/connect\?key=<CRON_SECRET>/);
 });
 
-test("a token without the Sheets scope falls back to the service account", async () => {
+test("a token without the Sheets scope falls back to the service account when that is allowed", async () => {
   modes.sheets = "user-forbidden";
-  const m = await signedIn();
+  const m = await signedIn({ BLOGGER_ALLOW_SERVICE_ACCOUNT: "1" });
   const { status, json } = await get(m, "?refresh=1");
   assert.equal(status, 200);
   assert.equal(json.data.google.sheets, "service-account");
   assert.ok(calls.some(c => c.auth === "Bearer user-token" && c.url.startsWith("/v4/spreadsheets/")));
   assert.ok(calls.some(c => c.auth === "Bearer sa-token" && c.url.startsWith("/v4/spreadsheets/")));
+});
+
+test("by default everything runs as the connected account: no service account, no silent fallback", async () => {
+  const m = await signedIn();
+  const { json } = await get(m, "?refresh=1");
+  assert.equal(json.data.google.sheets, "user");
+  assert.equal(json.data.google.drive, "user");
+  assert.equal(json.data.google.serviceAccountAllowed, false);
+  assert.ok(calls.some(c => c.auth === "Bearer user-token" && c.url.startsWith("/v4/spreadsheets/")));
+  assert.ok(!calls.some(c => c.auth === "Bearer sa-token"), "the service account is not called");
+
+  modes.sheets = "user-forbidden";
+  const refused = await signedIn();
+  const { status, json: err } = await get(refused, "?refresh=1");
+  assert.equal(status, 403);
+  assert.equal(err.code, "sheet_not_shared");
+  assert.match(err.error, /management@actinst\.com/);
+  assert.ok(!calls.some(c => c.auth === "Bearer sa-token"), "a refusal is not hidden by the service account");
+});
+
+test("without a connected account and without the fallback the module says how to connect", async () => {
+  const m = await signedIn({ GOOGLE_OAUTH_CLIENT_ID: "", GOOGLE_OAUTH_CLIENT_SECRET: "", GOOGLE_OAUTH_REFRESH_TOKEN: "" });
+  const { status, json } = await get(m, "?refresh=1");
+  assert.equal(status, 503);
+  assert.equal(json.code, "not_configured");
+  assert.match(json.error, /\/api\/google\/connect\?key=<CRON_SECRET>/);
+  assert.match(json.error, /management@actinst\.com/);
+  assert.ok(!calls.some(c => c.auth === "Bearer sa-token"));
 });
 
 test("the workbook is not shared: the message says with whom to share it", async () => {
