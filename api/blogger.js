@@ -28,7 +28,9 @@
 
    Google identity
      Blogger   always the connected Google account (management@actinst.com):
-               the Blogger API does not accept a service account.
+               the Blogger API does not accept a service account. The account
+               must be an Admin of the blog: a Blogger Author ("contributor")
+               may only edit the posts it created itself.
      Sheets    the connected account when it has the Sheets scope, otherwise
      Drive     the service account. Whichever answered last is used first.
    The account of the connect flow needs the scopes gmail.send, blogger, drive
@@ -290,8 +292,9 @@ function bloggerError(e) {
   const said = (e && (e.googleMessage || e.message)) || "no access";
   if (status === 401 || status === 403) {
     const error = lib.fail("blogger_forbidden",
-      `The connected Google account cannot edit this blog (${said}). Connect it again with the Blogger scope: ` +
-      "/api/google/connect?key=<CRON_SECRET>, then update GOOGLE_OAUTH_REFRESH_TOKEN in Vercel.", 403);
+      `The connected Google account cannot edit this blog (${said}). Two things are needed: ` +
+      "an Admin role on the blog (Blogger → Settings → Permissions → Blog admins and authors; an Author may only edit its own posts), " +
+      "and a token with the Blogger scope (open /api/google/connect?key=<CRON_SECRET>, then update GOOGLE_OAUTH_REFRESH_TOKEN in Vercel).", 403);
     error.fatal = true;
     return error;
   }

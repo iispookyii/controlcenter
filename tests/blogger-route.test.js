@@ -753,6 +753,8 @@ test("Blogger refuses the account: nothing is half-written", async () => {
   const { status, json } = await post(m, { action: "update_details", mode: "pending" });
   assert.equal(status, 403);
   assert.equal(json.code, "blogger_forbidden");
+  assert.match(json.error, /Admin role on the blog/);
+  assert.match(json.error, /an Author may only edit its own posts/);
   assert.match(json.error, /Blogger scope/);
   assert.equal(cell("BLOG UPDATES", "K2"), "NO CHANGE");
 });

@@ -910,7 +910,9 @@ var ACTIBlogger = (function (global) {
       '<div class="card"><div class="card-header"><h3>Connecting Google</h3></div><div class="card-body">' +
       '<ol class="bl-steps">' +
       "<li>The OAuth consent screen of the Google Cloud project must be <strong>In production</strong>. In “Testing” a refresh token expires after 7 days.</li>" +
-      "<li>Open <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code> and sign in as <strong>management@actinst.com</strong>. The account must be an author of the blog.</li>" +
+      "<li>The account must be an <strong>Admin</strong> of the blog: Blogger → Settings → Permissions → Blog admins and authors. An Author (" +
+      '"contributor") may only edit the posts it created itself, and the passer pages were created by another account.</li>' +
+      "<li>Open <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code> and sign in as <strong>management@actinst.com</strong>.</li>" +
       "<li>Google shows “This app isn't verified”: choose Advanced → Go to ACTI Control Center → Continue. The app asks for four scopes: gmail.send, blogger, drive and spreadsheets.</li>" +
       "<li>Copy the refresh token into Vercel → Settings → Environment Variables as <code>GOOGLE_OAUTH_REFRESH_TOKEN</code> (Production, Preview, Development), then redeploy.</li>" +
       "<li>The workbook and the picture folder must be shared with the account that is used: the connected account, or the service account when the connected token has no Sheets or Drive scope.</li>" +

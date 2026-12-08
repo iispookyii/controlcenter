@@ -164,6 +164,8 @@ test("a tab opens on a click; the Drafts tab is painted by js/app.js", async () 
   assert.match(t.root.innerHTML, /Form 1 → SOURCE: 2422 rows/);
   t.click({ "data-act": "tab", "data-tab": "setup" });
   assert.match(t.root.innerHTML, /GOOGLE_OAUTH_REFRESH_TOKEN/);
+  assert.match(t.root.innerHTML, /must be an <strong>Admin<\/strong> of the blog/);
+  assert.match(t.root.innerHTML, /contributor/);
   assert.match(t.root.innerHTML, /In production/);
   assert.match(t.root.innerHTML, /control-center@automatic-vent-516723-r1\.iam\.gserviceaccount\.com/);
 });
