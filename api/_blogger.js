@@ -3,8 +3,12 @@
 
    Pure helpers only (no network, no database), so they can be tested.
 
-   The Apps Script "ACTI CONTROL CENTER" keeps everything in one workbook
-   ("ACTI INTAKE PHASE 1"). This module works on the same tabs:
+   The Apps Script "ACTI CONTROL CENTER" kept everything in one workbook
+   ("ACTI INTAKE PHASE 1", owned by actiinc2021@gmail.com). The module works
+   on the same tabs, in "ACTI BLOGGER WORKBOOK": the copy that
+   management@actinst.com owns, so the students' data is no longer on a
+   public link. The form or script that adds students to BLOG UPDATES has to
+   write to the copy.
 
      BLOG UPDATES   one row per page whose details are pushed to Blogger
                     EMAIL, PROGRAM, FULL NAME, LAST NAME, IMGUR LINK,
@@ -29,7 +33,9 @@
      and a script with       const correctPassword = '...';
    ========================================================================== */
 
-const DEFAULT_SHEET_ID = "18RkOjQvqMqAcZPD-YRymzCr8DNXgtOkoZqacVIWZ5C0";
+/* "ACTI BLOGGER WORKBOOK": the copy of "ACTI INTAKE PHASE 1" that
+   management@actinst.com owns (Drive id 1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw). */
+const DEFAULT_SHEET_ID = "1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw";
 const DEFAULT_BLOG_ID = "7849997954804289339";
 const DEFAULT_PHOTO_WIDTH = 400;
 /* "POSTER PASSERS PER PROGRAM" in the Drive of management@actinst.com: one

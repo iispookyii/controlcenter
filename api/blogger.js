@@ -23,9 +23,10 @@
    Google Sheet, could not see each other's variables and stopped at the
    6-minute limit. Here every action is one HTTP request with a dry run.
 
-   The record is still the workbook "ACTI INTAKE PHASE 1" (api/_blogger.js
-   describes the tabs and the page template). Nothing is stored in the Control
-   Center database except the audit trail.
+   The record is the workbook "ACTI BLOGGER WORKBOOK", the copy of "ACTI INTAKE
+   PHASE 1" that management@actinst.com owns (api/_blogger.js describes the
+   tabs and the page template). Nothing is stored in the Control Center
+   database except the audit trail.
 
    Google identity
      Blogger   always the connected Google account (management@actinst.com):

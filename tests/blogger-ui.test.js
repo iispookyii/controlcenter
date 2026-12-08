@@ -14,7 +14,7 @@ const ROOT = path.join(__dirname, "..");
 const SRC = fs.readFileSync(path.join(ROOT, "js/blogger.js"), "utf8");
 
 const DATA = {
-  sheetId: "18RkOjQvqMqAcZPD-YRymzCr8DNXgtOkoZqacVIWZ5C0",
+  sheetId: "1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw",
   blogId: "7849997954804289339",
   blogUrl: "https://www.acti-passers.com",
   photoFolderId: "1Folder0000000000000000",

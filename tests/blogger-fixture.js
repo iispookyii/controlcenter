@@ -163,7 +163,7 @@ const LOG = [
   ["12/7/2026 21:45:11", "actiinc2021@gmail.com", "SYNC", "Form 1 → SOURCE: 2422 rows"]
 ];
 
-const SHEET_ID = "18RkOjQvqMqAcZPD-YRymzCr8DNXgtOkoZqacVIWZ5C0";
+const SHEET_ID = "1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw";
 const BLOG_ID = "7849997954804289339";
 
 /* A page of the blog, the way the Blogger API returns it */

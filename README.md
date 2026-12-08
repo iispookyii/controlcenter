@@ -227,6 +227,8 @@ The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel 
 
 `api/blogger.js` (the route) + `api/_blogger.js` (the helpers) + `js/blogger.js` (the page). Admins only. The page has nine tabs, and nothing is written to a page or to the workbook without a preview or a confirmation first.
 
+The record is the workbook **"ACTI BLOGGER WORKBOOK"** (https://docs.google.com/spreadsheets/d/1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw/edit): a copy of "ACTI INTAKE PHASE 1" that management@actinst.com owns, with the same tabs (`BLOG UPDATES`, `BLOG DATES`, `FOR BLOGGER`, `PROGRAM`, `SETTINGS`, `LOG`). Google does not allow an ownership transfer from a Gmail account to a Workspace account, so the copy takes its place. The form or script that adds students to `BLOG UPDATES` must write to the copy; the original stays as it was.
+
 | Tab | What it does |
 |---|---|
 | Overview | What is connected, how many rows are waiting, how many are incomplete |
@@ -247,7 +249,7 @@ The cron job in `vercel.json` runs once a day (`0 0 * * *`), which every Vercel 
 
 | Variable | Default |
 |---|---|
-| `BLOGGER_SHEET_ID` | `18RkOjQvqMqAcZPD-YRymzCr8DNXgtOkoZqacVIWZ5C0` |
+| `BLOGGER_SHEET_ID` | `1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw` ("ACTI BLOGGER WORKBOOK") |
 | `BLOGGER_BLOG_ID` | `7849997954804289339` |
 | `BLOGGER_PHOTO_FOLDER_ID` | `1trMQEVH7ceOpOwj4r69hFFh-IVfAghu6` — "POSTER PASSERS PER PROGRAM" in the Drive of management@actinst.com |
 | `BLOGGER_PHOTO_WIDTH` | `400` |
