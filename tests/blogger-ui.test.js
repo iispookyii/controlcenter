@@ -851,3 +851,304 @@ test("while an action is running every button is disabled; leaving the module st
   await settle();
   assert.equal(t.root.innerHTML, before, "another module now owns the page");
 });
+
+/* ---------- New Batch: the three steps ---------- */
+
+/* Every answer of the three steps. The second batch of a long run answers
+   that nothing is left. */
+const phaseReply = () => {
+  const seen = {};
+  return (payload) => {
+  const n = (seen[payload.action] = (seen[payload.action] || 0) + 1);
+  if (payload.action === "batch_generate") {
+    const forced = payload.force ? (seen.forced = (seen.forced || 0) + 1) : 0;
+    const left = forced === 1 ? 1 : 0;
+    return {
+      ok: true, processed: 1, remaining: left, done: !left, qrFolder: "1QrFolder", blogUrl: "https://www.acti-passers.com",
+      summary: { titles: 1, qrSaved: 1, qrFailed: 0, noPoster: 1 }, noPoster: [{ email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO" }],
+      skipped: [{ email: "abo.khatrisse@gmail.com", fullName: "KHATRISSE JOY U. ABO", reason: "the QR picture is already saved" }],
+      students: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "NCB", batch: "153",
+        title: "MABELLE PRINCESS CASTRO, NCB", url: "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html",
+        status: "SAVED", qrUrl: "https://drive.google.com/file/d/1Qr1/view", fileName: "CASTRO.png", notes: ["no poster"] }]
+    };
+  }
+  if (payload.action === "batch_posters") {
+    return { ok: true, saved: 1, rows: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", posterUrl: "https://drive.google.com/file/d/1Poster/view", posterStatus: "READY" }], unmatched: [{ email: "stranger@gmail.com", reason: "no student with this e-mail in the tab" }], ambiguous: [] };
+  }
+  if (payload.action === "results_check" || payload.action === "results_save") {
+    return {
+      ok: true, dryRun: payload.action === "results_check", mode: payload.mode, file: { name: "results.csv", kind: "csv", students: 2 }, passing: 75,
+      total: 2, passed: 1, failed: 1, saved: payload.action === "results_save" ? 2 : undefined,
+      matched: [
+        { line: 2, row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "NCB", batch: "153", result: "PASSED", grade: "88", examDate: "November 29, 2026", matchedBy: "email" },
+        { line: 3, row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", program: "NCB", batch: "153", result: "FAILED", grade: "70", examDate: "", matchedBy: "name" }
+      ],
+      failedByAbsence: [], noResult: [{ line: 4, email: "nobody@gmail.com", reason: "no result and no grade" }],
+      unmatched: [{ line: 5, email: "stranger@gmail.com", reason: "no student with this e-mail in the tab" }], ambiguous: []
+    };
+  }
+  if (payload.action === "results_clear") return { ok: true, cleared: 2, rows: [] };
+  if (payload.action === "results_email_preview") {
+    return {
+      ok: true, total: 2, ready: 1, blocked: 1, sent: 0, from: { email: "management@actinst.com", name: "ACTI Board of Examination", replyTo: "examresults@acti.ph" },
+      students: [
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", state: "ready", reason: "", subject: "Exam Result — NCB (PASSED)", body: "Dear Mabelle Princess Castro,\n\nYou passed." },
+        { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", result: "FAILED", state: "blocked", reason: "the e-mail is missing: Grade", subject: "", body: "" }
+      ]
+    };
+  }
+  if (payload.action === "results_email_send") {
+    const first = n === 1;
+    return {
+      ok: true, sent: 1, failed: 0, processed: 1, blocked: 1, remaining: first ? 1 : 0, done: !first,
+      from: { email: "management@actinst.com", name: "ACTI Board of Examination", replyTo: "" },
+      results: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", status: "SENT", at: "Dec 8, 2026 4:15 PM", error: "" }]
+    };
+  }
+  if (payload.action === "blogger_preview") {
+    return {
+      ok: true, dryRun: true, counts: { create: 1, update: 1, delete: 0, skip: 1 },
+      items: [
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", action: "create", pageId: "", title: "MABELLE PRINCESS CASTRO, NCB", url: "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html", status: "Draft", pictureFrom: "poster", fields: [], notes: [] },
+        { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", result: "PASSED", action: "update", pageId: "3876164650486634502", title: "KHATRISSE JOY U. ABO, NCB", url: "https://www.acti-passers.com/p/khatrisse-joy-u-abo-ncb.html", status: "Published", pictureFrom: "2x2", fields: ["picture", "final grade"], notes: [] },
+        { row: 4, fullName: "NO BODY", email: "nobody@gmail.com", result: "FAILED", action: "skip", pageId: "", title: "", url: "", status: "", fields: [], notes: ["failed"] }
+      ]
+    };
+  }
+  if (payload.action === "blogger_run") {
+    const first = n === 1;
+    return {
+      ok: true, dryRun: false, counts: { create: 1, update: 1, delete: 0, skip: 1 },
+      summary: { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 0 }, processed: 1, remaining: first ? 1 : 0, done: !first,
+      results: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", action: "create", status: "CREATED", pageId: "7000000000000000001", url: "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html", title: "MABELLE PRINCESS CASTRO, NCB", fields: [], notes: [], error: "" }],
+      skipped: [{ row: 4, fullName: "NO BODY", email: "nobody@gmail.com", action: "skip", notes: ["failed"] }]
+    };
+  }
+  if (payload.action === "connection_check") {
+    return {
+      ok: true,
+      sheets: { ok: true, identity: "user", rows: 10 },
+      drive: { ok: true, identity: "service-account", files: 3 },
+      blogger: { ok: true, name: "ACTI Passers", url: "https://www.acti-passers.com", pages: 1234 },
+      gmail: { ok: false, error: "Request had insufficient authentication scopes.", code: "gmail_forbidden" }
+    };
+  }
+  return { ok: true };
+  };
+};
+
+const openIntake = async (options) => {
+  const t = load({ reply: phaseReply(), ...(options || {}) });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  return t;
+};
+const phase = async (t, n) => {
+  t.click({ "data-act": "phase", "data-phase": String(n) });
+  await settle();
+};
+/* until the run that was started is over */
+const idle = async (t) => {
+  for (let i = 0; i < 50 && t.state.busy; i++) await settle();
+  await settle();
+};
+
+test("New Batch: the three steps, and moving between them sends nothing", async () => {
+  const t = await openIntake();
+  const html = t.root.innerHTML;
+  assert.match(html, /class="bl-phase active" data-act="phase" data-phase="1" aria-current="step"/);
+  assert.match(html, /<span class="bl-phase-n">2<\/span><span>Results and e-mail<\/span>/);
+  assert.match(html, /<span class="bl-phase-n">3<\/span><span>Blogger<\/span>/);
+  assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next 1 → 2\. Results and e-mail/);
+  assert.doesNotMatch(html, /← 0\./);
+  assert.match(html, /Upload the list of students/);
+  assert.match(html, /Titles and QR pictures/);
+  assert.match(html, /Posters/);
+
+  await phase(t, 2);
+  assert.equal(t.calls.length, 0, "moving to step 2 sends nothing");
+  assert.match(t.root.innerHTML, /Check the results/);
+  assert.match(t.root.innerHTML, /Preview the e-mails/);
+  assert.doesNotMatch(t.root.innerHTML, /Upload the list of students/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← 1\. List and details/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next 2 → 3\. Blogger/);
+
+  await phase(t, 3);
+  assert.equal(t.calls.length, 0, "moving to step 3 sends nothing");
+  const three = t.root.innerHTML;
+  assert.match(three, /Update Blogger/);
+  assert.match(three, /delete the page of a student who failed/);
+  assert.match(three, /publish the new pages right away/);
+  assert.doesNotMatch(three, /type="file"/, "step 3 has nothing to upload");
+  assert.doesNotMatch(three, /Next 3 → 4/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← 2\. Results and e-mail/);
+  t.click({ "data-act": "phase", "data-phase": "9" });
+  assert.match(t.root.innerHTML, /Update Blogger/, "a step that does not exist changes nothing");
+});
+
+test("New Batch step 1: the titles and QR pictures are made after a confirmation, and the poster links are saved", async () => {
+  const t = await openIntake();
+  t.click({ "data-act": "gen-run", "data-force": "0" });
+  await settle();
+  assert.match(t.confirms[0], /^Make the title and the QR picture of every student who has none yet\?$/);
+  assert.deepEqual(t.calls[0], { action: "batch_generate", force: false });
+  const html = t.root.innerHTML;
+  assert.match(html, /1 title\(s\)/);
+  assert.match(html, /1 QR saved/);
+  assert.match(html, /1 without a poster yet/);
+  assert.match(html, /MABELLE PRINCESS CASTRO, NCB/);
+  assert.match(html, /CASTRO\.png/);
+  assert.match(html, /the QR picture is already saved/);
+
+  t.click({ "data-act": "gen-run", "data-force": "1" });
+  await idle(t);
+  assert.match(t.confirms[1], /go to the trash of Drive/);
+  assert.deepEqual(t.calls[1], { action: "batch_generate", force: true });
+  assert.deepEqual(t.calls[2], { action: "batch_generate", force: true }, "the run goes on until nothing is left");
+
+  t.click({ "data-act": "poster-save" });
+  assert.match(t.root.innerHTML, /Choose the file with the poster links first/);
+  assert.equal(t.calls.length, 3);
+  t.api._test.CHANGES["poster-file"]({ files: [{ name: "posters.csv" }] });
+  await settle();
+  assert.match(t.root.innerHTML, /posters\.csv is ready/);
+  t.click({ "data-act": "poster-save" });
+  await settle();
+  assert.deepEqual(t.calls[3], { action: "batch_posters", file: { filename: "posters.csv", base64: "U09VUkNFIEVNQUlM" } });
+  assert.match(t.root.innerHTML, /1 poster link\(s\) saved/);
+  assert.match(t.root.innerHTML, /no student with this e-mail in the tab/);
+
+  const rows = [{ row: 2, sourceEmail: "castro.mpe@gmail.com", fullName: "Mabelle Princess Castro", displayName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153",
+    course: "", school: "", photoUrl: "", consentYes: true, blocked: false, warnings: [], posterUrl: "", posterStatus: "" }];
+  const withRow = load({ reply: phaseReply(), intake: { ok: true, exists: true, tab: "FOR POSTER (THIS WEEK)", total: 1, ready: 1, blocked: 0, rows } });
+  await withRow.api.mount(withRow.root, withRow.deps);
+  await settle();
+  withRow.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  assert.match(withRow.root.innerHTML, /id="blPoster2" value="" placeholder="Google Drive link of the poster"/);
+  withRow.node("blPoster2").value = "  https://drive.google.com/file/d/1Poster/view  ";
+  withRow.click({ "data-act": "poster-row", "data-row": "2" });
+  await settle();
+  assert.deepEqual(withRow.calls[0], { action: "batch_posters", rows: [{ row: 2, posterUrl: "https://drive.google.com/file/d/1Poster/view" }] });
+});
+
+test("New Batch step 2: the results are checked, saved after a confirmation, and the e-mails are previewed and sent", async () => {
+  const t = await openIntake();
+  await phase(t, 2);
+  t.click({ "data-act": "results-check" });
+  assert.match(t.root.innerHTML, /Choose the CSV or Excel file of the results first/);
+  assert.equal(t.calls.length, 0);
+
+  t.api._test.CHANGES["results-file"]({ files: [{ name: "results.csv" }] });
+  await settle();
+  t.api._test.INPUTS["results-program"]({ value: "ncb" });
+  t.api._test.INPUTS["results-batch"]({ value: "153" });
+  t.api._test.CHANGES["results-mode"]({ value: "all" });
+  t.click({ "data-act": "results-check" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "results_check", file: { filename: "results.csv", base64: "U09VUkNFIEVNQUlM" }, program: "ncb", batch: "153", mode: "all" });
+  let html = t.root.innerHTML;
+  assert.match(html, /checked: results\.csv/);
+  assert.match(html, /1 passed/);
+  assert.match(html, /1 failed/);
+  assert.match(html, /Nothing was written/);
+  assert.match(html, /no result and no grade/);
+  assert.match(html, /no student with this e-mail in the tab/);
+
+  t.click({ "data-act": "results-save" });
+  await settle();
+  assert.equal(t.confirms[0], "Save the results of results.csv to the FOR POSTER (THIS WEEK) tab of the workbook?");
+  assert.equal(t.calls[1].action, "results_save");
+  assert.equal(t.calls[1].mode, "all");
+  assert.match(t.root.innerHTML, /<strong>2<\/strong> result\(s\) written to the tab/);
+
+  t.click({ "data-act": "mail-preview" });
+  await settle();
+  assert.deepEqual(t.calls[2], { action: "results_email_preview", program: "ncb", batch: "153", resend: false });
+  html = t.root.innerHTML;
+  assert.match(html, /2 with a result/);
+  assert.match(html, /1 ready/);
+  assert.match(html, /1 cannot be sent/);
+  assert.match(html, /From ACTI Board of Examination &lt;management@actinst.com&gt;, replies to examresults@acti\.ph/);
+  assert.match(html, /Exam Result — NCB \(PASSED\)/);
+  assert.match(html, /the e-mail is missing: Grade/);
+  assert.match(html, /Dear Mabelle Princess Castro,/);
+
+  t.click({ "data-act": "mail-send" });
+  await idle(t);
+  assert.equal(t.confirms[1], "Send the result e-mail to 1 student(s)? This cannot be undone.");
+  assert.deepEqual(t.calls[3], { action: "results_email_send", program: "ncb", batch: "153", resend: false, confirm: true });
+  assert.deepEqual(t.calls[4], { action: "results_email_send", program: "ncb", batch: "153", resend: false, confirm: true }, "the sending goes on until nothing is left");
+  assert.match(t.root.innerHTML, /2 e-mail\(s\) sent, 1 could not be sent\./, "the two batches are added up");
+  assert.match(t.root.innerHTML, /Dec 8, 2026 4:15 PM/);
+
+  t.click({ "data-act": "results-clear" });
+  await settle();
+  assert.match(t.confirms[2], /Take the results of the chosen program and batch back/);
+  assert.deepEqual(t.calls[5], { action: "results_clear", program: "ncb", batch: "153", confirm: true });
+});
+
+test("New Batch step 3: Update Blogger previews first, then asks before it changes the pages", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-preview" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "blogger_preview", deleteFailed: false, publish: false });
+  let html = t.root.innerHTML;
+  assert.match(html, /1 to create/);
+  assert.match(html, /1 to update/);
+  assert.match(html, /1 skipped/);
+  assert.match(html, /CREATE/);
+  assert.match(html, /UPDATE/);
+  assert.match(html, /a new page \(draft\)/);
+  assert.match(html, /picture: the poster/);
+  assert.match(html, /picture: the 2x2/);
+  assert.match(html, /sets: picture, final grade/);
+  assert.match(html, /Preview ready\. Nothing was changed\./);
+
+  t.api._test.CHANGES["blogger-publish"]({ checked: true });
+  t.api._test.CHANGES["blogger-delete"]({ checked: true });
+  t.click({ "data-act": "blogger-run" });
+  await idle(t);
+  assert.equal(t.confirms[0], "Update Blogger: 1 page(s) created, 1 updated? The new pages are published right away.");
+  assert.deepEqual(t.calls[1], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true });
+  assert.deepEqual(t.calls[2], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true }, "the run goes on until nothing is left");
+  html = t.root.innerHTML;
+  assert.match(html, /Created 2, updated 0, unchanged 0, deleted 0, errors 0\./, "the two batches are added up");
+  assert.match(html, /CREATED/);
+  assert.match(html, /MABELLE PRINCESS CASTRO, NCB/);
+
+  t.click({ "data-act": "connection-check" });
+  await settle();
+  assert.equal(t.calls[3].action, "connection_check");
+  html = t.root.innerHTML;
+  assert.match(html, /10 rows of SETTINGS, read as the connected account/);
+  assert.match(html, /3 file\(s\) in the folder, read as the service account/);
+  assert.match(html, /ACTI Passers, 1234 page\(s\)/);
+  assert.match(html, /not working/);
+  assert.match(html, /Request had insufficient authentication scopes\./);
+
+  const refused = await openIntake({ confirm: false });
+  await phase(refused, 3);
+  refused.click({ "data-act": "blogger-run" });
+  await settle();
+  assert.equal(refused.calls.length, 0, "nothing is sent when the confirmation is refused");
+});
+
+test("New Batch: a run that fails leaves the page usable and says what went wrong", async () => {
+  const answer = phaseReply();
+  const t = load({ reply: (payload) => (payload.action === "blogger_run" ? new Error("The connected Google account cannot edit this blog.") : answer(payload)) });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-run" });
+  await settle();
+  assert.match(t.root.innerHTML, /The connected Google account cannot edit this blog\./);
+  assert.match(t.root.innerHTML, /class="concerns-notice error"/);
+  assert.equal(t.state.busy, false);
+  assert.match(t.root.innerHTML, /data-act="blogger-preview"/);
+});

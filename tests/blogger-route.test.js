@@ -26,16 +26,18 @@ const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cc-blogger-test-"));
 process.chdir(WORK_DIR);
 
 const FILES = [
-  "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/_google.js", "api/_blogger.js", "api/_intake.js", "api/_email.js", "api/_xlsx.js", "api/blogger.js"
+  "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/_google.js", "api/_blogger.js", "api/_intake.js", "api/_email.js", "api/_xlsx.js",
+  "api/_qr.js", "api/blogger.js"
 ].map(p => path.join(ROOT, p));
 const ENV_KEYS = [
   "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE",
   "GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SERVICE_ACCOUNT_EMAIL", "GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY",
   "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REFRESH_TOKEN",
-  "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "GOOGLE_SHEETS_BASE",
+  "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "GOOGLE_SHEETS_BASE", "GOOGLE_SENDER_EMAIL",
   "BLOGGER_SHEET_ID", "BLOGGER_BLOG_ID", "BLOGGER_LOGO_URL", "BLOGGER_PHOTO_FOLDER_ID",
   "BLOGGER_PHOTO_WIDTH", "BLOGGER_ALLOW_OTHER_PHOTOS", "BLOGGER_ALLOW_SERVICE_ACCOUNT",
-  "BLOGGER_REGISTRATION_SHEET_ID"
+  "BLOGGER_REGISTRATION_SHEET_ID", "BLOGGER_QR_FOLDER_ID", "BLOGGER_QR_SIZE", "BLOGGER_TEMPLATE_PAGE_ID",
+  "BLOGGER_EMAIL_FROM_NAME", "BLOGGER_EMAIL_REPLY_TO"
 ];
 
 const SA_EMAIL = "control-center@automatic-vent-516723-r1.iam.gserviceaccount.com";
@@ -49,6 +51,8 @@ const OAUTH = {
   GOOGLE_OAUTH_REFRESH_TOKEN: "1//refresh-token"
 };
 const FOLDER = "1PhotoFolderId0000000000000";
+const QR_FOLDER = "135kJ6uzuOXWnLm6hi2FHzJAFOoVI6CT5";   // "QR UPLOADING"
+const QR_SUB = "1QrFolderNcb153000000000";               // "NCB BATCH 153" inside it
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
 /* ---------- the fake Google ---------- */
@@ -65,6 +69,9 @@ let puts;
 let modes;
 let registration;
 let grids;
+let uploads;
+let trashed;
+let deleted;
 
 function colToIndex(letters) {
   let n = 0;
@@ -199,7 +206,24 @@ function blogger(req, entry, url, pathname) {
     return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
   }
   const rest = pathname.slice("/blogger/v3/blogs/".length).split("/");
+  if (rest.length === 1) {
+    if (rest[0] !== fx.BLOG_ID) return { status: 404, body: { error: { code: 404, message: "not found" } } };
+    return { body: { kind: "blogger#blog", id: fx.BLOG_ID, name: "ACTI Passers", url: "https://www.acti-passers.com", pages: { totalItems: blogPages.size } } };
+  }
   if (rest[0] !== fx.BLOG_ID || rest[1] !== "pages") return { status: 404, body: { error: { code: 404, message: "not found" } } };
+  if (rest.length === 2 && req.method === "POST") {
+    assert.deepEqual(Object.keys(entry.json).sort(), ["content", "status", "title"], "a new page is only given a title, a content and a status");
+    assert.ok(entry.json.status === "LIVE" || entry.json.status === "DRAFT");
+    const id = "7" + String(++pageSeq).padStart(18, "0");
+    const slug = String(entry.json.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const page = {
+      id, title: entry.json.title, content: entry.json.content, status: entry.json.status,
+      url: "https://www.acti-passers.com/p/" + slug + ".html"
+    };
+    blogPages.set(id, page);
+    puts.push(id);
+    return { body: clone(page) };
+  }
   if (rest.length === 2) {
     const max = Number(url.searchParams.get("maxResults")) || 500;
     const start = Number(url.searchParams.get("pageToken")) || 0;
@@ -211,6 +235,11 @@ function blogger(req, entry, url, pathname) {
   const page = blogPages.get(rest[2]);
   if (!page) return { status: 404, body: { error: { code: 404, message: "Resource Not Found: pageId" } } };
   if (req.method === "GET") return { body: clone(page) };
+  if (req.method === "DELETE") {
+    blogPages.delete(rest[2]);
+    deleted.push(rest[2]);
+    return { body: {} };
+  }
   assert.deepEqual(Object.keys(entry.json).sort(), ["content", "title"], "Blogger is only sent the title and the content");
   page.title = entry.json.title;
   page.content = entry.json.content;
@@ -218,31 +247,96 @@ function blogger(req, entry, url, pathname) {
   return { body: clone(page) };
 }
 
+/* A file is a picture unless it says otherwise; folders have no mimeType. */
+const mimeOf = (f) => f.mimeType || (f.folder !== undefined && f.kind !== "folder" ? "image/jpeg" : undefined);
+
 function drive(req, entry, url, pathname) {
+  assert.match(req.headers.authorization || "", /^Bearer (user-token|sa-token)$/, "every Drive request carries an access token");
   if (modes.drive === "forbidden") return { status: 403, body: { error: { code: 403, message: "Insufficient Permission" } } };
+  if (pathname === "/upload/drive/v3/files") {
+    assert.equal(req.method, "POST");
+    assert.equal(url.searchParams.get("uploadType"), "multipart");
+    const boundary = /boundary=([^;\s]+)/.exec(req.headers["content-type"] || "")[1];
+    const parts = entry.body.split("--" + boundary);
+    const meta = JSON.parse(parts[1].slice(parts[1].indexOf("{"), parts[1].lastIndexOf("}") + 1));
+    const png = Buffer.from(parts[2].slice(parts[2].indexOf("\r\n\r\n") + 4), "binary");
+    assert.equal(png.slice(1, 4).toString("latin1"), "PNG", "a QR picture is a PNG");
+    assert.ok(png.length > 200 && png.length < 200000, "the PNG has a sensible size");
+    const id = "1Qr" + String(++driveSeq).padStart(30, "0");
+    driveFiles.push({ id, name: meta.name, folder: meta.parents[0], mimeType: meta.mimeType, permissions: [], bytes: png.length });
+    uploads.push({ id, name: meta.name, folder: meta.parents[0], bytes: png.length });
+    return { body: { id, name: meta.name, webViewLink: "https://drive.google.com/file/d/" + id + "/view" } };
+  }
   const rest = pathname.slice("/drive/v3/".length).split("/");
+  if (rest[0] === "files" && rest.length === 1 && req.method === "POST") {
+    const meta = entry.json;
+    if (meta.mimeType !== "application/vnd.google-apps.folder") return { status: 400, body: { error: { code: 400, message: "only folders are created here" } } };
+    const id = "1Folder" + String(++driveSeq).padStart(24, "0");
+    driveFolders.push({ id, name: meta.name, folder: meta.parents[0] });
+    return { body: { id, name: meta.name } };
+  }
   if (rest[0] === "files" && rest.length === 1) {
     const q = url.searchParams.get("q") || "";
     const folder = /'([^']+)' in parents/.exec(q);
     assert.ok(folder, "the query names the parent folder");
-    assert.match(q, /mimeType contains 'image\/'/);
-    const files = driveFiles.filter(f => f.folder === folder[1])
-      .map(f => ({ id: f.id, name: f.name, mimeType: f.mimeType || "image/jpeg", permissions: f.permissions }));
+    let files = driveFiles.filter(f => f.folder === folder[1]).map(f => ({
+      id: f.id, name: f.name, mimeType: mimeOf(f), permissions: f.permissions, ...(f.trashed ? { trashed: true } : {})
+    }));
     if (/google-apps\.folder/.test(q)) {
-      for (const sub of driveFolders.filter(f => f.folder === folder[1])) {
-        files.push({ id: sub.id, name: sub.name, mimeType: "application/vnd.google-apps.folder", permissions: [] });
-      }
+      files = files.concat(driveFolders.filter(f => f.folder === folder[1]).map(f => ({
+        id: f.id, name: f.name, mimeType: "application/vnd.google-apps.folder", permissions: []
+      })));
+    } else if (/mimeType contains 'image\//.test(q)) {
+      files = files.filter(f => /^image\//.test(String(f.mimeType || "")));
+    } else if (/trashed = false/.test(q)) {
+      files = files.filter(f => !f.trashed);
     }
     return { body: { files } };
   }
   if (rest[0] === "files" && rest[2] === "permissions") {
     const file = driveFiles.find(f => f.id === rest[1]);
     if (!file) return { status: 404, body: { error: { code: 404, message: "File not found." } } };
+    if (modes.share === "forbidden") return { status: 403, body: { error: { code: 403, message: "Insufficient Permission" } } };
     assert.deepEqual(entry.json, { type: "anyone", role: "reader" });
     file.permissions.push({ type: "anyone", role: "reader" });
     return { body: { id: "perm-1" } };
   }
+  if (rest[0] === "files" && rest.length === 2) {
+    const file = driveFiles.find(f => f.id === rest[1]) || driveFolders.find(f => f.id === rest[1]);
+    if (!file) return { status: 404, body: { error: { code: 404, message: "File not found." } } };
+    if (req.method === "PATCH") {
+      assert.deepEqual(entry.json, { trashed: true });
+      file.trashed = true;
+      trashed.push(rest[1]);
+      return { body: { id: file.id, trashed: true } };
+    }
+    return { body: { id: file.id, name: file.name, parents: [file.folder], ...(file.trashed ? { trashed: true } : {}) } };
+  }
   return { status: 404, body: { error: { code: 404, message: "not found" } } };
+}
+
+const sentMail = [];
+let pageSeq = 0;
+let driveSeq = 0;
+
+function gmail(req, entry, url, pathname) {
+  if (modes.gmail === "forbidden") {
+    return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
+  }
+  if (pathname === "/gmail/v1/users/me/profile") {
+    return { body: { emailAddress: "management@actinst.com", messagesTotal: 120 } };
+  }
+  assert.equal(pathname, "/gmail/v1/users/me/messages/send");
+  const raw = String(entry.json.raw || "");
+  const mime = Buffer.from(raw.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+  const [head, body] = mime.split(/\r\n\r\n/);
+  const headers = Object.fromEntries(head.split(/\r\n/).map(line => {
+    const at = line.indexOf(":");
+    const value = line.slice(at + 1).trim().replace(/=\?UTF-8\?B\?([^?]+)\?=/g, (_, b64) => Buffer.from(b64, "base64").toString("utf8"));
+    return [line.slice(0, at).toLowerCase(), value];
+  }));
+  sentMail.push({ headers, body: Buffer.from(body.replace(/\r\n/g, ""), "base64").toString("utf8") });
+  return { body: { id: "msg-" + sentMail.length, threadId: "thread-" + sentMail.length } };
 }
 
 function googleDefault(req, entry) {
@@ -255,7 +349,8 @@ function googleDefault(req, entry) {
   }
   if (pathname.startsWith("/v4/spreadsheets/")) return sheets(req, entry, new URL(req.url, "http://x"), pathname);
   if (pathname.startsWith("/blogger/v3/blogs/")) return blogger(req, entry, new URL(req.url, "http://x"), pathname);
-  if (pathname.startsWith("/drive/v3/")) return drive(req, entry, new URL(req.url, "http://x"), pathname);
+  if (pathname.startsWith("/drive/v3/") || pathname === "/upload/drive/v3/files") return drive(req, entry, new URL(req.url, "http://x"), pathname);
+  if (pathname.startsWith("/gmail/v1/")) return gmail(req, entry, new URL(req.url, "http://x"), pathname);
   return { status: 404, body: { error: { code: 404, message: "not found" } } };
 }
 
@@ -290,10 +385,17 @@ function resetFixture() {
   driveFiles = [
     { id: "1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm", name: "ABO, KHATRISSE JOY U.JPG", folder: FOLDER, permissions: [{ type: "anyone", role: "reader" }] },
     { id: "1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe", name: "AGUILA HANNY JOY.png", folder: FOLDER, permissions: [{ type: "user", role: "owner" }] },
-    { id: "1OtherFile000000000000000", name: "somebody-else.jpg", folder: FOLDER, permissions: [] }
+    { id: "1OtherFile000000000000000", name: "somebody-else.jpg", folder: FOLDER, permissions: [] },
+    { id: "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF", name: "CASTRO poster.png", folder: "1PosterFolder00000000000000", mimeType: "image/png", permissions: [] }
   ];
   driveFolders = [];
   puts = [];
+  uploads = [];
+  trashed = [];
+  deleted = [];
+  sentMail.length = 0;
+  pageSeq = 0;
+  driveSeq = 0;
   registration = batch.registration();
   grids = {};
 }
@@ -329,7 +431,7 @@ after(async () => {
 beforeEach(() => {
   calls = [];
   respond = googleDefault;
-  modes = { sheets: "ok", blogger: "ok", drive: "ok", token: "ok", registration: "ok" };
+  modes = { sheets: "ok", blogger: "ok", drive: "ok", token: "ok", registration: "ok", gmail: "ok" };
   resetFixture();
   fs.rmSync(path.join(WORK_DIR, "db.json"), { force: true });
 });
@@ -343,7 +445,8 @@ function load(env) {
     GOOGLE_TOKEN_URL: `${base}/token`,
     GOOGLE_API_BASE: base,
     GOOGLE_SHEETS_BASE: base,
-    GOOGLE_SERVICE_ACCOUNT_JSON: SA_JSON
+    GOOGLE_SERVICE_ACCOUNT_JSON: SA_JSON,
+    GOOGLE_SENDER_EMAIL: "management@actinst.com"
   }, OAUTH, env || {});
   return {
     store: require(path.join(ROOT, "api/_store.js")),
@@ -588,7 +691,7 @@ test("the FOR POSTER (THIS WEEK) tab that is already in the workbook keeps its c
   assert.equal(cell(TAB, "O3"), "", "the columns of the tab are written in the order of its headers");
   assert.match(cell(TAB, "Q3"), ADDED_AT);
   assert.equal(cell(TAB, "R3"), "actinst.admin@gmail.com");
-  assert.deepEqual(grids[TAB], { rowCount: 1000, columnCount: 34 });
+  assert.deepEqual(grids[TAB], { rowCount: 1000, columnCount: 36 });
 
   const view = await get(m, "?view=intake");
   assert.equal(view.json.total, 2);
@@ -1407,4 +1510,669 @@ test("unknown actions and bad rows are refused", async () => {
   assert.equal((await post(m, { action: "drop_everything" })).status, 400);
   assert.equal((await post(m, { action: "update_dates", row: 99 })).status, 409);
   assert.equal((await call(m, "DELETE", "/api/blogger")).status, 405);
+});
+
+/* ---------- a new batch: the three phases ---------- */
+
+const PHASE1 = batch.csv([
+  { "SOURCE EMAIL": "castro.mpe@gmail.com", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" },
+  { "SOURCE EMAIL": "abo.khatrisse@gmail.com", "2X2": "https://drive.google.com/file/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy/view", CONSENT: "Yes", PROGRAM: "NCB", BATCH: "153" },
+  { "SOURCE EMAIL": "nobody@gmail.com", "FIRST NAME": "No", "LAST NAME": "Body", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" }
+]);
+const PHASE3 = batch.csv([
+  { "SOURCE EMAIL": "castro.mpe@gmail.com", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" },
+  { "SOURCE EMAIL": "abo.khatrisse@gmail.com", "2X2": "https://drive.google.com/file/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy/view", CONSENT: "Yes", PROGRAM: "NCB", BATCH: "153" },
+  { "SOURCE EMAIL": "nobody@gmail.com", "FIRST NAME": "No", "LAST NAME": "Body", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" },
+  { "SOURCE EMAIL": "donanrosemay@gmail.com", "FIRST NAME": "Rose May", "LAST NAME": "Donan", "2X2": "https://drive.google.com/file/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe/view", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" }
+]);
+const POSTER = "https://drive.google.com/file/d/1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF/view";
+const RESULTS = "EMAIL,FULL NAME,GRADE,EXAM DATE\r\n" +
+  "castro.mpe@gmail.com,Mabelle Princess Castro,88,\"November 29, 2026\"\r\n" +
+  "abo.khatrisse@gmail.com,Khatrisse Joy Abo,0.9,\"November 29, 2026\"\r\n" +
+  "nobody@gmail.com,No Body,,\"November 29, 2026\"\r\n";
+const withTab = async (env, list) => {
+  const m = await signedIn(env);
+  const saved = await post(m, { action: "intake_save", file: upload(list || PHASE1) });
+  assert.equal(saved.status, 200);
+  return m;
+};
+
+test("phase 1: the title and the QR picture of every student are made and written to the tab", async () => {
+  const empty = await signedIn();
+  const none = await post(empty, { action: "batch_generate" });
+  assert.equal(none.status, 409);
+  assert.equal(none.json.code, "no_batch");
+
+  const m = await withTab();
+  const res = await post(m, { action: "batch_generate" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.processed, 3);
+  assert.equal(res.json.remaining, 0);
+  assert.equal(res.json.done, true);
+  assert.equal(res.json.qrFolder, QR_FOLDER);
+  assert.equal(res.json.blogUrl, "https://www.acti-passers.com");
+  assert.deepEqual(res.json.summary, { titles: 3, qrSaved: 3, qrFailed: 0, noPoster: 3 });
+  assert.deepEqual(res.json.noPoster.map(s => s.email), ["castro.mpe@gmail.com", "abo.khatrisse@gmail.com", "nobody@gmail.com"]);
+  assert.deepEqual(res.json.students.map(s => [s.title, s.status, s.folder, s.fileName]), [
+    ["MABELLE PRINCESS CASTRO, NCB", "SAVED", "NCB BATCH 153", "CASTRO.png"],
+    ["KHATRISSE JOY U. ABO, NCB", "SAVED", "NCB BATCH 153", "ABO.png"],
+    ["NO BODY, NCB", "SAVED", "NCB BATCH 153", "BODY.png"]
+  ]);
+  assert.deepEqual(res.json.students[0].notes, ["no poster"]);
+
+  assert.equal(cell(TAB, "S2"), "MABELLE PRINCESS CASTRO, NCB");
+  assert.equal(cell(TAB, "AE2"), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+  assert.equal(cell(TAB, "AD2"), "SAVED");
+  assert.match(cell(TAB, "AB2"), /^https:\/\/drive\.google\.com\/file\/d\/1Qr/);
+  assert.match(cell(TAB, "AC2"), /^1Qr/);
+  assert.equal(cell(TAB, "S4"), "NO BODY, NCB");
+  assert.equal(cell(TAB, "AE4"), "https://www.acti-passers.com/p/no-body-ncb.html");
+  assert.equal(cell(TAB, "W2"), "", "the poster is not made by this step");
+
+  assert.deepEqual(driveFolders.map(f => [f.name, f.folder]), [["NCB BATCH 153", QR_FOLDER]]);
+  assert.deepEqual(uploads.map(u => [u.name, u.folder]), [
+    ["CASTRO.png", driveFolders[0].id], ["ABO.png", driveFolders[0].id], ["BODY.png", driveFolders[0].id]
+  ]);
+  assert.ok(uploads.every(u => u.bytes > 500 && u.bytes < 5000), "a QR picture is a small PNG");
+  const firstIds = res.json.students.map(s => s.qrFileId);
+  assert.deepEqual(trashed, []);
+  assert.deepEqual(lastLog().slice(1, 3), ["actinst.admin@gmail.com", "GENERATE DETAILS"]);
+
+  const again = await post(m, { action: "batch_generate" });
+  assert.equal(again.status, 200);
+  assert.equal(again.json.processed, 0);
+  assert.deepEqual(again.json.skipped.map(s => s.reason), ["the QR picture is already saved", "the QR picture is already saved", "the QR picture is already saved"]);
+  assert.equal(uploads.length, 3, "nothing is uploaded again");
+
+  const forced = await post(m, { action: "batch_generate", force: true, limit: 2 });
+  assert.equal(forced.json.processed, 2);
+  assert.equal(forced.json.remaining, 1);
+  assert.equal(forced.json.done, false);
+  assert.equal(uploads.length, 5);
+  assert.deepEqual(trashed, firstIds.slice(0, 2), "the pictures that were replaced went to the trash");
+  assert.deepEqual(uploads.slice(3).map(u => u.name), ["CASTRO.png", "ABO.png"]);
+
+  const view = await get(m, "?view=intake");
+  assert.equal(view.json.rows[0].titleName, "NO BODY, NCB", "the newest row comes first");
+  assert.equal(view.json.rows[0].qrStatus, "SAVED");
+  assert.equal(view.json.rows[2].titleName, "MABELLE PRINCESS CASTRO, NCB");
+});
+
+test("phase 1: SETTINGS names the QR folder instead of giving its id, and the folder that is configured is used", async () => {
+  const named = await withTab();
+  sheet.SETTINGS = sheet.SETTINGS.map(r => (r[0] === "QR_FOLDER_ID" ? [r[0], "QR UPLOADING"] : r));
+  const res = await post(named, { action: "batch_generate" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.qrFolder, QR_FOLDER, "the built-in id of QR UPLOADING is used");
+  assert.deepEqual(driveFolders.map(f => f.folder), [QR_FOLDER]);
+
+  const other = await signedIn({ BLOGGER_QR_FOLDER_ID: "1OtherQrFolder00000000000" });
+  const elsewhere = await post(other, { action: "batch_generate", force: true });
+  assert.equal(elsewhere.json.qrFolder, "1OtherQrFolder00000000000");
+  assert.deepEqual(driveFolders.map(f => f.folder), [QR_FOLDER, "1OtherQrFolder00000000000"]);
+});
+
+test("phase 1: a student without a name, a program or the consent is left out, and the Drive folder is reported when it is not shared", async () => {
+  const m = await withTab(undefined, batch.csv([
+    { "SOURCE EMAIL": "castro.mpe@gmail.com", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" },
+    { "SOURCE EMAIL": "abo.khatrisse@gmail.com", CONSENT: "NO", PROGRAM: "NCB", BATCH: "153" },
+    { "SOURCE EMAIL": "nobody@gmail.com", "FIRST NAME": "No", "LAST NAME": "Body", CONSENT: "YES", BATCH: "153" },
+    { "SOURCE EMAIL": "", "FIRST NAME": "No", "LAST NAME": "Mail", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" }
+  ]));
+  const res = await post(m, { action: "batch_generate" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.processed, 1);
+  assert.deepEqual(res.json.skipped.map(s => [s.email, s.reason]), [
+    ["abo.khatrisse@gmail.com", "no consent to post"],
+    ["nobody@gmail.com", "no program"],
+    ["", "no source email"]
+  ]);
+  assert.equal(uploads.length, 1);
+
+  modes.drive = "forbidden";
+  const refused = await post(m, { action: "batch_generate" });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.json.code, "drive_forbidden");
+});
+
+test("phase 1: the poster links are saved from a file and from the row", async () => {
+  const m = await withTab();
+  const none = await post(m, { action: "batch_posters" });
+  assert.equal(none.status, 400);
+  assert.equal(none.json.code, "nothing_to_do");
+
+  const file = upload("EMAIL,POSTER LINK\r\nCASTRO.MPE@gmail.com," + POSTER + "\r\nstranger@gmail.com," + POSTER + "\r\n");
+  const res = await post(m, { action: "batch_posters", file });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.saved, 1);
+  assert.deepEqual(res.json.rows.map(r => [r.row, r.posterStatus, r.posterFileName]), [[2, "READY", "CASTRO poster.png"]]);
+  assert.deepEqual(res.json.unmatched.map(r => r.email), ["stranger@gmail.com"]);
+  assert.deepEqual(res.json.ambiguous, []);
+  assert.equal(cell(TAB, "W2"), POSTER);
+  assert.equal(cell(TAB, "X2"), "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF");
+  assert.equal(cell(TAB, "Y2"), "CASTRO poster.png");
+  assert.equal(cell(TAB, "Z2"), "1PosterFolder00000000000000");
+  assert.equal(cell(TAB, "AA2"), "READY");
+  assert.equal(lastLog()[2], "POSTERS");
+
+  const typed = await post(m, { action: "batch_posters", rows: [{ row: 3, posterUrl: "https://i.imgur.com/abc.png" }] });
+  assert.equal(typed.status, 200);
+  assert.equal(typed.json.saved, 1);
+  assert.equal(cell(TAB, "W3"), "https://i.imgur.com/abc.png");
+  assert.equal(cell(TAB, "X3"), "", "a link that is not a Google Drive link has no file id");
+  assert.equal(cell(TAB, "AA3"), "CHECK LINK");
+
+  const bad = await post(m, { action: "batch_posters", rows: [{ row: 99, posterUrl: POSTER }] });
+  assert.equal(bad.status, 409);
+  assert.equal(bad.json.code, "invalid_row");
+
+  const noColumn = await post(m, { action: "batch_posters", file: upload("EMAIL\r\ncastro.mpe@gmail.com\r\n") });
+  assert.equal(noColumn.status, 400);
+  assert.equal(noColumn.json.code, "no_poster_column");
+  const noRows = await post(m, { action: "batch_posters", file: upload("NAME,POSTER LINK\r\nJuan," + POSTER + "\r\n") });
+  assert.equal(noRows.status, 400);
+  assert.equal(noRows.json.code, "bad_file");
+});
+
+test("phase 2: the file of the results is checked against the tab, and the passers are saved", async () => {
+  const m = await signedIn();
+  const noFile = await post(m, { action: "results_check" });
+  assert.equal(noFile.status, 400);
+  assert.equal(noFile.json.code, "no_file");
+
+  const m2 = await withTab();
+  const onlyEmail = await post(m2, { action: "results_check", file: upload("EMAIL\r\ncastro.mpe@gmail.com\r\n") });
+  assert.equal(onlyEmail.status, 200, "the e-mail column is enough to read the file");
+  assert.equal(onlyEmail.json.total, 1);
+  assert.deepEqual(onlyEmail.json.matched, []);
+  assert.deepEqual(onlyEmail.json.noResult.map(r => [r.email, r.reason]), [["castro.mpe@gmail.com", "no result and no grade"]]);
+  const noHeader = await post(m2, { action: "results_check", file: upload("SCORE\r\n88\r\n") });
+  assert.equal(noHeader.status, 400);
+  assert.equal(noHeader.json.code, "no_students");
+
+  const check = await post(m2, { action: "results_check", file: upload(RESULTS) });
+  assert.equal(check.status, 200);
+  assert.equal(check.json.dryRun, true);
+  assert.equal(check.json.mode, "passers");
+  assert.equal(check.json.passing, 75);
+  assert.deepEqual(check.json.file, { name: "list.csv", kind: "csv", students: 3 });
+  assert.equal(check.json.total, 3);
+  assert.equal(check.json.passed, 2);
+  assert.equal(check.json.failed, 0);
+  assert.deepEqual(check.json.matched.map(r => [r.row, r.email, r.result, r.grade, r.matchedBy]), [
+    [2, "castro.mpe@gmail.com", "PASSED", "88", "email"],
+    [3, "abo.khatrisse@gmail.com", "PASSED", "0.9", "email"]
+  ]);
+  assert.deepEqual(check.json.noResult.map(r => r.email), ["nobody@gmail.com"]);
+  assert.deepEqual(check.json.failedByAbsence, [], "the third student is in the file, without a result");
+  assert.deepEqual(check.json.unmatched, []);
+  assert.equal(cell(TAB, "AF2"), "", "a check writes nothing");
+
+  const save = await post(m2, { action: "results_save", file: upload(RESULTS) });
+  assert.equal(save.status, 200);
+  assert.equal(save.json.dryRun, false);
+  assert.equal(save.json.saved, 2);
+  assert.equal(cell(TAB, "AF2"), "PASSED");
+  assert.equal(cell(TAB, "AG2"), "88.00%");
+  assert.match(cell(TAB, "AH2"), ADDED_AT);
+  assert.equal(cell(TAB, "AF3"), "PASSED");
+  assert.equal(cell(TAB, "AG3"), "90.00%");
+  assert.equal(cell(TAB, "AF4"), "", "a student without a result is not written");
+  assert.equal(lastLog()[2], "RESULTS");
+
+  const view = await get(m2, "?view=intake");
+  assert.equal(view.json.rows[0].result, "", "the newest row comes first: the student without a result");
+  assert.equal(view.json.rows[0].grade, "");
+  assert.equal(view.json.rows[1].result, "PASSED");
+  assert.equal(view.json.rows[1].grade, "90.00%");
+  assert.equal(view.json.rows[2].examDate, "November 29, 2026", "the exam date of the file is kept");
+});
+
+test("phase 2: mode all also saves the failures and the students who are not in the file; a student is also found by name", async () => {
+  const m = await withTab();
+  const file = upload("EMAIL,FULL NAME,GRADE\r\ncastro.mpe@gmail.com,Mabelle Princess Castro,88\r\n,Khatrisse Joy Abo,70\r\n");
+  const res = await post(m, { action: "results_save", file, mode: "all" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.mode, "all");
+  assert.equal(res.json.passed, 1);
+  assert.equal(res.json.failed, 1);
+  assert.deepEqual(res.json.matched.map(r => [r.row, r.result, r.matchedBy]), [[2, "PASSED", "email"], [3, "FAILED", "name"]]);
+  assert.deepEqual(res.json.ambiguous, []);
+  assert.deepEqual(res.json.failedByAbsence.map(r => r.email), ["nobody@gmail.com"]);
+  assert.equal(res.json.saved, 3, "two from the file, one because they are not in it");
+  assert.equal(cell(TAB, "AF2"), "PASSED");
+  assert.equal(cell(TAB, "AG2"), "88.00%");
+  assert.equal(cell(TAB, "AF3"), "FAILED");
+  assert.equal(cell(TAB, "AG3"), "70.00%");
+  assert.equal(cell(TAB, "AF4"), "FAILED");
+  assert.equal(cell(TAB, "AG4"), "", "a student who is not in the file has no grade");
+
+  const twice = await post(m, { action: "results_check", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\ncastro.mpe@gmail.com,70\r\n") });
+  assert.equal(twice.status, 200);
+  assert.equal(twice.json.matched.length, 1);
+  assert.deepEqual(twice.json.ambiguous.map(r => r.reason), ["row 2 is already set by line 2"]);
+  const stranger = await post(m, { action: "results_check", file: upload("EMAIL,GRADE\r\nstranger@gmail.com,88\r\n") });
+  assert.deepEqual(stranger.json.unmatched.map(r => r.reason), ["no student with this e-mail in the tab"]);
+
+  const cleared = await post(m, { action: "results_clear", confirm: true });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.json.cleared, 3);
+  assert.equal(cell(TAB, "AF2"), "");
+  assert.equal(cell(TAB, "AG2"), "");
+  assert.equal(cell(TAB, "AH2"), "");
+  const unconfirmed = await post(m, { action: "results_clear" });
+  assert.equal(unconfirmed.status, 400);
+  assert.equal(unconfirmed.json.code, "confirm_required");
+});
+
+test("phase 2: the program and the batch have to be chosen when the tab has more than one of them", async () => {
+  const m = await signedIn();
+  await post(m, { action: "intake_save", file: upload(PHASE1) });
+  const second = await post(m, { action: "intake_save", file: upload(LIST) });
+  assert.equal(second.json.saved, 1, "only the CBLP row of Abo is new");
+
+  const refused = await post(m, { action: "results_check", file: upload(RESULTS) });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.json.code, "scope_required");
+
+  const ncb = await post(m, { action: "results_check", file: upload(RESULTS), program: "ncb", batch: "153" });
+  assert.equal(ncb.status, 200);
+  assert.equal(ncb.json.matched.length, 2);
+  const cblp = await post(m, { action: "results_check", file: upload("EMAIL,GRADE\r\nabo.khatrisse@gmail.com,91\r\n"), program: "CBLP" });
+  assert.equal(cblp.status, 200);
+  assert.deepEqual(cblp.json.matched.map(r => [r.row, r.result]), [[5, "PASSED"]]);
+  assert.deepEqual(cblp.json.failedByAbsence, []);
+});
+
+test("phase 2: the result e-mails are previewed, sent once, and only to the students who are ready", async () => {
+  const m = await withTab();
+  /* The third student passed, but the file has no grade for them. */
+  const file = upload("EMAIL,FULL NAME,GRADE,RESULT,EXAM DATE\r\n" +
+    "castro.mpe@gmail.com,Mabelle Princess Castro,88,,\"November 29, 2026\"\r\n" +
+    "abo.khatrisse@gmail.com,Khatrisse Joy Abo,0.9,,\"November 29, 2026\"\r\n" +
+    "nobody@gmail.com,No Body,,PASSED,\"November 29, 2026\"\r\n");
+  const saved = await post(m, { action: "results_save", file, mode: "all" });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.saved, 3);
+  assert.equal(cell(TAB, "AF4"), "PASSED");
+  assert.equal(cell(TAB, "AG4"), "");
+
+  const preview = await post(m, { action: "results_email_preview" });
+  assert.equal(preview.status, 200);
+  assert.deepEqual({ total: preview.json.total, ready: preview.json.ready, blocked: preview.json.blocked, sent: preview.json.sent }, { total: 3, ready: 2, blocked: 1, sent: 0 });
+  assert.deepEqual(preview.json.from, { email: "management@actinst.com", name: "ACTI Board of Examination", replyTo: "" });
+  const [castro, abo, nobody] = preview.json.students;
+
+  assert.equal(castro.state, "ready");
+  assert.equal(castro.subject, "Exam Result — NCB (PASSED)");
+  assert.match(castro.body, /^Dear Mabelle Princess Castro,/);
+  assert.match(castro.body, /final examination of 88\.00% conducted last November 29, 2026\./);
+  assert.match(castro.body, /National Certified Bookkeepers Institute/);
+  assert.equal(abo.state, "ready");
+  assert.equal(nobody.state, "blocked");
+  assert.equal(nobody.reason, "the e-mail is missing: Grade");
+  assert.equal(sentMail.length, 0, "a preview sends nothing");
+
+  const unconfirmed = await post(m, { action: "results_email_send" });
+  assert.equal(unconfirmed.status, 400);
+  assert.equal(unconfirmed.json.code, "confirm_required");
+
+  const first = await post(m, { action: "results_email_send", confirm: true, limit: 1 });
+  assert.equal(first.status, 200);
+  assert.deepEqual({ sent: first.json.sent, failed: first.json.failed, processed: first.json.processed, blocked: first.json.blocked, remaining: first.json.remaining, done: first.json.done },
+    { sent: 1, failed: 0, processed: 1, blocked: 1, remaining: 1, done: false });
+  assert.equal(sentMail.length, 1);
+  assert.equal(sentMail[0].headers.from, "ACTI Board of Examination <management@actinst.com>");
+  assert.equal(sentMail[0].headers.to, "castro.mpe@gmail.com");
+  assert.equal(sentMail[0].headers.subject, "Exam Result — NCB (PASSED)");
+  assert.equal(sentMail[0].headers["reply-to"], undefined);
+  assert.match(sentMail[0].body, /^Dear Mabelle Princess Castro,/);
+  assert.equal(cell(TAB, "AI2"), "SENT");
+  assert.match(cell(TAB, "AJ2"), ADDED_AT);
+  assert.equal(cell(TAB, "AI4"), "", "a blocked student is not sent anything");
+  assert.equal(lastLog()[2], "RESULT EMAILS");
+
+  const second = await post(m, { action: "results_email_send", confirm: true });
+  assert.equal(second.json.sent, 1);
+  assert.equal(second.json.done, true);
+  assert.equal(sentMail.length, 2);
+  assert.equal(sentMail[1].headers.to, "abo.khatrisse@gmail.com");
+
+  const third = await post(m, { action: "results_email_send", confirm: true });
+  assert.equal(third.json.processed, 0, "an e-mail is sent once");
+  assert.equal(sentMail.length, 2);
+  const previewAgain = await post(m, { action: "results_email_preview" });
+  assert.equal(previewAgain.json.sent, 2);
+  assert.equal(previewAgain.json.ready, 0);
+
+  const resend = await post(m, { action: "results_email_send", confirm: true, resend: true });
+  assert.equal(resend.json.sent, 2);
+  assert.equal(sentMail.length, 4);
+
+  const withPassword = await signedIn();
+  sheet.SETTINGS.push(["EMAIL_APPEND_PASSWORD", "ON"], ["EMAIL_REPLY_TO", "examresults@acti.ph"]);
+  const password = await post(withPassword, { action: "results_email_preview", resend: true });
+  assert.equal(password.status, 200);
+  assert.equal(password.json.from.replyTo, "examresults@acti.ph");
+  assert.match(password.json.students[0].body, /\n\nPassword: 123123$/);
+
+  modes.gmail = "forbidden";
+  const refused = await post(withPassword, { action: "results_email_send", confirm: true, resend: true });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.json.code, "gmail_forbidden");
+  assert.match(refused.json.error, /^0 e-mail\(s\) sent\. Google then refused: Gmail refused the message: Request had insufficient authentication scopes\.$/);
+  assert.equal(cell(TAB, "AI2"), "ERROR: Gmail refused the message: Request had insufficient authentication scopes.");
+});
+
+test("phase 2: the result e-mails take their text from the EMAIL TEMPLATES tab of the workbook when there is no EMAIL TEMPLATE tab", async () => {
+  const m = await withTab();
+  sheet["EMAIL TEMPLATES"] = [
+    ["PROGRAM", "RESULT", "SUBJECT", "BODY"],
+    ["NCB", "PASSED", "Exam Result — NCB (PASSED)", "Dear [Name],\nYou passed with [Grade] on [Exam Date].\n[Forms Link]\n[Membership Email]"],
+    ["NCB", "FAILED", "Exam Result — NCB (FAILED)", "Dear [Name],\nYour grade is [Grade] on [Exam Date]."]
+  ];
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE,EXAM DATE\r\ncastro.mpe@gmail.com,88,\"November 29, 2026\"\r\nabo.khatrisse@gmail.com,70,\"November 29, 2026\"\r\n")
+  });
+  const preview = await post(m, { action: "results_email_preview" });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.json.students.map(s => [s.email, s.state, s.subject]), [
+    ["castro.mpe@gmail.com", "ready", "Exam Result — NCB (PASSED)"],
+    ["abo.khatrisse@gmail.com", "ready", "Exam Result — NCB (FAILED)"],
+    ["nobody@gmail.com", "blocked", "Exam Result — NCB (FAILED)"]
+  ]);
+  assert.equal(preview.json.students[2].reason, "the e-mail is missing: Grade, Exam Date");
+  assert.equal(preview.json.students[0].body, "Dear Mabelle Princess Castro,\nYou passed with 88.00% on November 29, 2026.\nhttp://tinyurl.com/ywyxp6wm\nncbi.membership@acti.ph");
+  assert.equal(preview.json.students[1].body, "Dear Khatrisse Joy U. Abo,\nYour grade is 70.00% on November 29, 2026.");
+
+  /* once the staff have their own EMAIL TEMPLATE tab, that one is used */
+  const setup = await post(m, { action: "email_setup" });
+  assert.deepEqual(setup.json.created, ["EMAIL TEMPLATE", "EMAIL PROGRAMS", "EMAIL INSTITUTES"]);
+  sheet["EMAIL TEMPLATE"][1] = ["PASSED", "Our own subject", "Dear [First Name], your grade is [Grade]."];
+  const second = await post(m, { action: "results_email_preview" });
+  assert.deepEqual(second.json.students.slice(0, 2).map(s => [s.email, s.state, s.subject]), [
+    ["castro.mpe@gmail.com", "ready", "Our own subject"],
+    ["abo.khatrisse@gmail.com", "ready", "Exam Result — NCB (FAILED)"]
+  ]);
+  assert.equal(second.json.students[0].body, "Dear Mabelle Princess, your grade is 88.00%.");
+});
+
+test("phase 3: the preview says what would be done, and the run makes the pages, updates the one that is there and deletes the failed one", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const made = await post(m, { action: "batch_generate" });
+  assert.equal(made.json.processed, 4);
+  await post(m, { action: "batch_posters", rows: [{ row: 3, posterUrl: "https://i.imgur.com/poster.png" }] });
+  const saved = await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
+  });
+  assert.equal(saved.json.saved, 4);
+  /* The failed student already has a page, and the page of Donan has another address */
+  sheet[TAB][3][19] = "9999999999999999999";
+  sheet["FOR BLOGGER"].push(["NO BODY, NCB", "NO BODY", "Published", "9999999999999999999", "https://www.acti-passers.com/p/no-body-ncb.html", "nobody@gmail.com", "NCB", ""]);
+  sheet["BLOG UPDATES"].push(["nobody@gmail.com", "NCB", "NO BODY", "BODY", "", "", "", "", "9999999999999999999", "Published", "UPDATED", ""]);
+  blogPages.get("2222222222222222222").url = "https://www.acti-passers.com/p/old-address.html";
+  const qrIds = (await get(m, "?view=intake")).json.rows.map(r => r.qrFileId);
+
+  const kept = await post(m, { action: "blogger_preview" });
+  assert.equal(kept.status, 200);
+  assert.equal(kept.json.dryRun, true);
+  assert.deepEqual(kept.json.counts, { create: 2, update: 1, delete: 0, skip: 1 });
+  assert.deepEqual(kept.json.items.map(i => [i.email, i.action, i.pageId, i.status]), [
+    ["castro.mpe@gmail.com", "create", "", "Draft"],
+    ["abo.khatrisse@gmail.com", "create", "", "Draft"],
+    ["nobody@gmail.com", "skip", "9999999999999999999", ""],
+    ["donanrosemay@gmail.com", "update", "2222222222222222222", "Draft"]
+  ]);
+  assert.deepEqual(kept.json.items[0].notes, ["no poster", 'the dates of the BLOG DATES row "NCB BATCH" are used']);
+  assert.equal(kept.json.items[0].url, "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+  assert.equal(kept.json.items[0].programName, "National Certified Bookkeeper");
+  assert.deepEqual(kept.json.items[1].notes, ["the poster link is not a Google Drive link", 'the dates of the BLOG DATES row "NCB BATCH" are used']);
+  assert.deepEqual(kept.json.items[2].notes, ["no poster", "no 2x2 picture", 'the dates of the BLOG DATES row "NCB BATCH" are used', "failed; the page is kept (delete is off)"]);
+  assert.equal(kept.json.items[3].foundFrom, "FOR BLOGGER (e-mail)");
+  assert.deepEqual(kept.json.items[3].fields, ["picture", "final grade", "name", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
+  assert.deepEqual(kept.json.items[3].notes, ["no poster", 'the dates of the BLOG DATES row "NCB BATCH" are used']);
+  assert.equal(puts.length, 0, "a preview writes nothing");
+
+  const unconfirmed = await post(m, { action: "blogger_run", deleteFailed: true });
+  assert.equal(unconfirmed.status, 400);
+  assert.equal(unconfirmed.json.code, "confirm_required");
+
+  const res = await post(m, { action: "blogger_run", deleteFailed: true, confirm: true });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.counts, { create: 2, update: 1, delete: 1, skip: 0 });
+  assert.deepEqual(res.json.summary, { created: 2, updated: 1, unchanged: 0, deleted: 1, errors: 0 });
+  assert.equal(res.json.done, true);
+  assert.deepEqual(res.json.results.map(r => [r.email, r.status, r.pageId]), [
+    ["castro.mpe@gmail.com", "CREATED", "7000000000000000001"],
+    ["abo.khatrisse@gmail.com", "CREATED", "7000000000000000002"],
+    ["nobody@gmail.com", "DELETED", "9999999999999999999"],
+    ["donanrosemay@gmail.com", "UPDATED", "2222222222222222222"]
+  ]);
+  assert.equal(lastLog()[2], "BLOGGER");
+
+  /* the two new pages */
+  const castro = pageFields("7000000000000000001");
+  assert.equal(castro.photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400");
+  assert.equal(castro.name, "MABELLE PRINCESS CASTRO");
+  assert.equal(castro.program, "National Certified Bookkeeper");
+  assert.equal(castro.membershipNo, "pending");
+  assert.equal(castro.finalGrade, "88.00%");
+  assert.equal(castro.password, "123123");
+  assert.equal(castro.since, "December 15, 2026");
+  assert.equal(castro.validUntil, "December 15, 2028");
+  assert.equal(castro.dateOfMembership, "December 15, 2026");
+  assert.equal(castro.logo, "https://i.imgur.com/kcPdz7E.png", "the logo of the template is kept");
+  assert.equal(blogPages.get("7000000000000000001").status, "DRAFT");
+  assert.equal(blogPages.get("7000000000000000002").title, "KHATRISSE JOY U. ABO, NCB");
+  assert.equal(cell(TAB, "S2"), "MABELLE PRINCESS CASTRO, NCB");
+  assert.equal(cell(TAB, "T2"), "7000000000000000001");
+  assert.equal(cell(TAB, "U2"), "Draft");
+  assert.equal(cell(TAB, "V2"), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+  assert.equal(cell(TAB, "AE2"), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+  assert.equal(uploads.length, 5, "the address of the new page is the one the QR was made for; only the page with another address got a new QR");
+  assert.deepEqual(sheet["FOR BLOGGER"][sheet["FOR BLOGGER"].length - 2], [
+    "MABELLE PRINCESS CASTRO, NCB", "MABELLE PRINCESS CASTRO", "Draft", "7000000000000000001",
+    "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html", "castro.mpe@gmail.com", "NCB", "PASSED"
+  ]);
+  const added = sheet["BLOG UPDATES"].find(r => r[0] === "castro.mpe@gmail.com");
+  assert.deepEqual(added.slice(0, 10), [
+    "castro.mpe@gmail.com", "NCB", "MABELLE PRINCESS CASTRO", "Castro",
+    "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400", "", "88.00%", "", "7000000000000000001", "Draft"
+  ]);
+  assert.equal(added[10], "NEW PAGE");
+  assert.match(added[11], ADDED_AT);
+
+  /* the page that was already there */
+  const donan = pageFields("2222222222222222222");
+  assert.equal(donan.finalGrade, "85.00%");
+  assert.equal(donan.since, "December 15, 2026");
+  assert.equal(donan.validUntil, "December 15, 2028");
+  assert.equal(donan.photo, "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w400", "the picture of the list is the picture of the page");
+  assert.equal(donan.name, "ROSE MAY DONAN");
+  assert.equal(donan.membershipNo, "pending");
+  assert.equal(cell(TAB, "T5"), "2222222222222222222");
+  assert.equal(cell(TAB, "U5"), "Draft");
+  assert.equal(cell(TAB, "V5"), "https://www.acti-passers.com/p/old-address.html");
+  assert.equal(cell(TAB, "AE5"), "https://www.acti-passers.com/p/old-address.html");
+  assert.equal(uploads.length, 5, "the QR picture was made again for the address of the page");
+  assert.equal(uploads[4].name, "DONAN.png");
+  assert.deepEqual(trashed, [qrIds[1], qrIds[0]], "the QR picture of the deleted page, then the one of the old address, went to the trash");
+  assert.equal(sheet["FOR BLOGGER"][7][4], "https://www.acti-passers.com/p/old-address.html");
+  assert.equal(sheet["FOR BLOGGER"][7][2], "Draft");
+  const donanRow = sheet["BLOG UPDATES"].find(r => r[0] === "donanrosemay@gmail.com");
+  assert.deepEqual(donanRow.slice(0, 5), ["donanrosemay@gmail.com", "NCB", "ROSE MAY DONAN", "Donan", "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w400"]);
+  assert.equal(donanRow[6], "85.00%");
+  assert.equal(donanRow[8], "2222222222222222222");
+  assert.equal(donanRow[10], "UPDATED");
+
+  /* the failed student */
+  assert.equal(blogPages.has("9999999999999999999"), false);
+  assert.equal(cell(TAB, "U4"), "Deleted");
+  assert.equal(cell(TAB, "T4"), "");
+  assert.equal(cell(TAB, "V4"), "");
+  assert.equal(cell(TAB, "AB4"), "");
+  assert.equal(cell(TAB, "AC4"), "");
+  assert.equal(cell(TAB, "AE4"), "");
+  assert.equal(cell(TAB, "AD4"), "DELETED");
+  assert.equal(trashed[0], qrIds[1], "the QR picture of the deleted page went to the trash");
+  assert.equal(sheet["FOR BLOGGER"].find(r => r[5] === "nobody@gmail.com")[2], "Deleted");
+  const gone = sheet["BLOG UPDATES"].find(r => r[0] === "nobody@gmail.com");
+  assert.equal(gone[9], "Deleted");
+  assert.equal(gone[10], "DELETED");
+
+  /* a second run has nothing left to do */
+  const again = await post(m, { action: "blogger_run", deleteFailed: true, confirm: true });
+  assert.equal(again.status, 200);
+  assert.deepEqual(again.json.summary, { created: 0, updated: 0, unchanged: 3, deleted: 0, errors: 0 });
+  assert.deepEqual(again.json.results.map(r => [r.email, r.status]), [
+    ["castro.mpe@gmail.com", "NO CHANGE"], ["abo.khatrisse@gmail.com", "NO CHANGE"], ["donanrosemay@gmail.com", "NO CHANGE"]
+  ]);
+  assert.equal(again.json.skipped.map(s => s.email).join(), "nobody@gmail.com");
+  assert.equal(uploads.length, 5);
+});
+
+test("phase 3: the poster is the picture of the page, and it is opened to anyone with the link", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const links = await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }, { row: 5, posterUrl: POSTER }] });
+  assert.deepEqual(links.json.rows.map(r => [r.row, r.posterStatus]), [[2, "READY"], [5, "READY"]]);
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
+  });
+  const poster = driveFiles.find(f => f.id === "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF");
+  const PICTURE = "https://lh3.googleusercontent.com/d/1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF=w400";
+
+  const preview = await post(m, { action: "blogger_preview" });
+  assert.deepEqual(preview.json.items.map(i => [i.email, i.action, i.pictureFrom]), [
+    ["castro.mpe@gmail.com", "create", "poster"],
+    ["abo.khatrisse@gmail.com", "create", "2x2"],
+    ["nobody@gmail.com", "skip", ""],
+    ["donanrosemay@gmail.com", "update", "poster"]
+  ]);
+  assert.deepEqual(poster.permissions, [], "a preview opens nothing");
+
+  const res = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.results.map(r => [r.email, r.status, r.pictureFrom]), [
+    ["castro.mpe@gmail.com", "CREATED", "poster"],
+    ["abo.khatrisse@gmail.com", "CREATED", "2x2"],
+    ["donanrosemay@gmail.com", "UPDATED", "poster"]
+  ]);
+  assert.deepEqual(res.json.skipped.map(r => [r.email, r.action, r.pictureFrom]), [["nobody@gmail.com", "skip", ""]]);
+  assert.equal(pageFields("7000000000000000001").photo, PICTURE, "the new page shows the poster");
+  assert.equal(pageFields("2222222222222222222").photo, PICTURE, "the page that was there shows the poster");
+  assert.equal(pageFields("7000000000000000002").photo, "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w400", "without a poster the 2x2 picture is used");
+  assert.deepEqual(poster.permissions, [{ type: "anyone", role: "reader" }], "the poster was opened once");
+  assert.equal(sheet["BLOG UPDATES"].find(r => r[0] === "castro.mpe@gmail.com")[4], PICTURE);
+  assert.equal(sheet["BLOG UPDATES"].find(r => r[0] === "donanrosemay@gmail.com")[4], PICTURE);
+  assert.equal(sheet["BLOG UPDATES"].find(r => r[0] === "abo.khatrisse@gmail.com")[4], "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w400");
+
+  /* a poster that cannot be opened: the 2x2 picture is used, and the tab says so */
+  poster.trashed = true;
+  const again = await post(m, { action: "blogger_run", confirm: true });
+  assert.deepEqual(again.json.results.map(r => [r.email, r.status, r.pictureFrom]), [
+    ["castro.mpe@gmail.com", "UPDATED", "2x2"],
+    ["abo.khatrisse@gmail.com", "NO CHANGE", "2x2"],
+    ["donanrosemay@gmail.com", "UPDATED", "2x2"]
+  ]);
+  assert.deepEqual(again.json.skipped.map(r => r.email), ["nobody@gmail.com"]);
+  assert.ok(again.json.results[0].notes.includes("the poster could not be opened; the 2x2 picture is used"));
+  assert.equal(pageFields("7000000000000000001").photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400");
+  assert.equal(cell(TAB, "AA2"), "CHECK LINK");
+  assert.equal(cell(TAB, "W2"), POSTER, "the link is kept, so that it can be fixed");
+
+  /* the poster is there again, but it cannot be opened to everyone */
+  poster.trashed = false;
+  modes.share = "forbidden";
+  const third = await post(m, { action: "blogger_run", confirm: true });
+  assert.deepEqual(third.json.results.slice(0, 2).map(r => [r.email, r.status, r.pictureFrom]), [
+    ["castro.mpe@gmail.com", "UPDATED", "poster"],
+    ["abo.khatrisse@gmail.com", "NO CHANGE", "2x2"]
+  ]);
+  assert.ok(third.json.results[0].notes.includes("the poster could not be opened to everyone with the link; it may not show on the page"));
+  assert.equal(pageFields("7000000000000000001").photo, PICTURE);
+  assert.deepEqual(poster.permissions, [{ type: "anyone", role: "reader" }]);
+});
+
+test("phase 3: a student without a result is skipped, a page that is gone is made again, and publish makes the page live", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\n") });
+  sheet[TAB][1][19] = "3333333333333333333";   // a page that is no longer on the blog
+  const preview = await post(m, { action: "blogger_preview", publish: true });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.json.counts, { create: 2, update: 0, delete: 0, skip: 1 });
+  const [castro, abo, nobody] = preview.json.items;
+  assert.equal(castro.action, "create");
+  assert.equal(castro.status, "Published");
+  assert.ok(castro.notes.includes("the page the tab names is no longer on the blog; a new page is made"));
+  assert.equal(abo.status, "Published");
+  assert.deepEqual(nobody.notes, ["no result yet: upload the results first"]);
+
+  const res = await post(m, { action: "blogger_run", publish: true, confirm: true });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.summary, { created: 2, updated: 0, unchanged: 0, deleted: 0, errors: 0 });
+  assert.equal(blogPages.get("7000000000000000001").status, "LIVE");
+  assert.equal(cell(TAB, "U2"), "Published");
+  assert.equal(uploads.length, 2, "the QR pictures were made for the pages that were created");
+  assert.deepEqual(uploads.map(u => u.name), ["CASTRO.png", "ABO.png"]);
+  assert.equal(cell(TAB, "AE2"), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+});
+
+test("phase 3: a new page starts from the template page of the blog when one is configured", async () => {
+  blogPages.get("9999999999999999999").content = fx.TEMPLATE.replace("Member Profile", "Member Profile of the template");
+  const m = await withTab({ BLOGGER_TEMPLATE_PAGE_ID: "9999999999999999999" });
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\n") });
+  const res = await post(m, { action: "blogger_run", rows: [2], confirm: true });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.summary.created, 1);
+  const page = blogPages.get("7000000000000000001");
+  assert.match(page.content, /Member Profile of the template/);
+  assert.equal(pageFields("7000000000000000001").name, "MABELLE PRINCESS CASTRO");
+  assert.equal(pageFields("7000000000000000001").since, "December 15, 2026");
+});
+
+test("phase 3: a page that cannot be written is reported for that student alone", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\n") });
+  respond = (req, entry) => {
+    if (entry.method === "POST" && /\/blogger\/v3\/blogs\/.+\/pages$/.test(decodeURIComponent(req.url.split("?")[0]))) {
+      const title = entry.json.title || "";
+      if (/ABO/.test(title)) return { status: 500, body: { error: { code: 500, message: "Backend Error" } } };
+    }
+    return googleDefault(req, entry);
+  };
+  const res = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.summary, { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 1 });
+  const [castro, abo] = res.json.results;
+  assert.equal(castro.status, "CREATED");
+  assert.equal(abo.status, "ERROR: Backend Error");
+  assert.equal(cell(TAB, "T2"), "7000000000000000001");
+  assert.equal(cell(TAB, "T3"), "", "nothing is written for a page that was not made");
+});
+
+test("the connection check reads one thing per Google product and writes nothing", async () => {
+  const m = await signedIn();
+  const before = clone(sheet);
+  const res = await post(m, { action: "connection_check" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.sheets, { ok: true, identity: "user", rows: 10 });
+  assert.deepEqual(res.json.drive, { ok: true, identity: "user", files: 0 });
+  assert.deepEqual(res.json.blogger, { ok: true, name: "ACTI Passers", url: "https://www.acti-passers.com", pages: 7 });
+  assert.deepEqual(res.json.gmail, { ok: true, email: "management@actinst.com" });
+  assert.deepEqual(sheet, before);
+
+  modes.drive = "forbidden";
+  modes.blogger = "forbidden";
+  modes.gmail = "forbidden";
+  const refused = await post(m, { action: "connection_check" });
+  assert.equal(refused.json.sheets.ok, true);
+  assert.equal(refused.json.drive.ok, false);
+  assert.equal(refused.json.drive.code, "drive_forbidden");
+  assert.equal(refused.json.blogger.ok, false);
+  assert.equal(refused.json.blogger.code, "blogger_forbidden");
+  assert.equal(refused.json.gmail.ok, false);
+  assert.equal(refused.json.gmail.code, "gmail_forbidden");
 });

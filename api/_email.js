@@ -5,7 +5,7 @@
    from program to program, and from institute to institute, is written in
    square brackets in the template and replaced when the e-mail is made:
 
-     student    [Name] [Grade] [Exam Date]
+     student    [Name] [First Name] [Grade] [Exam Date]
      result     [Result]
      program    [Program] [Program Name] [Exam Name] [Designation]
                 [Forms Link] [Membership Email] [Application Subject]
@@ -197,6 +197,7 @@ const DEFAULT_PROGRAMS = [
 /* What can be written in square brackets, for the page. */
 const PLACEHOLDERS = [
   { name: "Name", group: "student" },
+  { name: "First Name", group: "student" },
   { name: "Grade", group: "student" },
   { name: "Exam Date", group: "student" },
   { name: "Result", group: "result" },
@@ -299,6 +300,7 @@ function valuesOf(ctx) {
   const institute = (ctx && ctx.institute) || {};
   return {
     NAME: student.name,
+    "FIRST NAME": student.firstName,
     GRADE: student.grade,
     "EXAM DATE": student.examDate,
     RESULT: ctx && ctx.result,

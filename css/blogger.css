@@ -67,3 +67,25 @@
 .bl-panel-note div { margin: 2px 0; }
 .bl-panel-note code { font-size: 0.68rem; background: #eef2f7; padding: 1px 4px; border-radius: 4px; }
 .bl-table td .bl-input { min-width: 0; max-width: 100%; }
+
+/* New Batch: the three steps */
+.bl-phases { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
+.bl-phase {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px;
+  border: 1px solid var(--line); border-radius: 999px; background: #fff;
+  color: var(--ink-dim); font-size: 0.74rem; font-weight: 600; font-family: inherit; cursor: pointer;
+}
+.bl-phase:hover { border-color: var(--teal); color: var(--ink); }
+.bl-phase.active { background: var(--teal); border-color: var(--teal); color: #fff; }
+.bl-phase.done { color: var(--teal-dark); border-color: var(--teal); }
+.bl-phase-n {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border-radius: 50%; background: #f1f5f9; color: var(--ink-dim); font-size: 0.68rem;
+}
+.bl-phase.active .bl-phase-n { background: rgba(255, 255, 255, 0.28); color: #fff; }
+.bl-phase.done .bl-phase-n { background: #f0fdfa; color: var(--teal-dark); }
+.bl-phase-arrow { color: var(--ink-dim); font-size: 0.8rem; }
+.bl-phase-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; }
+.bl-mail-body { margin-top: 2px; min-width: 160px; }
+.bl-mail-body summary { cursor: pointer; color: var(--teal-dark); font-size: 0.68rem; font-weight: 600; }
+.bl-mail-body .bl-email { margin-top: 6px; max-height: 260px; }
