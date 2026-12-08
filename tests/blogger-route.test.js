@@ -19,13 +19,14 @@ const fx = require("./blogger-fixture.js");
 const batch = require("./intake-fixture.js");
 const lib = require(path.join(__dirname, "..", "api/_blogger.js"));
 const intake = require(path.join(__dirname, "..", "api/_intake.js"));
+const email = require(path.join(__dirname, "..", "api/_email.js"));
 
 const ROOT = path.join(__dirname, "..");
 const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cc-blogger-test-"));
 process.chdir(WORK_DIR);
 
 const FILES = [
-  "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/_google.js", "api/_blogger.js", "api/_intake.js", "api/_xlsx.js", "api/blogger.js"
+  "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/_google.js", "api/_blogger.js", "api/_intake.js", "api/_email.js", "api/_xlsx.js", "api/blogger.js"
 ].map(p => path.join(ROOT, p));
 const ENV_KEYS = [
   "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE",
@@ -393,6 +394,8 @@ const lastLog = () => sheet.LOG[sheet.LOG.length - 1];
 const LIST = batch.LIST_CSV;
 const upload = (text, filename) => batch.upload(text, filename);
 const registrationCalls = () => calls.filter(c => c.url.includes(batch.REG_ID));
+const TAB = intake.INTAKE_TAB;
+const ADDED_AT = /^\w{3} \d{1,2}, \d{4} \d{1,2}:\d{2} (AM|PM)$/;
 
 test("checking a list looks every student up in the registration sheet and writes nothing", async () => {
   const m = await signedIn();
@@ -424,7 +427,7 @@ test("checking a list looks every student up in the registration sheet and write
   assert.deepEqual(nobody.warnings.filter(w => w.blocking).map(w => w.code), ["not_found", "no_photo"]);
   assert.equal(nobody.blocked, true);
 
-  assert.equal(sheet.INTAKE, undefined, "a check writes nothing to the workbook");
+  assert.equal(sheet[TAB], undefined, "a check writes nothing to the workbook");
   const reads = registrationCalls().filter(c => c.url.includes("/values/"))
     .map(c => decodeURIComponent(c.url.split("/values/")[1].split("?")[0]));
   assert.deepEqual(reads, ["'Mga Tugon sa Form 1'!A1:AZ10", "'Mga Tugon sa Form 1'!A1:P", "'Notes'!A1:AZ10"],
@@ -432,38 +435,43 @@ test("checking a list looks every student up in the registration sheet and write
   assert.ok(registrationCalls().every(c => c.auth === "Bearer user-token"), "the registration sheet is read as the connected account");
 });
 
-test("saving a list creates the INTAKE tab, writes the rows, and leaves a student who is already there alone", async () => {
+test("saving a list creates the FOR POSTER (THIS WEEK) tab, writes the rows, and leaves a student who is already there alone", async () => {
   const m = await signedIn();
   const before = await get(m, "?view=intake");
   assert.equal(before.status, 200);
   assert.equal(before.json.exists, false);
+  assert.equal(before.json.tab, "FOR POSTER (THIS WEEK)");
   assert.deepEqual(before.json.rows, []);
 
   const res = await post(m, { action: "intake_save", file: upload(LIST) });
   assert.equal(res.status, 200);
   assert.equal(res.json.created, true);
+  assert.equal(res.json.tab, TAB);
   assert.equal(res.json.saved, 3);
   assert.equal(res.json.firstRow, 2);
   assert.equal(res.json.lastRow, 4);
-  assert.deepEqual(sheet.INTAKE[0], intake.INTAKE_HEADERS);
-  assert.equal(sheet.INTAKE.length, 4);
-  assert.equal(cell("INTAKE", "A2"), "castro.mpe@gmail.com");
-  assert.equal(cell("INTAKE", "B2"), "Mabelle Princess");
-  assert.equal(cell("INTAKE", "C2"), "N/A");
-  assert.equal(cell("INTAKE", "D2"), "Castro");
-  assert.equal(cell("INTAKE", "E2"), "Mabelle Princess Castro");
-  assert.equal(cell("INTAKE", "G2"), "B.S. IN ACCOUNTANCY");
-  assert.equal(cell("INTAKE", "H2"), "Divine Word College of San Jose");
-  assert.equal(cell("INTAKE", "J2"), "https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
-  assert.equal(cell("INTAKE", "K2"), "YES");
-  assert.equal(cell("INTAKE", "M2"), "NCB");
-  assert.equal(cell("INTAKE", "N2"), "153");
-  assert.match(cell("INTAKE", "O2"), /^\w{3} \d{1,2}, \d{4} \d{1,2}:\d{2} (AM|PM)$/);
-  assert.equal(cell("INTAKE", "P2"), "actinst.admin@gmail.com");
-  assert.equal(cell("INTAKE", "J3"), "https://drive.google.com/file/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy/view");
-  assert.equal(cell("INTAKE", "A4"), "nobody@gmail.com");
-  assert.equal(lastLog()[2], "INTAKE");
-  assert.match(lastLog()[3], /3 students saved to INTAKE \(list\.csv\)/);
+  assert.deepEqual(sheet[TAB][0], intake.INTAKE_HEADERS);
+  assert.equal(sheet[TAB].length, 4);
+  assert.equal(cell(TAB, "A2"), "castro.mpe@gmail.com");
+  assert.equal(cell(TAB, "B2"), "Mabelle Princess");
+  assert.equal(cell(TAB, "C2"), "N/A");
+  assert.equal(cell(TAB, "D2"), "Castro");
+  assert.equal(cell(TAB, "E2"), "Mabelle Princess Castro");
+  assert.equal(cell(TAB, "G2"), "B.S. IN ACCOUNTANCY");
+  assert.equal(cell(TAB, "H2"), "Divine Word College of San Jose");
+  assert.equal(cell(TAB, "J2"), "https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
+  assert.equal(cell(TAB, "K2"), "YES");
+  assert.equal(cell(TAB, "M2"), "NCB");
+  assert.equal(cell(TAB, "N2"), "153");
+  assert.equal(cell(TAB, "O2"), "", "the list has no exam date");
+  assert.equal(cell(TAB, "P2"), "", "the list has no week");
+  assert.match(cell(TAB, "Q2"), ADDED_AT);
+  assert.equal(cell(TAB, "R2"), "actinst.admin@gmail.com");
+  assert.equal(cell(TAB, "S2"), "", "the state columns of a new row are empty");
+  assert.equal(cell(TAB, "J3"), "https://drive.google.com/file/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy/view");
+  assert.equal(cell(TAB, "A4"), "nobody@gmail.com");
+  assert.equal(lastLog()[2], "NEW BATCH");
+  assert.match(lastLog()[3], /3 students saved to FOR POSTER \(THIS WEEK\) \(list\.csv\)/);
   assert.equal((await audit(m)).some(a => a.action === "blogger_intake_save"), true);
 
   const again = await post(m, { action: "intake_save", file: upload(LIST) });
@@ -471,12 +479,13 @@ test("saving a list creates the INTAKE tab, writes the rows, and leaves a studen
   assert.equal(again.json.created, false);
   assert.equal(again.json.saved, 0);
   assert.equal(again.json.skipped.length, 3);
-  assert.equal(again.json.skipped[0].reason, "already in INTAKE");
-  assert.equal(sheet.INTAKE.length, 4, "nothing was written a second time");
-  assert.equal(sheet.LOG.filter(r => r[2] === "INTAKE").length, 1);
+  assert.equal(again.json.skipped[0].reason, "already in FOR POSTER (THIS WEEK)");
+  assert.equal(sheet[TAB].length, 4, "nothing was written a second time");
+  assert.equal(sheet.LOG.filter(r => r[2] === "NEW BATCH").length, 1);
 
   const view = await get(m, "?view=intake");
   assert.equal(view.json.exists, true);
+  assert.equal(view.json.tab, TAB);
   assert.equal(view.json.total, 3);
   assert.equal(view.json.ready, 2);
   assert.equal(view.json.blocked, 1);
@@ -484,6 +493,19 @@ test("saving a list creates the INTAKE tab, writes the rows, and leaves a studen
   assert.equal(view.json.rows[2].displayName, "MABELLE PRINCESS CASTRO");
   assert.equal(view.json.rows[2].addedBy, "actinst.admin@gmail.com");
   assert.deepEqual(view.json.rows[0].warnings.filter(w => w.blocking).map(w => w.code), ["no_photo"]);
+});
+
+test("EXAM DATE and WEEK of the list are saved in the columns the tab already has", async () => {
+  const m = await signedIn();
+  const file = upload("SOURCE EMAIL,PROGRAM,BATCH,EXAM DATE,WEEK\ncastro.mpe@gmail.com,NCB,153,\"November 29, 2026\",48\n");
+  const res = await post(m, { action: "intake_save", file });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.saved, 1);
+  assert.equal(cell(TAB, "O2"), "November 29, 2026");
+  assert.equal(cell(TAB, "P2"), "48");
+  const view = await get(m, "?view=intake");
+  assert.equal(view.json.rows[0].examDate, "November 29, 2026");
+  assert.equal(view.json.rows[0].week, "48");
 });
 
 test("a list that is not a list is refused before the registration sheet is opened", async () => {
@@ -502,7 +524,7 @@ test("a list that is not a list is refused before the registration sheet is open
   assert.equal(broken.status, 400);
   assert.equal(broken.json.code, "bad_file");
   assert.equal(registrationCalls().length, 0);
-  assert.equal(sheet.INTAKE, undefined);
+  assert.equal(sheet[TAB], undefined);
 });
 
 test("an Excel list with only the e-mail works; the program and batch typed on the page fill the blanks", async () => {
@@ -542,24 +564,268 @@ test("a registration sheet that is not shared says so, and another one can be gi
   assert.equal(missing.status, 403, "an unknown workbook is not shared");
 });
 
-test("an INTAKE tab that was made by hand gets the columns it lacks", async () => {
+test("the FOR POSTER (THIS WEEK) tab that is already in the workbook keeps its columns and gets the ones it lacks", async () => {
   const m = await signedIn();
-  sheet.INTAKE = [
-    [...intake.LIST_HEADERS, "ADDED AT", "ADDED BY"],
-    ["old.entry@gmail.com", "Old", "", "Entry", "Old Entry", "", "", "", "", "", "YES", "", "NCB", "150", "Dec 1, 2026", "someone@acti.ph"]
+  sheet[TAB] = [
+    [...intake.LIST_HEADERS, "EXAM DATE", "WEEK"],
+    ["old.entry@gmail.com", "Old", "", "Entry", "Old Entry", "", "", "", "", "", "YES", "", "NCB", "150", "Dec 1, 2026", "48"]
   ];
-  grids.INTAKE = { rowCount: 1000, columnCount: 16 };
+  grids[TAB] = { rowCount: 1000, columnCount: 16 };
   const res = await post(m, { action: "intake_save", file: upload("SOURCE EMAIL,PROGRAM,BATCH\ncastro.mpe@gmail.com,NCB,153\n") });
   assert.equal(res.status, 200);
   assert.equal(res.json.created, false);
   assert.equal(res.json.saved, 1);
   assert.equal(res.json.firstRow, 3);
-  assert.deepEqual(sheet.INTAKE[0], intake.INTAKE_HEADERS, "the missing headers were added after the old ones");
-  assert.equal(cell("INTAKE", "A2"), "old.entry@gmail.com", "the row that was already there is untouched");
-  assert.equal(cell("INTAKE", "P2"), "someone@acti.ph");
-  assert.equal(cell("INTAKE", "A3"), "castro.mpe@gmail.com");
-  assert.equal(cell("INTAKE", "B3"), "Mabelle Princess");
-  assert.deepEqual(grids.INTAKE, { rowCount: 1000, columnCount: 32 });
+  assert.deepEqual(sheet[TAB][0], intake.INTAKE_HEADERS, "the missing headers were added after the old ones");
+  assert.deepEqual(sheet[TAB][0].slice(0, 16), [...intake.LIST_HEADERS, "EXAM DATE", "WEEK"], "the headers of the tab were not moved");
+  assert.equal(cell(TAB, "A2"), "old.entry@gmail.com", "the row that was already there is untouched");
+  assert.equal(cell(TAB, "O2"), "Dec 1, 2026");
+  assert.equal(cell(TAB, "P2"), "48");
+  assert.equal(cell(TAB, "Q2"), "");
+  assert.equal(cell(TAB, "A3"), "castro.mpe@gmail.com");
+  assert.equal(cell(TAB, "B3"), "Mabelle Princess");
+  assert.equal(cell(TAB, "N3"), "153");
+  assert.equal(cell(TAB, "O3"), "", "the columns of the tab are written in the order of its headers");
+  assert.match(cell(TAB, "Q3"), ADDED_AT);
+  assert.equal(cell(TAB, "R3"), "actinst.admin@gmail.com");
+  assert.deepEqual(grids[TAB], { rowCount: 1000, columnCount: 34 });
+
+  const view = await get(m, "?view=intake");
+  assert.equal(view.json.total, 2);
+  assert.equal(view.json.rows[1].examDate, "Dec 1, 2026");
+  assert.equal(view.json.rows[0].examDate, "");
+});
+
+/* ---------- the exam-result e-mails ---------- */
+
+const ET = email.TABS.template;
+const EP = email.TABS.programs;
+const EI = email.TABS.institutes;
+const PROGRAM_ROW = (program) => email.PROGRAM_FIELDS.map(f => program[f.key] || "");
+
+test("the e-mail tabs are not in the workbook yet: the standard text is shown, and nothing is written", async () => {
+  const m = await signedIn();
+  const res = await get(m, "?view=emails");
+  assert.equal(res.status, 200);
+  assert.equal(res.json.exists, false);
+  assert.deepEqual(res.json.tabs, { template: false, programs: false, institutes: false });
+  assert.deepEqual(res.json.tabNames, { template: "EMAIL TEMPLATE", programs: "EMAIL PROGRAMS", institutes: "EMAIL INSTITUTES" });
+  assert.equal(res.json.template.passed.subject, "Exam Result — [Program] (PASSED)");
+  assert.match(res.json.template.failed.body, /\[Grade\]/);
+  assert.equal(res.json.programs.length, 11);
+  assert.equal(res.json.programs[0].program, "NCB");
+  assert.equal(res.json.institutes.length, 5);
+  assert.ok(res.json.placeholders.some(p => p.name === "Name"));
+  assert.equal(sheet[ET], undefined);
+  assert.equal(sheet["EMAIL TEMPLATES"], undefined, "the old per-program tab is not touched");
+});
+
+test("creating the e-mail tabs writes the headers and the standard text once", async () => {
+  const m = await signedIn();
+  sheet["EMAIL TEMPLATES"] = [["PROGRAM", "RESULT", "SUBJECT", "BODY"], ["NCB", "PASSED", "old", "old body"]];
+  const res = await post(m, { action: "email_setup" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.created, [ET, EP, EI]);
+  assert.equal(res.json.exists, true);
+  assert.deepEqual(sheet[ET][0], ["RESULT", "SUBJECT", "BODY"]);
+  assert.deepEqual(sheet[ET].slice(1).map(r => r[0]), ["PASSED", "FAILED"]);
+  assert.deepEqual(sheet[EP][0], email.PROGRAM_HEADERS);
+  assert.equal(sheet[EP].length, 12);
+  assert.deepEqual(sheet[EI][0], email.INSTITUTE_HEADERS);
+  assert.equal(sheet[EI].length, 6);
+  assert.equal(sheet[EI][2][0], "IAT");
+  assert.equal(sheet[EI][2][4], "2000 5750 7143");
+  assert.deepEqual(sheet["EMAIL TEMPLATES"][1], ["NCB", "PASSED", "old", "old body"], "the old tab is left as it is");
+  assert.equal(lastLog()[2], "EMAIL TEMPLATES");
+
+  const before = clone(sheet[EP]);
+  const again = await post(m, { action: "email_setup" });
+  assert.deepEqual(again.json.created, []);
+  assert.deepEqual(sheet[EP], before, "a tab that exists is not written again");
+  assert.equal(sheet.LOG.filter(r => r[2] === "EMAIL TEMPLATES").length, 1);
+});
+
+test("the preview is the e-mail of one program: the placeholders are filled from the program and its institute", async () => {
+  const m = await signedIn();
+  const ncb = await post(m, { action: "email_preview", program: "ncb", name: "Juan Dela Cruz", grade: "88%", examDate: "November 29, 2026" });
+  assert.equal(ncb.status, 200);
+  assert.equal(ncb.json.program, "NCB");
+  assert.equal(ncb.json.institute, "NCBI");
+  assert.equal(ncb.json.passed.subject, "Exam Result — NCB (PASSED)");
+  assert.deepEqual(ncb.json.passed.missing, []);
+  assert.deepEqual(ncb.json.passed.unknown, []);
+  const body = ncb.json.passed.body;
+  assert.match(body, /^Dear Juan Dela Cruz,/);
+  assert.match(body, /passed the National Bookkeeping Examination with an overall rate including your quizzes and final examination of 88% conducted last November 29, 2026\./);
+  assert.match(body, /NCB Designation awarded by the National Certified Bookkeepers Institute/);
+  assert.match(body, /Account Number: 2000 5657 3398/);
+  assert.match(body, /ncbi\.membership@acti\.ph with the subject line NCBI MEMBERSHIP APPLICATION/);
+  assert.doesNotMatch(body, /\[/);
+  assert.doesNotMatch(body, /FB Group/, "NCB has no Facebook group, so that line is left out");
+  assert.match(ncb.json.failed.body, /did not pass the National Bookkeeping Examination held on November 29, 2026/);
+  assert.match(ncb.json.failed.body, /overall grade of 88% was below the required passing grade of 75%/);
+  assert.match(ncb.json.failed.body, /Account Number: 1231 0014 64/);
+
+  const ctp = await post(m, { action: "email_preview", program: "CTP", name: "Ana", grade: "90", examDate: "Dec 1, 2026" });
+  assert.match(ctp.json.passed.body, /join our CTP FB Group.*facebook\.com\/groups\/1805878252929333/);
+  assert.match(ctp.json.passed.body, /Account Number: 2000 6868 6287/);
+
+  const cfas = await post(m, { action: "email_preview", program: "CFAS", name: "Ana", grade: "90", examDate: "Dec 1, 2026" });
+  assert.deepEqual(cfas.json.passed.missing, ["Forms Link", "Membership Email", "Application Subject"],
+    "what the document does not say for CFAS is named, not guessed");
+  assert.match(cfas.json.passed.body, /Account Number: 2000 5750 7143/, "CFAS uses the bank account of CFMA");
+
+  const unknown = await post(m, { action: "email_preview", program: "XYZ" });
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.json.code, "unknown_program");
+  assert.equal(sheet[ET], undefined, "a preview writes nothing");
+});
+
+test("the preview uses the text typed on the page, and tells what is not a placeholder", async () => {
+  const m = await signedIn();
+  const res = await post(m, {
+    action: "email_preview", program: "NCB", name: "Ana", grade: "81", examDate: "Dec 1, 2026",
+    drafts: { PASSED: { subject: "You passed, [Name]", body: "Dear [Name],\n\nYour [Program] result is [Grade].\nSee [Result Slip].\n[FB Group]\nJoin note\n\nBye" } }
+  });
+  assert.equal(res.json.passed.subject, "You passed, Ana");
+  assert.equal(res.json.passed.body, "Dear Ana,\n\nYour NCB result is 81.\nSee [Result Slip].\n\nBye",
+    "NCB has no Facebook group, so that block is left out");
+  assert.deepEqual(res.json.passed.unknown, ["Result Slip"]);
+  assert.deepEqual(res.json.passed.missing, []);
+  assert.equal(res.json.failed.subject, "Exam Result — NCB (FAILED)", "the FAILED text was not typed, so the saved one is used");
+});
+
+test("saving the template changes the one text every program uses", async () => {
+  const m = await signedIn();
+  const res = await post(m, { action: "email_template_save", result: "passed", subject: "Exam Result — [Program] (PASSED) ", body: "Dear [Name],\r\n\r\nYou passed.\r\n" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.row, 2, "the tab was created with the standard text, then the PASSED row was replaced");
+  assert.equal(cell(ET, "A2"), "PASSED");
+  assert.equal(cell(ET, "B2"), "Exam Result — [Program] (PASSED)");
+  assert.equal(cell(ET, "C2"), "Dear [Name],\n\nYou passed.");
+  assert.equal(lastLog()[2], "EMAIL TEMPLATE");
+
+  const failed = await post(m, { action: "email_template_save", result: "FAILED", subject: "Exam Result — [Program] (FAILED)", body: "Dear [Name],\n\nTry again." });
+  assert.equal(failed.json.row, 3);
+
+  const again = await post(m, { action: "email_template_save", result: "PASSED", subject: "Passed: [Program]", body: "Dear [Name],\n\nCongratulations." });
+  assert.equal(again.json.created, false);
+  assert.equal(again.json.row, 2);
+  assert.equal(sheet[ET].length, 3, "the PASSED row was changed, not added");
+  assert.equal(cell(ET, "B2"), "Passed: [Program]");
+
+  const view = await get(m, "?view=emails");
+  assert.deepEqual(view.json.tabs, { template: true, programs: false, institutes: false });
+  assert.equal(view.json.template.passed.subject, "Passed: [Program]");
+  assert.equal(view.json.template.failed.body, "Dear [Name],\n\nTry again.");
+  const preview = await post(m, { action: "email_preview", program: "CBLP", name: "Ana", grade: "80", examDate: "Dec 1, 2026" });
+  assert.equal(preview.json.passed.subject, "Passed: CBLP");
+  assert.equal(preview.json.passed.body, "Dear Ana,\n\nCongratulations.");
+
+  for (const bad of [
+    { action: "email_template_save", result: "PASSED", subject: "", body: "x" },
+    { action: "email_template_save", result: "PASSED", subject: "x", body: "   " },
+    { action: "email_template_save", result: "DONE", subject: "x", body: "y" }
+  ]) {
+    const out = await post(m, bad);
+    assert.equal(out.status, 400);
+    assert.ok(["empty_template", "invalid_result"].includes(out.json.code));
+  }
+  assert.equal(cell(ET, "B2"), "Passed: [Program]", "a refused save changes nothing");
+});
+
+test("a program is saved in its row; an institute that is not listed is refused", async () => {
+  const m = await signedIn();
+  const ncb = email.DEFAULT_PROGRAMS.find(p => p.program === "NCB");
+  const changed = await post(m, { action: "email_program_save", program: { ...ncb, membershipEmail: "membership@ncbi.ph", formsLink: "" } });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.json.created, false);
+  assert.equal(changed.json.row, 2);
+  assert.equal(cell(EP, "G2"), "membership@ncbi.ph");
+  assert.equal(cell(EP, "F2"), "", "a link that was removed stays removed");
+  assert.equal(cell(EP, "B2"), ncb.programName, "the other columns were not touched");
+  assert.equal(sheet[EP].length, 12);
+
+  const added = await post(m, { action: "email_program_save", program: { program: "cfa", programName: "Certified Fraud Auditor", institute: "NCBI" } });
+  assert.equal(added.status, 200);
+  assert.equal(added.json.created, true);
+  assert.equal(added.json.row, 13);
+  assert.deepEqual(sheet[EP][12].slice(0, 5), ["CFA", "Certified Fraud Auditor", "", "", "NCBI"]);
+  assert.equal(lastLog()[2], "EMAIL PROGRAM");
+
+  const unknownInstitute = await post(m, { action: "email_program_save", program: { program: "CFA", programName: "Certified Fraud Auditor", institute: "NOPE" } });
+  assert.equal(unknownInstitute.status, 409);
+  assert.equal(unknownInstitute.json.code, "unknown_institute");
+  assert.match(unknownInstitute.json.error, /EMAIL INSTITUTES/);
+  const noName = await post(m, { action: "email_program_save", program: { program: "CFA", institute: "NCBI" } });
+  assert.equal(noName.status, 400);
+  const noInstitute = await post(m, { action: "email_program_save", program: { program: "CFA", programName: "Certified Fraud Auditor" } });
+  assert.equal(noInstitute.status, 400);
+  assert.equal(sheet[EP].length, 13);
+
+  const preview = await post(m, { action: "email_preview", program: "NCB", name: "Ana", grade: "80", examDate: "Dec 1, 2026" });
+  assert.match(preview.json.passed.body, /membership@ncbi\.ph with the subject line NCBI MEMBERSHIP APPLICATION/);
+  assert.deepEqual(preview.json.passed.missing, ["Forms Link"]);
+});
+
+test("an institute is saved in its row, and every program of that institute uses its bank account", async () => {
+  const m = await signedIn();
+  const iat = email.DEFAULT_INSTITUTES.find(i => i.institute === "IAT");
+  const changed = await post(m, { action: "email_institute_save", institute: { ...iat, accountNumber: "2000 5750 0000" } });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.json.row, 3);
+  assert.equal(cell(EI, "E3"), "2000 5750 0000");
+  assert.equal(sheet[EI].length, 6);
+
+  const added = await post(m, { action: "email_institute_save", institute: { institute: "new", instituteName: "New Institute, Inc.", bankName: "EastWest Bank", accountName: "New Institute Inc.", accountNumber: "2000 0000 0000" } });
+  assert.equal(added.json.created, true);
+  assert.equal(added.json.row, 7);
+  assert.equal(cell(EI, "A7"), "NEW");
+  const bad = await post(m, { action: "email_institute_save", institute: { institute: "NEW" } });
+  assert.equal(bad.status, 400);
+
+  for (const code of ["CFMA", "CFAS", "CPS", "CFRS"]) {
+    const preview = await post(m, { action: "email_preview", program: code, name: "Ana", grade: "80", examDate: "Dec 1, 2026" });
+    assert.match(preview.json.passed.body, /Account Number: 2000 5750 0000/, code);
+  }
+  const ncb = await post(m, { action: "email_preview", program: "NCB", name: "Ana", grade: "80", examDate: "Dec 1, 2026" });
+  assert.match(ncb.json.passed.body, /Account Number: 2000 5657 3398/);
+});
+
+test("e-mail tabs that were made by hand keep what they have and get the columns they lack", async () => {
+  const m = await signedIn();
+  sheet[ET] = [["RESULT", "SUBJECT", "BODY"], ["PASSED", "Old subject", "Old body"]];
+  sheet[EP] = [["PROGRAM", "EXAM NAME"]];
+  grids[EP] = { rowCount: 100, columnCount: 2 };
+  const res = await post(m, { action: "email_setup" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.created, [EI]);
+  assert.deepEqual(sheet[ET][1], ["PASSED", "Old subject", "Old body"], "the text that is already there is not replaced");
+  assert.deepEqual(sheet[EP][0].slice(0, 2), ["PROGRAM", "EXAM NAME"], "the headers of the tab were not moved");
+  assert.equal(sheet[EP][0].length, 9);
+  assert.deepEqual([...new Set(sheet[EP][0])].sort(), [...email.PROGRAM_HEADERS].sort());
+  assert.deepEqual(grids[EP], { rowCount: 100, columnCount: 9 });
+
+  const view = await get(m, "?view=emails");
+  assert.equal(view.json.exists, true);
+  assert.equal(view.json.template.passed.subject, "Old subject");
+  assert.equal(view.json.template.failed.subject, "", "there is no FAILED row yet");
+  assert.equal(view.json.programs.length, 0);
+  assert.equal(view.json.institutes.length, 5);
+
+  const failed = await post(m, { action: "email_template_save", result: "FAILED", subject: "Exam Result — [Program] (FAILED)", body: "Dear [Name],\n\nTry again." });
+  assert.equal(failed.json.created, true);
+  assert.equal(failed.json.row, 3);
+
+  const ncb = email.DEFAULT_PROGRAMS.find(p => p.program === "NCB");
+  const saved = await post(m, { action: "email_program_save", program: ncb });
+  assert.equal(saved.json.row, 2);
+  assert.deepEqual(sheet[EP][1], ["NCB", ncb.examName, ncb.programName, ncb.designation, ncb.institute, ncb.formsLink, ncb.membershipEmail, ncb.applicationSubject, ncb.fbGroupLink],
+    "every cell is written in the column of its own header");
+  const preview = await post(m, { action: "email_preview", program: "NCB", name: "Ana", grade: "80", examDate: "Dec 1, 2026" });
+  assert.equal(preview.json.institute, "NCBI");
+  assert.equal(preview.json.passed.body, "Old body", "the text of the tab is used as it is");
+  assert.equal(preview.json.failed.body, "Dear Ana,\n\nTry again.");
 });
 
 /* ---------- who may use it ---------- */

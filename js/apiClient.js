@@ -217,9 +217,14 @@ export class ApiClient {
     return apiFetch("/api/blogger?view=pages&q=" + encodeURIComponent(query || ""));
   }
 
-  /* Blogger Automation: the INTAKE tab (the list of a new batch) */
+  /* Blogger Automation: the FOR POSTER (THIS WEEK) tab (the list of a new batch) */
   async bloggerIntake() {
     return apiFetch("/api/blogger?view=intake");
+  }
+
+  /* Blogger Automation: the exam-result e-mail template, the programs and the institutes */
+  async bloggerEmails() {
+    return apiFetch("/api/blogger?view=emails");
   }
 
   /* Blogger Automation: update pages, passwords, dates, pictures */

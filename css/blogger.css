@@ -47,3 +47,23 @@
 .bl-steps { margin: 0; padding-left: 18px; font-size: 0.76rem; line-height: 1.6; }
 .bl-examples { font-size: 0.74rem; color: var(--ink-dim); }
 .bl-editing { background: #f0fdfa; }
+
+/* Email Templates */
+.bl-wide { width: 100%; box-sizing: border-box; }
+.bl-label { display: block; margin: 8px 0 3px; font-size: 0.64rem; font-weight: 600; color: var(--ink-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.bl-textarea {
+  width: 100%; box-sizing: border-box; min-height: 260px; padding: 8px 10px;
+  border: 1px solid #cbd5e1; border-radius: 7px; font-size: 0.72rem; line-height: 1.5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); background: #fff; resize: vertical;
+}
+.bl-textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(14, 144, 162, 0.15); outline: none; }
+.bl-email {
+  margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.68rem; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 460px; overflow-y: auto; color: var(--ink);
+}
+.bl-email-subject { margin-bottom: 6px; font-size: 0.74rem; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.bl-email-edit { min-width: 0; }
+.bl-panel-note div { margin: 2px 0; }
+.bl-panel-note code { font-size: 0.68rem; background: #eef2f7; padding: 1px 4px; border-radius: 4px; }
+.bl-table td .bl-input { min-width: 0; max-width: 100%; }

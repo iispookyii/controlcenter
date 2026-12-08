@@ -222,7 +222,7 @@ test("a Drive link or a Sheets link gives its id", () => {
 
 /* ---------- the INTAKE tab ---------- */
 
-test("the INTAKE tab is read back by its headers", () => {
+test("the FOR POSTER (THIS WEEK) tab is read back by its headers", () => {
   const line = (cells) => intake.INTAKE_HEADERS.map(h => (cells[h] === undefined ? "" : cells[h]));
   const values = [
     intake.INTAKE_HEADERS,
@@ -238,15 +238,20 @@ test("the INTAKE tab is read back by its headers", () => {
   ];
   const parsed = intake.parseIntake(values);
   assert.equal(parsed.rows.length, 2, "the empty row is skipped");
-  assert.equal(intake.INTAKE_HEADERS.length, 32);
+  assert.equal(intake.INTAKE_TAB, "FOR POSTER (THIS WEEK)");
+  assert.equal(intake.INTAKE_HEADERS.length, 34);
+  assert.deepEqual(intake.INTAKE_HEADERS.slice(12, 18), ["PROGRAM", "BATCH", "EXAM DATE", "WEEK", "ADDED AT", "ADDED BY"]);
   assert.equal(parsed.columns.sourceEmail, 0);
   assert.equal(parsed.columns.photo, 9);
-  assert.equal(parsed.columns.addedAt, 14);
-  assert.equal(parsed.columns.titleName, 16);
-  assert.equal(parsed.columns.posterFileId, 21);
-  assert.equal(parsed.columns.posterFileName, 22);
-  assert.equal(parsed.columns.posterFolderId, 23);
-  assert.equal(parsed.columns.emailAt, 31);
+  assert.equal(parsed.columns.examDate, 14);
+  assert.equal(parsed.columns.week, 15);
+  assert.equal(parsed.columns.addedAt, 16);
+  assert.equal(parsed.columns.addedBy, 17);
+  assert.equal(parsed.columns.titleName, 18);
+  assert.equal(parsed.columns.posterFileId, 23);
+  assert.equal(parsed.columns.posterFileName, 24);
+  assert.equal(parsed.columns.posterFolderId, 25);
+  assert.equal(parsed.columns.emailAt, 33);
   const [castro, nobody] = parsed.rows;
   assert.equal(castro.row, 2);
   assert.equal(castro.addedBy, "management@actinst.com");
@@ -268,7 +273,45 @@ test("the same student is the same e-mail, program and batch", () => {
   assert.equal(intake.intakeKey(a), intake.intakeKey({ sourceEmail: "castro.mpe@gmail.com ", program: "NCB", batch: " 153" }));
   assert.notEqual(intake.intakeKey(a), intake.intakeKey({ ...a, batch: "154" }));
   const values = intake.intakeValues({ sourceEmail: "a@b.co", firstName: "Juan", lastName: "Cruz", program: "NCB", batch: 153 }, "Dec 8, 2026 4:15 PM", "x@y.z");
-  assert.equal(values.length, 16);
+  assert.equal(values.length, 18);
   assert.deepEqual(values.slice(0, 4), ["a@b.co", "Juan", "", "Cruz"]);
-  assert.deepEqual(values.slice(12), ["NCB", "153", "Dec 8, 2026 4:15 PM", "x@y.z"]);
+  assert.deepEqual(values.slice(12), ["NCB", "153", "", "", "Dec 8, 2026 4:15 PM", "x@y.z"]);
+});
+
+test("EXAM DATE and WEEK of the list are kept when the list has them", () => {
+  const list = intake.listFromRows([
+    ["SOURCE EMAIL", "PROGRAM", "BATCH", "EXAM DATE", "WEEK", "NOTES"],
+    ["a@b.co", "NCB", "153", "November 29, 2026", "48", "x"],
+    ["c@d.co", "NCB", "153", "", "", ""]
+  ]);
+  assert.deepEqual(list.fields, { sourceEmail: 0, program: 1, batch: 2, remarks: 5 });
+  assert.equal(list.rows[0].examDate, "November 29, 2026");
+  assert.equal(list.rows[0].week, "48");
+  assert.equal(list.rows[1].examDate, "", "a list without them gives empty cells, not an error");
+  assert.equal(list.rows[1].week, "");
+  assert.equal(intake.intakeValues(list.rows[0], "Dec 8, 2026 4:15 PM", "x@y.z").slice(14, 16).join("|"), "November 29, 2026|48");
+
+  const heads = [...intake.LIST_HEADERS, "EXAM DATE", "WEEK"];
+  const parsed = intake.parseIntake([heads, ["a@b.co", "Juan", "", "Cruz", "Juan Cruz", "", "", "", "", "", "YES", "", "NCB", "153", "November 29, 2026", "48"]]);
+  assert.equal(parsed.columns.examDate, 14);
+  assert.equal(parsed.columns.week, 15);
+  assert.equal(parsed.columns.addedAt, -1, "a tab without the bookkeeping columns still reads");
+  assert.equal(parsed.rows[0].examDate, "November 29, 2026");
+  assert.equal(parsed.rows[0].week, "48");
+  assert.equal(parsed.rows[0].addedAt, "");
+});
+
+test("a new row is written in the order of the tab's own headers", () => {
+  const student = { sourceEmail: "a@b.co", firstName: "Juan", lastName: "Cruz", program: "NCB", batch: "153", examDate: "November 29, 2026", week: "48" };
+  const asTab = intake.intakeRowValues([...intake.LIST_HEADERS, "EXAM DATE", "WEEK"], student, "Dec 8, 2026 4:15 PM", "x@y.z");
+  assert.equal(asTab.length, 16, "the columns the tab does not have are not written");
+  assert.deepEqual(asTab.slice(12), ["NCB", "153", "November 29, 2026", "48"]);
+
+  const full = intake.intakeRowValues(intake.INTAKE_HEADERS, student, "Dec 8, 2026 4:15 PM", "x@y.z");
+  assert.equal(full.length, 18, "the state columns of a new row are empty, so they are not written");
+  assert.deepEqual(full.slice(12, 18), ["NCB", "153", "November 29, 2026", "48", "Dec 8, 2026 4:15 PM", "x@y.z"]);
+
+  const other = intake.intakeRowValues(["SOURCE EMAIL", "SOMETHING ELSE", "LAST NAME", "PROGRAM", "REMARKS", "ADDED BY"], student, "Dec 8, 2026 4:15 PM", "x@y.z");
+  assert.deepEqual(other, ["a@b.co", "", "Cruz", "NCB", "", "x@y.z"]);
+  assert.deepEqual(intake.intakeRowValues([], student, "Dec 8, 2026 4:15 PM", "x@y.z"), []);
 });

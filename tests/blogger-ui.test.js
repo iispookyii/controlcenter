@@ -97,8 +97,12 @@ function load(options) {
       },
       bloggerPages: async (q) => ({ total: 8, found: 1, pages: [{ title: "HANNY JOY R. AGUILA, CBLP", program: "CBLP", pageStatus: "Published", email: "hannyaguila07@gmail.com", url: "https://www.acti-passers.com/p/hanny-joy-r-aguila-cblp.html" }] }),
       bloggerIntake: async () => {
-        if (opts.intakeFails) throw new Error("The INTAKE tab could not be read.");
-        return opts.intake || { ok: true, exists: false, tab: "INTAKE", total: 0, ready: 0, blocked: 0, rows: [] };
+        if (opts.intakeFails) throw new Error("The FOR POSTER (THIS WEEK) tab could not be read.");
+        return opts.intake || { ok: true, exists: false, tab: "FOR POSTER (THIS WEEK)", total: 0, ready: 0, blocked: 0, rows: [] };
+      },
+      bloggerEmails: async () => {
+        if (opts.emailsFails) throw new Error("The e-mail tabs could not be read.");
+        return opts.emails || EMAILS;
       }
     }
   };
@@ -133,12 +137,12 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 /* ---------- the page ---------- */
 
-test("the page opens on Overview with the ten tabs and the numbers of the workbook", async () => {
+test("the page opens on Overview with the eleven tabs and the numbers of the workbook", async () => {
   const t = load();
   await t.api.mount(t.root, t.deps);
   await settle();
   const html = t.root.innerHTML;
-  for (const label of ["Overview", "New Batch", "Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts", "Setup"]) {
+  for (const label of ["Overview", "New Batch", "Email Templates", "Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts", "Setup"]) {
     assert.ok(html.includes(">" + label + "<") || html.includes("<span>" + label + "</span>"), label);
   }
   assert.match(html, /Blogger Automation/);
@@ -193,7 +197,7 @@ const CHECK = {
       warnings: [{ code: "not_found", text: "Not in the registration sheet", blocking: true }, { code: "no_photo", text: "No 2x2 picture", blocking: true }] }
   ]
 };
-const SAVED = { ...CHECK, dryRun: false, created: true, saved: 3, firstRow: 2, lastRow: 4, skipped: [] };
+const SAVED = { ...CHECK, dryRun: false, created: true, tab: "FOR POSTER (THIS WEEK)", saved: 3, firstRow: 2, lastRow: 4, skipped: [] };
 const reply = (payload) => (payload.action === "intake_save" ? SAVED : CHECK);
 
 test("New Batch: a file is checked first, and only a confirmed list is saved", async () => {
@@ -202,7 +206,7 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   await settle();
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
-  assert.match(t.root.innerHTML, /The workbook has no INTAKE tab yet/);
+  assert.match(t.root.innerHTML, /The workbook has no FOR POSTER \(THIS WEEK\) tab yet/);
   assert.match(t.root.innerHTML, /SOURCE EMAIL, FIRST NAME, MIDDLE NAME/);
 
   t.click({ "data-act": "intake-check" });
@@ -230,12 +234,12 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
 
   t.click({ "data-act": "intake-save" });
   await settle();
-  assert.equal(t.confirms[0], "Save 3 student(s) to the INTAKE tab of the workbook?");
+  assert.equal(t.confirms[0], "Save 3 student(s) to the FOR POSTER (THIS WEEK) tab of the workbook?");
   assert.equal(t.calls[1].action, "intake_save");
   assert.equal(t.calls[1].file.filename, "list.csv");
-  assert.match(t.root.innerHTML, /<strong>3<\/strong> row\(s\) written to the INTAKE tab \(rows 2–4\)/);
+  assert.match(t.root.innerHTML, /<strong>3<\/strong> row\(s\) written to the FOR POSTER \(THIS WEEK\) tab \(rows 2–4\)/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="intake-save"/, "a saved list cannot be saved again");
-  assert.match(t.toasts[t.toasts.length - 1].text, /3 student\(s\) saved to INTAKE/);
+  assert.match(t.toasts[t.toasts.length - 1].text, /3 student\(s\) saved to FOR POSTER \(THIS WEEK\)/);
 });
 
 test("New Batch: a list is not saved when the confirmation is refused", async () => {
@@ -272,7 +276,7 @@ test("New Batch: the students who need fixing can be listed on their own", async
   assert.match(t.root.innerHTML, /no file chosen/);
 });
 
-test("New Batch: the INTAKE tab is listed, with the number of students who need fixing on the tab", async () => {
+test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of students who need fixing on the tab", async () => {
   const rows = [
     { row: 4, sourceEmail: "nobody@gmail.com", fullName: "No Body", displayName: "NO BODY", program: "NCB", batch: "153", course: "", school: "",
       photoUrl: "", consentYes: true, blocked: true, warnings: [{ code: "no_photo", text: "No 2x2 picture", blocking: true }], addedAt: "Dec 8, 2026 4:15 PM" },
@@ -280,13 +284,13 @@ test("New Batch: the INTAKE tab is listed, with the number of students who need 
       course: "B.S. IN ACCOUNTANCY", school: "Divine Word College of San Jose", photoUrl: "https://lh3.googleusercontent.com/d/1ihw=w400",
       consentYes: true, blocked: false, warnings: [], addedAt: "Dec 8, 2026 4:15 PM" }
   ];
-  const t = load({ intake: { ok: true, exists: true, tab: "INTAKE", total: 2, ready: 1, blocked: 1, rows } });
+  const t = load({ intake: { ok: true, exists: true, tab: "FOR POSTER (THIS WEEK)", total: 2, ready: 1, blocked: 1, rows } });
   await t.api.mount(t.root, t.deps);
   await settle();
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   const html = t.root.innerHTML;
-  assert.match(html, /2 student\(s\) in INTAKE: 1 ready, 1 need fixing/);
+  assert.match(html, /2 student\(s\) in FOR POSTER \(THIS WEEK\): 1 ready, 1 need fixing/);
   assert.match(html, /<span>New Batch<\/span><span class="badge badge-warning">1<\/span>/);
   assert.match(html, /MABELLE PRINCESS CASTRO/);
   assert.match(html, /NO BODY/);
@@ -297,7 +301,206 @@ test("New Batch: the INTAKE tab is listed, with the number of students who need 
   await settle();
   failing.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
-  assert.match(failing.root.innerHTML, /The INTAKE tab could not be read/);
+  assert.match(failing.root.innerHTML, /The FOR POSTER \(THIS WEEK\) tab could not be read/);
+});
+
+/* ---------- Email Templates ---------- */
+
+const EMAILS = {
+  ok: true, exists: true,
+  tabs: { template: true, programs: true, institutes: true },
+  tabNames: { template: "EMAIL TEMPLATE", programs: "EMAIL PROGRAMS", institutes: "EMAIL INSTITUTES" },
+  template: {
+    passed: { row: 2, subject: "Exam Result — [Program] (PASSED)", body: "Dear [Name],\n\nYou passed the [Exam Name] with [Grade].\n[FB Group]\nBank: [Account Number]" },
+    failed: { row: 3, subject: "Exam Result — [Program] (FAILED)", body: "Dear [Name],\n\nYou did not pass the [Exam Name] held on [Exam Date]." }
+  },
+  programs: [
+    { row: 2, program: "NCB", programName: "National Certified Bookkeeper (NCB)", examName: "National Bookkeeping Examination", designation: "NCB Designation",
+      institute: "NCBI", formsLink: "http://tinyurl.com/ywyxp6wm", membershipEmail: "ncbi.membership@acti.ph", applicationSubject: "NCBI MEMBERSHIP APPLICATION", fbGroupLink: "" },
+    { row: 3, program: "CTP", programName: "Chartered Tax Professional (CTP)", examName: "Chartered Tax Professional Examination", designation: "Chartered Tax Professional (CTP) Designation",
+      institute: "IBPTP", formsLink: "http://tinyurl.com/bdebmvzw", membershipEmail: "ctp.membership@acti.ph", applicationSubject: "CTP Membership Application",
+      fbGroupLink: "https://www.facebook.com/groups/1805878252929333/?ref=share" },
+    { row: 4, program: "CFAS", programName: "Certified Fundamental Accounting Specialist (CFAS)", examName: "Certified Fundamental Accounting Specialist Examination", designation: "CFAS Designation",
+      institute: "IAT", formsLink: "", membershipEmail: "", applicationSubject: "", fbGroupLink: "" },
+    { row: 5, program: "XXX", programName: "<script>alert(1)</script>", examName: "", designation: "", institute: "GONE", formsLink: "", membershipEmail: "", applicationSubject: "", fbGroupLink: "" }
+  ],
+  institutes: [
+    { row: 2, institute: "NCBI", instituteName: "National Certified Bookkeepers Institute, Inc. (NCBI)", bankName: "EastWest Banking Corporation / EastWest Bank",
+      accountName: "National Certified Bookkeepers Institute Inc. or NCBI", accountNumber: "2000 5657 3398" },
+    { row: 3, institute: "IAT", instituteName: "Institute of Accounting Technologists, Inc. (IAT)", bankName: "EastWest Bank",
+      accountName: "Institute of Accounting Technologists Inc. or IAT", accountNumber: "2000 5750 7143" }
+  ],
+  placeholders: [
+    { name: "Name", group: "student" }, { name: "Grade", group: "student" }, { name: "Exam Date", group: "student" }, { name: "Result", group: "result" },
+    { name: "Program", group: "program" }, { name: "Program Name", group: "program" }, { name: "Exam Name", group: "program" }, { name: "Designation", group: "program" },
+    { name: "Forms Link", group: "program" }, { name: "Membership Email", group: "program" }, { name: "Application Subject", group: "program" },
+    { name: "FB Group", group: "program", optional: true },
+    { name: "Institute", group: "institute" }, { name: "Institute Name", group: "institute" }, { name: "Bank Name", group: "institute" },
+    { name: "Account Name", group: "institute" }, { name: "Account Number", group: "institute" }
+  ]
+};
+const PREVIEW = (program) => ({
+  ok: true, program, institute: program === "NCB" ? "NCBI" : "IAT", student: { name: "Juan Dela Cruz", grade: "88%", examDate: "November 29, 2026" },
+  passed: { subject: `Exam Result — ${program} (PASSED)`, body: `Dear Juan Dela Cruz,\n\nYou passed the ${program} examination with 88%.`, missing: program === "CFAS" ? ["Forms Link"] : [], unknown: [] },
+  failed: { subject: `Exam Result — ${program} (FAILED)`, body: "Dear Juan Dela Cruz,\n\nYou did not pass.", missing: [], unknown: [] }
+});
+const emailReply = (payload) => {
+  if (payload.action === "email_preview") return PREVIEW(payload.program);
+  if (payload.action === "email_setup") return { ok: true, created: ["EMAIL TEMPLATE", "EMAIL PROGRAMS", "EMAIL INSTITUTES"], ...EMAILS };
+  if (payload.action === "email_template_save") return { ok: true, result: payload.result, row: 2, created: false, subject: payload.subject, body: payload.body };
+  if (payload.action === "email_program_save") return { ok: true, row: 2, created: false, program: payload.program };
+  if (payload.action === "email_institute_save") return { ok: true, row: 2, created: false, institute: payload.institute };
+  return { ok: true };
+};
+const openEmails = async (options) => {
+  const t = load({ reply: emailReply, ...(options || {}) });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "emails" });
+  await settle();
+  await settle();
+  return t;
+};
+
+test("Email Templates: one template, the programs, the institutes, and the preview of a program", async () => {
+  const t = await openEmails();
+  const html = t.root.innerHTML;
+  assert.match(html, /One template for every program/);
+  assert.match(html, /<code>\[Name\]<\/code>/);
+  assert.match(html, /<code>\[FB Group\]<\/code> <span class="bl-muted">\(optional\)<\/span>/);
+  assert.match(html, /id="blEmailSubjectPASSED"[^>]*value="Exam Result — \[Program\] \(PASSED\)"/);
+  assert.match(html, /<textarea[^>]*id="blEmailBodyFAILED"[^>]*>Dear \[Name\],\n\nYou did not pass the \[Exam Name\] held on \[Exam Date\]\.<\/textarea>/);
+  assert.match(html, /Nothing is sent from this tab/);
+  assert.match(html, /National Certified Bookkeeper \(NCB\)/);
+  assert.match(html, /Institute of Accounting Technologists, Inc\. \(IAT\)/);
+  assert.match(html, /2000 5750 7143/);
+  assert.match(html, /<a class="bl-link" href="http:\/\/tinyurl\.com\/ywyxp6wm"/);
+  assert.match(html, /no institute/, "a program whose institute is not listed says so");
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /data-act="email-setup"/, "the tabs are in the workbook");
+
+  assert.equal(t.calls.length, 1, "opening the tab previews the first program");
+  assert.deepEqual(t.calls[0], {
+    action: "email_preview", program: "NCB", name: "Juan Dela Cruz", grade: "88%", examDate: "November 29, 2026",
+    drafts: { PASSED: { subject: "", body: "" }, FAILED: { subject: "", body: "" } }
+  });
+  assert.match(html, /Exam Result — NCB \(PASSED\)/);
+  assert.match(html, /You passed the NCB examination with 88%/);
+
+  t.api._test.CHANGES["email-program"]({ value: "CTP" });
+  await settle();
+  assert.equal(t.calls[1].program, "CTP");
+  assert.match(t.root.innerHTML, /You passed the CTP examination/);
+
+  t.api._test.CHANGES["email-program"]({ value: "CFAS" });
+  await settle();
+  assert.match(t.root.innerHTML, /\[Forms Link\] has no value/);
+  assert.equal(t.calls[2].program, "CFAS");
+});
+
+test("Email Templates: the text typed on the page is previewed, and saved only after a confirmation", async () => {
+  const t = await openEmails();
+  t.node("blEmailSubjectPASSED").value = "You passed, [Name]";
+  t.node("blEmailBodyPASSED").value = "Dear [Name],\n\nYour [Program] grade is [Grade].";
+  t.api._test.INPUTS["email-draft"]({ getAttribute: (name) => (name === "data-result" ? "PASSED" : null) });
+  t.click({ "data-act": "email-preview" });
+  await settle();
+  assert.deepEqual(t.calls[1].drafts.PASSED, { subject: "You passed, [Name]", body: "Dear [Name],\n\nYour [Program] grade is [Grade]." });
+  assert.deepEqual(t.calls[1].drafts.FAILED, { subject: "", body: "" });
+
+  t.click({ "data-act": "email-template-save", "data-result": "PASSED" });
+  await settle();
+  assert.equal(t.confirms[0], "Save the PASSED template? Every program will use it.");
+  const saved = t.calls[2];
+  assert.equal(saved.action, "email_template_save");
+  assert.equal(saved.result, "PASSED");
+  assert.equal(saved.subject, "You passed, [Name]");
+  assert.equal(saved.body, "Dear [Name],\n\nYour [Program] grade is [Grade].");
+  assert.equal(t.state.emailDraft.PASSED, null, "the saved text is no longer a draft");
+  assert.match(t.root.innerHTML, /The PASSED template was saved/);
+
+  t.click({ "data-act": "email-template-undo", "data-result": "FAILED" });
+  assert.equal(t.state.emailDraft.FAILED, null);
+
+  const refused = await openEmails({ confirm: false });
+  refused.click({ "data-act": "email-template-save", "data-result": "FAILED" });
+  await settle();
+  assert.equal(refused.calls.length, 1, "only the preview was sent");
+  assert.equal(refused.confirms[0], "Save the FAILED template? Every program will use it.");
+});
+
+test("Email Templates: a program and an institute are edited in their own row", async () => {
+  const t = await openEmails();
+  t.click({ "data-act": "email-program-edit", "data-program": "NCB" });
+  assert.match(t.root.innerHTML, /id="blEmailP_program" value="NCB" readonly/);
+  assert.match(t.root.innerHTML, /<select class="bl-input" id="blEmailP_institute"><option value="">—<\/option><option value="NCBI" selected>/);
+  assert.match(t.root.innerHTML, /data-act="email-program-edit"[^>]*disabled/, "one row is edited at a time");
+  const ncb = EMAILS.programs[0];
+  Object.keys(ncb).forEach((key) => { if (key !== "row") t.node("blEmailP_" + key).value = ncb[key]; });
+  t.node("blEmailP_membershipEmail").value = "membership@ncbi.ph";
+  t.click({ "data-act": "email-program-save" });
+  await settle();
+  assert.deepEqual(t.calls.find(c => c.action === "email_program_save"), {
+    action: "email_program_save",
+    program: { program: "NCB", programName: "National Certified Bookkeeper (NCB)", examName: "National Bookkeeping Examination", designation: "NCB Designation",
+      institute: "NCBI", formsLink: "http://tinyurl.com/ywyxp6wm", membershipEmail: "membership@ncbi.ph", applicationSubject: "NCBI MEMBERSHIP APPLICATION", fbGroupLink: "" }
+  });
+  assert.equal(t.state.emailEditProgram, "");
+  assert.match(t.root.innerHTML, /The program was saved/);
+
+  t.click({ "data-act": "email-program-add" });
+  assert.match(t.root.innerHTML, /id="blEmailP_program" value=""/);
+  t.click({ "data-act": "email-program-cancel" });
+  assert.doesNotMatch(t.root.innerHTML, /id="blEmailP_program"/);
+
+  t.click({ "data-act": "email-institute-edit", "data-institute": "IAT" });
+  assert.match(t.root.innerHTML, /id="blEmailI_institute" value="IAT" readonly/);
+  assert.match(t.root.innerHTML, /CFAS/, "the programs of the institute are shown");
+  const iat = EMAILS.institutes[1];
+  Object.keys(iat).forEach((key) => { if (key !== "row") t.node("blEmailI_" + key).value = iat[key]; });
+  t.node("blEmailI_accountNumber").value = "2000 5750 0000";
+  t.click({ "data-act": "email-institute-save" });
+  await settle();
+  assert.deepEqual(t.calls.find(c => c.action === "email_institute_save"), {
+    action: "email_institute_save",
+    institute: { institute: "IAT", instituteName: "Institute of Accounting Technologists, Inc. (IAT)", bankName: "EastWest Bank",
+      accountName: "Institute of Accounting Technologists Inc. or IAT", accountNumber: "2000 5750 0000" }
+  });
+  assert.match(t.root.innerHTML, /The institute was saved/);
+
+  const failing = await openEmails({ reply: (payload) => (payload.action === "email_program_save" ? new Error("NCB names the institute GONE, which is not in the EMAIL INSTITUTES tab.") : emailReply(payload)) });
+  failing.click({ "data-act": "email-program-edit", "data-program": "XXX" });
+  failing.click({ "data-act": "email-program-save" });
+  await settle();
+  assert.match(failing.root.innerHTML, /which is not in the EMAIL INSTITUTES tab/);
+  assert.equal(failing.state.emailEditProgram, "XXX", "the row stays open so that it can be corrected");
+});
+
+test("Email Templates: tabs that the workbook does not have yet are created after a confirmation", async () => {
+  const missing = { ...EMAILS, exists: false, tabs: { template: false, programs: true, institutes: true } };
+  const t = await openEmails({ emails: missing });
+  const html = t.root.innerHTML;
+  assert.match(html, /The workbook has no EMAIL TEMPLATE tab yet/);
+  assert.match(html, /A tab that already exists is never overwritten/);
+  assert.match(html, /data-act="email-setup"/);
+  t.click({ "data-act": "email-setup" });
+  await settle();
+  assert.match(t.confirms[0], /Create the e-mail tabs that the workbook does not have yet\?/);
+  assert.deepEqual(t.calls[1], { action: "email_setup" });
+  assert.match(t.root.innerHTML, /The e-mail tabs are ready/);
+
+  const refused = await openEmails({ emails: missing, confirm: false });
+  refused.click({ "data-act": "email-setup" });
+  await settle();
+  assert.equal(refused.calls.length, 1);
+
+  const broken = load({ emailsFails: true });
+  await broken.api.mount(broken.root, broken.deps);
+  await settle();
+  broken.click({ "data-act": "tab", "data-tab": "emails" });
+  await settle();
+  assert.match(broken.root.innerHTML, /The e-mail tabs could not be read/);
 });
 
 /* ---------- Update Details ---------- */

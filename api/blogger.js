@@ -19,7 +19,15 @@
         { action: "make_photos_public", fileIds: [fileId] }  (up to 100 at a time)
         { action: "intake_check", file: { filename, base64 }, program?, batch? }
         { action: "intake_save",  file: { filename, base64 }, program?, batch? }
-   GET  /api/blogger?view=intake          -> the INTAKE tab (the list of a new batch)
+        { action: "email_setup" }                      creates the e-mail tabs that are missing
+        { action: "email_template_save", result, subject, body }
+        { action: "email_program_save", program: { program, programName, examName, designation,
+                institute, formsLink, membershipEmail, applicationSubject, fbGroupLink } }
+        { action: "email_institute_save", institute: { institute, instituteName, bankName,
+                accountName, accountNumber } }
+        { action: "email_preview", program, name?, grade?, examDate?, drafts? }
+   GET  /api/blogger?view=intake          -> FOR POSTER (THIS WEEK), the list of a new batch
+   GET  /api/blogger?view=emails          -> the e-mail template, the programs and the institutes
 
    What this replaces: the Apps Script "ACTI CONTROL CENTER" (Code.gs), plus
    UPDATE BLOGGER.txt and DATE UPDATE.txt. Those scripts ran inside a bound
@@ -68,6 +76,7 @@ const { json, preflight, requireAdmin, readJson, logAudit } = require("./_lib");
 const google = require("./_google");
 const lib = require("./_blogger");
 const intake = require("./_intake");
+const email = require("./_email");
 
 const TIMEOUT_MS = 20000;
 const CACHE_MS = 20 * 1000;
@@ -277,7 +286,7 @@ function who(kind) {
   return fallbackIdentity() === "service-account" ? `the service account ${serviceAccountEmail() || "(not configured)"}` : "management@actinst.com";
 }
 
-function sheetsError(e, what) {
+function sheetsError(e, what, title) {
   if (e && e.code && e.status && e.code !== "upstream") return e; // already explained
   const status = e && e.status;
   const said = (e && (e.googleMessage || e.message)) || "no access";
@@ -287,7 +296,7 @@ function sheetsError(e, what) {
   }
   if (status === 400 && /Unable to parse range/i.test(String(e.googleMessage || ""))) {
     return lib.fail("missing_tab",
-      "A tab of the ACTI workbook is missing or was renamed (BLOG UPDATES, BLOG DATES, FOR BLOGGER, PROGRAM, SETTINGS, LOG).", 409);
+      `A tab of the ACTI workbook is missing or was renamed (${title || "BLOG UPDATES, BLOG DATES, FOR BLOGGER, PROGRAM, SETTINGS, LOG"}).`, 409);
   }
   if (e && e.name === "GmailReauthRequired") return lib.fail("google_reauth_required", e.message, 401);
   return lib.fail("upstream", `${what}: ${said}`, 502);
@@ -309,16 +318,16 @@ function driveError(e, what) {
 
 const read = async (title, range) => {
   try { return await via("sheets", "read", title, range); }
-  catch (e) { throw sheetsError(e, "Reading the ACTI workbook failed"); }
+  catch (e) { throw sheetsError(e, "Reading the ACTI workbook failed", title); }
 };
 
 /* Text cells are stored exactly as they are; dates go in the way a user types them. */
-async function writeCells({ raw = [], typed = [] }) {
+async function writeCells({ raw = [], typed = [] }, title) {
   try {
     if (raw.length) await via("sheets", "write", raw, "RAW");
     if (typed.length) await via("sheets", "write", typed, "USER_ENTERED");
   } catch (e) {
-    throw sheetsError(e, "Saving to the ACTI workbook failed");
+    throw sheetsError(e, "Saving to the ACTI workbook failed", title || "");
   }
 }
 
@@ -1042,8 +1051,10 @@ const makePhotoPublic = (body) => makePhotosPublic({ fileIds: [body.fileId] });
 /* ---------- a new batch: the list of students ---------- */
 
 /* The staff upload a CSV or Excel list; every student is looked up in the
-   registration sheet by e-mail; the rows are saved in the INTAKE tab of the
-   ACTI workbook, which the poster, page, QR and result steps work from. */
+   registration sheet by e-mail; the rows are saved in the tab "FOR POSTER
+   (THIS WEEK)" of the ACTI workbook, the list the posters of the passers are
+   made from after the exam. The poster, page, QR, result and e-mail steps
+   work from that tab. */
 
 const REGISTRATION_HEAD = "A1:AZ10";
 const LIST_LIMIT = 2000;
@@ -1150,7 +1161,10 @@ async function intakeCheck(body) {
 
 const intakeRange = (range) => `'${intake.INTAKE_TAB}'!${range}`;
 
-/* The INTAKE tab with its headers; it is created when the workbook has none. */
+/* The tab with its headers; it is created when the workbook has none. The
+   tab already exists with the 14 columns, EXAM DATE and WEEK: the columns
+   the system needs are appended the first time a list is saved, and what is
+   in the tab is never moved. */
 async function ensureIntakeTab(extraRows) {
   const title = intake.INTAKE_TAB;
   const lastColumn = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
@@ -1160,27 +1174,28 @@ async function ensureIntakeTab(extraRows) {
     try {
       await via("sheets", "add", title, Math.max(1000, extraRows + 1), intake.INTAKE_HEADERS.length);
     } catch (e) {
-      if (!/already exists/i.test(String(e.googleMessage || ""))) throw sheetsError(e, "Creating the INTAKE tab failed");
+      if (!/already exists/i.test(String(e.googleMessage || ""))) throw sheetsError(e, `Creating the ${title} tab failed`);
     }
     await writeCells({ raw: [{ range: intakeRange(`A1:${lastColumn}1`), values: [intake.INTAKE_HEADERS] }], typed: [] });
-    return { ...intake.parseIntake([intake.INTAKE_HEADERS]), created: true, nextRow: 2 };
+    return { ...intake.parseIntake([intake.INTAKE_HEADERS]), heads: intake.INTAKE_HEADERS, created: true, nextRow: 2 };
   }
   let values = await read(title, `A1:${lastColumn}`);
-  const heads = (values[0] || []).map(lib.normHeader);
+  let heads = (values[0] || []).map(lib.normHeader);
   const missing = intake.INTAKE_HEADERS.filter(h => !heads.includes(h));
   if (missing.length) {
     const start = heads.reduce((n, h, i) => (h ? i + 1 : n), 0);
     try { await via("sheets", "grid", title, 1, start + missing.length); }
-    catch (e) { throw sheetsError(e, "Widening the INTAKE tab failed"); }
+    catch (e) { throw sheetsError(e, `Widening the ${title} tab failed`); }
     await writeCells({ raw: [{ range: intakeRange(`${lib.colLetter(start)}1:${lib.colLetter(start + missing.length - 1)}1`), values: [missing] }], typed: [] });
     values = await read(title, `A1:${lastColumn}`);
+    heads = (values[0] || []).map(lib.normHeader);
   }
   const parsed = intake.parseIntake(values);
-  return { ...parsed, created: false, nextRow: parsed.rows.length ? parsed.rows[parsed.rows.length - 1].row + 1 : 2 };
+  return { ...parsed, heads, created: false, nextRow: parsed.rows.length ? parsed.rows[parsed.rows.length - 1].row + 1 : 2 };
 }
 
-/* Saves the list in the INTAKE tab. A student whose e-mail, program and batch
-   are already there is left alone and reported. */
+/* Saves the list in the tab. A student whose e-mail, program and batch are
+   already there is left alone and reported. */
 async function intakeSave(body, user) {
   const upload = readUpload(body);
   const id = registrationSheetId(body);
@@ -1190,20 +1205,24 @@ async function intakeSave(body, user) {
   const seen = new Set(tab.rows.map(intake.intakeKey));
   const rows = [];
   const skipped = [];
+  const addedAt = nowText();
+  const addedBy = user && user.email;
   for (const student of merged.students) {
     const key = intake.intakeKey(student);
     if (seen.has(key)) {
-      skipped.push({ line: student.line, email: student.sourceEmail, fullName: student.fullName, reason: "already in INTAKE" });
+      skipped.push({ line: student.line, email: student.sourceEmail, fullName: student.fullName, reason: `already in ${intake.INTAKE_TAB}` });
       continue;
     }
     seen.add(key);
-    rows.push(intake.intakeValues(student, nowText(), user && user.email));
+    rows.push(intake.intakeRowValues(tab.heads, student, addedAt, addedBy));
   }
   const firstRow = rows.length ? tab.nextRow : 0;
   if (rows.length) {
-    const last = lib.colLetter(intake.LIST_HEADERS.length + 1);
-    await writeCells({ raw: [{ range: intakeRange(`A${firstRow}:${last}${firstRow + rows.length - 1}`), values: rows }], typed: [] });
-    await appendLog(user, "INTAKE", `${rows.length} students saved to INTAKE (${upload.name || "list"})`);
+    const width = Math.max(...rows.map(r => r.length));
+    const last = lib.colLetter(width - 1);
+    const values = rows.map(r => (r.length === width ? r : [...r, ...new Array(width - r.length).fill("")]));
+    await writeCells({ raw: [{ range: intakeRange(`A${firstRow}:${last}${firstRow + rows.length - 1}`), values }], typed: [] });
+    await appendLog(user, "NEW BATCH", `${rows.length} students saved to ${intake.INTAKE_TAB} (${upload.name || "list"})`);
   }
   return {
     dryRun: false, ...intakeSummary(upload, id, index, merged),
@@ -1212,7 +1231,7 @@ async function intakeSave(body, user) {
   };
 }
 
-/* The INTAKE tab for the page: the newest rows first. */
+/* The tab for the page: the newest rows first. */
 async function intakeView() {
   const lastColumn = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
   let parsed;
@@ -1231,6 +1250,177 @@ async function intakeView() {
   };
 }
 
+/* ---------- the exam-result e-mails ---------- */
+
+/* One PASSED and one FAILED template for every program; what differs per
+   program and per institute is in the tabs EMAIL PROGRAMS and
+   EMAIL INSTITUTES. Nothing is sent from here yet: this is the text the
+   staff review, and the same text the result step will send. */
+
+const emailRange = (title, range) => `'${title}'!${range}`;
+
+async function readEmailTab(title, lastColumn) {
+  try { return await read(title, `A1:${lastColumn}`); }
+  catch (e) {
+    if (e && e.code === "missing_tab") return null;
+    throw e;
+  }
+}
+
+function emailTemplateRow(parsed, result) {
+  const row = parsed.rows.find(r => r.result === result);
+  return row ? { row: row.row, subject: row.subject, body: row.body } : { row: 0, subject: "", body: "" };
+}
+
+/* What the page shows. A tab that does not exist yet is answered with the
+   text that "Create the e-mail tabs" would write. */
+async function emailView() {
+  const [template, programs, institutes] = await Promise.all([
+    readEmailTab(email.TABS.template, lib.colLetter(email.TEMPLATE_HEADERS.length - 1)),
+    readEmailTab(email.TABS.programs, lib.colLetter(email.PROGRAM_HEADERS.length - 1)),
+    readEmailTab(email.TABS.institutes, lib.colLetter(email.INSTITUTE_HEADERS.length - 1))
+  ]);
+  const t = template ? email.parseTemplates(template) : null;
+  const p = programs ? email.parsePrograms(programs) : null;
+  const i = institutes ? email.parseInstitutes(institutes) : null;
+  return {
+    exists: !!(template && programs && institutes),
+    tabs: { template: !!template, programs: !!programs, institutes: !!institutes },
+    tabNames: { template: email.TABS.template, programs: email.TABS.programs, institutes: email.TABS.institutes },
+    template: {
+      passed: t ? emailTemplateRow(t, "PASSED") : { row: 0, ...email.DEFAULT_TEMPLATE.PASSED },
+      failed: t ? emailTemplateRow(t, "FAILED") : { row: 0, ...email.DEFAULT_TEMPLATE.FAILED }
+    },
+    programs: p ? p.rows : email.DEFAULT_PROGRAMS.map(r => ({ row: 0, ...r })),
+    institutes: i ? i.rows : email.DEFAULT_INSTITUTES.map(r => ({ row: 0, ...r })),
+    placeholders: email.PLACEHOLDERS
+  };
+}
+
+/* A tab that is missing is created with its headers and the standard text;
+   a tab that exists only gets the headers it lacks. */
+async function ensureEmailTab(kind) {
+  const title = email.TABS[kind];
+  const headers = email.HEADERS[kind];
+  const lastColumn = lib.colLetter(headers.length - 1);
+  const sheets = await via("sheets", "meta");
+  const found = sheets.map(s => s.properties || s).find(p => String(p.title) === title);
+  if (!found) {
+    const seed = email.seedRows(kind);
+    try { await via("sheets", "add", title, Math.max(200, seed.length), headers.length); }
+    catch (e) {
+      if (!/already exists/i.test(String(e.googleMessage || ""))) throw sheetsError(e, `Creating the ${title} tab failed`);
+    }
+    await writeCells({ raw: [{ range: emailRange(title, `A1:${lastColumn}${seed.length}`), values: seed }], typed: [] }, title);
+    return { created: true };
+  }
+  const values = await read(title, `A1:${lastColumn}`);
+  const heads = (values[0] || []).map(lib.normHeader);
+  const missing = headers.filter(h => !heads.includes(h));
+  if (missing.length) {
+    const start = heads.reduce((n, h, index) => (h ? index + 1 : n), 0);
+    try { await via("sheets", "grid", title, 1, start + missing.length); }
+    catch (e) { throw sheetsError(e, `Widening the ${title} tab failed`); }
+    await writeCells({ raw: [{ range: emailRange(title, `${lib.colLetter(start)}1:${lib.colLetter(start + missing.length - 1)}1`), values: [missing] }], typed: [] });
+  }
+  return { created: false };
+}
+
+async function emailSetup(body, user) {
+  const created = [];
+  for (const kind of ["template", "programs", "institutes"]) {
+    const out = await ensureEmailTab(kind);
+    if (out.created) created.push(email.TABS[kind]);
+  }
+  if (created.length) await appendLog(user, "EMAIL TEMPLATES", `created ${created.join(", ")}`);
+  return { created, ...(await emailView()) };
+}
+
+/* The cells of one row: only the columns the tab really has. */
+function emailCells(title, columns, fields, row, values) {
+  return fields
+    .filter(f => columns[f.key] >= 0)
+    .map(f => ({ range: emailRange(title, `${lib.colLetter(columns[f.key])}${row}`), values: [[values[f.key]]] }));
+}
+
+async function emailTemplateSave(body, user) {
+  const result = lib.text(body.result).toUpperCase();
+  if (!email.RESULTS.includes(result)) throw lib.fail("invalid_result", "Choose PASSED or FAILED.", 400);
+  const subject = email.cleanLine(body.subject, 300);
+  const text = email.cleanBody(body.body, 30000);
+  if (!subject || !text) throw lib.fail("empty_template", "The subject and the message of the template cannot be empty.", 400);
+  await ensureEmailTab("template");
+  const title = email.TABS.template;
+  const parsed = email.parseTemplates(await read(title, `A1:${lib.colLetter(email.TEMPLATE_HEADERS.length - 1)}`));
+  const found = parsed.rows.find(r => r.result === result);
+  const row = found ? found.row : (parsed.rows.length ? parsed.rows[parsed.rows.length - 1].row + 1 : 2);
+  const values = { result, subject, body: text };
+  await writeCells({ raw: emailCells(title, parsed.columns, email.TEMPLATE_FIELDS, row, values), typed: [] });
+  await appendLog(user, "EMAIL TEMPLATE", `${result} template saved`);
+  return { result, row, created: !found, subject, body: text };
+}
+
+async function emailProgramSave(body, user) {
+  const input = body.program && typeof body.program === "object" ? body.program : {};
+  const values = email.cleanFields(email.PROGRAM_FIELDS, input);
+  values.program = values.program.toUpperCase();
+  if (!values.program) throw lib.fail("invalid_program", "Type the code of the program (for example NCB).", 400);
+  if (!values.programName) throw lib.fail("invalid_program", `Type the name of ${values.program}.`, 400);
+  if (!values.institute) throw lib.fail("invalid_program", `Choose the institute that awards the ${values.program} designation.`, 400);
+  await ensureEmailTab("programs");
+  await ensureEmailTab("institutes");
+  const title = email.TABS.programs;
+  const parsed = email.parsePrograms(await read(title, `A1:${lib.colLetter(email.PROGRAM_HEADERS.length - 1)}`));
+  const institutes = email.parseInstitutes(await read(email.TABS.institutes, `A1:${lib.colLetter(email.INSTITUTE_HEADERS.length - 1)}`));
+  if (!institutes.rows.some(r => r.institute === values.institute)) {
+    throw lib.fail("unknown_institute",
+      `${values.program} names the institute ${values.institute}, which is not in the ${email.TABS.institutes} tab. Add the institute first, or choose one that is there.`, 409);
+  }
+  const found = parsed.rows.find(r => r.program === values.program);
+  const row = found ? found.row : (parsed.rows.length ? parsed.rows[parsed.rows.length - 1].row + 1 : 2);
+  await writeCells({ raw: emailCells(title, parsed.columns, email.PROGRAM_FIELDS, row, values), typed: [] });
+  await appendLog(user, "EMAIL PROGRAM", `${values.program} saved (${values.institute})`);
+  return { row, created: !found, program: values };
+}
+
+async function emailInstituteSave(body, user) {
+  const input = body.institute && typeof body.institute === "object" ? body.institute : {};
+  const values = email.cleanFields(email.INSTITUTE_FIELDS, input);
+  values.institute = values.institute.toUpperCase();
+  if (!values.institute) throw lib.fail("invalid_institute", "Type the code of the institute (for example NCBI).", 400);
+  if (!values.instituteName) throw lib.fail("invalid_institute", `Type the name of ${values.institute}.`, 400);
+  await ensureEmailTab("institutes");
+  const title = email.TABS.institutes;
+  const parsed = email.parseInstitutes(await read(title, `A1:${lib.colLetter(email.INSTITUTE_HEADERS.length - 1)}`));
+  const found = parsed.rows.find(r => r.institute === values.institute);
+  const row = found ? found.row : (parsed.rows.length ? parsed.rows[parsed.rows.length - 1].row + 1 : 2);
+  await writeCells({ raw: emailCells(title, parsed.columns, email.INSTITUTE_FIELDS, row, values), typed: [] });
+  await appendLog(user, "EMAIL INSTITUTE", `${values.institute} saved`);
+  return { row, created: !found, institute: values };
+}
+
+/* The e-mail a student of one program would get, with the text typed on the
+   page (drafts) when there is any, otherwise with the saved template. */
+async function emailPreview(body) {
+  const view = await emailView();
+  const code = lib.text(body.program).toUpperCase();
+  const program = view.programs.find(p => p.program === code);
+  if (!program) throw lib.fail("unknown_program", `${code || "That program"} is not in the ${email.TABS.programs} tab.`, 404);
+  const institute = view.institutes.find(i => i.institute === program.institute) || {};
+  const drafts = body.drafts && typeof body.drafts === "object" ? body.drafts : {};
+  const student = { name: lib.text(body.name), grade: lib.text(body.grade), examDate: lib.text(body.examDate) };
+  const one = (result) => {
+    const draft = drafts[result] && typeof drafts[result] === "object" ? drafts[result] : {};
+    const saved = view.template[result.toLowerCase()];
+    const template = {
+      subject: lib.text(draft.subject) || saved.subject,
+      body: email.cleanBody(draft.body, 30000) || saved.body
+    };
+    return email.render(template, { result, program, institute, student });
+  };
+  return { program: program.program, institute: program.institute, student, passed: one("PASSED"), failed: one("FAILED") };
+}
+
 /* ---------- route ---------- */
 
 const ACTIONS = {
@@ -1247,7 +1437,12 @@ const ACTIONS = {
   make_photo_public: makePhotoPublic,
   make_photos_public: makePhotosPublic,
   intake_check: intakeCheck,
-  intake_save: intakeSave
+  intake_save: intakeSave,
+  email_setup: emailSetup,
+  email_template_save: emailTemplateSave,
+  email_program_save: emailProgramSave,
+  email_institute_save: emailInstituteSave,
+  email_preview: emailPreview
 };
 
 module.exports = async (req, res) => {
@@ -1263,6 +1458,9 @@ module.exports = async (req, res) => {
     try {
       if (url.searchParams.get("view") === "intake") {
         return json(res, 200, { ok: true, ...(await intakeView()) });
+      }
+      if (url.searchParams.get("view") === "emails") {
+        return json(res, 200, { ok: true, ...(await emailView()) });
       }
       if (url.searchParams.get("view") === "pages") {
         const wb = await loadWorkbook();

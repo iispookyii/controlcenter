@@ -14,12 +14,18 @@
    form-response workbook: one tab per form, a legend row under the header,
    and one row per student. Its "2X2 ID Picture" link is the student's own
    upload, so the picture is used exactly as the student sent it.
+
+   The rows are saved in the tab "FOR POSTER (THIS WEEK)" of the ACTI
+   workbook, the list the posters of the passers are made from after the
+   exam. That tab already had EXAM DATE and WEEK next to the 14 columns;
+   the columns the system needs are added after them the first time a list
+   is saved.
    ========================================================================== */
 
 const { readXlsx } = require("./_xlsx");
 
 const DEFAULT_REGISTRATION_SHEET_ID = "1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk";
-const INTAKE_TAB = "INTAKE";
+const INTAKE_TAB = "FOR POSTER (THIS WEEK)";
 
 const LIST_FIELDS = [
   { key: "sourceEmail", header: "SOURCE EMAIL", match: ["SOURCEEMAIL", "EMAIL", "EMAILADDRESS", "SOURCEEMAILADDRESS"] },
@@ -39,7 +45,14 @@ const LIST_FIELDS = [
 ];
 const LIST_HEADERS = LIST_FIELDS.map(f => f.header);
 
-/* What the INTAKE tab keeps for every student after the list was saved. */
+/* Two columns the tab already had. They are kept when the list has them and
+   are never required. */
+const LIST_EXTRA = [
+  { key: "examDate", header: "EXAM DATE", match: ["EXAMDATE", "DATEOFEXAM", "EXAMINATIONDATE"] },
+  { key: "week", header: "WEEK", match: ["WEEK"] }
+];
+
+/* What the tab keeps for every student after the list was saved. */
 const INTAKE_STATE = [
   { key: "titleName", header: "TITLE NAME" },
   { key: "pageId", header: "PAGE ID" },
@@ -58,7 +71,9 @@ const INTAKE_STATE = [
   { key: "emailStatus", header: "EMAIL STATUS" },
   { key: "emailAt", header: "EMAIL AT" }
 ];
-const INTAKE_HEADERS = [...LIST_HEADERS, "ADDED AT", "ADDED BY", ...INTAKE_STATE.map(f => f.header)];
+const INTAKE_HEADERS = [
+  ...LIST_HEADERS, ...LIST_EXTRA.map(f => f.header), "ADDED AT", "ADDED BY", ...INTAKE_STATE.map(f => f.header)
+];
 
 const MATCH = new Map();
 for (const field of LIST_FIELDS) for (const alias of field.match) MATCH.set(alias, field.key);
@@ -163,9 +178,12 @@ function listFromRows(rows) {
   if (headerAt < 0) return { headers: [], fields: {}, rows: [] };
   const headers = (table[headerAt] || []).map(text);
   const fields = {};
+  const extra = {};
   headers.forEach((header, index) => {
     const key = MATCH.get(norm(header));
     if (key && fields[key] === undefined) fields[key] = index;
+    const optional = LIST_EXTRA.find(f => f.match.includes(norm(header)));
+    if (optional && extra[optional.key] === undefined) extra[optional.key] = index;
   });
   const out = [];
   for (let i = headerAt + 1; i < table.length; i++) {
@@ -178,7 +196,12 @@ function listFromRows(rows) {
       student[field.key] = value;
       if (value) any = true;
     }
-    if (any) out.push(student);
+    if (any) {
+      for (const field of LIST_EXTRA) {
+        student[field.key] = extra[field.key] === undefined ? "" : text(row[extra[field.key]]);
+      }
+      out.push(student);
+    }
   }
   return { headers, fields, rows: out };
 }
@@ -346,18 +369,19 @@ function mergeList(listRows, index) {
   return { students, ready: students.filter(s => !s.blocked), blocked: students.filter(s => s.blocked) };
 }
 
-/* A row that is already in the INTAKE tab: the same checks, without the
+/* A row that is already in the tab: the same checks, without the
    registration sheet. */
 function intakeRow(row) {
   return describe(row, null, [], { fromList: false, looked: false });
 }
 
-/* rows of cells of the INTAKE tab -> { columns, rows } */
+/* rows of cells of the tab -> { columns, rows } */
 function parseIntake(values) {
   const table = Array.isArray(values) ? values : [];
   const heads = (table[0] || []).map(head);
   const columns = {};
-  for (const field of [...LIST_FIELDS, ...INTAKE_STATE]) columns[field.key] = heads.indexOf(field.header);
+  const fields = [...LIST_FIELDS, ...LIST_EXTRA, ...INTAKE_STATE];
+  for (const field of fields) columns[field.key] = heads.indexOf(field.header);
   columns.addedAt = heads.indexOf("ADDED AT");
   columns.addedBy = heads.indexOf("ADDED BY");
   const rows = [];
@@ -365,7 +389,7 @@ function parseIntake(values) {
     const cells = table[i] || [];
     if (!cells.some(cell => text(cell))) continue;
     const s = { row: i + 1 };
-    for (const field of [...LIST_FIELDS, ...INTAKE_STATE]) {
+    for (const field of fields) {
       const index = columns[field.key];
       s[field.key] = index >= 0 ? text(cells[index]) : "";
     }
@@ -376,19 +400,38 @@ function parseIntake(values) {
   return { columns, rows };
 }
 
-/* What makes a student the same student in the INTAKE tab. */
+/* What makes a student the same student in the tab. */
 function intakeKey(student) {
   return [text(student.sourceEmail).toLowerCase(), norm(student.program), norm(student.batch)].join("|");
 }
 
-/* The 14 columns and the two bookkeeping columns of an INTAKE row, in the
-   order of INTAKE_HEADERS. */
+/* The 14 columns, EXAM DATE, WEEK and the two bookkeeping columns of a new
+   row, in the order of INTAKE_HEADERS. */
 function intakeValues(student, addedAt, addedBy) {
   return [
     ...LIST_FIELDS.map(f => text(student[f.key])),
+    ...LIST_EXTRA.map(f => text(student[f.key])),
     text(addedAt),
     text(addedBy)
   ];
+}
+
+/* The cells of a new row in the order of the tab's own headers (heads is the
+   header row as it is in the sheet). A column the tab does not have is left
+   out, and the empty cells at the end are not written. */
+function intakeRowValues(heads, student, addedAt, addedBy) {
+  const known = new Map();
+  for (const field of [...LIST_FIELDS, ...LIST_EXTRA]) known.set(field.header, text(student[field.key]));
+  known.set("ADDED AT", text(addedAt));
+  known.set("ADDED BY", text(addedBy));
+  const out = [];
+  (heads || []).forEach((header, index) => {
+    const key = head(header);
+    if (known.has(key)) out[index] = known.get(key);
+  });
+  for (let i = 0; i < out.length; i++) if (out[i] === undefined) out[i] = "";
+  while (out.length && out[out.length - 1] === "") out.pop();
+  return out;
 }
 
 module.exports = {
@@ -396,6 +439,7 @@ module.exports = {
   INTAKE_TAB,
   LIST_FIELDS,
   LIST_HEADERS,
+  LIST_EXTRA,
   INTAKE_STATE,
   INTAKE_HEADERS,
   REG_KEYS,
@@ -416,5 +460,6 @@ module.exports = {
   intakeRow,
   parseIntake,
   intakeKey,
-  intakeValues
+  intakeValues,
+  intakeRowValues
 };

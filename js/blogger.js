@@ -5,7 +5,10 @@
    through /api/blogger (api/blogger.js); nothing is kept in the browser.
 
      Overview          what is connected, what is waiting
-     New Batch         the list of a new batch: upload, check, save to INTAKE
+     New Batch         the list of a new batch: upload, check, save to the
+                       FOR POSTER (THIS WEEK) tab
+     Email Templates   one PASSED and one FAILED e-mail for every program,
+                       the programs, the institutes, and a preview
      Update Details    picture, membership number, grade and password of a page
      Passwords         the Del123 rule: first 3 letters of the last name +
                        last 3 characters of the membership number
@@ -27,6 +30,7 @@ var ACTIBlogger = (function (global) {
   var TABS = [
     { key: "overview", label: "Overview" },
     { key: "intake", label: "New Batch" },
+    { key: "emails", label: "Email Templates" },
     { key: "details", label: "Update Details" },
     { key: "passwords", label: "Passwords" },
     { key: "dates", label: "Update Dates" },
@@ -66,9 +70,19 @@ var ACTIBlogger = (function (global) {
     intakeFile: null,       // { filename, base64 } of the chosen file
     intakeProgram: "",
     intakeBatch: "",
-    intakeList: null,       // the INTAKE tab as the server lists it
+    intakeList: null,       // the FOR POSTER (THIS WEEK) tab as the server lists it
     intakeLoading: false,
-    intakeOnlyBlocked: false
+    intakeOnlyBlocked: false,
+    emails: null,           // the e-mail template, the programs and the institutes
+    emailsLoading: false,
+    emailProgram: "",       // the program of the preview
+    emailName: "Juan Dela Cruz",
+    emailGrade: "88%",
+    emailExamDate: "November 29, 2026",
+    emailPreview: null,     // the last email_preview answer
+    emailDraft: {},         // RESULT -> { subject, body } typed on the page, not saved yet
+    emailEditProgram: "",   // the program row being edited ("+" = a new one)
+    emailEditInstitute: ""  // the institute row being edited ("+" = a new one)
   };
 
   var deps = {};
@@ -180,21 +194,25 @@ var ACTIBlogger = (function (global) {
     });
   }
 
-  /* One action. options: { into: "state key", toast: "text" } */
+  /* One action. options: { into: "state key", toast: "text", quiet: true }
+     (quiet: a read like the e-mail preview, which does not say "Working…") */
   function call(payload, options) {
     var opts = options || {};
     if (state.busy) return Promise.resolve(null);
     state.busy = true;
-    state.notice = null;
+    state.quiet = !!opts.quiet;
+    if (!opts.quiet) state.notice = null;
     paint();
     return deps.api.bloggerAction(payload).then(function (res) {
       state.busy = false;
+      state.quiet = false;
       if (opts.into) state[opts.into] = res;
-      state.notice = { text: opts.toast || "Done.", error: false };
+      if (!opts.quiet) state.notice = { text: opts.toast || "Done.", error: false };
       paint();
       return res;
     }).catch(function (e) {
       state.busy = false;
+      state.quiet = false;
       state.notice = { text: message(e), error: true };
       paint();
       return null;
@@ -380,10 +398,11 @@ var ACTIBlogger = (function (global) {
       return null;
     }
     var total = state.intake ? state.intake.total : 0;
-    if (!ask("Save " + (total ? total + " student(s)" : "the list") + " to the INTAKE tab of the workbook?")) return null;
+    var tab = (state.data && state.data.intakeTab) || "FOR POSTER (THIS WEEK)";
+    if (!ask("Save " + (total ? total + " student(s)" : "the list") + " to the " + tab + " tab of the workbook?")) return null;
     return call(intakePayload("intake_save"), { into: "intake", toast: "The list was saved." }).then(function (res) {
       if (!res) return null;
-      toast(res.saved + " student(s) saved to INTAKE" + (res.skipped.length ? ", " + res.skipped.length + " already there" : "") + ".", "success");
+      toast(res.saved + " student(s) saved to " + res.tab + (res.skipped.length ? ", " + res.skipped.length + " already there" : "") + ".", "success");
       return intakeLoad();
     });
   }
@@ -411,7 +430,7 @@ var ACTIBlogger = (function (global) {
     var missing = file.missingColumns || [];
     var shown = state.intakeOnlyBlocked ? r.students.filter(function (s) { return s.blocked; }) : r.students;
     return '<div class="card"><div class="card-header"><h3>' + (r.dryRun ? "Checked: " : "Saved: ") + esc(file.name || "the list") + "</h3>" +
-      '<div class="card-actions">' + (r.dryRun ? '<button class="btn-sm teal" data-act="intake-save"' + disabled() + ">Save to INTAKE</button>" : "") +
+      '<div class="card-actions">' + (r.dryRun ? '<button class="btn-sm teal" data-act="intake-save"' + disabled() + ">Save the list</button>" : "") +
       '<button class="btn-sm" data-act="intake-clear">Clear</button></div></div><div class="card-body">' +
       '<div class="bl-kv"><span class="badge badge-info">' + r.total + " students</span>" +
       '<span class="badge badge-success">' + r.ready + " ready</span>" +
@@ -422,7 +441,7 @@ var ACTIBlogger = (function (global) {
       (reg.duplicates && reg.duplicates.length ? ", " + reg.duplicates.length + " e-mail(s) listed twice" : "") + ". " +
       (r.dryRun
         ? "Nothing was written yet."
-        : "<strong>" + r.saved + "</strong> row(s) written to the INTAKE tab" + (r.saved ? " (rows " + r.firstRow + "–" + r.lastRow + ")" : "") +
+        : "<strong>" + r.saved + "</strong> row(s) written to the " + esc(r.tab || "FOR POSTER (THIS WEEK)") + " tab" + (r.saved ? " (rows " + r.firstRow + "–" + r.lastRow + ")" : "") +
           (r.skipped && r.skipped.length ? ", " + r.skipped.length + " already there" : "") + ".") + "</p>" +
       (r.blocked ? '<label class="bl-check" style="margin-bottom:8px;"><input type="checkbox" data-change="intake-blocked"' + (state.intakeOnlyBlocked ? " checked" : "") + "> show only the students that need fixing</label>" : "") +
       '<div id="blIntakeTable">' + intakeStudentsTable(shown) + "</div></div></div>";
@@ -430,14 +449,15 @@ var ACTIBlogger = (function (global) {
 
   function intakeListCard() {
     var list = state.intakeList;
-    return '<div class="card"><div class="card-header"><h3>The INTAKE tab</h3>' +
+    var name = (list && list.tab) || (state.data && state.data.intakeTab) || "FOR POSTER (THIS WEEK)";
+    return '<div class="card"><div class="card-header"><h3>The ' + esc(name) + " tab</h3>" +
       '<div class="card-actions"><button class="btn-sm" data-act="intake-refresh"' + disabled() + ">" + (state.intakeLoading ? "Loading…" : "Refresh") + "</button></div></div>" +
       '<div class="card-body">' +
       (list
         ? (list.exists
-          ? '<p class="hint">' + list.total + " student(s) in INTAKE: " + list.ready + " ready, " + list.blocked + " need fixing" +
+          ? '<p class="hint">' + list.total + " student(s) in " + esc(name) + ": " + list.ready + " ready, " + list.blocked + " need fixing" +
             (list.total > list.rows.length ? " (the newest " + list.rows.length + " shown)" : "") + ".</p>" + intakeStudentsTable(list.rows)
-          : '<p class="hint">The workbook has no INTAKE tab yet. It is created the first time a list is saved.</p>')
+          : '<p class="hint">The workbook has no ' + esc(name) + " tab yet. It is created the first time a list is saved.</p>")
         : '<p class="hint">Press Refresh to list the students that were saved.</p>') +
       "</div></div>";
   }
@@ -449,7 +469,8 @@ var ACTIBlogger = (function (global) {
       "Only the e-mail is required: every student is looked up in the registration sheet by e-mail address, and what the list leaves blank is taken from there. " +
       "Put the Google Drive link of the student's 2x2 picture in <code>2X2</code>; when it is blank, the 2x2 the student uploaded in the registration form is used. " +
       "The 2x2 goes into the student's poster, and the poster is the picture of the student's page. " +
-      "Nothing is written to the workbook until you press “Save to INTAKE”.</p>" +
+      "The rows are saved in the <code>FOR POSTER (THIS WEEK)</code> tab of the workbook, the list the posters of the passers are made from after the exam. " +
+      "Nothing is written to the workbook until you press “Save the list”.</p>" +
       '<div class="bl-inline">' +
       '<input type="file" id="blIntakeFile" data-change="intake-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">' +
       (f ? '<span class="badge badge-info">' + esc(f.filename) + "</span>" : '<span class="bl-muted">no file chosen</span>') +
@@ -464,6 +485,214 @@ var ACTIBlogger = (function (global) {
       intakeListCard();
   }
 
+  /* ---------- Email Templates ---------- */
+
+  /* [key, label, width of the input] */
+  var PROGRAM_FIELDS = [
+    ["program", "Program", 80], ["programName", "Program name", 190], ["examName", "Exam name", 190], ["designation", "Designation", 150],
+    ["institute", "Institute", 90], ["formsLink", "Forms link", 170], ["membershipEmail", "Membership e-mail", 160],
+    ["applicationSubject", "Application subject", 160], ["fbGroupLink", "FB group link", 170]
+  ];
+  var INSTITUTE_FIELDS = [
+    ["institute", "Institute", 80], ["instituteName", "Institute name", 250], ["bankName", "Bank name", 190],
+    ["accountName", "Account name", 250], ["accountNumber", "Account number", 120]
+  ];
+  var EMAIL_RESULTS = ["PASSED", "FAILED"];
+
+  function emailsLoad(preview) {
+    if (!deps.api.bloggerEmails) return Promise.resolve(null);
+    state.emailsLoading = true;
+    paint();
+    return deps.api.bloggerEmails().then(function (res) {
+      state.emailsLoading = false;
+      state.emails = res;
+      var codes = ((res && res.programs) || []).map(function (p) { return p.program; });
+      if (codes.indexOf(state.emailProgram) < 0) state.emailProgram = codes[0] || "";
+      state.emailPreview = null;
+      paint();
+      return preview && state.tab === "emails" ? emailPreviewRun() : res;
+    }).catch(function (e) {
+      state.emailsLoading = false;
+      state.notice = { text: message(e), error: true };
+      paint();
+      return null;
+    });
+  }
+
+  /* The text typed on the page for one result, or what is in the box. */
+  function emailDraft(result) {
+    return state.emailDraft[result] || { subject: val("blEmailSubject" + result), body: val("blEmailBody" + result) };
+  }
+
+  function emailPreviewRun() {
+    if (!state.emails || !state.emailProgram) return null;
+    var drafts = {};
+    EMAIL_RESULTS.forEach(function (result) { drafts[result] = emailDraft(result); });
+    return call({
+      action: "email_preview", program: state.emailProgram,
+      name: state.emailName, grade: state.emailGrade, examDate: state.emailExamDate, drafts: drafts
+    }, { into: "emailPreview", quiet: true });
+  }
+
+  function emailPlaceholderHelp() {
+    var groups = [["student", "Student"], ["result", "Result"], ["program", "Program"], ["institute", "Institute"]];
+    var list = (state.emails && state.emails.placeholders) || [];
+    return groups.map(function (g) {
+      var names = list.filter(function (p) { return p.group === g[0]; }).map(function (p) {
+        return "<code>[" + esc(p.name) + "]</code>" + (p.optional ? " <span class=\"bl-muted\">(optional)</span>" : "");
+      });
+      return names.length ? "<div><strong>" + g[1] + ":</strong> " + names.join(" ") + "</div>" : "";
+    }).join("");
+  }
+
+  function emailTemplateCard() {
+    var t = (state.emails && state.emails.template) || {};
+    var blocks = EMAIL_RESULTS.map(function (result) {
+      var row = t[result.toLowerCase()] || {};
+      var draft = state.emailDraft[result];
+      return '<div class="bl-email-edit"><h4>' + result + "</h4>" +
+        '<label class="bl-label" for="blEmailSubject' + result + '">Subject</label>' +
+        '<input class="bl-input bl-wide" id="blEmailSubject' + result + '" data-input="email-draft" data-result="' + result + '" value="' + esc(draft ? draft.subject : row.subject) + '">' +
+        '<label class="bl-label" for="blEmailBody' + result + '">Message</label>' +
+        '<textarea class="bl-textarea" id="blEmailBody' + result + '" data-input="email-draft" data-result="' + result + '" rows="18" spellcheck="false">' + esc(draft ? draft.body : row.body) + "</textarea>" +
+        '<div class="card-actions" style="margin-top:8px;">' +
+        '<button class="btn-sm teal" data-act="email-template-save" data-result="' + result + '"' + disabled() + ">Save the " + result + " template</button>" +
+        '<button class="btn-sm" id="blEmailUndo' + result + '" data-act="email-template-undo" data-result="' + result + '"' +
+          (draft ? "" : ' style="display:none"') + ">Undo my changes</button>" +
+        "</div></div>";
+    }).join("");
+    return '<div class="card"><div class="card-header"><h3>One template for every program</h3>' +
+      '<div class="card-actions"><button class="btn-sm" data-act="emails-refresh"' + disabled() + ">" + (state.emailsLoading ? "Loading…" : "Refresh") + "</button></div></div>" +
+      '<div class="card-body"><p class="hint">The same PASSED e-mail and the same FAILED e-mail are sent to every program. ' +
+      "What changes from program to program, and from institute to institute, is written in square brackets and taken from the two tables below. " +
+      "A line that uses <code>[FB Group]</code>, and the lines after it up to the next blank line, are left out when the program has no Facebook group. " +
+      "Nothing is sent from this tab.</p>" +
+      '<div class="bl-panel-note">' + emailPlaceholderHelp() + "</div>" +
+      '<div class="bl-grid" style="margin-top:12px;">' + blocks + "</div></div></div>";
+  }
+
+  function emailPreviewBox(result) {
+    var r = state.emailPreview && state.emailPreview[result.toLowerCase()];
+    if (!r) return "<div><h4>" + result + '</h4><p class="hint">Press Preview to see the e-mail of the chosen program.</p></div>';
+    var chips = (r.missing || []).map(function (m) { return '<span class="bl-chip bl-chip-warn">[' + esc(m) + "] has no value</span>"; }).join("") +
+      (r.unknown || []).map(function (m) { return '<span class="bl-chip bl-chip-warn">[' + esc(m) + "] is not a placeholder</span>"; }).join("");
+    return "<div><h4>" + result + "</h4>" +
+      (chips ? '<div class="bl-chips">' + chips + "</div>" : "") +
+      '<div class="bl-email-subject">' + esc(r.subject) + '</div><pre class="bl-email">' + esc(r.body) + "</pre></div>";
+  }
+
+  function emailPreviewCard() {
+    var programs = (state.emails && state.emails.programs) || [];
+    return '<div class="card"><div class="card-header"><h3>Preview</h3>' +
+      '<div class="card-actions"><button class="btn-sm teal" data-act="email-preview"' + disabled() + ">Preview</button></div></div>" +
+      '<div class="card-body"><div class="bl-inline">' +
+      '<select class="bl-input" data-change="email-program">' +
+      programs.map(function (p) {
+        return '<option value="' + esc(p.program) + '"' + (p.program === state.emailProgram ? " selected" : "") + ">" + esc(p.program) + "</option>";
+      }).join("") + "</select>" +
+      '<input class="bl-input" data-input="email-name" value="' + esc(state.emailName) + '" placeholder="Name">' +
+      '<input class="bl-input" data-input="email-grade" value="' + esc(state.emailGrade) + '" placeholder="Grade">' +
+      '<input class="bl-input" data-input="email-examdate" value="' + esc(state.emailExamDate) + '" placeholder="Exam date">' +
+      "</div>" +
+      '<p class="hint">The e-mail a student of the chosen program would receive. The text you typed above is used even when it is not saved yet.</p>' +
+      '<div class="bl-grid">' + emailPreviewBox("PASSED") + emailPreviewBox("FAILED") + "</div></div></div>";
+  }
+
+  function emailCell(value, isLink) {
+    if (!value) return '<span class="bl-muted">—</span>';
+    return isLink && /^https?:\/\//i.test(value) ? link(value, value) : esc(value);
+  }
+
+  function emailInstituteSelect(id, current) {
+    var list = (state.emails && state.emails.institutes) || [];
+    var codes = list.map(function (i) { return i.institute; });
+    if (current && codes.indexOf(current) < 0) codes.push(current);
+    return '<select class="bl-input" id="' + id + '"><option value="">—</option>' +
+      codes.map(function (c) { return '<option value="' + esc(c) + '"' + (c === current ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") + "</select>";
+  }
+
+  function emailEditCells(fields, prefix, row, isNew, withInstitutes) {
+    return fields.map(function (f) {
+      var id = prefix + f[0];
+      if (withInstitutes && f[0] === "institute") return "<td>" + emailInstituteSelect(id, row[f[0]]) + "</td>";
+      var locked = !isNew && (f[0] === "program" || f[0] === "institute");
+      return '<td><input class="bl-input" style="width:' + f[2] + 'px" id="' + id + '" value="' + esc(row[f[0]] || "") + '"' + (locked ? " readonly" : "") + "></td>";
+    }).join("");
+  }
+
+  function emailProgramsCard() {
+    var programs = (state.emails && state.emails.programs) || [];
+    var rows = programs.map(function (p) {
+      if (state.emailEditProgram === p.program) {
+        return '<tr class="bl-editing">' + emailEditCells(PROGRAM_FIELDS, "blEmailP_", p, false, true) +
+          '<td class="bl-actions"><button class="btn-sm teal" data-act="email-program-save"' + disabled() + ">Save</button>" +
+          '<button class="btn-sm" data-act="email-program-cancel">Cancel</button></td></tr>';
+      }
+      var institute = ((state.emails && state.emails.institutes) || []).filter(function (i) { return i.institute === p.institute; })[0];
+      return "<tr>" + PROGRAM_FIELDS.map(function (f) {
+        return "<td>" + emailCell(p[f[0]], f[0] === "formsLink" || f[0] === "fbGroupLink") + "</td>";
+      }).join("") +
+        '<td class="bl-actions">' +
+        (institute || !p.institute ? "" : '<span class="badge badge-warning" title="This institute is not in the Institutes table">no institute</span> ') +
+        '<button class="btn-sm" data-act="email-program-edit" data-program="' + esc(p.program) + '"' + (state.emailEditProgram || state.emailEditInstitute ? " disabled" : "") + ">Edit</button></td></tr>";
+    }).join("");
+    if (state.emailEditProgram === "+") {
+      rows += '<tr class="bl-editing">' + emailEditCells(PROGRAM_FIELDS, "blEmailP_", {}, true, true) +
+        '<td class="bl-actions"><button class="btn-sm teal" data-act="email-program-save"' + disabled() + ">Save</button>" +
+        '<button class="btn-sm" data-act="email-program-cancel">Cancel</button></td></tr>';
+    }
+    return '<div class="card"><div class="card-header"><h3>Programs</h3>' +
+      '<div class="card-actions"><button class="btn-sm" data-act="email-program-add"' + (state.emailEditProgram || state.emailEditInstitute ? " disabled" : "") + ">Add a program</button></div></div>" +
+      '<div class="card-body"><p class="hint">What changes from program to program. The institute gives the name of the awarding body and the bank account.</p>' +
+      '<div class="bl-wrap"><table class="bl-table"><thead><tr>' + PROGRAM_FIELDS.map(function (f) { return "<th>" + esc(f[1]) + "</th>"; }).join("") + "<th></th></tr></thead><tbody>" +
+      rows + "</tbody></table></div></div></div>";
+  }
+
+  function emailInstitutesCard() {
+    var institutes = (state.emails && state.emails.institutes) || [];
+    var rows = institutes.map(function (i) {
+      if (state.emailEditInstitute === i.institute) {
+        return '<tr class="bl-editing">' + emailEditCells(INSTITUTE_FIELDS, "blEmailI_", i, false, false) +
+          '<td class="bl-actions"><button class="btn-sm teal" data-act="email-institute-save"' + disabled() + ">Save</button>" +
+          '<button class="btn-sm" data-act="email-institute-cancel">Cancel</button></td></tr>';
+      }
+      var used = ((state.emails && state.emails.programs) || []).filter(function (p) { return p.institute === i.institute; }).map(function (p) { return p.program; });
+      return "<tr>" + INSTITUTE_FIELDS.map(function (f) { return "<td>" + emailCell(i[f[0]], false) + "</td>"; }).join("") +
+        '<td class="bl-actions">' + (used.length ? '<span class="bl-sub">' + esc(used.join(", ")) + "</span> " : "") +
+        '<button class="btn-sm" data-act="email-institute-edit" data-institute="' + esc(i.institute) + '"' + (state.emailEditProgram || state.emailEditInstitute ? " disabled" : "") + ">Edit</button></td></tr>";
+    }).join("");
+    if (state.emailEditInstitute === "+") {
+      rows += '<tr class="bl-editing">' + emailEditCells(INSTITUTE_FIELDS, "blEmailI_", {}, true, false) +
+        '<td class="bl-actions"><button class="btn-sm teal" data-act="email-institute-save"' + disabled() + ">Save</button>" +
+        '<button class="btn-sm" data-act="email-institute-cancel">Cancel</button></td></tr>';
+    }
+    return '<div class="card"><div class="card-header"><h3>Institutes</h3>' +
+      '<div class="card-actions"><button class="btn-sm" data-act="email-institute-add"' + (state.emailEditProgram || state.emailEditInstitute ? " disabled" : "") + ">Add an institute</button></div></div>" +
+      '<div class="card-body"><p class="hint">The body that awards the designation, and the bank account the membership fee is paid to. Programs of the same institute share it.</p>' +
+      '<div class="bl-wrap"><table class="bl-table"><thead><tr>' + INSTITUTE_FIELDS.map(function (f) { return "<th>" + esc(f[1]) + "</th>"; }).join("") + "<th>Programs</th></tr></thead><tbody>" +
+      rows + "</tbody></table></div></div></div>";
+  }
+
+  function emailMissingCard() {
+    var d = state.emails || {};
+    var names = d.tabNames || {};
+    var missing = ["template", "programs", "institutes"].filter(function (k) { return d.tabs && d.tabs[k] === false; })
+      .map(function (k) { return names[k] || k; });
+    if (!missing.length) return "";
+    return '<div class="card bl-panel"><div class="card-body"><p><strong>The workbook has no ' + esc(missing.join(", ")) + " tab yet.</strong> " +
+      "What is shown below is the standard text; it is written to the workbook when the tabs are created. A tab that already exists is never overwritten.</p>" +
+      '<button class="btn-sm teal" data-act="email-setup"' + disabled() + ">Create the e-mail tabs</button></div></div>";
+  }
+
+  function emailsTab() {
+    if (!state.emails) {
+      return '<div class="card"><div class="card-body"><p class="hint">' +
+        (state.emailsLoading ? "Reading the e-mail tabs of the workbook…" : "The e-mail tabs could not be read. Press Refresh.") + "</p>" +
+        '<button class="btn-sm" data-act="emails-refresh"' + disabled() + ">Refresh</button></div></div>";
+    }
+    return emailMissingCard() + emailTemplateCard() + emailPreviewCard() + emailProgramsCard() + emailInstitutesCard();
+  }
+
   /* ---------- what the buttons do ---------- */
 
   var ACTIONS = {
@@ -472,6 +701,7 @@ var ACTIBlogger = (function (global) {
       state.notice = null;
       paint();
       if (state.tab === "intake" && state.intakeList === null) return intakeLoad();
+      if (state.tab === "emails" && state.emails === null) return emailsLoad(true);
       return null;
     },
     refresh: function () { return load(true); },
@@ -617,6 +847,77 @@ var ACTIBlogger = (function (global) {
     "intake-check": function () { return intakeCheck(); },
     "intake-save": function () { return intakeSave(); },
     "intake-refresh": function () { return intakeLoad(); },
+
+    "emails-refresh": function () { return emailsLoad(true); },
+    "email-setup": function () {
+      if (!ask("Create the e-mail tabs that the workbook does not have yet? The tabs that are already there are left as they are.")) return null;
+      return call({ action: "email_setup" }, { toast: "The e-mail tabs are ready." }).then(function (res) {
+        return res ? emailsLoad(true) : null;
+      });
+    },
+    "email-template-save": function (el) {
+      var result = el.getAttribute("data-result") || "PASSED";
+      var draft = emailDraft(result);
+      if (!ask("Save the " + result + " template? Every program will use it.")) return null;
+      return call({ action: "email_template_save", result: result, subject: draft.subject, body: draft.body },
+        { toast: "The " + result + " template was saved." }).then(function (res) {
+        if (!res) return null;
+        state.emailDraft[result] = null;
+        return emailsLoad(true);
+      });
+    },
+    "email-template-undo": function (el) {
+      state.emailDraft[el.getAttribute("data-result")] = null;
+      paint();
+    },
+    "email-preview": function () { return emailPreviewRun(); },
+    "email-program-edit": function (el) {
+      state.emailEditProgram = el.getAttribute("data-program") || "";
+      state.emailEditInstitute = "";
+      paint();
+    },
+    "email-program-add": function () {
+      state.emailEditProgram = "+";
+      state.emailEditInstitute = "";
+      paint();
+    },
+    "email-program-cancel": function () {
+      state.emailEditProgram = "";
+      paint();
+    },
+    "email-program-save": function () {
+      var fields = {};
+      PROGRAM_FIELDS.forEach(function (f) { fields[f[0]] = val("blEmailP_" + f[0]); });
+      return call({ action: "email_program_save", program: fields }, { toast: "The program was saved." }).then(function (res) {
+        if (!res) return null;
+        state.emailEditProgram = "";
+        state.emailProgram = res.program.program;
+        return emailsLoad(true);
+      });
+    },
+    "email-institute-edit": function (el) {
+      state.emailEditInstitute = el.getAttribute("data-institute") || "";
+      state.emailEditProgram = "";
+      paint();
+    },
+    "email-institute-add": function () {
+      state.emailEditInstitute = "+";
+      state.emailEditProgram = "";
+      paint();
+    },
+    "email-institute-cancel": function () {
+      state.emailEditInstitute = "";
+      paint();
+    },
+    "email-institute-save": function () {
+      var fields = {};
+      INSTITUTE_FIELDS.forEach(function (f) { fields[f[0]] = val("blEmailI_" + f[0]); });
+      return call({ action: "email_institute_save", institute: fields }, { toast: "The institute was saved." }).then(function (res) {
+        if (!res) return null;
+        state.emailEditInstitute = "";
+        return emailsLoad(true);
+      });
+    },
     "intake-clear": function () {
       state.intake = null;
       state.intakeFile = null;
@@ -645,7 +946,17 @@ var ACTIBlogger = (function (global) {
       state.pagesQuery = String(el.value || "");
     },
     "intake-program": function (el) { state.intakeProgram = String(el.value || ""); },
-    "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); }
+    "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); },
+    "email-name": function (el) { state.emailName = String(el.value || ""); },
+    "email-grade": function (el) { state.emailGrade = String(el.value || ""); },
+    "email-examdate": function (el) { state.emailExamDate = String(el.value || ""); },
+    "email-draft": function (el) {
+      var result = el.getAttribute("data-result") || "PASSED";
+      state.emailDraft[result] = { subject: val("blEmailSubject" + result), body: val("blEmailBody" + result) };
+      /* the page is not redrawn while typing: only the Undo button appears */
+      var undo = root && root.querySelector ? root.querySelector("#blEmailUndo" + result) : null;
+      if (undo && undo.style) undo.style.display = "";
+    }
   };
 
   var CHANGES = {
@@ -657,6 +968,10 @@ var ACTIBlogger = (function (global) {
     "photos-all": function (el) { state.photosAll = !!el.checked; },
     "photos-pick": function (el) { state.picks[el.getAttribute("data-row")] = String(el.value || ""); },
     "intake-file": function (el) { return intakeFileChosen(el); },
+    "email-program": function (el) {
+      state.emailProgram = String(el.value || "");
+      return emailPreviewRun();
+    },
     "intake-blocked": function (el) {
       state.intakeOnlyBlocked = !!el.checked;
       if (state.intake) repaint("blIntakeTable", intakeStudentsTable(state.intakeOnlyBlocked
@@ -713,7 +1028,7 @@ var ACTIBlogger = (function (global) {
 
   function notice() {
     var parts = [];
-    if (state.busy) {
+    if (state.busy && !state.quiet) {
       parts.push('<div class="concerns-notice">Working…' +
         (state.progress && state.progress.total > state.progress.done ? " " + state.progress.done + " of " + state.progress.total + " done" : "") +
         ". Keep this tab open.</div>");
@@ -731,6 +1046,7 @@ var ACTIBlogger = (function (global) {
         '<button class="btn-sm teal" data-act="refresh">Try again</button></div>';
     }
     if (state.tab === "intake") return intakeTab();
+    if (state.tab === "emails") return emailsTab();
     if (state.tab === "details") return detailsTab();
     if (state.tab === "passwords") return passwordsTab();
     if (state.tab === "dates") return datesTab();
