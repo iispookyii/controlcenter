@@ -28,6 +28,8 @@
         { action: "results_email_send", rows?, program?, batch?, resend?, limit?, confirm: true }
         { action: "blogger_preview", rows?, program?, batch?, deleteFailed?, publish? }
         { action: "blogger_run", rows?, program?, batch?, deleteFailed?, publish?, limit?, confirm: true }
+        { action: "page_backup", pageId? , row?, all? }    keep a copy of pages (reads the blog)
+        { action: "page_restore", pageId, backupId?, restoreTitle?, confirm: true }  put a copy back
         { action: "connection_check" }                 one read per Google product, nothing is written
         { action: "email_setup" }                      creates the e-mail tabs that are missing
         { action: "email_template_save", result, subject, body }
@@ -38,6 +40,7 @@
         { action: "email_preview", program, name?, grade?, examDate?, drafts? }
    GET  /api/blogger?view=intake          -> FOR POSTER (THIS WEEK), the list of a new batch
    GET  /api/blogger?view=emails          -> the e-mail template, the programs and the institutes
+   GET  /api/blogger?view=backups         -> the kept copies of the pages
 
    What this replaces: the Apps Script "ACTI CONTROL CENTER" (Code.gs), plus
    UPDATE BLOGGER.txt and DATE UPDATE.txt. Those scripts ran inside a bound
@@ -47,7 +50,9 @@
    The record is the workbook "ACTI BLOGGER WORKBOOK", the copy of "ACTI INTAKE
    PHASE 1" that management@actinst.com owns (api/_blogger.js describes the
    tabs and the page template). Nothing is stored in the Control Center
-   database except the audit trail.
+   database except the audit trail and the copies of the pages kept by
+   page_backup / page_restore (collections blogger_page_backup and
+   blogger_page_backup_body).
 
    Google identity
      Blogger   always the connected Google account (management@actinst.com):
@@ -94,6 +99,9 @@
 
 const crypto = require("crypto");
 const { json, preflight, requireAdmin, readJson, logAudit } = require("./_lib");
+const store = require("./_store");
+const supa = require("./_supabase");
+const lease = require("./_lock");
 const google = require("./_google");
 const lib = require("./_blogger");
 const intake = require("./_intake");
@@ -2035,6 +2043,44 @@ async function resultsClear(body, user) {
 
 /* ---------- phase 2: the result e-mails ---------- */
 
+/* The delivery log: the tab "EMAIL LOG" of the workbook. Every attempt of a
+   result e-mail is written there, so the history survives a results_clear
+   (which empties EMAIL STATUS) and a row whose status cell could not be
+   written. mailPlan reads it and refuses to send an address the log already
+   holds as SENT, unless "send again" was chosen. */
+const MAIL_LOG = "EMAIL LOG";
+const MAIL_LOG_HEADERS = ["TIMESTAMP", "EMAIL", "PROGRAM", "RESULT", "SUBJECT", "STATUS", "DETAIL"];
+
+async function ensureMailLogTab() {
+  const last = lib.colLetter(MAIL_LOG_HEADERS.length - 1);
+  const sheets = await via("sheets", "meta");
+  const found = sheets.map(s => s.properties || s).find(p => String(p.title) === MAIL_LOG);
+  if (!found) {
+    try { await via("sheets", "add", MAIL_LOG, 500, MAIL_LOG_HEADERS.length); }
+    catch (e) {
+      if (!/already exists/i.test(String(e.googleMessage || ""))) throw sheetsError(e, `Creating the ${MAIL_LOG} tab failed`);
+    }
+    await writeCells({ raw: [{ range: emailRange(MAIL_LOG, `A1:${last}1`), values: [MAIL_LOG_HEADERS] }], typed: [] }, MAIL_LOG);
+    return { created: true };
+  }
+  return { created: false };
+}
+
+/* The entries of the log, newest last. A workbook without the tab has none. */
+async function readMailLog() {
+  let rows;
+  try { rows = await read(MAIL_LOG, `A2:${lib.colLetter(MAIL_LOG_HEADERS.length - 1)}`); }
+  catch (e) { if (e && e.code === "missing_tab") return []; throw e; }
+  return (rows || []).filter(r => r && r.some(Boolean)).map(r => ({
+    at: lib.text(r[0]), email: lib.text(r[1]), program: lib.text(r[2]),
+    result: lib.text(r[3]).toUpperCase(), subject: lib.text(r[4]),
+    status: lib.text(r[5]), detail: lib.text(r[6])
+  }));
+}
+
+const mailLogKey = (email, program, result) =>
+  `${lib.normEmail(email)}|${lib.normProgram(program)}|${String(result || "").toUpperCase()}`;
+
 function mailFrom(settings) {
   return {
     email: google.senderEmail(),
@@ -2081,8 +2127,10 @@ async function workbookTemplates() {
 
 /* What every student with a result would be sent. */
 async function mailPlan(body) {
-  const [tab, view, wb, own] = await Promise.all([readIntakeTab(), emailView(), loadWorkbook(), workbookTemplates()]);
+  const [tab, view, wb, own, logRows] = await Promise.all([readIntakeTab(), emailView(), loadWorkbook(), workbookTemplates(), readMailLog()]);
   const perProgram = !view.tabs.template && own.size > 0;
+  /* the addresses the delivery log already holds as sent */
+  const loggedSent = new Set(logRows.filter(r => /^SENT$/i.test(r.status)).map(r => mailLogKey(r.email, r.program, r.result)));
   const settings = wb.settings;
   const from = mailFrom(settings);
   const resend = body.resend === true;
@@ -2127,6 +2175,24 @@ async function mailPlan(body) {
     }
     const update = updates.get(`${lib.normEmail(row.sourceEmail)}|${lib.normProgram(row.program)}`);
     const password = append ? pagePassword(row, update, settings) : "";
+    /* a row that says SENDING was claimed by a run that did not finish: the
+       outcome is unknown, so nothing is sent again without "send again" */
+    if (/^SENDING/i.test(lib.text(row.emailStatus)) && !resend) {
+      students.push({
+        ...base, state: "blocked",
+        reason: "a send is in progress or was interrupted — check the Sent folder of the sender, then tick “send again” to retry",
+        subject: mail.subject, body: appendPassword(mail.body, password)
+      });
+      continue;
+    }
+    /* the delivery log remembers a send whose status cell was cleared */
+    if (!sent && !resend && loggedSent.has(mailLogKey(row.sourceEmail, row.program, result))) {
+      students.push({
+        ...base, state: "sent", reason: "already sent (delivery log)",
+        subject: mail.subject, body: appendPassword(mail.body, password)
+      });
+      continue;
+    }
     students.push({
       ...base, state: sent && !resend ? "sent" : "ready",
       reason: sent && !resend ? "already sent" : "",
@@ -2134,7 +2200,7 @@ async function mailPlan(body) {
     });
   }
   const count = (state) => students.filter(s => s.state === state).length;
-  return { tab, from, total: students.length, ready: count("ready"), blocked: count("blocked"), sent: count("sent"), students };
+  return { tab, from, total: students.length, ready: count("ready"), blocked: count("blocked"), sent: count("sent"), students, logRows };
 }
 
 const mailAnswer = (plan) => ({
@@ -2190,22 +2256,52 @@ function mailFatal(e) {
   return null;
 }
 
+/* One run of the result e-mails. The rows of the batch are claimed in ONE
+   write (SENDING) before the first message goes out, so a run that stops in
+   the middle cannot leave a row that looks unsent; every claim then gets its
+   final word (SENT or ERROR) in one write, and the attempts are appended to
+   the delivery log in one write. A lease keeps two runs from sending at the
+   same time. Three writes per run also keep the Sheets write quota in view. */
 async function resultsEmailSend(body, user) {
   if (body.confirm !== true) throw lib.fail("confirm_required", "Sending the results is confirmed with confirm: true.", 400);
+  const held = await lease.acquire("blogger_result_emails", 300000);
+  if (!held.ok) throw lib.fail("send_in_progress", "Another result e-mail run is still going on. Wait for it to finish, then try again.", 409);
+  try {
+    return await sendResultEmails(body, user);
+  } finally {
+    try { await held.release(); } catch (_) { /* it expires by itself */ }
+  }
+}
+
+async function sendResultEmails(body, user) {
   const plan = await mailPlan(body);
   const from = plan.from;
   if (!from.email) throw lib.fail("gmail_not_configured", "E-mail is not connected (GOOGLE_SENDER_EMAIL is missing).", 503);
   const todo = plan.students.filter(s => s.state === "ready");
   const batch = todo.slice(0, RUN_LIMIT(body.limit, MAIL_RUN));
   const remaining = todo.length - batch.length;
+  if (!batch.length) {
+    return { sent: 0, failed: 0, processed: 0, blocked: plan.blocked, remaining, done: remaining === 0, from, results: [], logged: 0 };
+  }
+  /* the rows as they are now: a claim that never got its final word is put back */
+  const prior = new Map(plan.tab.rows.map(r => [r.row, lib.text(r.emailStatus)]));
+  const claimedAt = nowText();
+  await writeCells({
+    raw: batch.map(s => intakeCells(plan.tab.columns, s.row, { emailStatus: "SENDING " + claimedAt })).flat(),
+    typed: []
+  }, intake.INTAKE_TAB);
+
   const results = [];
+  const finals = new Map();
+  const ledger = [];
   let sent = 0;
   let failed = 0;
+  let fatal = null;
+  let lastError = "";
   for (const s of batch) {
     const at = nowText();
     let status = "SENT";
     let error = "";
-    let fatal = "";
     try {
       await google.gmailSend(base64url(resultMime({
         from: from.email, fromName: from.name, to: s.email, subject: s.subject, text: s.body, replyTo: from.replyTo
@@ -2216,14 +2312,38 @@ async function resultsEmailSend(body, user) {
       status = "ERROR: " + error.slice(0, 80);
       failed++;
       fatal = mailFatal(e);
+      lastError = error;
     }
-    try { await writeCells({ raw: intakeCells(plan.tab.columns, s.row, { emailStatus: status, emailAt: at }), typed: [] }, intake.INTAKE_TAB); }
-    catch (_) { /* the mail itself is what matters */ }
+    finals.set(s.row, { emailStatus: status, emailAt: at });
     results.push({ row: s.row, fullName: s.fullName, email: s.email, result: s.result, status, at, error });
-    if (fatal) throw lib.fail(fatal.code, `${sent} e-mail(s) sent. Google then refused: ${error}`, fatal.status);
+    ledger.push([at, s.email, s.program || "", s.result, s.subject || "", status, error ? error.slice(0, 200) : ""]);
+    if (fatal) break;
   }
-  if (batch.length) await appendLog(user, "RESULT EMAILS", `${sent} sent, ${failed} failed`);
-  return { sent, failed, processed: batch.length, blocked: plan.blocked, remaining, done: remaining === 0, from, results };
+  /* every claim is closed, also when Google refused everything half way; a
+     row that was never reached gets its old status back */
+  const close = [];
+  for (const s of batch) {
+    close.push(...intakeCells(plan.tab.columns, s.row, finals.get(s.row) || { emailStatus: prior.get(s.row) || "" }));
+  }
+  try { await writeCells({ raw: close, typed: [] }, intake.INTAKE_TAB); }
+  catch (_) { /* the claims stay: they block a resend until they are checked */ }
+
+  /* the delivery log: one write for the whole batch */
+  let logged = 0;
+  try {
+    await ensureMailLogTab();
+    const first = await nextRowOf(MAIL_LOG);
+    await growGrid(MAIL_LOG, first + ledger.length - 1);
+    await writeCells({
+      raw: [{ range: emailRange(MAIL_LOG, `A${first}:${lib.colLetter(MAIL_LOG_HEADERS.length - 1)}${first + ledger.length - 1}`), values: ledger }],
+      typed: []
+    }, MAIL_LOG);
+    logged = ledger.length;
+  } catch (_) { /* the rows themselves are what matter */ }
+
+  if (fatal) throw lib.fail(fatal.code, `${sent} e-mail(s) sent. Google then refused: ${lastError}`, fatal.status);
+  await appendLog(user, "RESULT EMAILS", `${sent} sent, ${failed} failed`);
+  return { sent, failed, processed: batch.length, blocked: plan.blocked, remaining, done: remaining === 0, from, results, logged };
 }
 
 /* ---------- phase 3: Blogger ---------- */
@@ -2484,6 +2604,7 @@ async function bloggerRun(body, user) {
         result.notes.push(...nextContent.notes);
         const title = full ? item.title : lib.text(page.title);
         if (nextContent.changed || title !== lib.text(page.title)) {
+          await savePageBackup(page, user.email, "blogger_run");   /* so this update can be put back */
           await putPage(item.pageId, { title, content: nextContent.content });
           result.status = "UPDATED";
           summary.updated++;
@@ -2538,6 +2659,7 @@ async function bloggerRun(body, user) {
           next.updates++;
         }
       } else if (item.action === "delete") {
+        try { await savePageBackup(await getPage(item.pageId), user.email, "blogger_run-delete"); } catch (_) { /* the delete goes on */ }
         await deletePage(item.pageId);
         if (row.qrFileId) {
           try { await via("drive", "trash", row.qrFileId); } catch (_) { /* the picture stays in Drive */ }
@@ -2587,6 +2709,185 @@ async function growGrid(title, row) {
 async function bloggerPreview(body) {
   const plan = await bloggerPlan(body);
   return { dryRun: true, counts: plan.counts, items: plan.items.map(bloggerItem) };
+}
+
+/* ---------- page copies (backup and restore) ---------- */
+
+/* A copy of a page is kept in the Control Center database before the page is
+   changed or deleted, and by hand from the Pages tab. Two collections keep
+   the list light: blogger_page_backup holds one small row of details per
+   copy, blogger_page_backup_body holds the HTML of that copy under the same
+   id. The copy holds what the page shows (name, program, grade, membership
+   number, password), never more, and is reachable only through the admin
+   route like everything else here. */
+const BACKUPS = "blogger_page_backup";
+const BACKUP_BODIES = "blogger_page_backup_body";
+const BACKUP_KEEP = 10;         /* copies kept per page */
+const BACKUP_MAX = 20;          /* pages per request */
+
+/* The ids of the copies of one page, newest first. On Supabase the query
+   asks only for the ids, so the HTML is never pulled to count or prune. */
+async function backupIdsFor(pageId, limit) {
+  if (supa.enabled()) {
+    try {
+      const rows = await supa.request(
+        `collection=eq.${supa.enc(BACKUPS)}&select=id&data->>pageId=eq.${supa.enc(pageId)}&order=seq.asc&limit=${Math.max(1, Math.floor(limit) || 1)}`
+      );
+      return Array.isArray(rows) ? rows.map(r => String(r.id)) : [];
+    } catch (_) { /* fall through to the local list */ }
+  }
+  const all = await store.list(BACKUPS);
+  return all.filter(b => String(b.pageId) === String(pageId))
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+    .slice(0, limit)
+    .map(b => String(b.id));
+}
+
+async function pruneBackups(pageId) {
+  try {
+    const ids = await backupIdsFor(pageId, BACKUP_KEEP + 10);
+    for (const id of ids.slice(BACKUP_KEEP)) {
+      await store.remove(BACKUP_BODIES, id);
+      await store.remove(BACKUPS, id);
+    }
+  } catch (_) { /* the copies simply pile up a little */ }
+}
+
+/* The copy is stored best-effort: a database that is unreachable must never
+   stop the run that is happening. The caller is told when it got nothing. */
+async function savePageBackup(page, by, reason) {
+  try {
+    const content = String((page && page.content) || "");
+    const pageId = String((page && page.id) || "");
+    if (!pageId || !content) return null;
+    const id = "bk_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const record = {
+      id, pageId,
+      title: lib.text(page.title),
+      url: lib.text(page.url),
+      status: lib.text(page.status),
+      size: content.length,
+      reason: String(reason || ""),
+      by: String(by || ""),
+      at: new Date().toISOString()
+    };
+    await store.create(BACKUP_BODIES, { id, pageId, content });
+    try { await store.create(BACKUPS, record); }
+    catch (e) {
+      try { await store.remove(BACKUP_BODIES, id); } catch (_) {}
+      throw e;
+    }
+    await pruneBackups(pageId);
+    return record;
+  } catch (_) { return null; }
+}
+
+async function listBackups() {
+  try {
+    let rows = null;
+    if (supa.enabled()) {
+      try {
+        const raw = await supa.request(`collection=eq.${supa.enc(BACKUPS)}&select=id,data&order=seq.asc&limit=200`);
+        if (Array.isArray(raw)) rows = raw.map(r => ({ ...(r.data || {}), id: String(r.id) }));
+      } catch (_) { rows = null; }
+    }
+    if (!rows) rows = await store.list(BACKUPS);
+    return rows
+      .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+      .slice(0, 200)
+      .map(b => ({
+        id: b.id, pageId: b.pageId, title: b.title, url: b.url, status: b.status,
+        at: b.at, by: b.by, reason: b.reason, size: b.size
+      }));
+  } catch (_) { return []; }
+}
+
+async function backupsView() {
+  return { backups: await listBackups(), keepPerPage: BACKUP_KEEP };
+}
+
+/* The pages a backup is wanted for: the page id given, the row of FOR
+   BLOGGER, or every listed page (capped). */
+async function backupTargets(body) {
+  if (body.pageId) return [String(body.pageId)];
+  const wb = await loadWorkbook();
+  if (body.row) {
+    const found = wb.pages.rows.find(p => p.row === Number(body.row) && p.pageId);
+    if (!found) throw lib.fail("page_not_listed", `Row ${body.row} of FOR BLOGGER has no page to copy.`, 404);
+    return [String(found.pageId)];
+  }
+  if (body.all === true) {
+    const ids = wb.pages.rows.filter(p => p.pageId).map(p => String(p.pageId));
+    return ids.slice(0, BACKUP_MAX);
+  }
+  throw lib.fail("page_required", "Name the page to copy (pageId), the row of FOR BLOGGER, or all: true.", 400);
+}
+
+async function pageBackup(body, user) {
+  const targets = await backupTargets(body);
+  const backedUp = [];
+  const failed = [];
+  for (const pageId of targets) {
+    try {
+      const page = await getPage(pageId);
+      const record = await savePageBackup(page, user.email, "manual");
+      if (record) backedUp.push({ pageId, backupId: record.id, title: record.title, at: record.at, size: record.size });
+      else failed.push({ pageId, error: "the page has no content to keep" });
+    } catch (e) { failed.push({ pageId, error: shortError(e) }); }
+  }
+  if (backedUp.length) await appendLog(user, "BACKUP", `${backedUp.length} page(s) copied`);
+  return { backedUp, failed, kept: backedUp.length, requested: targets.length };
+}
+
+/* Puts a copy back. This writes the live page, so it asks for confirm: true
+   and keeps what is on the blog right now as a new copy first, so the
+   restore itself can be undone. The title is only touched when restoreTitle
+   is true: the address of a page follows its title, and the QR pictures
+   point at that address. After the write the page is read back and compared,
+   and the answer says whether the content is the one that was put in. */
+async function pageRestore(body, user) {
+  if (body.confirm !== true) throw lib.fail("confirm_required", "Restoring a page is confirmed with confirm: true.", 400);
+  const pageId = String(body.pageId || "");
+  if (!pageId) throw lib.fail("page_required", "Name the page to restore (pageId).", 400);
+  const wantedId = body.backupId
+    ? String(body.backupId)
+    : (await backupIdsFor(pageId, 1))[0] || "";
+  if (!wantedId) throw lib.fail("backup_not_found", "There is no copy of that page yet. Make one first (Back up).", 404);
+  const backup = await store.get(BACKUPS, wantedId);
+  if (!backup || String(backup.pageId) !== pageId) {
+    throw lib.fail(body.backupId ? "backup_mismatch" : "backup_not_found",
+      body.backupId ? "That copy belongs to another page." : "There is no copy of that page yet. Make one first (Back up).",
+      body.backupId ? 409 : 404);
+  }
+  const kept = await store.get(BACKUP_BODIES, wantedId);
+  if (!kept || !String(kept.content || "")) {
+    throw lib.fail("backup_not_found", "The copy has no content anymore. Make a new one (Back up).", 404);
+  }
+  /* what is on the blog right now: kept as a copy first (so the restore can
+     be undone), and its title is the title the page keeps */
+  let live = null;
+  try { live = await getPage(pageId); } catch (_) { live = null; }
+  let undo = "";
+  if (live) {
+    const before = await savePageBackup(live, user.email, "before-restore");
+    if (before) undo = before.id;
+  }
+  const payload = { content: String(kept.content) };
+  const keepTitle = body.restoreTitle !== true || !backup.title;
+  const title = keepTitle ? lib.text(live && live.title) || String(backup.title || "") : String(backup.title);
+  if (title) payload.title = title;   /* Blogger is sent the title and the content together */
+  await putPage(pageId, payload);
+  let readback = false;
+  try {
+    const after = await getPage(pageId);
+    readback = String(after.content || "") === payload.content;
+  } catch (_) { readback = false; }
+  await appendLog(user, "RESTORE",
+    `page ${pageId} restored from the copy of ${backup.at}${readback ? " (read back the same)" : " (read-back did not match)"}`);
+  return {
+    pageId, restored: true, readback, backupId: backup.id, backupAt: backup.at,
+    undoneBy: undo, titleRestored: body.restoreTitle === true && !!backup.title
+  };
 }
 
 /* ---------- is Google connected? ---------- */
@@ -2647,6 +2948,8 @@ const ACTIONS = {
   results_email_send: resultsEmailSend,
   blogger_preview: bloggerPreview,
   blogger_run: bloggerRun,
+  page_backup: pageBackup,
+  page_restore: pageRestore,
   connection_check: connectionCheck,
   email_setup: emailSetup,
   email_template_save: emailTemplateSave,
@@ -2671,6 +2974,9 @@ module.exports = async (req, res) => {
       }
       if (url.searchParams.get("view") === "emails") {
         return json(res, 200, { ok: true, ...(await emailView()) });
+      }
+      if (url.searchParams.get("view") === "backups") {
+        return json(res, 200, { ok: true, ...(await backupsView()) });
       }
       if (url.searchParams.get("view") === "pages") {
         const wb = await loadWorkbook();

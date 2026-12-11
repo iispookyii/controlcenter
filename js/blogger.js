@@ -66,6 +66,7 @@ var ACTIBlogger = (function (global) {
     picks: {},           // row -> file id chosen for a doubtful pair
     pages: null,
     pagesQuery: "",
+    backups: null,          // the kept copies of the pages (GET ?view=backups)
     sync: null,
     intake: null,           // the last intake_check / intake_save answer
     intakeFile: null,       // { filename, base64 } of the chosen file
@@ -327,6 +328,23 @@ var ACTIBlogger = (function (global) {
     }).catch(function (e) {
       state.notice = { text: message(e), error: true };
       paint();
+    });
+  }
+
+  /* The kept copies of the pages. Older pages of the module that do not
+     carry bloggerBackups simply do not show the section. */
+  function backupsLoad() {
+    if (!deps.api || typeof deps.api.bloggerBackups !== "function") return Promise.resolve(null);
+    return deps.api.bloggerBackups().then(function (res) {
+      state.backups = (res && res.backups) || [];
+      state.backupsKeep = (res && res.keepPerPage) || 10;
+      paint();
+      return res;
+    }).catch(function (e) {
+      state.backups = [];
+      state.notice = { text: message(e), error: true };
+      paint();
+      return null;
     });
   }
 
@@ -761,7 +779,8 @@ var ACTIBlogger = (function (global) {
     var results = r.results || [];
     return '<div class="bl-kv">' + countBadge(r.sent, "sent", "badge-success") +
       countBadge(r.failed, "failed", "badge-error") +
-      countBadge(r.blocked, "cannot be sent", "badge-warning") + "</div>" +
+      countBadge(r.blocked, "cannot be sent", "badge-warning") +
+      countBadge(r.logged, "in the delivery log") + "</div>" +
       (results.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>E-mail</th><th>Status</th><th>When</th><th>Error</th></tr></thead><tbody>' +
         results.map(function (x) {
           return "<tr><td>" + esc(x.fullName || "—") + '</td><td class="bl-sub">' + esc(x.email) + "</td><td>" + badge(x.status) + "</td>" +
@@ -777,7 +796,8 @@ var ACTIBlogger = (function (global) {
       "</div></div>" +
       '<div class="card-body"><p class="hint">Every student with a result gets the e-mail of their program (Email Templates tab). ' +
       "The preview shows what would be sent; nothing is sent until you press “Send the e-mails” and confirm. " +
-      "A student who already received it is not sent it again.</p>" +
+      "A student who already received it is not sent it again. Every attempt is also written to the EMAIL LOG tab of the workbook " +
+      "(the delivery log), which remembers a send even after the results are cleared.</p>" +
       '<label class="bl-check"><input type="checkbox" data-change="mail-resend"' + (state.mailResend ? " checked" : "") + "> send again to the students who already received it</label>" +
       mailView(state.mail) + mailSendView(state.mailSend) + "</div></div>";
   }
@@ -1115,6 +1135,7 @@ var ACTIBlogger = (function (global) {
       paint();
       if (state.tab === "intake" && state.intakeList === null) return intakeLoad();
       if (state.tab === "emails" && state.emails === null) return emailsLoad(true);
+      if (state.tab === "pages" && state.backups === null) return backupsLoad();
       return null;
     },
     refresh: function () { return load(true); },
@@ -1440,6 +1461,30 @@ var ACTIBlogger = (function (global) {
     "pages-sync": function () {
       if (!ask("Refresh the title, status and link of the rows that are in the sheet?")) return null;
       return syncLoop(false);
+    },
+    "page-backup": function (el) {
+      var pageId = el.getAttribute("data-page-id") || "";
+      if (!pageId) return null;
+      return call({ action: "page_backup", pageId: pageId }, { toast: "The page was copied." }).then(function (res) {
+        if (!res) return null;
+        return backupsLoad();
+      });
+    },
+    "backups-refresh": function () { return backupsLoad(); },
+    "page-restore": function (el) {
+      var pageId = el.getAttribute("data-page-id") || "";
+      var id = el.getAttribute("data-id") || "";
+      if (!pageId || !id) return null;
+      if (!ask("Restore this page from the kept copy? The page on the blog is overwritten.")) return null;
+      return call({ action: "page_restore", pageId: pageId, backupId: id, confirm: true }, { toast: "The page was restored." })
+        .then(function (res) {
+          if (!res) return null;
+          if (res.readback === false) {
+            state.notice = { text: "The copy was written, but the page did not read back the same. Open the page and check it.", error: true };
+            paint();
+          }
+          return backupsLoad();
+        });
     }
   };
 
@@ -1945,9 +1990,32 @@ var ACTIBlogger = (function (global) {
         ? '<p class="hint" style="margin-top:10px;">' + list.found + " of " + list.total + " rows" + (list.found > list.pages.length ? " (first " + list.pages.length + " shown)" : "") + "</p>" +
           '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Title</th><th>Program</th><th>Status</th><th>E-mail</th><th></th></tr></thead><tbody>' +
           list.pages.map(function (p) {
-            return '<tr><td><div class="bl-main">' + esc(p.title) + "</div></td><td>" + esc(p.program) + "</td><td>" + esc(p.pageStatus) + '</td><td class="bl-sub">' + esc(p.email) + "</td><td>" + link(p.url, "open") + "</td></tr>";
+            return '<tr><td><div class="bl-main">' + esc(p.title) + "</div></td><td>" + esc(p.program) + "</td><td>" + esc(p.pageStatus) + '</td><td class="bl-sub">' + esc(p.email) + "</td><td>" + link(p.url, "open") +
+              (p.pageId ? ' <button class="btn-sm" data-act="page-backup" data-page-id="' + esc(p.pageId) + '"' + disabled() + ">Back up</button>" : "") + "</td></tr>";
           }).join("") + "</tbody></table></div>"
         : '<p class="hint" style="margin-top:10px;">Type a name and press Search.</p>') +
+      "</div></div>" +
+      backupsCard();
+  }
+
+  /* The kept copies: what was saved before a page was changed, and the way
+     to put one back. */
+  function backupsCard() {
+    var list = state.backups;
+    if (!list) return "";
+    return '<div class="card" style="margin-top:12px;"><div class="card-header"><h3>Kept copies of the pages</h3>' +
+      '<div class="card-actions"><button class="btn-sm" data-act="backups-refresh"' + disabled() + ">Refresh</button></div></div>" +
+      '<div class="card-body"><p class="hint">A copy of a page is kept before it is changed or deleted, and by “Back up” in the list above. ' +
+      "“Restore” puts the copy back on the blog; the page as it is right now is kept as a new copy first, so a restore can be undone. " +
+      "The last " + (state.backupsKeep || 10) + " copies of each page are kept.</p>" +
+      (list.length
+        ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Page</th><th>Kept</th><th>Why</th><th>By</th><th></th></tr></thead><tbody>' +
+          list.map(function (b) {
+            return '<tr><td><div class="bl-main">' + esc(b.title || b.pageId) + '</div><div class="bl-sub">' + esc(b.pageId) + "</div></td>" +
+              '<td class="bl-nowrap">' + esc(b.at) + '</td><td class="bl-sub">' + esc(b.reason || "—") + '</td><td class="bl-sub">' + esc(b.by || "—") + "</td>" +
+              '<td><button class="btn-sm" data-act="page-restore" data-id="' + esc(b.id) + '" data-page-id="' + esc(b.pageId) + '"' + disabled() + ">Restore</button></td></tr>";
+          }).join("") + "</tbody></table></div>"
+        : '<p class="hint">No copies yet. “Back up” in the list above keeps the first one.</p>') +
       "</div></div>";
   }
 
