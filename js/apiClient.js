@@ -217,6 +217,11 @@ export class ApiClient {
     return apiFetch("/api/blogger?view=pages&q=" + encodeURIComponent(query || ""));
   }
 
+  /* Blogger Automation: the kept copies of the pages (backup and restore) */
+  async bloggerBackups() {
+    return apiFetch("/api/blogger?view=backups");
+  }
+
   /* Blogger Automation: the FOR POSTER (THIS WEEK) tab (the list of a new batch) */
   async bloggerIntake() {
     return apiFetch("/api/blogger?view=intake");
