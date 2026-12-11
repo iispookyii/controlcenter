@@ -47,3 +47,27 @@ grant select, insert, update, delete on table public.cc_records to service_role;
 
 -- Optional: verify the table exists
 -- select collection, count(*) from public.cc_records group by collection;
+
+-- ==========================================================================
+-- Lease table — required by api/_lock.js (concerns cron AND the result
+-- e-mails). Status on 2026-12-11: this table does NOT exist yet in the
+-- production database; without it every lock.acquire() fails closed, so
+-- nothing is duplicated — and nothing runs either. Create it once, in the
+-- Supabase Dashboard -> SQL Editor (approval gate M1 in
+-- docs/deploy-first-ops.md). Rollback: drop table public.concerns_locks;
+-- ==========================================================================
+create table if not exists public.concerns_locks (
+  collection  text        not null default 'concerns_locks',
+  id          text        not null,               -- e.g. 'concerns-process', 'blogger_result_emails'
+  seq         bigint      not null default 0,
+  data        jsonb       not null default '{}'::jsonb,  -- { owner, at }
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  primary key (collection, id)
+);
+
+alter table public.concerns_locks enable row level security;
+grant select, insert, update, delete on table public.concerns_locks to service_role;
+
+-- Optional: verify
+-- select * from public.concerns_locks;

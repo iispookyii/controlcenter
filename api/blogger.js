@@ -2264,7 +2264,15 @@ function mailFatal(e) {
    same time. Three writes per run also keep the Sheets write quota in view. */
 async function resultsEmailSend(body, user) {
   if (body.confirm !== true) throw lib.fail("confirm_required", "Sending the results is confirmed with confirm: true.", 400);
-  const held = await lease.acquire("blogger_result_emails", 300000);
+  let held;
+  try {
+    held = await lease.acquire("blogger_result_emails", 300000);
+  } catch (_) {
+    /* fail closed: without the lease nothing may be sent, and the reason must
+       be plain (the concerns_locks table has to exist in Supabase first). */
+    throw lib.fail("send_lock_unavailable",
+      "The delivery lock could not be taken, so nothing was sent. Ask for the Supabase table \"concerns_locks\" to be created, then try again.", 500);
+  }
   if (!held.ok) throw lib.fail("send_in_progress", "Another result e-mail run is still going on. Wait for it to finish, then try again.", 409);
   try {
     return await sendResultEmails(body, user);
@@ -2777,7 +2785,8 @@ async function savePageBackup(page, by, reason) {
       try { await store.remove(BACKUP_BODIES, id); } catch (_) {}
       throw e;
     }
-    await pruneBackups(pageId);
+    /* pruning must never turn a saved copy into a reported failure */
+    try { await pruneBackups(pageId); } catch (_) {}
     return record;
   } catch (_) { return null; }
 }

@@ -21,25 +21,32 @@ Branch: `arena/440821e7-controlcenter` · base `06de494…` · updated 2026-12-1
 ## Gate 1 — your approval of the change + recovery plan
 
 - [ ] Read `docs/production-change-manifest.md` (sections A and B).
-- [ ] Approve A1/A2 as the exact change, with the stated recovery plans.
+- [ ] Approve A1/A2/A4 as the exact change, with the stated recovery plans.
+- [ ] Approve **B7** — creating the missing `concerns_locks` table (one
+      `create table if not exists`; rollback = `drop table …`). Needed before
+      the first send, and it un-breaks the concerns-cron lease.
 - [x] Decide whether B6 (Blogger cron) is wanted at all — **DECIDED 2026-12-11:
       huwag muna (deferred). Will not be implemented unless re-requested.**
 
-## Gate 2 — verification allowed (ask once, then run)
+## Gate 2 — verification done / decided
 
-- [ ] Run the existing suites once: `node --test tests/*.test.js`
-      (no new tests are added; this only checks the existing ones still pass
-      with the new code). If anything fails → fix before any deploy.
-- [ ] Optional local read-only smoke: `GET /api/blogger?view=backups` and
-      `results_email_preview` against the real workbook (reads only).
+- [x] `node --check` on every changed file + module-load smoke — done.
+- [x] Test suites (`node --test tests/*.test.js`): **DECIDED — not run**
+      (standing order: syntax checks only, no new tests, no test project).
+      The code keeps every existing assertion by construction; that remains
+      an expectation, not a result, unless you reopen this gate.
+- [ ] Live read-only smoke **after deploy** (moved to Gate 4): `connection_check`,
+      `GET ?view=backups`, `results_email_preview`.
 
 ## Gate 3 — deployment (needs approval: production deployment)
 
 - [ ] Merge/push the branch and set the Vercel production branch, or point the
       production deployment at this branch (existing procedure in README).
 - [ ] **No environment-variable changes are required** (manifest C).
+- [ ] B7 (`concerns_locks`) should be executed before or together with this
+      gate — otherwise the send fails closed and the cron lease keeps failing.
 - [ ] Recovery if wrong: Vercel → Deployments → previous deployment →
-      Promote. No schema, no data migration exists to undo.
+      Promote. Schema undo (only B7): `drop table public.concerns_locks;`
 
 ## Gate 4 — first Google-touching runs (each needs its own approval)
 
@@ -71,11 +78,12 @@ Run in this order; each is preview-first by design:
 
 ## Consolidated: what only you can do
 
-1. Approve Gate 1 (the manifest is the exact change + recovery plan).
-2. Say whether the existing suites may be run once (Gate 2) — they were not
-   run this session, by instruction.
-3. Approve the deployment (Gate 3) and each first Google-touching run
-   (Gate 4), one by one or all at once.
-4. ~~Decide on the optional Blogger cron (B6)~~ — **decided 2026-12-11: huwag muna.**
+1. Approve Gate 1 (the manifest is the exact change + recovery plan,
+   including **B7** — the `concerns_locks` SQL).
+2. Approve the deployment (Gate 3) and each first Google-touching run
+   (Gate 4) — **one combined package is ready in `docs/deploy-first-ops.md`,
+   so a single reply can approve the whole sequence.**
+3. ~~Decide on the optional Blogger cron (B6)~~ — **decided 2026-12-11: huwag muna.**
+4. ~~Say whether the test suites may run~~ — **decided: not run (standing order).**
 5. Nothing else: no staff passwords, no author invitations, no student login,
    no new blog, no new test project, no environment variables.

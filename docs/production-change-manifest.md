@@ -12,8 +12,11 @@ updated 2026-12-11.
 
 ---
 
-## A. Code changes in this session (local, uncommitted — NOT in production yet)
+## A. Code changes in this session (committed on the branch — NOT in production yet)
 
+Commits: `121ef4a` (the topic work) plus one hardening commit (send-lock
+fail-closed message, backup-prune guard, `concerns_locks` added to
+`supabase/schema.sql` — staged as text, **not executed anywhere**).
 All of these are additive; no existing endpoint, response shape, cell or tab
 was removed or renamed. Syntax-checked and load-checked **only**.
 
@@ -94,6 +97,26 @@ Recovery plan:
 
 Recovery plan: revert the commit.
 
+### A4. Send-lock hardening + missing lease table (found 2026-12-11)
+
+- `api/blogger.js`: if the lease cannot be taken at all, the send now fails
+  **closed** with the explicit code `send_lock_unavailable` ("nothing was
+  sent … create the table concerns_locks") instead of a raw storage error;
+  a failed backup-prune can no longer turn a successfully saved copy into a
+  reported failure.
+- `supabase/schema.sql`: adds the `concerns_locks` table definition that
+  `api/_lock.js` has always expected. **Staged as text only — NOT executed.**
+
+Why: a read-only probe of the production database on 2026-12-11 showed
+`cc_records` present (with live data) but `concerns_locks` **missing** — so
+every `lock.acquire()` fails today, which also affects the pre-existing
+concerns cron (its lease step). Evidence: `to_regclass('public.concerns_locks')
+= null`.
+
+Recovery plan: the SQL in section B7 is one `create table if not exists`
+(zero rows lost); rollback = `drop table public.concerns_locks;`. The code
+part reverts with the commit.
+
 ---
 
 ## B. Changes that need approval BEFORE they run (nothing done)
@@ -106,9 +129,11 @@ Recovery plan: revert the commit.
 | B4 | **First production `page_restore`** | overwrites one live page (its previous state is auto-copied first) | restore the `before-restore` copy |
 | B5 | **Google writes staff already have** (QR pictures, `intake_save`, `results_save`, dates, photos) | workbook/Drive writes as before | the workbook keeps its own history (cells overwritten only per the existing rules); no change from this session |
 | B6 | ~~Optional: Blogger cron~~ — **DECIDED 2026-12-11: HUWAG MUNA (deferred)** | would add a route + a `vercel.json` cron entry = deployment change — **will not be implemented unless re-requested** | n/a (not being done) |
+| B7 | **Create the `concerns_locks` table** in production Supabase (one SQL statement, Dashboard → SQL Editor or approved connector call; exact text in `supabase/schema.sql` / `docs/deploy-first-ops.md` step M1) | the lease table `api/_lock.js` needs; also un-breaks the pre-existing concerns-cron lease. Zero data written; no other object touched | `drop table public.concerns_locks;` — only transient lock rows are lost |
 
 Not requested and not needed: staff passwords, Blogger author invitations,
-student enrollment/login, new blog, permission changes, DB migrations.
+student enrollment/login, new blog, permission changes (beyond B7), env-var
+changes.
 
 ---
 
@@ -124,9 +149,18 @@ student enrollment/login, new blog, permission changes, DB migrations.
 Done: `node --check` on `api/blogger.js`, `js/blogger.js`, `js/apiClient.js`;
 module-load smoke of the API route and evaluation of `js/blogger.js` in a vm.
 
-**Not done (per instruction):** no test suite run, no new tests, no network
-calls to Google/Blogger/Gmail, no deployment, no migration, no permission
-change, no page write, no e-mail. Existing suites (`node --test tests/*.test.js`)
-should be run once before B1 — the changes were written to keep every existing
-assertion (response keys are additive only; cell/tab semantics unchanged), but
-that is an expectation, not a result.
+**Not done (per instruction):** no test suite run, no new tests, no write
+calls to Google/Blogger/Gmail/Supabase, no deployment, no migration executed,
+no permission change, no page write, no e-mail. Existing suites
+(`node --test tests/*.test.js`) stay **unrun by standing order (syntax checks
+only)** — the changes were written to keep every existing assertion
+(response keys are additive only; cell/tab semantics unchanged), but that is
+an expectation, not a result; say so plainly if you ever reopen that gate.
+
+Read-only evidence gathered (2026-12-11, no secret values shown): Vercel
+production env **names** present (Google OAuth client/secret/refresh,
+sender, service-account JSON, Supabase URL/key, CRON_SECRET) with values
+redacted; production runs base `06de494` (this code is not live); Gmail
+profile = `management@actinst.com`; workbook `ACTI BLOGGER WORKBOOK`
+readable (no `EMAIL LOG` tab yet); production Supabase has `cc_records`
+with live data but **no `concerns_locks`** (→ B7).
