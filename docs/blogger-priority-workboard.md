@@ -29,17 +29,17 @@ Branch: `arena/440821e7-controlcenter` · base `06de494962871d242fa25e15924ca828
 - Nothing this session ran against Google, Blogger, Vercel or e-mail. No test
   suite was run (per instruction); only `node --check` and module-load checks.
 
-## Finding 2026-12-11 — `concerns_locks` is missing in production (staged fix, approval needed)
+## Finding 2026-12-11 — `concerns_locks` was missing in production (FIXED, approved, executed)
 
 A read-only probe of the production Supabase project (`controlcenter`)
 showed `cc_records` present with live data, but `to_regclass('public.concerns_locks')
 = null`. Every `lock.acquire()` therefore fails in production today — which
 means the result-e-mail send would fail **closed** (by design) and the
-pre-existing concerns-cron lease step is affected too. Staged fix (not run):
-the `create table` in `supabase/schema.sql` / manifest **B7** /
-`docs/deploy-first-ops.md` step **M1**, plus an explicit fail-closed
-`send_lock_unavailable` error in `api/blogger.js`. Rollback:
-`drop table public.concerns_locks;`.
+pre-existing concerns-cron lease step is affected too. **Resolved 2026-12-11
+(approved "go na"): the `create table` from `supabase/schema.sql` was executed
+and verified (`to_regclass` → table, 0 rows, RLS on), plus the explicit
+fail-closed `send_lock_unavailable` error in `api/blogger.js` (deployed with
+merge `dd1801b`).** Rollback: `drop table public.concerns_locks;`.
 
 ## 1. Blogger pages — committed, restore now implemented (unverified)
 

@@ -1,8 +1,10 @@
 # Production Change Manifest
 
-**STATUS: NOT DEPLOYED · NOT APPROVED · NOT TESTED — for review only.**
-Nothing on this page has been executed; every item waits for explicit
-approval before it runs (see `production-cutover-checklist.md` for the order).
+**STATUS: DEPLOYED 2026-12-11 (merge `dd1801b`, Vercel READY/PROMOTED) ·
+APPROVAL GIVEN ("go na") · FIRST LIVE OPS V1–O4 PENDING (admin dashboard
+clicks).** Done: B7 (table created + verified), B1 (deployed). Not yet run:
+any Google-touching operation (V1–O4 in `deploy-first-ops.md`) — no e-mail,
+no page write, no restore has happened yet.
 
 Every change that touches production, listed with its **exact effect** and its
 **recovery plan**.
@@ -12,7 +14,7 @@ updated 2026-12-11.
 
 ---
 
-## A. Code changes in this session (committed on the branch — NOT in production yet)
+## A. Code changes in this session (committed on the branch — IN production since 2026-12-11, merge `dd1801b`)
 
 Commits: `121ef4a` (the topic work) plus one hardening commit (send-lock
 fail-closed message, backup-prune guard, `concerns_locks` added to
@@ -123,13 +125,13 @@ part reverts with the commit.
 
 | # | Change | Exact effect | Recovery |
 |---|---|---|---|
-| B1 | **Deploy this branch to production** (Vercel; production branch setting or merge to `main`) | new code live; no env var change required (all new behaviour works with existing variables) | redeploy the previous deployment (Vercel → Deployments → previous → Promote); no schema/data change to undo |
+| B1 | ~~**Deploy this branch to production**~~ — **DONE 2026-12-11**: PR #34 merged (`dd1801b`), Vercel `dpl_BREC56X8w2QeQHaD7ZXEHu67fLoB` READY/PROMOTED | new code live; no env var change was required | redeploy the previous deployment (Vercel → Deployments → `06de494` → Promote); no schema/data change to undo |
 | B2 | **First production send of result e-mails** (`results_email_send`) | creates `EMAIL LOG`; e-mails actually go to students | unsending is impossible — so this stays behind a preview + explicit confirm, exactly as now; before running: preview must show the expected recipients only |
 | B3 | **First production `blogger_run`** (page write) | pages updated/deleted; auto-copies start being kept | restore any page from its copy (A2); previous build can be redeployed |
 | B4 | **First production `page_restore`** | overwrites one live page (its previous state is auto-copied first) | restore the `before-restore` copy |
 | B5 | **Google writes staff already have** (QR pictures, `intake_save`, `results_save`, dates, photos) | workbook/Drive writes as before | the workbook keeps its own history (cells overwritten only per the existing rules); no change from this session |
 | B6 | ~~Optional: Blogger cron~~ — **DECIDED 2026-12-11: HUWAG MUNA (deferred)** | would add a route + a `vercel.json` cron entry = deployment change — **will not be implemented unless re-requested** | n/a (not being done) |
-| B7 | **Create the `concerns_locks` table** in production Supabase (one SQL statement, Dashboard → SQL Editor or approved connector call; exact text in `supabase/schema.sql` / `docs/deploy-first-ops.md` step M1) | the lease table `api/_lock.js` needs; also un-breaks the pre-existing concerns-cron lease. Zero data written; no other object touched | `drop table public.concerns_locks;` — only transient lock rows are lost |
+| B7 | ~~**Create the `concerns_locks` table**~~ — **DONE 2026-12-11**: executed and verified (`to_regclass` returns the table, 0 rows, RLS on) | the lease table `api/_lock.js` needs; also un-breaks the pre-existing concerns-cron lease. Zero data written; no other object touched | `drop table public.concerns_locks;` — only transient lock rows are lost |
 
 Not requested and not needed: staff passwords, Blogger author invitations,
 student enrollment/login, new blog, permission changes (beyond B7), env-var

@@ -21,10 +21,10 @@ Branch: `arena/440821e7-controlcenter` · base `06de494…` · updated 2026-12-1
 ## Gate 1 — your approval of the change + recovery plan
 
 - [ ] Read `docs/production-change-manifest.md` (sections A and B).
-- [ ] Approve A1/A2/A4 as the exact change, with the stated recovery plans.
-- [ ] Approve **B7** — creating the missing `concerns_locks` table (one
-      `create table if not exists`; rollback = `drop table …`). Needed before
-      the first send, and it un-breaks the concerns-cron lease.
+- [x] Approve A1/A2/A4 as the exact change, with the stated recovery plans —
+      **approved 2026-12-11 ("go na")**.
+- [x] Approve **B7** — creating the missing `concerns_locks` table —
+      **approved and executed 2026-12-11** (verified: table exists, 0 rows).
 - [x] Decide whether B6 (Blogger cron) is wanted at all — **DECIDED 2026-12-11:
       huwag muna (deferred). Will not be implemented unless re-requested.**
 
@@ -38,15 +38,15 @@ Branch: `arena/440821e7-controlcenter` · base `06de494…` · updated 2026-12-1
 - [ ] Live read-only smoke **after deploy** (moved to Gate 4): `connection_check`,
       `GET ?view=backups`, `results_email_preview`.
 
-## Gate 3 — deployment (needs approval: production deployment)
+## Gate 3 — deployment — DONE 2026-12-11 (approved: "go na")
 
-- [ ] Merge/push the branch and set the Vercel production branch, or point the
-      production deployment at this branch (existing procedure in README).
-- [ ] **No environment-variable changes are required** (manifest C).
-- [ ] B7 (`concerns_locks`) should be executed before or together with this
-      gate — otherwise the send fails closed and the cron lease keeps failing.
-- [ ] Recovery if wrong: Vercel → Deployments → previous deployment →
-      Promote. Schema undo (only B7): `drop table public.concerns_locks;`
+- [x] PR #34 merged to `main` (`dd1801b`); Vercel production
+      `dpl_BREC56X8w2QeQHaD7ZXEHu67fLoB` **READY / PROMOTED**.
+- [x] **No environment-variable changes were made** (manifest C).
+- [x] B7 (`concerns_locks`) executed first and verified (table exists,
+      0 rows, RLS on) — the lease works; cron lease un-broken.
+- [x] Recovery known: Vercel → Deployments → `06de494` → Promote.
+      Schema undo (only B7): `drop table public.concerns_locks;`
 
 ## Gate 4 — first Google-touching runs (each needs its own approval)
 

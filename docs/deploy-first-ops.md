@@ -1,8 +1,9 @@
 # Deploy + First Live Operations — one approval package
 
-**STATUS: NOTHING BELOW HAS RUN. This document is a proposal, not an
-approval.** Standing order in force: no deploy, no e-mail, no restore, no
-Google write until you approve the steps you want. Optional Blogger cron
+**STATUS 2026-12-11: M1 DONE (table created + verified) · D1 DONE (PR #34
+merged `dd1801b`, Vercel READY/PROMOTED) · V1–O4 NOT YET RUN — they need
+the admin dashboard session, so they wait for your clicks in order.**
+No e-mail, no page write, no restore has happened. Optional Blogger cron
 (B6): huwag muna (decided). Test suites: not run (decided — syntax checks
 only).
 
