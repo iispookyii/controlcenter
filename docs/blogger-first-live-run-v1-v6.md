@@ -81,9 +81,27 @@ This is the only clean way out when the owning project is unreachable. It
 replaces `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, then the
 refresh token, then a redeploy.
 
-**Preconditions**
-- In `acti-control-center-516623`: **Blogger API**, **Google Sheets API**,
-  **Google Drive API** and **Gmail API** all enabled before you start.
+**Preconditions — the checklist that makes or breaks this**
+
+Moving the client moves **which Cloud project governs every Google call** the
+Control Center makes — not just Blogger. Four APIs must be enabled in the
+receiving project first, because the browser consent only asks for *scopes*;
+the *APIs* are a separate switch that the consent screen never touches:
+
+| API to enable in the new project | Needed by | If it is off |
+|---|---|---|
+| **Blogger API v3** | passer pages | `SERVICE_DISABLED` (the error we started from) |
+| **Google Sheets API** | the ACTI workbook | workbook red, every list/result fails |
+| **Google Drive API** | QR folder, posters, 2×2 pictures | QR folder red, pictures cannot be read |
+| **Gmail API** | result e-mails, Student Concerns notices | sending fails **even with a correct token** |
+
+That last row is the one that bites: a token can carry `gmail.send` and still
+be refused if the Gmail API is off in the project that owns it. Enabling all
+four costs nothing and is done in two minutes — do it *before* creating the
+client, so a missing API is never confused with a broken token.
+
+Also confirm `https://console.cloud.google.com/apis/dashboard?project=<new>`
+lists all four as **Enabled**, not "Enabled (partially)".
 - The service account (`control-center@automatic-vent-516723-r1…`) is a
   **different, older project** and is **not** affected by this — the workbook
   and QR folder keep working through it if they ever need to.
@@ -119,6 +137,25 @@ refresh token, then a redeploy.
 | QR folder | green, *read as the connected account* |
 | Blog | **green** — `ACTI Passers, N page(s)` |
 | E-mail | green — *sending works (gmail.send)* |
+
+**Is "replace everything" the right move? Yes — with one precise reading.**
+
+What gets replaced is *which project owns the OAuth client*: the client id, the
+client secret, and the refresh token minted from them. What does **not** change:
+
+- **The workbook**, the **QR folder** and **the blog** — not one cell, file or
+  page is touched. Only which project governs the calls changes.
+- **The service account** (`control-center@automatic-vent-516723-r1…`) lives in
+  yet another, older project and keeps working untouched.
+- **The code.** No deployment of new code is needed for this; the same
+  `dd1801b` build picks up the new values from the environment.
+- **`management@actinst.com`** stays the account that acts. It must be a
+  **Blog Admin** on acti-passers.com (Blogger → Settings → Permissions) —
+  that role is on the blog, not in Cloud, and moving projects does not grant it.
+
+So: one connection, four APIs, one client, one token, two redeploys. After it,
+Blogger is reachable from a project the institute controls, and the
+`75475407457` dead end stops mattering.
 
 **Risks, stated plainly**
 - **Student Concerns uses this same OAuth client.** Until step 6 completes,
