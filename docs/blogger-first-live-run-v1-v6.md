@@ -69,7 +69,70 @@ is far past "a small test". If you want a small one, use the row selector
 **The only acceptable next step after V3 is V4 or V5 for *the rows you read
 here*.** No run happens on a preview nobody read.
 
-## V4 — give the token its missing scopes (needs the owner's browser)
+## V4-A — first, the cheap attempt (already half-done)
+
+Enabling the Blogger API on `acti-control-center-516623` **cannot** fix a token
+whose client lives in `75475407457`. Skip straight to V4-B unless access to
+`75475407457` is recovered.
+
+## V4-B — move the OAuth client to the project you own (owner action, ~20 min)
+
+This is the only clean way out when the owning project is unreachable. It
+replaces `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, then the
+refresh token, then a redeploy.
+
+**Preconditions**
+- In `acti-control-center-516623`: **Blogger API**, **Google Sheets API**,
+  **Google Drive API** and **Gmail API** all enabled before you start.
+- The service account (`control-center@automatic-vent-516723-r1…`) is a
+  **different, older project** and is **not** affected by this — the workbook
+  and QR folder keep working through it if they ever need to.
+
+**Steps**
+1. `acti-control-center-516623` → **APIs & Services → OAuth consent screen** →
+   External → fill it in. Add `management@actinst.com` as a **test user** while
+   it is in *Testing* — and note: **a Testing-mode refresh token expires after
+   7 days**, so publish to *Production* before relying on it.
+2. **Credentials → Create credentials → OAuth client ID → Web application**.
+3. **Authorised redirect URI** — exactly, nothing else:
+   `https://controlcenter.acti.ph/api/google/callback`
+   (This is derived from the request host by `redirectUri()` in
+   `api/google.js`; if `GOOGLE_OAUTH_REDIRECT_URI` is set in Vercel it must
+   match that variable instead.)
+4. Copy the new **client ID** and **client secret**.
+5. Vercel → `controlcenter` → Settings → Environment Variables → replace
+   `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`
+   (Production; the existing values are `sensitive`, so they can be replaced
+   but not read back).
+6. **Redeploy production** (the old deployment keeps the old values).
+7. Open `/api/google/connect?key=<CRON_SECRET>` **signed in as
+   management@actinst.com**, tick **all four** scopes, finish.
+8. Copy the refresh token from the one-time page → replace
+   `GOOGLE_OAUTH_REFRESH_TOKEN` → **redeploy again**.
+9. Press *Check the Google connection*.
+
+**What must be true afterwards**
+
+| Row | Expected |
+|---|---|
+| Workbook | green, *read as the connected account* |
+| QR folder | green, *read as the connected account* |
+| Blog | **green** — `ACTI Passers, N page(s)` |
+| E-mail | green — *sending works (gmail.send)* |
+
+**Risks, stated plainly**
+- **Student Concerns uses this same OAuth client.** Until step 6 completes,
+  notices keep working; between the env change and the redeploy they fail. Do
+  the two together, and do not leave it half-done overnight.
+- A wrong redirect URI produces `redirect_uri_mismatch` at the consent screen —
+  harmless, just fix the URI and retry.
+- Changing the client **invalidates nothing on the blog**; it only changes which
+  Cloud project bills and governs the calls. No page, sheet or Drive file is
+  touched.
+- Recovery: Vercel → Deployments → previous → **Promote** restores the old
+  client and token together.
+
+## V4-C — give the token its missing scopes (the original plan)
 
 This is the step I cannot do for you, and I will not ask for your password.
 
@@ -183,6 +246,27 @@ Two things worth knowing while you are there:
   which project the OAuth client belongs to first.
 - This also means the earlier worry ("the token cannot write pages") was
   **never tested**. The scope may well be fine; the API was simply off.
+
+### UPDATE 2026-12-12: project `75475407457` is on an account the owner cannot open
+
+The owner enabled the Blogger API on **`acti-control-center-516623` (number
+461208025219)** — but the error names **`75475407457`**. Those are different
+projects, so enabling it there could not have helped, and the error did not
+move. The owner then reported that `75475407457` **is not visible in their
+Google Cloud console at all**.
+
+That changes the conclusion. It is **not** "configured wrongly"; it is:
+
+> **The OAuth client that production signs in with belongs to a Google Cloud
+> project under a different account.**
+
+The API re-check cannot be done on this side. Enabling Blogger on
+`acti-control-center-516623` is **correct but insufficient** — it only helps if
+the client is moved there (§V4-B below).
+
+**Do not read this as "the token is broken."** Workbook and QR folder are still
+green and are read by that same token. Only Blogger is blocked, and it is
+blocked by the *owning project's* API state.
 
 **2. The E-mail row was a bug in the check, and it is fixed here.**
 
