@@ -268,6 +268,37 @@ the client is moved there (§V4-B below).
 green and are read by that same token. Only Blogger is blocked, and it is
 blocked by the *owning project's* API state.
 
+**Suspected owner (to be confirmed):** the owner believes `75475407457` belongs
+to the Google account **`actiinc2021@gmail.com`**. If that is right the fix is a
+single enable click and **no redeploy** — API enablement is project-level and
+takes effect in a few minutes; neither the OAuth client nor the refresh token
+changes.
+
+**How to confirm, without guessing** (do this in an Incognito window, or a
+different browser profile — a signed-in Google session in the normal window
+will shadow the answer):
+
+1. Open <https://console.cloud.google.com> and sign in as
+   `actiinc2021@gmail.com`.
+2. Open the project selector at the top. **`75475407457` should be listed**
+   (project id may differ from the number; the selector shows both).
+3. Or go straight to
+   `https://console.cloud.google.com/apis/api/blogger.googleapis.com/overview?project=75475407457`
+   — if the page opens with a project name, that account can administer it; if
+   it offers to *create* a project, it cannot.
+4. Also check <https://console.cloud.google.com/cloud-resource-manager> for the
+   full project list of that account.
+
+### Governance note, recorded deliberately
+
+If the OAuth client really is owned by a **personal** Gmail account, then every
+Blogger write, every workbook read and every student e-mail the Control Center
+sends is governed by that account: if it is locked, closed or its password is
+lost, the automation stops and cannot be repaired from
+`acti-control-center-516623`. Enabling the API there is the right *immediate*
+fix; moving the client to an account the institute controls (V4-B) is the
+durable one. This is a decision for the owner, not a defect to fix silently.
+
 **2. The E-mail row was a bug in the check, and it is fixed here.**
 
 `connection_check` called `/gmail/v1/users/me/profile` to prove Gmail works.
