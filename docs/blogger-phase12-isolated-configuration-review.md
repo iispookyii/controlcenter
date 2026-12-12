@@ -223,6 +223,12 @@ changed**; this is a read.
    `c4999e60` work, or a sibling app). **Do not drop them** on the strength of
    this note; they are recorded so the finding is not lost again.
 3. **The token-scope warning is the code's own statement, not a measurement.**
+   **[CORRECTED 2026-12-12, after V1]** The live `connection_check` read the
+   workbook (37 rows of SETTINGS) **as the connected account**, which a
+   gmail.send-only token cannot do. The token therefore carries at least
+   `spreadsheets` and `drive`. The "gmail.send only" claim in
+   `api/google.js` is stale. See
+   `docs/blogger-first-live-run-v1-v6.md` → "RESULTS OF V1".
    `api/google.js` says the stored refresh token predates the scope change and
    carries `gmail.send` only. Nothing read today contradicts or confirms that
    (a token's scopes cannot be read back safely from here). Treat it as the
