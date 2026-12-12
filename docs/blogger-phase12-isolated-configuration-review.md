@@ -38,8 +38,8 @@ four are the school's live property.
 
 Test runs are isolated when **1** runs in-process, **2** points at a temp file,
 and **3** points at `127.0.0.1` through the `GOOGLE_*` base-URL overrides. That
-is what `tests/blogger-fictional-route.test.js` does, and it is the only file
-added by this phase.
+is what `tests/blogger-fictional-route.test.js` does. It is the only file of
+this phase that exercises code; the other two are documentation.
 
 The base-URL overrides are the load-bearing detail; they are what makes a
 "local fake Google" possible without a code change, and they exist on `main`
