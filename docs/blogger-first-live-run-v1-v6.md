@@ -75,99 +75,130 @@ Enabling the Blogger API on `acti-control-center-516623` **cannot** fix a token
 whose client lives in `75475407457`. Skip straight to V4-B unless access to
 `75475407457` is recovered.
 
-## V4-B — move the OAuth client to the project you own (owner action, ~20 min)
+## V4-B — move the OAuth client to the project you own
 
-This is the only clean way out when the owning project is unreachable. It
-replaces `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, then the
-refresh token, then a redeploy.
+**Why this is done in this exact order:** a refresh token is bound to the OAuth
+client that minted it. If `GOOGLE_OAUTH_CLIENT_ID` changes while
+`GOOGLE_OAUTH_REFRESH_TOKEN` is still the old one, every Google call answers
+`invalid_grant` — and **Student Concerns sends its mail through this same
+client** (`_mailer.js` → `gmailSend` → `getUserAccessToken`). The old plan put a
+redeploy between the two halves and left Concerns broken until the token
+arrived. This version never lets production run with a mismatched pair.
 
-**Preconditions — the checklist that makes or breaks this**
+### Step 1 — enable four APIs in `acti-control-center-516623` (no effect on prod)
 
-Moving the client moves **which Cloud project governs every Google call** the
-Control Center makes — not just Blogger. Four APIs must be enabled in the
-receiving project first, because the browser consent only asks for *scopes*;
-the *APIs* are a separate switch that the consent screen never touches:
+The browser consent asks for *scopes*; the *APIs* are a separate switch it
+never touches. All four must be on **before** the client is used:
 
-| API to enable in the new project | Needed by | If it is off |
+| API | Needed by | If it is off |
 |---|---|---|
-| **Blogger API v3** | passer pages | `SERVICE_DISABLED` (the error we started from) |
+| **Blogger API v3** | passer pages | `SERVICE_DISABLED` — the error we started from |
 | **Google Sheets API** | the ACTI workbook | workbook red, every list/result fails |
-| **Google Drive API** | QR folder, posters, 2×2 pictures | QR folder red, pictures cannot be read |
-| **Gmail API** | result e-mails, Student Concerns notices | sending fails **even with a correct token** |
+| **Google Drive API** | QR folder, posters, 2×2 pictures | QR folder red |
+| **Gmail API** | result e-mails **and Student Concerns** | sending fails even with a correct token |
 
-That last row is the one that bites: a token can carry `gmail.send` and still
-be refused if the Gmail API is off in the project that owns it. Enabling all
-four costs nothing and is done in two minutes — do it *before* creating the
-client, so a missing API is never confused with a broken token.
+Check <https://console.cloud.google.com/apis/dashboard?project=acti-control-center-516623>
+shows all four **Enabled**.
 
-Also confirm `https://console.cloud.google.com/apis/dashboard?project=<new>`
-lists all four as **Enabled**, not "Enabled (partially)".
-- The service account (`control-center@automatic-vent-516723-r1…`) is a
-  **different, older project** and is **not** affected by this — the workbook
-  and QR folder keep working through it if they ever need to.
+### Step 2 — create a new OAuth client, and do not touch Vercel yet
 
-**Steps**
-1. `acti-control-center-516623` → **APIs & Services → OAuth consent screen** →
-   External → fill it in. Add `management@actinst.com` as a **test user** while
-   it is in *Testing* — and note: **a Testing-mode refresh token expires after
-   7 days**, so publish to *Production* before relying on it.
-2. **Credentials → Create credentials → OAuth client ID → Web application**.
-3. **Authorised redirect URI** — exactly, nothing else:
-   `https://controlcenter.acti.ph/api/google/callback`
-   (This is derived from the request host by `redirectUri()` in
-   `api/google.js`; if `GOOGLE_OAUTH_REDIRECT_URI` is set in Vercel it must
-   match that variable instead.)
-4. Copy the new **client ID** and **client secret**.
-5. Vercel → `controlcenter` → Settings → Environment Variables → replace
-   `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`
-   (Production; the existing values are `sensitive`, so they can be replaced
-   but not read back).
-6. **Redeploy production** (the old deployment keeps the old values).
-7. Open `/api/google/connect?key=<CRON_SECRET>` **signed in as
-   management@actinst.com**, tick **all four** scopes, finish.
-8. Copy the refresh token from the one-time page → replace
-   `GOOGLE_OAUTH_REFRESH_TOKEN` → **redeploy again**.
-9. Press *Check the Google connection*.
+`acti-control-center-516623` → **APIs & Services → OAuth consent screen** →
+External → fill it in. Add `management@actinst.com` as a **test user** while it
+is in *Testing* — **a Testing-mode refresh token expires in 7 days**, so publish
+to **Production** before relying on it.
 
-**What must be true afterwards**
+Then **Credentials → Create credentials → OAuth client ID → Web application**.
+
+**Authorised redirect URI — exactly, nothing else:**
+
+```
+https://controlcenter.acti.ph/api/google/callback
+```
+
+(`redirectUri()` in `api/google.js` builds this from the request host; if
+`GOOGLE_OAUTH_REDIRECT_URI` is set in Vercel, that variable wins and must match
+Google exactly.)
+
+Copy the new **client id** and **client secret**. **Vercel is still untouched —
+production keeps working.**
+
+### Step 3 — mint the new token WITHOUT redeploying
+
+`connect()` takes the client id from the environment, so production would use
+the *old* client. Use the dry run instead and read the URL it builds:
+
+```
+https://controlcenter.acti.ph/api/google/connect?key=<CRON_SECRET>&dry=1
+```
+
+It answers JSON with `authUrl` and changes nothing. Then replace the
+`client_id` inside that `authUrl` with the **new** client id, open the edited
+URL, sign in as `management@actinst.com`, and tick **all four** scopes.
+
+The callback page prints the new refresh token **once**. Copy it.
+
+> Simpler alternative if you prefer: do steps 2–3 in a **Preview**
+> environment that carries the new client id/secret, mint the token there, then
+> copy it to Production. Either way, production is never half-configured.
+
+### Step 4 — one redeploy, three values together
+
+Vercel → `controlcenter` → Settings → Environment Variables → Production:
+
+| Variable | New value |
+|---|---|
+| `GOOGLE_OAUTH_CLIENT_ID` | the new client id |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | the new client secret |
+| `GOOGLE_OAUTH_REFRESH_TOKEN` | the token from step 3 |
+
+Change all three, then **redeploy once**. The three must land together: new
+client with an old token is `invalid_grant`, old client with a new token is
+`invalid_grant` too.
+
+### Step 5 — verify
+
+Press *Check the Google connection*. All four rows must be green:
 
 | Row | Expected |
 |---|---|
-| Workbook | green, *read as the connected account* |
-| QR folder | green, *read as the connected account* |
-| Blog | **green** — `ACTI Passers, N page(s)` |
-| E-mail | green — *sending works (gmail.send)* |
+| Workbook | *read as the connected account*, 37 rows |
+| QR folder | *read as the connected account*, 11 files |
+| Blog | **`ACTI Passers, N page(s)`** |
+| E-mail | *sending works (gmail.send)* |
 
-**Is "replace everything" the right move? Yes — with one precise reading.**
+Then send one Student Concerns acknowledgement to yourself to confirm the
+shared client still sends. **This check is part of the change, not an extra.**
 
-What gets replaced is *which project owns the OAuth client*: the client id, the
-client secret, and the refresh token minted from them. What does **not** change:
+### Timing, and the one nightly window that matters
 
-- **The workbook**, the **QR folder** and **the blog** — not one cell, file or
-  page is touched. Only which project governs the calls changes.
-- **The service account** (`control-center@automatic-vent-516723-r1…`) lives in
-  yet another, older project and keeps working untouched.
-- **The code.** No deployment of new code is needed for this; the same
-  `dd1801b` build picks up the new values from the environment.
-- **`management@actinst.com`** stays the account that acts. It must be a
-  **Blog Admin** on acti-passers.com (Blogger → Settings → Permissions) —
-  that role is on the blog, not in Cloud, and moving projects does not grant it.
+`/api/concerns/cron` runs daily at **00:00 UTC** (08:00 Manila). It creates
+tickets, sends acknowledgements and warns staff about overdue concerns. Do the
+redeploy **outside that minute**, and prefer a moment when you can watch the
+dashboard for a few minutes.
 
-So: one connection, four APIs, one client, one token, two redeploys. After it,
-Blogger is reachable from a project the institute controls, and the
-`75475407457` dead end stops mattering.
+### Risks, stated plainly
 
-**Risks, stated plainly**
-- **Student Concerns uses this same OAuth client.** Until step 6 completes,
-  notices keep working; between the env change and the redeploy they fail. Do
-  the two together, and do not leave it half-done overnight.
+- **Student Concerns shares this client.** Steps 1–3 have no effect on it; only
+  step 4 changes anything, and only once, inside one redeploy.
 - A wrong redirect URI produces `redirect_uri_mismatch` at the consent screen —
-  harmless, just fix the URI and retry.
-- Changing the client **invalidates nothing on the blog**; it only changes which
-  Cloud project bills and governs the calls. No page, sheet or Drive file is
-  touched.
-- Recovery: Vercel → Deployments → previous → **Promote** restores the old
-  client and token together.
+  harmless, fix the URI and retry. It never reaches production.
+- **No page, sheet or Drive file is touched.** Only which Cloud project governs
+  the calls changes.
+- The workbook and QR folder already work under the old client, so if the new
+  one surprises you, nothing about the data is at risk.
+- **Rollback:** Vercel → Deployments → the previous one → **Promote**. Client
+  id, secret and refresh token roll back together, so Concerns and Blogger keep
+  working exactly as they did before.
+
+### What must NOT change
+
+- `management@actinst.com` stays the account that acts, and stays a **Blog
+  Admin** on acti-passers.com (Blogger → Settings → Permissions). That role is
+  on the blog, not in Cloud; moving projects does not grant it.
+- The **service account** (`control-center@automatic-vent-516723-r1…`) is a
+  different, older project and is not affected.
+- **No new code is deployed for this.** The same `dd1801b` build picks up the
+  new values from the environment.
 
 ## V4-C — give the token its missing scopes (the original plan)
 
