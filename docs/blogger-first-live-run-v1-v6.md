@@ -274,6 +274,32 @@ single enable click and **no redeploy** — API enablement is project-level and
 takes effect in a few minutes; neither the OAuth client nor the refresh token
 changes.
 
+**Why the project picker is not enough.** The picker shows project **IDs**
+(`acti-control-center-516623`), while Google's error names a project
+**number** (`75475407457`). Those are different fields, so scanning a picker
+cannot confirm or rule out the number. The screenshot taken 2026-12-12 shows
+six projects under the account — `acti-control-center`,
+`blogger-updater-496004`, `blogger-page-manager`, `dateupdater`,
+`delete-blogger`, `lms-acti` — and **none of them is the number we need**;
+one of them merely might be. It also shows the selected project as
+`acti-control-center`, **not** `acti-control-center-516623` from the earlier
+screenshot, so either this is a different account or a second, similarly named
+project. Both possibilities must stay open until a number is read.
+
+**The one screen that settles it — it has a Number column:**
+
+```
+https://console.cloud.google.com/cloud-resource-manager
+```
+
+(IAM & Admin → **Manage Resources**.) Find the row whose **Number** is
+`75475407457`.
+
+- **Found** → that row's project is the owner. Open its Blogger API page and
+  enable it. No redeploy.
+- **Not found** → the client belongs to a third account that has not been
+  opened yet, and V4-B (move the client) becomes the only path.
+
 **How to confirm, without guessing** (do this in an Incognito window, or a
 different browser profile — a signed-in Google session in the normal window
 will shadow the answer):
