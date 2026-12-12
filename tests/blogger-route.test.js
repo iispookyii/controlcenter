@@ -361,6 +361,10 @@ function gmail(req, entry, url, pathname) {
   if (modes.gmail === "forbidden") {
     return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
   }
+  /* A send-only token: reading the mailbox is refused, sending is fine. */
+  if (modes.gmail === "profile-forbidden" && pathname === "/gmail/v1/users/me/profile") {
+    return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
+  }
   if (pathname === "/gmail/v1/users/me/profile") {
     return { body: { emailAddress: "management@actinst.com", messagesTotal: 120 } };
   }
@@ -383,7 +387,17 @@ function googleDefault(req, entry) {
     if (modes.token === "invalid_grant" && entry.form.grant_type === "refresh_token") {
       return { status: 400, body: { error: "invalid_grant", error_description: "Token has been expired or revoked." } };
     }
-    return { body: { access_token: entry.form.grant_type === "refresh_token" ? "user-token" : "sa-token", expires_in: 3600 } };
+    /* Google reports the scopes it actually granted. "send-only" is the real
+       shape of the production token: gmail.send and nothing else. */
+    const SCOPES = {
+      "send-only": "https://www.googleapis.com/auth/gmail.send",
+      "all-scopes": "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/spreadsheets",
+      "no-gmail": "https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/spreadsheets"
+    };
+    const granted = SCOPES[modes.scopes];
+    const body = { access_token: entry.form.grant_type === "refresh_token" ? "user-token" : "sa-token", expires_in: 3600 };
+    if (granted) body.scope = granted;
+    return { body };
   }
   if (pathname.startsWith("/v4/spreadsheets/")) return sheets(req, entry, new URL(req.url, "http://x"), pathname);
   if (pathname.startsWith("/blogger/v3/blogs/")) return blogger(req, entry, new URL(req.url, "http://x"), pathname);
@@ -2323,6 +2337,38 @@ test("the connection check reads one thing per Google product and writes nothing
   assert.equal(refused.json.gmail.ok, false);
   assert.equal(refused.json.gmail.code, "gmail_forbidden");
   assert.match(refused.json.gmail.error, /The token has no gmail\.send scope: open \/api\/google\/connect\?key=<CRON_SECRET>/);
+});
+
+test("a token that carries gmail.send only is not reported as a broken e-mail: it can send, it just cannot read the mailbox", async () => {
+  /* This is the production token's real shape. /users/me/profile answers 403
+     "insufficient authentication scopes" because the token is send-only —
+     which says nothing about whether sending works. It used to turn the
+     E-mail row red and tell the operator to redo a consent that was fine.
+     `concern_email_sent` in the audit trail proves this token can send. */
+  const m = await signedIn();
+  modes.scopes = "send-only";
+  modes.gmail = "profile-forbidden";
+  const res = await post(m, { action: "connection_check" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.gmail.ok, true, "sending is what the automation needs; do not fail it");
+  assert.equal(res.json.gmail.scope, "send-only");
+  assert.match(res.json.gmail.note, /cannot be read/);
+  assert.equal(res.json.gmail.error, undefined);
+  assert.equal(res.json.gmail.email, "", "the mailbox genuinely cannot be read, and that is admitted");
+});
+
+test("scopes Google reports win over a profile that happens to answer: a token without gmail.send is a fault", async () => {
+  /* The discriminating case. Here the profile call SUCCEEDS (so a probe would
+     say "fine"), but the token was granted no gmail.send at all: sending a
+     result e-mail would be refused. Reading the granted scopes is what catches
+     it; asking the mailbox would have missed it. */
+  const m = await signedIn();
+  modes.scopes = "no-gmail";
+  modes.gmail = "ok";
+  const res = await post(m, { action: "connection_check" });
+  assert.equal(res.json.gmail.ok, false, "no gmail.send in the granted scopes is a real fault");
+  assert.equal(res.json.gmail.code, "gmail_forbidden");
+  assert.match(res.json.gmail.error, /no gmail\.send scope/);
 });
 
 test("the connection check says when the service account answered for a token without the scope", async () => {

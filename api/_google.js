@@ -499,8 +499,27 @@ async function getUserAccessToken(force) {
     }
     throw googleError("Google sign-in", res.status, data);
   }
-  userTokens.set(key, { token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 });
+  userTokens.set(key, {
+    token: data.access_token,
+    expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+    /* The scopes Google actually granted. A refresh-token exchange returns them
+       space-separated; some responses carry an array. Kept so a caller can ask
+       "does this token carry X?" instead of guessing from a refusal. */
+    scopes: String(data.scope || "")
+      .split(/\s+/)
+      .filter(Boolean)
+  });
   return data.access_token;
+}
+
+/* The scopes the current access token was granted, or [] when Google did not
+   say (then nothing may be concluded from it). */
+async function userTokenScopes(force) {
+  const token = await getUserAccessToken(force);
+  const oauth = oauthClient();
+  if (!oauth) return [];
+  const cached = userTokens.get(userTokenKey(oauth));
+  return cached && Array.isArray(cached.scopes) ? cached.scopes : [];
 }
 
 /* The mailbox the refresh token belongs to (gmail.send is enough for this) */
@@ -595,6 +614,7 @@ module.exports = {
   gmailMode,
   getAccessToken,
   getUserAccessToken,
+  userTokenScopes,
   a1,
   encodeRange,
   colLetter,

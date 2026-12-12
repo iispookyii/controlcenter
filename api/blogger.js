@@ -2903,6 +2903,39 @@ async function pageRestore(body, user) {
 
 /* One read per product, nothing is written: what works and what has to be
    connected again. */
+/* Gmail is checked against the scope the automation actually uses: gmail.send.
+   A token that carries ONLY that scope cannot READ the mailbox, so
+   /users/me/profile answers 403 even though sending works perfectly well.
+   That refusal is the expected shape of a send-only token, not a fault — it
+   used to be reported as "not working", which sent operators off to redo an
+   OAuth consent that was already correct.
+   The decision is made on the scopes Google reported at token time, NOT on the
+   refusal: an all-refused 403 looks identical whether the token is send-only
+   or has no Gmail scope at all. */
+async function gmailState(token) {
+  const granted = await google.userTokenScopes(false).catch(() => []);
+  const hasSend = granted.length === 0 || granted.includes(google.SCOPES.gmail);
+  if (!hasSend) {
+    return { ok: false, code: "gmail_forbidden", error: "The token has no gmail.send scope: open /api/google/connect?key=<CRON_SECRET>, sign in as management@actinst.com, then update GOOGLE_OAUTH_REFRESH_TOKEN in Vercel." };
+  }
+  const sendOnly = granted.length === 1;
+  try {
+    const profile = await rawRequest(google.apiBase, "/gmail/v1/users/me/profile", { token });
+    return { ok: true, email: lib.text(profile.emailAddress) };
+  } catch (e) {
+    /* A send-only token is refused here BY DESIGN. Anything else is a fault. */
+    if (sendOnly && e && (e.status === 401 || e.status === 403)) {
+      return {
+        ok: true,
+        email: "",
+        scope: "send-only",
+        note: "The token carries gmail.send only, so the mailbox cannot be read — that is expected, and sending still works."
+      };
+    }
+    throw e;
+  }
+}
+
 async function connectionCheck() {
   const out = {};
   try {
@@ -2919,8 +2952,7 @@ async function connectionCheck() {
   } catch (e) { out.blogger = { ok: false, error: e.message, code: e.code || "" }; }
   try {
     const token = await google.getUserAccessToken(false);
-    const profile = await rawRequest(google.apiBase, "/gmail/v1/users/me/profile", { token });
-    out.gmail = { ok: true, email: lib.text(profile.emailAddress) };
+    out.gmail = await gmailState(token);
   } catch (e) {
     const code = e && e.code ? e.code : e && (e.status === 401 || e.status === 403) ? "gmail_forbidden" : "";
     const fix = code === "gmail_forbidden"

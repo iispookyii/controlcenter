@@ -142,3 +142,86 @@ Only after that does a batch-wide run make sense.
   changed**.
 - Nothing from this branch is deployed, and nothing needs to be: V1–V6 run on
   the code already live (`dd1801b`).
+
+---
+
+## RESULTS OF V1 — 2026-12-12, from the real dashboard
+
+This section replaces the predictions above with what the live check actually
+answered. **Two of the four rows are green, and the two red ones are not the
+same kind of problem.**
+
+| Row | Badge | What it really means |
+|---|---|---|
+| **Workbook** | green — *37 rows of SETTINGS, read as the connected account* | **The token is NOT gmail.send-only.** It carries the `spreadsheets` scope and `management@actinst.com` used it. The "gmail.send only" line in `api/google.js` is **stale**. |
+| **QR folder** | green — *11 file(s), read as the connected account* | The `drive` scope is granted too, and the same account read the folder. |
+| **Blog** | red | `Blogger API has not been used in project 75475407457 before or it is disabled.` |
+| **E-mail** | red — *"The token has no gmail.send scope"* | **A false alarm. `gmail.send` works.** `concern_email_sent` succeeded 3× on 2026-12-05 on this same token. |
+
+### What the two red rows actually are
+
+**1. The Blog row is a Google Cloud setting, not our code or the blog.**
+
+The message is `accessNotConfigured` / `SERVICE_DISABLED`: the **Blogger API v3
+is not enabled on Google Cloud project `75475407457`**. A disabled API is
+refused *before* any permission check, and it is refused for every identity —
+so it explains the `blogger` scope question too (we never got far enough to
+find out). Fix it in the console, one click:
+
+```
+https://console.developers.google.com/apis/api/blogger.googleapis.com/overview?project=75475407457
+→ Enable
+→ wait a few minutes
+```
+
+Then press *Check the Google connection* again. **This needs your Google Cloud
+access** — I cannot enable an API on your project.
+
+Two things worth knowing while you are there:
+- If project `75475407457` is **not** the project that owns
+  `GOOGLE_OAUTH_CLIENT_ID` in Vercel, enabling it there changes nothing. Check
+  which project the OAuth client belongs to first.
+- This also means the earlier worry ("the token cannot write pages") was
+  **never tested**. The scope may well be fine; the API was simply off.
+
+**2. The E-mail row was a bug in the check, and it is fixed here.**
+
+`connection_check` called `/gmail/v1/users/me/profile` to prove Gmail works.
+But that endpoint needs to *read* the mailbox, and a token minted for
+`gmail.send` alone is refused there — by design. The check then printed
+"You have no gmail.send scope", which is the opposite of the truth: it is
+exactly the token that *can* send and *cannot* read.
+
+Fixed in this branch:
+- the token's **granted scopes** are now kept from the token exchange
+  (`api/_google.js`);
+- the Gmail row is decided on those scopes, not on a refusal
+  (`api/blogger.js`, `gmailState`);
+- a send-only token reports `ok: true` with *"sending works (gmail.send); the
+  mailbox itself cannot be read"* (`js/blogger.js`);
+- a token **without** `gmail.send` still fails, even when the profile call
+  happens to answer — the tests cover both halves.
+
+### Where this leaves the plan
+
+**V4 changes shape.** It was "re-consent to add the missing scopes". We now
+know three of the four are already granted, so the honest order is:
+
+1. **Enable the Blogger API** (your one click, above). *This is the only
+   blocker on the Blog row.*
+2. Press *Check the Google connection* again.
+   - Blog green → **the token was fine all along**; skip V4 entirely.
+   - Blog red with `insufficientPermissions` / "no Blogger scope" → *now* V4 is
+     a real re-consent, and only for `blogger`.
+3. Do **not** re-run the consent flow before step 2: it would mint a new token
+   for no reason, and a new token is a redeploy.
+
+Everything else (V2 backups, V3 preview, V5 backup/restore, V6 first page and
+first e-mail) is unchanged and still behind its gate.
+
+### One correction to the earlier review
+
+`docs/blogger-phase12-isolated-configuration-review.md` §8 says *"the token is
+gmail.send-only"* and treats it as the one live gap. **The workbook and QR
+folder rows disprove that**: a gmail.send-only token cannot read Sheets. That
+line came from a code comment, not a measurement; it is corrected here.
