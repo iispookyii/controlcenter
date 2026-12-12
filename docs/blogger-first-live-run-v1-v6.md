@@ -286,6 +286,46 @@ one of them merely might be. It also shows the selected project as
 screenshot, so either this is a different account or a second, similarly named
 project. Both possibilities must stay open until a number is read.
 
+### CONFIRMED 2026-12-13: the number is not on that account
+
+Every project number visible under the suspected account was read from the
+console:
+
+| Project | Number |
+|---|---|
+| Blogger Page Manager | `1094098925264` |
+| Blogger Updater | `323917913044` |
+| ACTI CONTROL CENTER | `942606003087` |
+| Delete blogger | `772833294004` |
+| DateUpdater | `502118565725` |
+| acti-control-center-516623 | `461208025219` |
+
+**None is `75475407457`.** The client's project is therefore on some account
+that has not been opened, `actiinc2021@gmail.com` is ruled out, and no project
+on that account may be enabled "by name" — `blogger-updater-496004` and
+`blogger-page-manager` both *look* right and are both wrong.
+
+### The definitive read: the client id carries the project number
+
+Google's client ids are `NNNNNNNNNN-xxxxxxxx.apps.googleusercontent.com`, where
+the leading digits are the **project number** that owns the client. So the
+owner's project can be read straight from the live configuration, with no
+console guessing:
+
+```
+https://controlcenter.acti.ph/api/google/connect?key=<CRON_SECRET>&dry=1
+```
+
+`dry=1` answers JSON instead of redirecting (`connect()` in `api/google.js`),
+so nothing is consented to and nothing changes — it only echoes the
+`authUrl`, whose `client_id` parameter begins with the project number.
+
+- prefix is `75475407457-…` → confirms the project; the search moves to which
+  account holds it.
+- prefix is something else → **the error message is quoting a different
+  project than the client's**, which would mean looking somewhere other than
+  the OAuth client entirely before changing anything.
+
 **The one screen that settles it — it has a Number column:**
 
 ```
