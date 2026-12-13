@@ -105,6 +105,20 @@
   box-shadow: 0 -5px 12px rgba(15, 23, 42, 0.06);
 }
 .bl-phase-foot .btn-sm { min-height: 36px; }
+.bl-phase-page { transform-origin: center center; backface-visibility: hidden; }
+.bl-page-enter-forward { animation: bl-page-turn-forward 260ms cubic-bezier(.2, .7, .2, 1) both; }
+.bl-page-enter-back { animation: bl-page-turn-back 260ms cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes bl-page-turn-forward {
+  from { opacity: 0.45; transform: perspective(1000px) translateX(18px) rotateY(-1deg); }
+  to { opacity: 1; transform: perspective(1000px) translateX(0) rotateY(0); }
+}
+@keyframes bl-page-turn-back {
+  from { opacity: 0.45; transform: perspective(1000px) translateX(-18px) rotateY(1deg); }
+  to { opacity: 1; transform: perspective(1000px) translateX(0) rotateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bl-page-enter-forward, .bl-page-enter-back { animation: none; }
+}
 @media (max-width: 480px) {
   .bl-phases { gap: 4px; }
   .bl-phase { flex: 1 1 calc(50% - 6px); justify-content: flex-start; font-size: 0.68rem; }
@@ -220,7 +234,7 @@
 .bl-batch-work .card-header h3 { font-size: 0.78rem; font-weight: 600; }
 .bl-batch-work .card-header h4 { font-size: 0.74rem; font-weight: 600; }
 .bl-batch-work .bl-phases {
-  position: sticky; top: 0; z-index: 30; padding: 7px 0; margin-top: -4px;
+  position: sticky; top: 0; z-index: 30; padding: 7px 0; margin-top: -4px; scroll-margin-top: 76px;
   background: rgba(241, 245, 249, 0.96); backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line, #dbe3ec); box-shadow: 0 4px 10px rgba(15, 23, 42, 0.05);
 }

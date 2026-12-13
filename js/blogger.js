@@ -96,6 +96,7 @@ var ACTIBlogger = (function (global) {
     intakeDateSince: "",
     intakeDateUntil: "",
     phase: 1,               // the step of New Batch that is open
+    phaseTransition: "",    // forward or back while a phase page-turn animates
     phaseOnePane: "intake", // the Phase 1 workspace: list, QR, pages, or saved list
     gen: null,              // the last batch_generate answer
     posterFile: null,       // { filename, base64 } of the file with the poster links
@@ -918,8 +919,8 @@ var ACTIBlogger = (function (global) {
     var prev = PHASES[state.phase - 2];
     var next = PHASES[state.phase];
     return '<div class="bl-phase-foot">' +
-      (prev ? '<button class="btn-sm" data-act="phase" data-phase="' + prev.n + '"' + disabled() + ">← " + prev.n + ". " + esc(prev.label) + "</button>" : "<span></span>") +
-      (next ? '<button class="btn-sm teal" data-act="phase" data-phase="' + next.n + '"' + disabled() + ">Next " + state.phase + " → " + next.n + ". " + esc(next.label) + "</button>" : "<span></span>") +
+      (prev ? '<button class="btn-sm" data-act="phase" data-phase="' + prev.n + '"' + disabled() + ">← Back: " + esc(prev.label) + "</button>" : "<span></span>") +
+      (next ? '<button class="btn-sm teal" data-act="phase" data-phase="' + next.n + '"' + disabled() + ">Next: " + esc(next.label) + " →</button>" : "<span></span>") +
       "</div>";
   }
 
@@ -927,9 +928,19 @@ var ACTIBlogger = (function (global) {
   function goPhase(n) {
     var wanted = Number(n);
     if (!(wanted >= 1 && wanted <= PHASES.length)) return null;
+    var previous = state.phase;
+    state.phaseTransition = wanted === previous ? "" : (wanted > previous ? "forward" : "back");
     state.phase = wanted;
     state.notice = null;
     paint();
+    var bar = root && root.querySelector ? root.querySelector(".bl-phases") : null;
+    if (bar && typeof bar.scrollIntoView === "function") bar.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (state.phaseTransition) {
+      var direction = state.phaseTransition;
+      setTimeout(function () {
+        if (state.phaseTransition === direction) state.phaseTransition = "";
+      }, 280);
+    }
     if (state.intakeList === null) return intakeLoad();
     /* Phase 2 no longer reads the list back: what it saves is named in its own
        answer, and the two tables are read in Phase 3 and Phase 4, where they
@@ -2495,11 +2506,13 @@ var ACTIBlogger = (function (global) {
   }
 
   function intakeTab() {
+    var phasePage = state.phase === 1 ? phaseOne()
+      : state.phase === 2 ? phaseTwo()
+      : state.phase === 3 ? phaseThree()
+      : phaseFour();
+    var motion = state.phaseTransition ? " bl-page-enter-" + state.phaseTransition : "";
     return '<div class="bl-batch-work">' + phaseBar() +
-      (state.phase === 1 ? phaseOne()
-        : state.phase === 2 ? phaseTwo()
-        : state.phase === 3 ? phaseThree()
-        : phaseFour()) +
+      '<div class="bl-phase-page' + motion + '" data-phase="' + state.phase + '">' + phasePage + '</div>' +
       phaseFoot() + '</div>';
   }
 

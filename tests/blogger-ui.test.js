@@ -1125,15 +1125,18 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(html, /<span class="bl-phase-n">4<\/span><span>Cert and ID list<\/span>/);
   /* And what the open phase is for, in one line under the bar. */
   assert.match(html, /class="hint bl-phase-hint">save the list, then make draft pages with dates and QR pictures</);
-  assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next 1 → 2\. Results</);
+  assert.match(html, /class="bl-phase-page" data-phase="1"/);
+  assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next: Results →</);
   assert.doesNotMatch(html, /← 0\./);
   assert.match(html, /Upload the list of students/);
   assert.match(html, /Generate for poster list/);
   assert.doesNotMatch(html, /Titles and QR pictures/);
   assert.doesNotMatch(html, /Poster links from a file/);
 
+  t.state.intakeList = { total: 0, rows: [] };
   await phase(t, 2);
   assert.equal(t.calls.length, 0, "moving to phase 2 sends nothing");
+  assert.match(t.root.innerHTML, /class="bl-phase-page bl-page-enter-forward" data-phase="2"/);
   /* Phase 2 is the link and only the link: the list of a new batch is Phase 1
      and is not named here. */
   assert.match(t.root.innerHTML, /Check the link/);
@@ -1142,8 +1145,8 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.doesNotMatch(t.root.innerHTML, /Save from the link/);
   assert.doesNotMatch(t.root.innerHTML, /type="file"/, "phase 2 has nothing to upload");
   assert.doesNotMatch(t.root.innerHTML, /Upload the list of students/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← 1\. Poster list \+ pages/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next 2 → 3\. Update Blogger/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← Back: Poster list \+ pages/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next: Update Blogger →/);
 
   await phase(t, 3);
   /* Step 3 opens by reading its own two answers: what is left to write, and
@@ -1163,8 +1166,8 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(t.root.innerHTML, /delete the page of a student who failed/);
   assert.match(t.root.innerHTML, /publish the new pages right away/);
   assert.doesNotMatch(three, /type="file"/, "phase 3 has nothing to upload");
-  assert.match(three, /data-act="phase" data-phase="4"[^>]*>Next 3 → 4\. Cert and ID list/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← 2\. Results/);
+  assert.match(three, /data-act="phase" data-phase="4"[^>]*>Next: Cert and ID list →/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← Back: Results/);
 
   await phase(t, 4);
   /* Step 4 asks the tab which programs and batches it has, so its two lists are
