@@ -245,6 +245,40 @@ test("the name of a poster: a surname typed into the first name is printed once"
     "ANNA MARIE M. SMITH");
 });
 
+test("the name of a poster: an initial written twice inside the first-name box is one initial", () => {
+  /* A roster that carries "Norjanah B." in FIRST NAME, "Bangote" in MIDDLE
+     NAME, and then the middle initial typed into the first-name box as well
+     ("Norjanah B. B.") printed "NORJANAH B. B. ALIMODING" — the same doubled
+     initial the 19 pages of CBLP 10 showed, this time from inside one box.
+     The page of that passer is the proof: its address is
+     norjanah-b-alimoding-cblp, one initial, and its NAME line must read the
+     same. */
+  assert.equal(intake.displayName({ firstName: "Norjanah B. B.", middleName: "Bangote", lastName: "Alimoding" }),
+    "NORJANAH B. ALIMODING");
+  assert.equal(intake.displayName({ firstName: "MARIE VINCY B. B.", middleName: "BORABO", lastName: "BEATRIZ" }),
+    "MARIE VINCY B. BEATRIZ");
+  assert.equal(intake.displayName({ firstName: "TENEEVA RIEH A. A.", middleName: "AQUINO", lastName: "BULATAO" }),
+    "TENEEVA RIEH A. BULATAO");
+  assert.equal(intake.displayName({ firstName: "Norjanah B. B", middleName: "Bangote", lastName: "Alimoding" }),
+    "NORJANAH B. ALIMODING", "the second initial is dropped whether or not it has a dot");
+  /* Two initials that are not the same letter are two initials, and a name
+     longer than one word keeps its own words. */
+  assert.equal(intake.displayName({ firstName: "MA. SANTINA", middleName: "ABRAHAM", lastName: "ABRAHAM" }),
+    "MA. SANTINA A. ABRAHAM");
+  assert.equal(intake.displayName({ firstName: "Norjanah B. B. Bangote", middleName: "Bangote", lastName: "Alimoding" }),
+    "NORJANAH B. ALIMODING", "the whole middle name written in the box is still printed once");
+});
+
+test("the name of a poster: a middle-name box holding a dash or a dot has no middle name", () => {
+  /* These are in the live register of CBLP 10 as the middle name: ".",
+     "-." and "-". Printed as they stood they became "KATRINA ..
+     SALUDARES" and "ERIKA KAYE -. BARDINAS" on the pages and on the posters. */
+  assert.equal(intake.displayName({ firstName: "Katrina", middleName: ".", lastName: "Saludares" }), "KATRINA SALUDARES");
+  assert.equal(intake.displayName({ firstName: "Erika Kaye", middleName: "-.", lastName: "Bardinas" }), "ERIKA KAYE BARDINAS");
+  assert.equal(intake.displayName({ firstName: "Naithan Jozef", middleName: "..", lastName: "Mascarina" }), "NAITHAN JOZEF MASCARINA");
+  assert.equal(intake.fullNameOf({ firstName: "Katrina", middleName: ".", lastName: "Saludares" }), "Katrina Saludares");
+});
+
 test("a Drive link or a Sheets link gives its id", () => {
   assert.equal(intake.driveFileId("https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP"), "1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
   assert.equal(intake.driveFileId("https://drive.google.com/file/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm/view?usp=sharing"), "1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm");

@@ -124,6 +124,10 @@ const REG_KEYS = ["firstName", "middleName", "lastName", "eligibility", "course"
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const NOT_APPLICABLE = /^(n\/?a|none|-+|)$/i;
+/* A middle-name box filled with a dash or a dot ("-", ".", "-.", "..") says the
+   same thing as an empty one: there is no middle name. Printed as it stood, it
+   put "KATRINA .. SALUDARES" and "ERIKA KAYE -. BARDINAS" on live pages. */
+const noMiddle = (value) => NOT_APPLICABLE.test(value) || !/[\p{L}\p{N}]/u.test(value);
 const YES = /^(yes|y|true|1|oo|yes po|oo po)$/i;
 const NO_POST = /don'?t\s*post|do not post|huwag\s*i?\s*post/i;
 const BLOCKING = new Set(["no_email", "bad_email", "not_found", "no_name", "no_photo", "no_consent", "dont_post"]);
@@ -476,7 +480,7 @@ function sheetIdFrom(value) {
 }
 
 function fullNameOf(student) {
-  const middle = NOT_APPLICABLE.test(text(student.middleName)) ? "" : text(student.middleName);
+  const middle = noMiddle(text(student.middleName)) ? "" : text(student.middleName);
   return [text(student.firstName), middle, text(student.lastName)].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
 }
 
@@ -490,7 +494,12 @@ function displayName(student) {
   };
   let first = clean(student.firstName);
   let last = clean(student.lastName);
-  let middle = NOT_APPLICABLE.test(text(student.middleName)) ? "" : clean(student.middleName);
+  let middle = noMiddle(text(student.middleName)) ? "" : clean(student.middleName);
+  /* The same initial written twice inside the first-name box ("Norjanah B. B."
+     — a roster that carries the middle initial and then the middle name in the
+     next column) is one initial. It reached the page because nothing looked
+     inside the box itself, only across the two boxes. */
+  first = first.replace(/(^|\s)(\p{L})\.\s+\2\.?(?=\s|$)/gu, "$1$2.").replace(/\s+/g, " ").trim();
   if (!first && !last) return text(student.fullName).toUpperCase();
   /* A name typed into the middle-name box by mistake ("MA. SANTINA MALAYAS"
      with "Malayas" beside it) is printed once, not twice — and the initial of

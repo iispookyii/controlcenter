@@ -2986,6 +2986,13 @@ var ACTIBlogger = (function (global) {
            some of them, and the card must not name them again. */
         state.noPages = null;
         state.makePagesRun = null;
+        /* The pages have just been written, so what they said a moment ago is
+           no longer true: "now: NORJANAH B. B. ALIMODING" stayed on the screen
+           after the run that put "NORJANAH B. ALIMODING" on the page. The
+           card is read again on the next look, and the Preview is asked for
+           again, because this run was the last thing that read them. */
+        state.bloggerDetails = null;
+        state.bloggerPreviewStale = true;
         return {
           text: "Created " + (s.created || 0) + ", updated " + (s.updated || 0) + ", published " + (s.published || 0) + ", unchanged " + (s.unchanged || 0) + ", deleted " + (s.deleted || 0) + ", errors " + (s.errors || 0) + "." + tail,
           error: (s.errors || 0) > 0

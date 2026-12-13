@@ -1324,6 +1324,52 @@ test("New Batch step 3: Update Blogger previews first, then asks before it chang
   assert.equal(pressCalls(refused).length, 0, "nothing is sent when the confirmation is refused");
 });
 
+test("New Batch step 3: after a run writes the pages, the screen no longer says what they said before it", async () => {
+  /* The screen beside each field is the page's own value, read before the run:
+     "now: NORJANAH B. B. ALIMODING". Once the run has put "NORJANAH B.
+     ALIMODING" on the page that line is a lie, and it sat there until somebody
+     thought to press Preview again — which is exactly how a page that was
+     already fixed still looked broken. The answers the run made out of date
+     are dropped, and the run says so by asking for a fresh Preview. */
+  let details = 0;
+  const t = await openIntake({
+    reply: (p) => {
+      if (p.action === "blogger_details") {
+        details++;
+        return {
+          ok: true, total: 1, toUpdate: 1, ready: 1, note: "",
+          fields: ["NAME"],
+          rows: [{
+            row: 2, fullName: "NORJANAH B. ALIMODING", email: "alimodingnorjanah19@gmail.com", program: "CBLP", batch: "10",
+            action: "update", pageId: "8270748177726253113", url: "https://www.acti-passers.com/p/norjanah-b-alimoding-cblp.html",
+            changes: ["NAME"], changeCount: 1, notes: [],
+            fields: [{ key: "name", label: "NAME", value: "NORJANAH B. ALIMODING", now: "NORJANAH B. B. ALIMODING", changed: true }],
+            onPage: { picture: "", name: "NORJANAH B. B. ALIMODING", program: "CERTIFIED BUSINESS LAW PARALEGAL" }
+          }]
+        };
+      }
+      return null;
+    }
+  });
+  await phase(t, 3);
+  /* The page as it was before the run: the doubled initial is what it says. */
+  assert.match(t.root.innerHTML, /now: NORJANAH B\. B\. ALIMODING/);
+  const before = details;
+
+  t.click({ "data-act": "blogger-preview" });
+  await settle();
+  t.click({ "data-act": "blogger-run" });
+  await idle(t);
+
+  /* What the run wrote is the answer of the run, and nothing beside it still
+     claims the page says "B. B.". */
+  assert.doesNotMatch(t.root.innerHTML, /now: NORJANAH B\. B\. ALIMODING/,
+    "the page's old value is gone from the screen the run has just changed");
+  /* and the Preview is asked for again, because this run was the last read. */
+  assert.match(t.root.innerHTML, /Press Preview first|Preview again/);
+  assert.equal(details, before, "the card is not read again inside the run's own answer");
+});
+
 test("New Batch: a run that fails leaves the page usable and says what went wrong", async () => {
   const answer = phaseReply();
   const t = load({ reply: (payload) => (payload.action === "blogger_run" ? new Error("The connected Google account cannot edit this blog.") : answer(payload)) });
