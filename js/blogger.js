@@ -124,6 +124,8 @@ var ACTIBlogger = (function (global) {
     mailConfirmed: "",      // the scope that passed both questions
     blogger: null,          // the last blogger_preview / blogger_run answer
     bloggerPreviewStale: true,   // true until a Preview has been read for this run
+    /* the poster on the screen, big, while it is pressed open */
+    posterZoom: null,
     /* step 3, before the pages: the posters of a batch, found in Drive by name */
     posterFolder: "",        // the link of the folder the posters are in
     posterProgram: "",
@@ -225,6 +227,26 @@ var ACTIBlogger = (function (global) {
   var face = function (url, name) {
     if (!url) return '<span class="bl-muted">—</span>';
     return '<img class="bl-thumb bl-face" src="' + esc(url) + '" alt="' + esc(name || "") + '" loading="lazy">';
+  };
+
+  /* The same picture, pressable: a poster is printed small on a page, and the
+     only way to be sure of a name in it is to see it big. The button opens the
+     picture over the table; Escape or a press outside it closes it. */
+  var zoomFace = function (url, name) {
+    if (!url) return '<span class="bl-muted">—</span>';
+    return '<button type="button" class="bl-zoom-btn" data-act="poster-zoom" data-url="' + esc(url) + '" ' +
+      'data-name="' + esc(name || "") + '" title="Press the picture to see it big">' + face(url, name) + "</button>";
+  };
+
+  /* The picture, big, with the name under it. It is not a page of its own: the
+     table stays behind it, and one press puts it away. */
+  var zoomOverlay = function () {
+    var z = state.posterZoom;
+    if (!z) return "";
+    return '<div class="bl-zoom" data-act="poster-zoom-close" role="dialog" aria-label="The poster, bigger">' +
+      '<figure class="bl-zoom-box"><img src="' + esc(z.url) + '" alt="' + esc(z.name || "") + '">' +
+      '<figcaption>' + esc(z.name || "the poster") + ' <span class="bl-muted">— press anywhere to close</span></figcaption>' +
+      "</figure></div>";
   };
 
   var code = function (value) {
@@ -918,16 +940,24 @@ var ACTIBlogger = (function (global) {
      is the student's row in FOR POSTER and is a different number as soon as the
      tab has a blank line in it. Saving a link does not change the page. */
   function blankLinkCell(r) {
+    /* A line that was saved in this visit keeps its link in the box, with the
+       button saying Saved and not pressable: pressing it again would write the
+       same link a second time and say nothing new. The link in the box is the
+       one that was written, so pasting a different poster over it is a new
+       save — which is the only way to correct a wrong one. */
     var saved = state.blankSaved && state.blankSaved[r.line];
-    if (saved) {
-      return "<td>" + (saved.posterUrl ? link(saved.posterUrl, saved.posterFileName || "poster") : "") +
-        ' <span class="badge badge-success">saved</span>' +
-        '<div class="bl-sub">press <strong>Update Blogger</strong> (Preview first) to put it on the page</div></td>';
-    }
     return "<td>" +
-      '<div class="bl-inline"><input class="bl-input bl-wide" id="blBlank' + r.line + '" value="" placeholder="Paste the Drive link of the poster">' +
-      '<button class="btn-sm" data-act="blank-link" data-line="' + r.line + '"' + disabled() + ">Save</button></div>" +
-      '<div class="bl-sub">the page changes only after <strong>Update Blogger</strong></div></td>';
+      '<div class="bl-inline"><input class="bl-input bl-wide" id="blBlank' + r.line + '" data-input="blank-link" ' +
+      'data-saved="' + esc(saved ? saved.posterUrl || "" : "") + '" data-line="' + r.line + '" ' +
+      'value="' + esc(saved ? saved.posterUrl || "" : "") + '" placeholder="Paste the Drive link of the poster">' +
+      '<button class="btn-sm" id="blBlankBtn' + r.line + '" data-act="blank-link" data-line="' + r.line + '"' +
+      (saved ? " disabled>Saved</button>" : disabled() + ">Save</button>") +
+      "</div>" +
+      (saved
+        ? '<div class="bl-sub">' + (saved.posterFileName ? esc(saved.posterFileName) + " · " : "") +
+          "press <strong>Update Blogger</strong> (Preview first) to put it on the page</div>"
+        : '<div class="bl-sub">the page changes only after <strong>Update Blogger</strong></div>') +
+      "</td>";
   }
 
   /* ----- step 2: results and e-mail ----- */
@@ -1846,7 +1876,7 @@ var ACTIBlogger = (function (global) {
         r.ambiguous.map(function (m) {
           return "<tr><td>" + esc(m.fullName) + '</td><td><div class="bl-inline">' +
             m.files.map(function (f) {
-              return '<span class="bl-facewrap">' + face(f.thumb || f.posterUrl, f.fileName) + '<span class="bl-sub">' + esc(f.fileName) + "</span></span>";
+              return '<span class="bl-facewrap">' + zoomFace(f.thumb || f.posterUrl, f.fullName + " — " + f.fileName) + '<span class="bl-sub">' + esc(f.fileName) + "</span></span>";
             }).join("") + "</div></td></tr>";
         }).join("") + "</tbody></table></div>";
     }
@@ -1882,7 +1912,7 @@ var ACTIBlogger = (function (global) {
         '<div class="bl-wrap"><table class="bl-table"><thead><tr><th></th><th>Student</th><th>File</th><th>Uploaded</th><th>In the list</th></tr></thead><tbody>' +
         r.matches.map(function (m) {
           var yes = m.approved ? ' <span class="badge badge-success">approved</span>' : "";
-          return "<tr><td>" + face(m.thumb || m.posterUrl, m.fullName) + "</td>" +
+          return "<tr><td>" + zoomFace(m.thumb || m.posterUrl, m.fullName) + "</td>" +
             '<td><div class="bl-main">' + esc(m.fullName) + '</div><div class="bl-sub">' + esc(m.program || "") + " \u00b7 row " + m.row + "</div></td>" +
             "<td>" + esc(m.fileName) + "</td>" +
             "<td>" + esc(shortTime(m.modifiedTime)) + "</td>" +
@@ -2523,6 +2553,16 @@ var ACTIBlogger = (function (global) {
       }
       return call({ action: "batch_posters", rows: [{ row: row, posterUrl: posterUrl }] }, { into: "posters", toast: "The poster link was saved." }).then(afterIntake);
     },
+    /* A poster, big. Nothing is written by looking. */
+    "poster-zoom": function (el) {
+      state.posterZoom = { url: el.getAttribute("data-url") || "", name: el.getAttribute("data-name") || "" };
+      paint();
+    },
+    "poster-zoom-close": function () {
+      state.posterZoom = null;
+      paint();
+    },
+
     /* Save on a waiting line of the No poster tab. The line of the tab is sent,
        so the answer names the student that line holds — a link can never land
        on a neighbor because a line was blank. The list is read again, because
@@ -3112,6 +3152,20 @@ var ACTIBlogger = (function (global) {
     },
     "intake-program": function (el) { state.intakeProgram = String(el.value || ""); },
     "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); },
+    /* A saved line comes alive again the moment its link is changed: the
+       button goes back to Save, and the line says it will be written again.
+       No repaint on the way, so the cursor stays where it is. */
+    "blank-link": function (el) {
+      var url = String(el.value || "").trim();
+      var was = String(el.getAttribute("data-saved") || "");
+      var line = el.getAttribute("data-line");
+      var btn = root && root.querySelector ? root.querySelector("#blBlankBtn" + line) : null;
+      if (!btn) return;
+      var changed = url !== was;
+      if (changed) btn.removeAttribute("disabled");
+      else btn.setAttribute("disabled", "disabled");
+      btn.textContent = !changed && was ? "Saved" : "Save";
+    },
     "poster-program": function (el) { state.posterProgram = String(el.value || ""); state.posterScan = null; },
     "poster-batch": function (el) { state.posterBatch = String(el.value || ""); state.posterScan = null; },
     "poster-folder": function (el) { state.posterFolder = String(el.value || ""); state.posterScan = null; },
@@ -3283,7 +3337,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function html() {
-    return header() + tabs() + notice() + body();
+    return header() + tabs() + notice() + body() + zoomOverlay();
   }
 
   /* The strip above a tool that was opened from Setup: where you are, and the
@@ -3778,6 +3832,18 @@ var ACTIBlogger = (function (global) {
     if (root.addEventListener && !root.__bloggerBound) {
       root.__bloggerBound = true;
       root.addEventListener("click", onClick);
+      /* Escape puts a poster away, the same as a press outside it. It is bound
+         on the page, because the key is pressed while the picture has no focus
+         of its own. */
+      if (global.document && global.document.addEventListener) {
+        global.document.addEventListener("keydown", function (event) {
+          if (!state.posterZoom) return;
+          if (event && (event.key === "Escape" || event.key === "Esc")) {
+            state.posterZoom = null;
+            paint();
+          }
+        });
+      }
       root.addEventListener("input", onInput);
       root.addEventListener("change", onChange);
     }

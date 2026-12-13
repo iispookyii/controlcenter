@@ -276,3 +276,21 @@
 .bl-made { margin-top: 14px; padding-top: 12px; border-top: 1px solid #f1f5f9; }
 .bl-made-head { font-weight: 600; font-size: 0.8rem; color: var(--ink); }
 .bl-notice-line { font-size: 0.72rem; color: var(--ink-dim); margin-top: 2px; }
+
+/* A poster, big: pressed open over the table, put away by a press anywhere.
+   The picture is the point, so it is as wide as the screen allows and the
+   name sits under it — never a caption on top of a face. */
+.bl-zoom-btn {
+  padding: 0; border: 0; background: none; cursor: zoom-in; line-height: 0;
+  border-radius: 6px;
+}
+.bl-zoom-btn:hover .bl-face, .bl-zoom-btn:focus .bl-face { border-color: var(--teal); }
+.bl-zoom-btn:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.bl-zoom {
+  position: fixed; inset: 0; z-index: 90; background: rgba(15, 23, 42, 0.78);
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+  cursor: zoom-out; overflow: auto;
+}
+.bl-zoom-box { margin: 0; background: #fff; border-radius: 12px; padding: 10px; max-width: min(90vw, 720px); }
+.bl-zoom-box img { display: block; max-width: 100%; max-height: 76vh; width: auto; height: auto; margin: 0 auto; border-radius: 8px; }
+.bl-zoom-box figcaption { margin-top: 8px; font-size: 0.8rem; color: var(--ink); text-align: center; }

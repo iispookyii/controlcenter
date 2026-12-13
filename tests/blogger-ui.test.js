@@ -66,7 +66,23 @@ function load(options) {
 
   function node(id) {
     if (!nodes.has(id)) {
-      nodes.set(id, { id, innerHTML: "", value: "", checked: false, disabled: false });
+      /* As much of an element as the module touches: a value, a tick, the
+         disabled state, the words on it, and the attributes — because a button
+         that becomes Save again does it by changing its attribute. */
+      const attrs = {};
+      const made = {
+        id, innerHTML: "", value: "", checked: false, disabled: false, textContent: "",
+        setAttribute(name, value) {
+          attrs[name] = String(value);
+          if (name === "disabled") made.disabled = true;
+        },
+        removeAttribute(name) {
+          delete attrs[name];
+          if (name === "disabled") made.disabled = false;
+        },
+        getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; }
+      };
+      nodes.set(id, made);
     }
     return nodes.get(id);
   }
@@ -2545,4 +2561,106 @@ test("No poster: a link Drive refuses leaves the box as it was and says why", as
   assert.match(html, /Drive did not accept that link/);
   assert.doesNotMatch(html, /the poster is saved/, "a refused link is never called saved");
   assert.doesNotMatch(html, /badge badge-success">saved/, "the line is not marked saved");
+});
+
+
+test("Find the posters: the picture opens big, and a press puts it away", async () => {
+  /* The name of a student in a poster is printed small. The face in the row is
+     the confirmation, and the press on it is how a staff member reads the name
+     without opening Drive in another tab. */
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "posters_scan") {
+      return {
+        ok: true, folderId: "1PHfQ7ykin9d5qnH7OSWAFVNZAdAwLJLw", files: 2, rows: 2,
+        matches: [
+          { row: 2, fullName: "KHATRISSE JOY U. ABO", program: "CBLP", batch: "10",
+            fileId: "1BwQqplPx1LcEKclek-IeGf3OgWfWYXPt", fileName: "ABO, KHATRISSE JOY U..jpg",
+            posterUrl: "https://drive.google.com/file/d/1BwQqplPx1LcEKclek-IeGf3OgWfWYXPt/view",
+            thumb: "https://lh3.googleusercontent.com/abo=s220", modifiedTime: "2026-12-04T02:00:00.000Z", already: false },
+          { row: 3, fullName: "JOANA MARIE O. MIRABUENO", program: "CBLP", batch: "10",
+            fileId: "1syCMumnxFN-dE6JIxlS6LciQ5UClzM99", fileName: "MIRABUENO, JOANA MARIE O..jpg",
+            posterUrl: "https://drive.google.com/file/d/1syCMumnxFN-dE6JIxlS6LciQ5UClzM99/view",
+            thumb: "https://lh3.googleusercontent.com/mirabueno=s220", modifiedTime: "2026-12-04T02:00:00.000Z", already: false }
+        ],
+        missing: [], ambiguous: [], replaced: [], refused: [], waiting: []
+      };
+    }
+    return null;
+  } });
+  await phase(t, 3);
+  t.api._test.INPUTS["poster-program"]({ value: "CBLP" });
+  t.api._test.INPUTS["poster-batch"]({ value: "10" });
+  t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1PHfQ7ykin9d5qnH7OSWAFVNZAdAwLJLw" });
+  t.click({ "data-act": "posters-scan" });
+  await idle(t);
+
+  /* Each face is a press, and the table is unchanged by it. */
+  let html = t.root.innerHTML;
+  assert.match(html, /data-act="poster-zoom"/);
+  assert.match(html, /class="bl-thumb bl-face"/);
+  assert.match(html, /title="Press the picture to see it big"/);
+
+  t.click({ "data-act": "poster-zoom", "data-url": "https://lh3.googleusercontent.com/abo=s220", "data-name": "KHATRISSE JOY U. ABO" });
+  await settle();
+  html = t.root.innerHTML;
+  assert.match(html, /class="bl-zoom"/);
+  assert.match(html, /<img src="https:\/\/lh3\.googleusercontent\.com\/abo=s220"/);
+  assert.match(html, /KHATRISSE JOY U\. ABO/);
+  assert.match(html, /press anywhere to close/);
+  /* Nothing was written by looking. */
+  assert.equal(t.calls.filter(c => c.writes || /_save$|_run$/.test(c.action)).length, 0);
+
+  /* A press outside the picture closes it. */
+  t.click({ "data-act": "poster-zoom-close" });
+  await settle();
+  assert.doesNotMatch(t.root.innerHTML, /class="bl-zoom"/);
+});
+
+test("No poster: a saved line says Saved and its button cannot be pressed twice", async () => {
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "posters_blanks") {
+      return {
+        ok: true, tab: "NO POSTER", waitingCount: 1, foundCount: 0, programs: 1,
+        rows: [{ line: 3, row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+          whatIsWritten: "the 2x2 picture", note: "", lookedFor: ["CASTRO"], waiting: true }],
+        waiting: [{ line: 3, row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+          whatIsWritten: "the 2x2 picture", note: "", lookedFor: ["CASTRO"], waiting: true }],
+        scopes: []
+      };
+    }
+    if (p.action === "posters_link") {
+      return { ok: true, line: p.line, row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com",
+        posterUrl: p.posterUrl, posterFileName: "CASTRO, MABELLE.jpg", posterStatus: "READY", blanksSettled: 1, pageNeedsUpdate: true };
+    }
+    return null;
+  } });
+  await phase(t, 3);
+  t.click({ "data-act": "phase3-pane", "data-pane": "missing" });
+  await settle();
+
+  const url = "https://drive.google.com/file/d/1CastroPoster00000000000/view";
+  t.node("blBlank3").value = url;
+  t.click({ "data-act": "blank-link", "data-line": "3" });
+  await idle(t);
+
+  /* Saved: the link stays in the box, the button says Saved, and it is shut. */
+  let html = t.root.innerHTML;
+  assert.match(html, new RegExp('value="' + url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + '"'), "the pasted link is still in the box");
+  assert.match(html, /id="blBlankBtn3" data-act="blank-link" data-line="3" disabled>Saved</);
+  assert.match(html, /CASTRO, MABELLE\.jpg · press <strong>Update Blogger<\/strong>/);
+  assert.doesNotMatch(html, /id="blBlankBtn3" data-act="blank-link" data-line="3">Save</, "Saved is not a Save button");
+
+  /* A wrong poster is corrected by pasting over it: the button opens again,
+     without a repaint, so the cursor stays in the box. */
+  const box = t.node("blBlank3");
+  const btn = t.node("blBlankBtn3");
+  btn.disabled = true;
+  btn.textContent = "Saved";
+  box.value = "https://drive.google.com/file/d/1AnotherPoster0000000000/view";
+  t.api._test.INPUTS["blank-link"]({ value: box.value, getAttribute: (k) => (k === "data-saved" ? url : k === "data-line" ? "3" : null) });
+  assert.equal(btn.textContent, "Save", "a changed link is a new save");
+  assert.equal(btn.disabled, false, "and the button can be pressed");
+  /* Putting the same link back shuts it again. */
+  t.api._test.INPUTS["blank-link"]({ value: url, getAttribute: (k) => (k === "data-saved" ? url : k === "data-line" ? "3" : null) });
+  assert.equal(btn.textContent, "Saved");
 });
