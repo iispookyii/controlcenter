@@ -798,6 +798,13 @@ var ACTIBlogger = (function (global) {
       (r.dryRun
         ? '<p class="hint">Nothing was written. “Save the results” writes ' + (r.mode === "all" ? "the passers, the failures and the students who are not in the file" : "the passers") + " to the tab.</p>"
         : '<p class="hint"><strong>' + r.saved + "</strong> result(s) written to the tab.</p>") +
+      /* A save of zero is not a mystery. It happens for one reason, and the
+         reason has a way out: the tab holds no students, so there is nobody to
+         write a result onto. Said here, where the zero is. */
+      (!r.dryRun && !r.saved && matched.length === 0
+        ? '<p class="hint" style="color:#92400e;">A result is written onto a student who is already in the tab, and the tab has no students yet. ' +
+          "Go to <strong>Phase 1</strong>, choose the file of the list and press <strong>Check list</strong>, then <strong>Save the list</strong> — then come back here.</p>"
+        : "") +
       (matched.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>E-mail</th><th>Program / batch</th><th>Result</th><th>Grade</th><th>Exam date</th><th>Found by</th></tr></thead><tbody>' +
         matched.map(function (x) {
           return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || "—") + "</div></td><td class=\"bl-sub\">" + esc(x.email) + "</td>" +
@@ -858,7 +865,8 @@ var ACTIBlogger = (function (global) {
       '<div class="bl-inline" style="margin-top:8px;">' +
       '<button class="btn-sm" data-act="results-link-check"' + disabled() + ">Check the link</button>" +
       '<button class="btn-sm" data-act="results-link-save"' + disabled() + ">Save from the link</button></div>" +
-      '<p class="bl-muted" style="margin:6px 0 0;">Nothing is written by “Check”. The save is the only press that writes.</p>' +
+      '<p class="bl-muted" style="margin:6px 0 0;">Nothing is written by “Check”. <strong>Save from the link</strong> is the press that writes ' +
+      "the results into the students already saved in the tab.</p>" +
       helpMore("How the file is read, and what counts as PASSED", [
         "An e-mail column (EMAIL) and a GRADE or RESULT column are needed. FULL NAME, EXAM DATE, PROGRAM and BATCH are used when they are there.",
         "A grade of 75 or more is PASSED; a grade like <code>Grade/25.00</code> is scaled to a percentage first.",
@@ -1916,7 +1924,18 @@ var ACTIBlogger = (function (global) {
     "results-scopes": function () {
       return call({ action: "certificates_scopes" }, { quiet: true }).then(function (r) {
         state.resultsScopes = { programs: r.programs || [], batches: r.batches || [] };
-        toast("The programs and batches of the tab are loaded.", "success");
+        /* A tab that has no rows yet still names its programs; and a program
+           with nothing chosen yet is chosen for you, because there is only one
+           thing to choose. The staff press Load and the box is already right. */
+        if (!state.resultsProgram && state.resultsScopes.programs.length === 1) {
+          state.resultsProgram = state.resultsScopes.programs[0];
+        }
+        if (!state.resultsBatch && state.resultsScopes.batches.length === 1) {
+          state.resultsBatch = state.resultsScopes.batches[0];
+        }
+        toast(r.empty
+          ? "The tab has no students yet. The programs were read from the workbook's own tabs."
+          : "The programs and batches of the tab are loaded.", "success");
         paint();
         return r;
       });
