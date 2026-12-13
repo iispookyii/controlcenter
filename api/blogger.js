@@ -191,12 +191,19 @@ function sheetsOps(token) {
   const base = (id) => `/v4/spreadsheets/${encodeURIComponent(id || sheetId())}`;
   const values = (data) => (Array.isArray(data && data.values) ? data.values : []);
   const meta = async (id) => (await rawRequest(google.sheetsBase, `${base(id)}?fields=${encodeURIComponent(META_FIELDS)}`, { token: await token() })).sheets || [];
+  /* How the cells come back. FORMATTED_STRING is a dateTimeRenderOption and
+     NOT a valueRenderOption: sent as one, Google answers 400 "Invalid value",
+     the tab is skipped, and a registration sheet that reads perfectly well is
+     reported as having no "Email Address" column. The two are asked for
+     separately here, which is the only place a render option is chosen. */
+  const renderQuery = (render) => {
+    if (!render) return "?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&majorDimension=ROWS";
+    const option = render === "FORMATTED_STRING" ? "FORMATTED_VALUE" : render;
+    return `?valueRenderOption=${option}&dateTimeRenderOption=FORMATTED_STRING&majorDimension=ROWS`;
+  };
   const read = async (id, title, range, render) => values(await rawRequest(
     google.sheetsBase,
-    `${base(id)}/values/${google.encodeRange(title, range)}` +
-      (render
-        ? `?valueRenderOption=${render}&majorDimension=ROWS`
-        : "?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&majorDimension=ROWS"),
+    `${base(id)}/values/${google.encodeRange(title, range)}${renderQuery(render)}`,
     { token: await token() }
   ));
   return {
