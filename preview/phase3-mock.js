@@ -205,6 +205,34 @@
           unmatchedFiles: [], skipped: []
         });
       }
+      if (action === "blogger_no_pages") {
+        return Promise.resolve({
+          ok: true, program: "NCB", batch: "153", total: 6, noPage: 2, havePage: 4, skipped: 0,
+          withoutPoster: 2,
+          qrFolder: [{ name: "NCB BATCH 153", program: "NCB", batch: "153", url: "https://drive.google.com/drive/folders/1QrRootFolder00000000000" }],
+          rows: [
+            { row: 4, fullName: "ROSE MAY DONAN", email: "donanrosemay@gmail.com", program: "NCB", batch: "153",
+              title: "ROSE MAY DONAN, NCB", posterUrl: "", poster: "none", pictureFrom: "2x2", notes: ["no 2x2 picture"] },
+            { row: 7, fullName: "HANNY JOY R. AGUILA", email: "hannyaguila07@gmail.com", program: "NCB", batch: "153",
+              title: "HANNY JOY R. AGUILA, NCB", posterUrl: "https://drive.google.com/file/d/1AguilaPoster000000000/view",
+              poster: "ok", pictureFrom: "poster", notes: [] }
+          ]
+        });
+      }
+      if (action === "blogger_pages_view") {
+        return Promise.resolve({
+          ok: true, tab: "FOR POSTER (THIS WEEK)", qrRoot: "1QrRootFolder00000000000",
+          qrRootUrl: "https://drive.google.com/drive/folders/1QrRootFolder00000000000",
+          total: 6, withPage: 4, withoutPage: 2,
+          batches: [{ program: "NCB", batch: "153", name: "NCB BATCH 153", total: 6, withPage: 4, withQr: 4,
+            folderUrl: "https://drive.google.com/drive/folders/1QrRootFolder00000000000" }],
+          pages: DETAILS.rows.map(function (r) {
+            return { row: r.row, fullName: r.fullName, email: r.email, program: r.program, batch: r.batch,
+              title: r.pageId ? r.fullName + ", NCB" : "", pageId: r.pageId, pageStatus: r.pageId ? "Published" : "",
+              url: r.url, qrUrl: r.pageId ? "https://drive.google.com/file/d/1Qr" + r.row + "000000000000000/view" : "", qrStatus: r.pageId ? "SAVED" : "" };
+          })
+        });
+      }
       if (action === "connection_check") {
         return Promise.resolve({
           ok: true,

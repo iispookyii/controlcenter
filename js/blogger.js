@@ -136,6 +136,11 @@ var ACTIBlogger = (function (global) {
     bloggerDetails: null,
     showAllFields: false,
     bloggerDetailsLoading: false,
+    noPages: null,           // the passers of this batch with no page yet
+    batchPages: null,        // the pages a batch already has, and its QR folder
+    batchPagesLoading: false,
+    noPagesLoading: false,
+    makePagesRun: null,      // the last press of "Make Blogger pages"
     posterBlanks: null,      // null = not read yet; the pane reads it when it opens
     posterBlanksLoaded: false,
     phaseThreePane: "work",
@@ -774,6 +779,58 @@ var ACTIBlogger = (function (global) {
             "<td>" + (x.qrUrl ? link(x.qrUrl, x.fileName || "picture") : '<span class="bl-muted">—</span>') + "</td>" +
             "<td>" + badge(x.status) + "</td><td>" + chips(x.notes) + "</td></tr>";
         }).join("") + "</tbody></table></div>" : "");
+  }
+
+  /* What this batch already has: the pages that were made for it, program by
+     program, and the Drive folder its QR pictures land in — one folder per
+     program and batch, with the link to open it. Read from the tab, so it is
+     the same list the blog was given when the pages were made. */
+  function batchPagesCard() {
+    var d = state.batchPages;
+    var head = '<div class="card"><div class="card-header"><h3>The pages of this batch</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm" data-act="batch-pages"' + disabled() + ">" +
+      (state.batchPagesLoading ? "Reading…" : "Read the pages") + "</button>" +
+      "</div></div>";
+    if (!d) {
+      return head + '<div class="card-body"><p class="hint">Every page that already exists for this program and batch, ' +
+        "with its address and its QR picture — and the Drive folder the QR pictures of the batch are kept in, " +
+        "so the link can be opened without looking for it. Nothing is written here.</p></div></div>";
+    }
+    var batches = d.batches || [];
+    var pages = d.pages || [];
+    var folderRows = batches.map(function (b) {
+      return "<tr><td><div class=\"bl-main\">" + esc(b.name) + "</div>" +
+        '<div class="bl-sub">' + esc(b.program) + (b.batch ? " · Batch " + esc(b.batch) : "") + "</div></td>" +
+        "<td>" + (b.withPage || 0) + " of " + b.total + "</td>" +
+        "<td>" + (b.withQr || 0) + "</td>" +
+        "<td>" + (b.folderUrl ? '<a class="bl-link" href="' + esc(b.folderUrl) + '" target="_blank" rel="noopener noreferrer">open the QR folder</a>' : '<span class="bl-muted">—</span>') + "</td></tr>";
+    }).join("");
+    var made = pages.filter(function (p) { return p.pageId; });
+    var body = made.map(function (p) {
+      return '<tr><td><div class="bl-main">' + esc(p.fullName || ("row " + p.row)) + "</div>" +
+        '<div class="bl-sub">' + esc(p.email) + " · row " + p.row + "</div></td>" +
+        "<td><div class=\"bl-sub\">" + esc(p.title || "—") + "</div></td>" +
+        "<td>" + (p.url ? link(p.url, "the page") : '<span class="bl-muted">—</span>') +
+        '<div class="bl-sub">' + esc(p.pageStatus || "") + "</div></td>" +
+        "<td>" + (p.qrUrl ? link(p.qrUrl, "the QR picture") : '<span class="bl-muted">—</span>') + "</td></tr>";
+    }).join("");
+    return head + '<div class="card-body">' +
+      '<div class="bl-kv">' +
+      '<span class="badge badge-info">' + (d.total || 0) + " passer(s) of this batch</span>" +
+      '<span class="badge badge-success">' + (d.withPage || 0) + " with a page</span>" +
+      (d.withoutPage ? '<span class="badge badge-warning">' + d.withoutPage + " with no page yet</span>" : "") +
+      "</div>" +
+      '<p class="hint" style="margin:6px 0 10px;">One folder per program and batch: the QR pictures of the batch are kept together, ' +
+      "and the link opens the folder in Drive. The pictures themselves are in the list below.</p>" +
+      (batches.length
+        ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Batch</th><th>Pages made</th><th>QR pictures</th><th>Folder</th></tr></thead><tbody>' + folderRows + "</tbody></table></div>"
+        : '<p class="hint">No batch is in the tab yet.</p>') +
+      (made.length
+        ? '<div class="bl-subhead" style="margin-top:12px;"><h4>The pages that were made (' + made.length + ")</h4></div>" +
+          '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Title</th><th>Page</th><th>QR picture</th></tr></thead><tbody>' + body + "</tbody></table></div>"
+        : "") +
+      "</div></div>";
   }
 
   function genCard() {
@@ -1420,6 +1477,75 @@ var ACTIBlogger = (function (global) {
         }).join("") + "</tbody></table></div>" : "");
   }
 
+  /* Who of this batch has no page yet. The staff asked for this to be a list
+     they can read, not a count they have to trust: every name is on the
+     screen, with the poster the page would take, and one button makes them.
+     Nothing is made until the button is pressed and the question is answered,
+     and a page that exists is never made twice. */
+  function noPagesCard() {
+    var d = state.noPages;
+    var head = '<div class="card"><div class="card-header"><h3>Students with no Blogger page yet</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm" data-act="blogger-no-pages"' + disabled() + ">" +
+      (state.noPagesLoading ? "Reading…" : "Read the list") + "</button>" +
+      (d && d.noPage ? '<button class="btn-sm teal" data-act="blogger-make-pages"' + disabled() + ">Make Blogger pages</button>" : "") +
+      "</div></div>";
+    if (!d) {
+      return head + '<div class="card-body"><p class="hint">Every passer of this batch who has no page on the blog — ' +
+        "the pages that are already there are not in this list. Press <strong>Read the list</strong> to see who they are; " +
+        "nothing is made by reading.</p></div></div>";
+    }
+    var rows = d.rows || [];
+    var folders = d.qrFolder || [];
+    var folderLine = folders.map(function (f) {
+      return '<a class="bl-link" href="' + esc(f.url) + '" target="_blank" rel="noopener noreferrer">' +
+        esc(f.name || f.program) + "</a>";
+    }).join(", ");
+    var badges = '<div class="bl-kv">' +
+      '<span class="badge badge-info">' + (d.total || 0) + " passer(s) of this batch</span>" +
+      '<span class="badge badge-warning">' + (d.noPage || 0) + " with no page yet</span>" +
+      '<span class="badge badge-success">' + (d.havePage || 0) + " already have a page</span>" +
+      (d.withoutPoster ? '<span class="badge badge-warning">' + d.withoutPoster + " without a poster yet</span>" : "") +
+      "</div>";
+    var body = rows.map(function (r) {
+      var poster = r.poster === "ok"
+        ? '<span class="badge badge-success">poster</span>'
+        : (r.poster === "unreadable"
+          ? '<span class="badge badge-warning">link cannot be opened</span>'
+          : '<span class="badge badge-warning">2x2 picture</span>');
+      return '<tr><td class="bl-who"><div class="bl-main">' + esc(r.fullName || ("row " + r.row)) + "</div>" +
+        '<div class="bl-sub">' + esc(r.email) + " · row " + r.row + "</div></td>" +
+        "<td>" + esc(r.program || "—") + '<div class="bl-sub">' + esc(r.batch ? "Batch " + r.batch : "") + "</div></td>" +
+        "<td>" + poster + "</td>" +
+        '<td class="bl-sub">' + esc(r.title || "") + "</td></tr>";
+    }).join("");
+    var last = state.makePagesRun;
+    var made = last && last.summary
+      ? '<div class="bl-made"><div class="bl-made-head">' + (last.summary.created || 0) + " page(s) made" +
+        ((last.summary.published || 0) ? ", " + last.summary.published + " live" : "") +
+        ((last.summary.qr || 0) ? ", " + last.summary.qr + " QR picture(s)" : "") +
+        ((last.summary.errors || 0) ? ", " + last.summary.errors + " error(s)" : "") + "</div>" +
+        '<div class="bl-notice-line">' + (last.done ? "Every passer of this batch has a page now." : (last.remaining || 0) + " still to make: press again.") + "</div>" +
+        '<div class="bl-wrap" style="margin-top:8px;"><table class="bl-table"><thead><tr><th>Student</th><th>Page</th><th>QR picture</th><th>Notes</th></tr></thead><tbody>' +
+        (last.results || []).map(function (x) {
+          return '<tr><td><div class="bl-main">' + esc(x.fullName || ("row " + x.row)) + "</div></td>" +
+            "<td>" + (x.url ? link(x.url, x.status === "CREATED" && x.published === false ? "draft page" : "the page") : '<span class="bl-muted">—</span>') + "</td>" +
+            "<td>" + (x.qrUrl ? link(x.qrUrl, x.qrFileName || "the picture") : '<span class="bl-muted">—</span>') + "</td>" +
+            '<td class="bl-sub">' + esc((x.notes || []).join("; ")) + (x.error ? '<div class="bl-sub">' + esc(x.error) + "</div>" : "") + "</td></tr>";
+        }).join("") + "</tbody></table></div></div>"
+      : "";
+    return head + '<div class="card-body">' +
+      badges +
+      '<p class="hint" style="margin:6px 0 10px;">A page is made for each of them with the number, the grade, the password, the picture and the dates of the batch, ' +
+      "and it goes <strong>live</strong> as it is made. The <strong>QR picture</strong> of its address is made in the same press" +
+      (folderLine ? ", in <code>QR UPLOADING</code> → " + folderLine : "") +
+      ". A passer without a poster still gets a page, with the 2x2 picture, and is written on <strong>No poster</strong>.</p>" +
+      (rows.length
+        ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Picture</th><th>Title of the page</th></tr></thead><tbody>' + body + "</tbody></table></div>"
+        : '<p class="hint" style="color:#065f46;">Nobody: every passer of this batch has a page.</p>') +
+      made + "</div></div>";
+  }
+
   /* Every passer of the batch with every field the run would write, beside
      what the page says now. The table is quiet on purpose: one short line per
      field, and only the fields left to write until "Show all fields" is
@@ -1746,7 +1872,7 @@ var ACTIBlogger = (function (global) {
         "The 2x2 goes into the student's poster, and the poster is the picture of the student's page."
       ]) + "</div></div>" +
       (state.intake ? intakeResult(state.intake) : "") +
-      intakeListCard() + genCard() + posterCard();
+      intakeListCard() + genCard() + batchPagesCard() + posterCard();
   }
 
   function phaseTwo() {
@@ -1781,12 +1907,17 @@ var ACTIBlogger = (function (global) {
     var next = null;
     var toWrite = d ? (d.toUpdate || 0) : 0;
     var waiting = nb ? (nb.waitingCount || 0) : 0;
+    var noPage = state.noPages ? (state.noPages.noPage || 0) : 0;
     if (toWrite) {
       parts.push('<span class="bl-step"><b>' + toWrite + "</b> passer(s) still have something to write on their page — " +
         "the grade, the number, the password, the picture or the dates.</span>");
       next = ["work", "Read the values below, then press Preview and Update Blogger."];
     } else if (d) {
       parts.push('<span class="bl-step ok">Every page of this batch is up to date.</span>');
+    }
+    if (noPage) {
+      parts.push('<span class="bl-step"><b>' + noPage + "</b> passer(s) have no Blogger page yet.</span>");
+      if (!next) next = ["work", "Press Make Blogger pages: it makes the page and its QR picture."];
     }
     if (waiting) {
       parts.push('<span class="bl-step warn"><b>' + waiting + "</b> passer(s) have no poster yet; their page shows the 2x2 picture.</span>");
@@ -1816,7 +1947,7 @@ var ACTIBlogger = (function (global) {
   function phaseThreeWork() {
     return resultsViewCard("The results of this batch",
       "Read from the tab, the way Phase 2 saved them: who passed, who failed, and the link they came from. " +
-      "Nothing is written here — the pages below are what write.") + bloggerDetailsCard() + posterFinderCard() + bloggerCard();
+      "Nothing is written here — the pages below are what write.") + noPagesCard() + bloggerDetailsCard() + posterFinderCard() + bloggerCard();
   }
 
   function phaseFour() {
@@ -2102,6 +2233,8 @@ var ACTIBlogger = (function (global) {
       var first = !state.bloggerDetails ? ACTIONS["blogger-details"]() : null;
       return Promise.resolve(first).then(function () {
         return !state.posterBlanksLoaded ? ACTIONS["posters-blanks"]() : null;
+      }).then(function () {
+        return !state.noPages ? ACTIONS["blogger-no-pages"]() : null;
       });
     },
     /* The batch is finished: this is the press that says so. It writes no page
@@ -2135,6 +2268,64 @@ var ACTIBlogger = (function (global) {
         state.bloggerDetailsLoading = false;
         paint();
         return res;
+      });
+    },
+    /* The pages a batch already has, and the QR folder of the batch: read
+       only, so the staff can look without pressing anything that writes. */
+    "batch-pages": function () {
+      state.batchPagesLoading = true;
+      paint();
+      return call({ action: "blogger_pages_view", program: state.intakeProgram, batch: state.intakeBatch },
+        { into: "batchPages", quiet: true }).then(function (res) {
+        state.batchPagesLoading = false;
+        paint();
+        return res;
+      });
+    },
+    /* Who of this batch has no page yet — read, never made. */
+    "blogger-no-pages": function () {
+      state.noPagesLoading = true;
+      paint();
+      return call({ action: "blogger_no_pages", program: state.viewProgram, batch: state.viewBatch },
+        { into: "noPages", quiet: true }).then(function (res) {
+        state.noPagesLoading = false;
+        paint();
+        return res;
+      });
+    },
+    /* The press that makes them: a page and its QR picture per passer. The
+       question names the count, so a batch of 300 is not made by a slip. */
+    "blogger-make-pages": function () {
+      var d = state.noPages || {};
+      var count = d.noPage || 0;
+      if (!count) return null;
+      var withPoster = (d.rows || []).filter(function (r) { return r.poster === "ok"; }).length;
+      if (!ask("Make " + count + " Blogger page(s) and their QR pictures for " +
+        (d.program || "this program") + (d.batch ? " Batch " + d.batch : "") + "?" +
+        (withPoster < count ? " " + (count - withPoster) + " of them have no poster: the 2x2 picture is used and they are written on No poster." : "") +
+        " The pages go live as they are made.")) return null;
+      state.makePagesRun = null;
+      return call({ action: "blogger_make_pages", program: state.viewProgram, batch: state.viewBatch, confirm: true },
+        { into: "makePagesRun", quiet: true }).then(function (res) {
+        if (!res) return null;
+        state.makePagesRun = res;
+        state.noPages = null;
+        state.bloggerDetails = null;
+        var s = res.summary || {};
+        var text = (s.created || 0) + " page(s) made" +
+          ((s.published || 0) ? " and live" : "") +
+          ((s.qr || 0) ? ", " + s.qr + " QR picture(s)" : "") +
+          ((s.errors || 0) ? ", " + s.errors + " error(s)" : "") + ".";
+        if (res.remaining) text += " " + res.remaining + " still to make: press again.";
+        if (res.blanks && res.blanks.added) text += " " + res.blanks.added + " passer(s) whose picture is the 2x2 are on No poster.";
+        toast(text, (s.errors || 0) > 0 ? "error" : "success");
+        /* the three lists that the press changed are read again, one after
+           the other: the names just given a page are gone from the first. */
+        return ACTIONS["blogger-no-pages"]().then(function () {
+          return ACTIONS["blogger-details"]();
+        }).then(function () {
+          return ACTIONS["posters-blanks"]();
+        });
       });
     },
     "posters-blanks": function () {
@@ -2494,6 +2685,10 @@ var ACTIBlogger = (function (global) {
            the moment it is opened, so a run does not put a second request in
            the middle of its own answer. */
         state.posterBlanksLoaded = false;
+        /* and so is the list of the passers with no page: a run may have made
+           some of them, and the card must not name them again. */
+        state.noPages = null;
+        state.makePagesRun = null;
         return {
           text: "Created " + (s.created || 0) + ", updated " + (s.updated || 0) + ", published " + (s.published || 0) + ", unchanged " + (s.unchanged || 0) + ", deleted " + (s.deleted || 0) + ", errors " + (s.errors || 0) + "." + tail,
           error: (s.errors || 0) > 0

@@ -922,6 +922,14 @@ const phaseReply = () => {
   if (payload.action === "posters_blanks") {
     return { ok: true, tab: "NO POSTER", rows: [], waiting: [], scopes: [], waitingCount: 0, foundCount: 0, programs: 0 };
   }
+  /* Step 3 also reads who has no page yet; it makes none of them. */
+  if (payload.action === "blogger_no_pages") {
+    return { ok: true, program: "NCB", batch: "153", total: 2, noPage: 1, havePage: 1, skipped: 0,
+      withoutPoster: 1, qrFolder: [], rows: [
+        { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", program: "NCB", batch: "153",
+          title: "KHATRISSE JOY U. ABO, NCB", posterUrl: "", poster: "none", pictureFrom: "2x2", notes: [] }
+      ], note: "" };
+  }
   if (payload.action === "results_clear") return { ok: true, cleared: 2, rows: [] };
   if (payload.action === "results_email_preview") {
     /* The failures are offered one by one. A ticked row (sendFailedRows) is
@@ -1016,10 +1024,15 @@ const openIntake = async (options) => {
 const phase = async (t, n) => {
   t.click({ "data-act": "phase", "data-phase": String(n) });
   await settle();
+  /* Step 3 reads three answers when it opens, one after the other. Each one
+     paints and answers, so they are all given their turn here. */
+  if (n === 3) { await settle(); await settle(); }
 };
 /* Step 3 reads its own two answers the moment it opens. A test that is about a
    press of that phase reads the calls of the press, not those two. */
-const pressCalls = (t) => t.calls.filter(c => c.action !== "blogger_details" && c.action !== "posters_blanks");
+/* The three answers step 3 reads when it opens. */
+const PHASE3_READS = ["blogger_details", "posters_blanks", "blogger_no_pages"];
+const pressCalls = (t) => t.calls.filter(c => PHASE3_READS.indexOf(c.action) < 0);
 
 /* until the run that was started is over */
 const idle = async (t) => {
@@ -1062,7 +1075,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   /* Step 3 opens by reading its own two answers: what is left to write, and
      who has no poster. A phase that opens on four buttons nobody pressed is a
      phase where nobody knows where they are. */
-  assert.deepEqual(t.calls.map(c => c.action).sort(), ["blogger_details", "posters_blanks"],
+  assert.deepEqual(t.calls.map(c => c.action).sort(), ["blogger_details", "blogger_no_pages", "posters_blanks"],
     "moving to phase 3 reads the values and the list, and nothing else");
   const three = t.root.innerHTML;
   assert.match(three, /Update Blogger/);
@@ -1076,7 +1089,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   /* Step 4 asks the tab which programs and batches it has, so its two lists are
      filled from the tab: that one request is the only one, after the two of
      step 3. */
-  assert.deepEqual(t.calls.map(c => c.action), ["blogger_details", "posters_blanks", "certificates_scopes"],
+  assert.deepEqual(t.calls.map(c => c.action), ["blogger_details", "posters_blanks", "blogger_no_pages", "certificates_scopes"],
     "moving to step 4 asks the tab only");
   const four = t.root.innerHTML;
   assert.match(four, /Certificate and membership ID/);
@@ -1989,6 +2002,121 @@ test("New Batch step 2: a tab that cannot be read is said in the card, and the l
   assert.match(html, /FOR POSTER \(THIS WEEK\)/);
   assert.match(html, /could not be read/);
   assert.match(html, /Share the workbook/);
+});
+
+test("phase 1: the pages a batch already has are read, with the QR folder of the batch", async () => {
+  const t = await load({
+    reply: (p) => {
+      if (p.action !== "blogger_pages_view") return null;
+      return {
+        ok: true, tab: "FOR POSTER (THIS WEEK)", qrRoot: "1Folder0000000000000000",
+        qrRootUrl: "https://drive.google.com/drive/folders/1Folder0000000000000000",
+        total: 2, withPage: 1, withoutPage: 1,
+        batches: [{
+          program: "NCB", batch: "153", name: "NCB BATCH 153", total: 2, withPage: 1, withQr: 1,
+          folderUrl: "https://drive.google.com/drive/folders/1Folder0000000000000000"
+        }],
+        pages: [
+          { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "NCB", batch: "153",
+            title: "MABELLE PRINCESS CASTRO, NCB", pageId: "7000000000000000001", pageStatus: "Published",
+            url: "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html",
+            qrUrl: "https://drive.google.com/file/d/1QrCastro00000000000000/view", qrStatus: "SAVED" },
+          { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", program: "NCB", batch: "153",
+            title: "", pageId: "", pageStatus: "", url: "", qrUrl: "", qrStatus: "" }
+        ]
+      };
+    }
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  let html = t.root.innerHTML;
+  /* the card is there before it is pressed, and it says what it is for */
+  assert.match(html, /The pages of this batch/);
+  assert.match(html, /the Drive folder the QR pictures of the batch are kept in/i);
+  assert.match(html, /data-act="batch-pages"/);
+
+  t.click({ "data-act": "batch-pages" });
+  await idle(t);
+  assert.deepEqual(t.calls[t.calls.length - 1], { action: "blogger_pages_view", program: "", batch: "" });
+  html = t.root.innerHTML;
+  /* one folder per program and batch, with a link to open it */
+  assert.match(html, /NCB BATCH 153/);
+  assert.match(html, /open the QR folder/);
+  assert.match(html, /1 of 2/);
+  /* the pages that were made, with their address and their code */
+  assert.match(html, /The pages that were made \(1\)/);
+  assert.match(html, /mabelle-princess-castro-ncb\.html/);
+  assert.match(html, /the QR picture/);
+  assert.match(html, /1 with no page yet/);
+  assert.doesNotMatch(html, /blogger_make_pages|blogger_run/, "reading the pages writes nothing");
+});
+
+test("New Batch step 3: the passers with no page are named before anything is made", async () => {
+  /* A count of "4 to create" is not a list of names. The card says who has no
+     page yet, what picture their page would take, and one press makes them —
+     with the count in the question, so a batch is not started by a slip. */
+  const t = await openIntake();
+  await phase(t, 3);
+  let html = t.root.innerHTML;
+  assert.match(html, /Students with no Blogger page yet/);
+  assert.match(html, /KHATRISSE JOY U\. ABO/);
+  assert.match(html, /Make Blogger pages/);
+  assert.match(html, /goes <strong>live<\/strong> as it is made/);
+  assert.match(html, /QR picture/);
+
+  /* The press asks first, and the question names what it does. */
+  t.click({ "data-act": "blogger-make-pages" });
+  await idle(t);
+  assert.match(t.confirms[0], /^Make 1 Blogger page\(s\) and their QR pictures for NCB Batch 153\?/);
+  assert.match(t.confirms[0], /2x2 picture is used and they are written on No poster/);
+  assert.match(t.confirms[0], /go live as they are made/);
+  const sent = pressCalls(t).pop();
+  assert.deepEqual(sent, { action: "blogger_make_pages", program: "", batch: "", confirm: true });
+});
+
+test("New Batch step 3: a refused question makes no page and sends nothing", async () => {
+  const t = await openIntake({ confirm: false });
+  await phase(t, 3);
+  const before = pressCalls(t).length;
+  t.click({ "data-act": "blogger-make-pages" });
+  await idle(t);
+  assert.equal(t.confirms.length, 1, "the question was asked");
+  assert.equal(pressCalls(t).length, before, "and nothing was sent when it was refused");
+});
+
+test("New Batch step 3: after the press the pages and their QR pictures are named", async () => {
+  const t = await openIntake({
+    reply: (p) => {
+      if (p.action !== "blogger_make_pages") return null;
+      return {
+        ok: true, processed: 1, remaining: 0, done: true,
+        summary: { created: 1, published: 1, qr: 1, errors: 0 },
+        results: [{
+          row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", action: "create",
+          status: "CREATED", published: true, pageId: "7000000000000000002",
+          url: "https://www.acti-passers.com/p/khatrisse-joy-u-abo-ncb.html",
+          qrUrl: "https://drive.google.com/file/d/1QrAbo000000000000000/view", qrFileName: "ABO.png",
+          notes: ["no poster"], error: "", pictureFrom: "2x2"
+        }],
+        qrFolder: [{ name: "NCB BATCH 153", program: "NCB", batch: "153", url: "https://drive.google.com/drive/folders/1QrRoot" }],
+        blanks: { added: 1, already: 0, tab: "NO POSTER", count: 1 }
+      };
+    }
+  });
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-make-pages" });
+  await idle(t);
+  const html = t.root.innerHTML;
+  assert.match(html, /1 page\(s\) made, 1 live, 1 QR picture\(s\)/);
+  assert.match(html, /ABO\.png/);
+  assert.match(html, /khatrisse-joy-u-abo-ncb\.html/);
+  assert.match(html, /Every passer of this batch has a page now/);
+  const toast = t.toasts[t.toasts.length - 1];
+  assert.match(toast.text, /1 page\(s\) made and live, 1 QR picture\(s\)/);
+  assert.equal(toast.kind, "success");
+  /* the card is read again, so the names that were just given a page are gone */
+  assert.ok(t.calls.some(c => c.action === "blogger_no_pages" && c.action === "blogger_no_pages"),
+    "the list is read again after the press");
 });
 
 test("New Batch step 3: the preview does not repeat the values that the card above already shows", async () => {

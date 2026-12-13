@@ -3491,6 +3491,308 @@ async function bloggerRun(body, user) {
   };
 }
 
+/* ---------- the passers of a batch who have no page yet ----------
+
+   A batch can be worked on in two sittings: the list is prepared in Phase 1,
+   the results land in Phase 2, and the pages are made in Phase 3. The staff
+   asked for the third one to be a press of its own, and to say first who it
+   will make a page for: the count of "4 to create" in a preview is not a list
+   of names, and a page made for the wrong student is a page on the blog.
+
+   The card reads the same plan the run uses, so what it lists is what the
+   press does. Nothing is written until the press is confirmed. */
+
+const noPagesOf = (plan) => plan.items.filter(i => i.action === "create");
+
+async function bloggerNoPages(body) {
+  /* The passers of the batch, the same reading the page run uses: a student
+     who failed is never given a page, so listing them here would promise
+     something the press does not do. */
+  const tab = await readIntakeTab();
+  const passers = scopeRows(tab.rows, body)
+    .filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
+  const plan = passers.length
+    ? await bloggerPlan({ ...body, publish: true, rows: passers.map(r => r.row) })
+    : { items: [], settings: {} };
+  const rows = noPagesOf(plan).map(i => {
+    const row = i.student || {};
+    const posterUrl = lib.text(row.posterUrl);
+    const ok = Boolean(posterUrl) && Boolean(intake.driveFileId(posterUrl));
+    return {
+      row: i.row,
+      fullName: i.fullName,
+      email: i.email,
+      program: i.program,
+      batch: i.batch,
+      title: lib.text(i.title),
+      posterUrl,
+      /* The picture the page will have: the poster when it can be opened,
+         the 2x2 otherwise. The staff pick a poster before the page, not
+         after. */
+      poster: ok ? "ok" : (posterUrl ? "unreadable" : "none"),
+      pictureFrom: i.pictureFrom || "",
+      notes: i.notes || []
+    };
+  });
+  /* Who of the batch already has a page, so the card can say the whole
+     answer and nobody wonders where the rest went. */
+  const pages = plan.items.filter(i => i.action === "update" || i.action === "delete").length;
+  const skipped = plan.items.filter(i => i.action === "skip").length;
+  return {
+    program: lib.text(body.program),
+    batch: lib.text(body.batch),
+    total: plan.items.length,
+    noPage: rows.length,
+    havePage: pages,
+    skipped,
+    /* A poster is a warning, never a stop: the 2x2 picture is used instead,
+       and the passer is written on the NO POSTER tab by the run. */
+    withoutPoster: rows.filter(r => r.poster !== "ok").length,
+    qrFolder: qrFolderFor(plan.items, qrRootId(plan.settings || {})),
+    rows,
+    note: "a page is made for every passer of this batch who has none; nothing is written until the press is confirmed"
+  };
+}
+
+/* The Drive folder the QR pictures of these rows will land in: the batch
+   folder of QR UPLOADING, and the link the staff can open to look at them.
+   One folder per program and batch, the same name saveQr makes. */
+function qrFolderFor(items, rootId) {
+  const seen = new Map();
+  for (const item of items) {
+    const row = item.student || {};
+    if (!row.program) continue;
+    const name = qrFolderName(row.program, row.batch);
+    if (!seen.has(name)) seen.set(name, { program: lib.text(row.program), batch: lib.text(row.batch), name, folderId: "", url: "" });
+  }
+  const folders = [...seen.values()];
+  for (const f of folders) f.url = `https://drive.google.com/drive/folders/${rootId}`;
+  return folders;
+}
+
+/* Makes the page of every passer of the scope who has none, and the QR
+   picture of its address, in one press. The page is complete and live: the
+   results are in by this step, so nothing waits for FOR UPDATE. A poster
+   that is missing is not a reason to stop — the page takes the 2x2 picture
+   and the passer is written on NO POSTER, the same as a run of Update
+   Blogger. A press is confirmed, and it is never done again to a page that
+   already exists: the plan only ever creates the missing ones. */
+const NEW_PAGE_RUN = 8;
+
+async function bloggerMakePages(body, user) {
+  if (body.confirm !== true) {
+    throw lib.fail("confirm_required",
+      "Making the Blogger pages is confirmed with confirm: true.", 400);
+  }
+  const plan = await bloggerPlan({ ...body, publish: true });
+  const { tab, wb, settings } = plan;
+  const todo = noPagesOf(plan);
+  const batch = todo.slice(0, RUN_LIMIT(body.limit, NEW_PAGE_RUN));
+  const remaining = todo.length - batch.length;
+  const state = { qr: null, posters: new Map(), shared: new Set() };
+  for (const item of plan.items) {
+    const id = item.picture && item.picture.facts && item.picture.facts.posterFileId;
+    if (id) state.posters.set(id, item.picture.facts);
+  }
+  const next = { pages: 0, updates: 0 };
+  const results = [];
+  const summary = { created: 0, published: 0, qr: 0, errors: 0 };
+  for (const item of batch) {
+    const row = item.student;
+    const result = {
+      ...studentBase(row), result: item.result, grade: row.grade, gradeScale: row.gradeScale,
+      lookedFor: lib.missingKeys({
+        firstName: row.firstName, middleName: row.middleName, lastName: row.lastName,
+        fullName: row.fullName || row.displayName
+      }),
+      action: "create", status: "", pageId: "", url: "", title: item.title,
+      pictureFrom: "", qrUrl: "", qrFileName: "", notes: [...item.notes], error: ""
+    };
+    const cells = {};
+    const raw = [];
+    try {
+      const photo = await pagePicture(row, state);
+      result.pictureFrom = (photo && photo.from) || "";
+      if (photo && photo.facts && photo.facts.posterStatus !== row.posterStatus) {
+        cells.posterFileId = photo.facts.posterFileId;
+        cells.posterFileName = photo.facts.posterFileName;
+        cells.posterFolderId = photo.facts.posterFolderId;
+        cells.posterStatus = photo.facts.posterStatus;
+      }
+      if (PAGE_DELAY_MS > 0) await pause(PAGE_DELAY_MS);
+      /* The same mark a run of Update Blogger writes, so a press that is cut
+         off leaves a row that says so instead of one that looks untouched. */
+      await writeCells({ raw: intakeCells(tab.columns, row.row, { pageStatus: CREATE_MARK }), typed: [] });
+      const made = lib.newPageContent({
+        photo: photo.url,
+        name: row.displayName,
+        programName: item.programName,
+        membershipNo: lib.text(row.certNumber) || MEMBERSHIP_PLACEHOLDER,
+        finalGrade: lib.formatGrade(row.grade),
+        password: settings.MEMBERSHIP_PASSWORD || "",
+        since: item.since,
+        until: item.until
+      }, { logoUrl: logoUrl(), template: plan.template });
+      result.notes.push(...made.notes);
+      if (photo.note) result.notes.push(photo.note);
+      /* A complete page goes live. The one thing that holds it back is a page
+         that still says FOR UPDATE where its number or its grade belongs: a
+         page published over a guess is worse than a page that waits, and the
+         next press takes it once the number is there. */
+      const waitsForNumber = /FOR UPDATE/i.test(String(made.content || ""));
+      const page = await createPage({
+        title: item.title, content: made.content, status: waitsForNumber ? "DRAFT" : "LIVE"
+      });
+      const pageId = String((page && page.id) || "");
+      if (!pageId) throw new Error("Blogger did not answer with a page id");
+      const url = lib.text(page.url) || item.url;
+      const status = pageStatusLabel(page.status || (waitsForNumber ? "DRAFT" : "LIVE"));
+      result.pageId = pageId;
+      result.url = url;
+      result.status = "CREATED";
+      result.published = !waitsForNumber;
+      summary.created++;
+      if (!waitsForNumber) summary.published++;
+      else result.notes.push("kept as a draft: the page still says FOR UPDATE, so it waits for its certificate number");
+      cells.titleName = item.title;
+      cells.pageId = pageId;
+      cells.pageStatus = status;
+      cells.liveUrl = url;
+      cells.qrPageUrl = url;
+      /* The QR picture is the second half of this press: the address of the
+         page that was just made is the address of the code. */
+      state.qr = state.qr || await qrState(settings, plan.tab.rows);
+      try {
+        const qrMade = await saveQr(row, url, state.qr);
+        cells.qrUrl = qrMade.qrUrl;
+        cells.qrFileId = qrMade.qrFileId;
+        cells.qrStatus = qrMade.qrStatus;
+        result.qrUrl = qrMade.qrUrl;
+        result.qrFileName = qrMade.fileName;
+        summary.qr++;
+        result.notes.push(row.qrUrl ? "the QR picture was made again for the address of the page" : "the QR picture was made");
+        if (qrMade.tookOver) result.notes.push("the picture already in the folder was written over");
+      } catch (e) {
+        if (e && e.fatal) throw e;
+        /* The page is made: a QR that failed is said, and the next press of
+           Phase 1 makes it. The page is not taken back for it. */
+        result.notes.push("the QR picture could not be made: " + shortError(e));
+        cells.qrStatus = "ERROR";
+      }
+      if (!next.pages) next.pages = await nextRowOf(lib.TABS.pages);
+      await growGrid(lib.TABS.pages, next.pages);
+      raw.push(...cellsFor(lib.TABS.pages, wb.pages.columns, next.pages, {
+        title: item.title, fullName: row.displayName, pageStatus: status, pageId, url,
+        email: row.sourceEmail, program: row.program, result: "PASSED"
+      }));
+      next.pages++;
+      const known = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(u.program) === lib.normProgram(row.program));
+      const values = { pageId, pageStatus: status, status: "NEW PAGE", updatedAt: nowText() };
+      if (known) raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, known.row, values));
+      else {
+        if (!next.updates) next.updates = await nextRowOf(lib.TABS.updates);
+        await growGrid(lib.TABS.updates, next.updates);
+        raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, next.updates, {
+          email: row.sourceEmail, program: row.program, fullName: row.displayName, lastName: row.lastName,
+          photo: photo.url, membershipNo: lib.text(row.certNumber) || "", finalGrade: lib.formatGrade(row.grade),
+          password: "", ...values
+        }));
+        next.updates++;
+      }
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      result.status = "ERROR: " + shortSaid(e);
+      result.error = String((e && e.message) || e);
+      summary.errors++;
+    }
+    raw.push(...intakeCells(tab.columns, row.row, cells));
+    if (raw.length) await writeCells({ raw, typed: [] });
+    results.push(result);
+  }
+  const notUpdated = results.filter(r => /^CREATED$/.test(String(r.status)) && r.pictureFrom !== "poster");
+  for (const r of notUpdated) r.posterMissing = true;
+  const blanks = await recordBlanks(notUpdated.map(r => ({
+    row: r.row, email: r.email, emailText: r.email, fullName: r.fullName,
+    program: r.program, batch: r.batch, result: r.result, grade: r.grade, gradeScale: r.gradeScale,
+    pageId: r.pageId, hasPage: Boolean(r.pageId), posterUrl: "", sourceEmail: r.email,
+    lookedFor: r.lookedFor,
+    note: /^ERROR/i.test(String(r.status))
+      ? "the run could not make this page, so no poster was written"
+      : "page made, but the picture on the page is the 2x2: no poster was found"
+  })), "", user);
+  if (batch.length) {
+    await appendLog(user, "BLOGGER",
+      `${summary.created} page(s) made, ${summary.published} live, ${summary.qr} QR picture(s), ${summary.errors} error(s)` +
+      (blanks.added ? `; ${blanks.added} passer(s) written on ${intake.BLANK_TAB} without a poster` : ""));
+  }
+  return {
+    dryRun: false, processed: batch.length, remaining, done: remaining === 0,
+    summary, results,
+    /* the address of the folder the pictures land in, per program and batch */
+    qrFolder: qrFolderFor(batch, qrRootId(settings)),
+    blanks: { ...blanks, tab: intake.BLANK_TAB, count: (blanks.added || 0) + (blanks.already || 0) }
+  };
+}
+
+/* What a batch already has on the blog, and where its QR pictures are: the
+   list of the pages that were made for it, program by program, and the link
+   of the Drive folder the codes for them land in. Read-only — the staff asked
+   for a place to look, not another press.
+
+   The pages are read from the tab itself (PAGE ID and TITLE NAME are written
+   there by the run that makes them), so this is the same answer the blog gave
+   the run, kept beside the row it belongs to. */
+async function bloggerPagesView(body) {
+  const tab = await ensureIntakeTab(0);
+  const settings = lib.parseSettings(await read(lib.TABS.settings, "A:B"));
+  const rootId = qrRootId(settings);
+  const inScope = scopeRows(tab.rows, body)
+    .filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
+  const withPage = inScope.filter(r => lib.text(r.pageId));
+  const without = inScope.filter(r => !lib.text(r.pageId));
+  /* The batches the tab holds, each with its own folder: a program and a batch
+     are what a folder is named after, and what the staff pick a link for. */
+  const batches = new Map();
+  for (const row of inScope) {
+    if (!row.program) continue;
+    const name = qrFolderName(row.program, row.batch);
+    if (!batches.has(name)) {
+      batches.set(name, {
+        program: lib.text(row.program), batch: lib.text(row.batch), name,
+        total: 0, withPage: 0, withQr: 0,
+        folderUrl: `https://drive.google.com/drive/folders/${rootId}`
+      });
+    }
+    const b = batches.get(name);
+    b.total++;
+    if (lib.text(row.pageId)) b.withPage++;
+    if (lib.text(row.qrUrl)) b.withQr++;
+  }
+  return {
+    tab: intake.INTAKE_TAB,
+    qrRoot: rootId,
+    qrRootUrl: `https://drive.google.com/drive/folders/${rootId}`,
+    total: inScope.length,
+    withPage: withPage.length,
+    withoutPage: without.length,
+    batches: [...batches.values()].sort((a, b) =>
+      String(a.program).localeCompare(String(b.program)) || String(a.batch).localeCompare(String(b.batch))),
+    pages: inScope.map(row => ({
+      row: row.row,
+      fullName: row.displayName || row.fullName || "",
+      email: row.sourceEmail || "",
+      program: lib.text(row.program),
+      batch: lib.text(row.batch),
+      title: lib.text(row.titleName),
+      pageId: lib.text(row.pageId),
+      pageStatus: lib.text(row.pageStatus),
+      url: lib.text(row.liveUrl),
+      qrUrl: lib.text(row.qrUrl),
+      qrStatus: lib.text(row.qrStatus)
+    }))
+  };
+}
+
 /* Makes room for one more row in a tab. */
 async function growGrid(title, row) {
   try { await via("sheets", "grid", title, row, 1); }
@@ -4606,6 +4908,9 @@ const ACTIONS = {
   results_email_send: resultsEmailSend,
   blogger_preview: bloggerPreview,
   blogger_details: bloggerDetails,
+  blogger_no_pages: bloggerNoPages,
+  blogger_pages_view: bloggerPagesView,
+  blogger_make_pages: bloggerMakePages,
   blogger_run: bloggerRun,
   page_backup: pageBackup,
   page_restore: pageRestore,
