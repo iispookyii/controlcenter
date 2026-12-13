@@ -9,6 +9,7 @@ const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
 const lib = require(path.join(ROOT, "api/_blogger.js"));
+const intake = require(path.join(ROOT, "api/_intake.js"));
 const fx = require("./blogger-fixture.js");
 
 const cell = (tab, row, key) => {
@@ -535,4 +536,35 @@ test("a new batch: a cell is set by its label, and only by its label", () => {
   assert.equal(missing.content, fx.TEMPLATE);
   const escaped = lib.setCell(fx.TEMPLATE, "NAME", "A & B <C>");
   assert.equal(lib.readPageFields(escaped.content).name, "A & B <C>");
+});
+
+test("photos: a poster uploaded again is the newer file of that name, not a doubt", () => {
+  const rows = [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", lastName: "CASTRO" }];
+  /* The same name twice is one person uploaded twice. The newer copy is what
+     she looks like now; the older one is what she was. */
+  const files = [
+    { id: "old", name: "CASTRO.png", modifiedTime: "2026-12-01T09:00:00.000Z" },
+    { id: "new", name: "CASTRO.png", modifiedTime: "2026-12-11T15:30:00.000Z" }
+  ];
+  const m = lib.matchPhotos(rows, files);
+  assert.deepEqual(m.matches.map(x => [x.row.row, x.file.id]), [[2, "new"]]);
+  assert.deepEqual(m.ambiguous, []);
+  assert.deepEqual(m.replaced.map(f => [f.id, f.replacedBy.id]), [["old", "new"]]);
+});
+
+test("photos: a re-upload is one option, two different names are still a question", () => {
+  /* The same name twice means a re-upload: it comes back as one file, the
+     newer one. Two different names that both fit are still left for the
+     staff: nothing is guessed. */
+  const rows = [{ row: 2, fullName: "FRANCIA P. ABIERA", lastName: "ABIERA" }];
+  const files = [
+    { id: "a1", name: "ABIERA.jpg", modifiedTime: "2026-12-01T09:00:00.000Z" },
+    { id: "a2", name: "ABIERA.jpg", modifiedTime: "2026-12-02T09:00:00.000Z" },
+    { id: "a3", name: "ABIERA FRANCIA.jpeg", modifiedTime: "2026-12-03T09:00:00.000Z" }
+  ];
+  const m = lib.matchPhotos(rows, files);
+  assert.deepEqual(m.matches, []);
+  assert.equal(m.ambiguous.length, 1);
+  assert.deepEqual(m.ambiguous[0].files.map(f => f.id).sort(), ["a2", "a3"], "the older copy of the same name is not offered twice");
+  assert.deepEqual(m.replaced.map(f => [f.id, f.replacedBy.id]), [["a1", "a2"]]);
 });

@@ -1041,7 +1041,7 @@ async function syncPages(body, user) {
 const IMAGE_LIMIT = 50000;
 const FOLDER_LIMIT = 1000;
 const FOLDER_CONCURRENCY = 8;
-const DRIVE_LIST_FIELDS = "nextPageToken,files(id,name,mimeType,permissions(type,role))";
+const DRIVE_LIST_FIELDS = "nextPageToken,files(id,name,mimeType,modifiedTime,permissions(type,role))";
 
 /* One page after the other of one folder: its pictures and its folders. */
 async function listFolder(folder, take) {
@@ -1102,6 +1102,9 @@ async function listImages(folder) {
             id,
             name: String(f.name || ""),
             folder: entry.item.name,
+            /* When a poster is uploaded again it is a new file with the same
+               name; the newer upload is the picture that counts. */
+            modifiedTime: String(f.modifiedTime || ""),
             public: (f.permissions || []).some(p => p.type === "anyone")
           });
         }
@@ -1578,6 +1581,23 @@ async function emailPreview(body) {
 const QR_RUN = 12;
 const MAIL_RUN = 10;
 const BLOG_RUN = 12;
+/* Blogger makes a page in a call, but it does not like a burst of them: the
+   owner's own script waits two seconds between pages, because a batch of three
+   hundred made in a minute is a batch that starts failing halfway. The delay
+   is between the calls of one run, and the run is short enough that a serverless
+   function finishes it. */
+const PAGE_DELAY_MS = (() => {
+  const set = Number(process.env.BLOGGER_PAGE_DELAY_MS);
+  return process.env.BLOGGER_PAGE_DELAY_MS !== undefined && Number.isFinite(set) && set >= 0 ? set : 2000;
+})();
+const pause = (ms) => (ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve());
+/* The two words of a page that is being made, in the owner's own vocabulary.
+   "Creating" is written before the call; "Review" says the call went out and
+   its answer was lost, so the blog has to be looked at before anything else
+   touches that student. Neither is ever a page status: they are remarks about
+   a run. */
+const CREATE_MARK = "Creating - review if interrupted";
+const REVIEW_MARK = "Review - uncertain POST result; check Blogger";
 const RUN_LIMIT = (value, fallback) => Math.min(MAX_BATCH, Math.max(1, Math.floor(Number(value)) || fallback));
 
 const studentBase = (row) => ({
@@ -1816,8 +1836,17 @@ async function batchGenerate(body, user) {
     if (!row.posterUrl) noPoster.push(base);
     const stop = row.warnings.find(w => ["no_email", "bad_email", "no_name", "no_program", "no_consent", "dont_post"].includes(w.code));
     if (stop) { skipped.push({ ...base, reason: stop.text.toLowerCase() }); continue; }
-    if (!force && row.qrStatus === "SAVED" && row.qrUrl && row.qrPageUrl === url) {
-      skipped.push({ ...base, reason: "the QR picture is already saved" });
+    /* A QR already made for a page that exists is kept. A draft page has a
+       draft address, and the published one can differ; remaking the picture
+       on every run would leave the printed copies pointing nowhere. When the
+       page is published its real address is written over qrPageUrl, and only
+       then is the picture made again — once. */
+    const pageExists = Boolean(row.pageId);
+    const made = row.qrStatus === "SAVED" && row.qrUrl;
+    if (!force && made && (row.qrPageUrl === url || pageExists)) {
+      skipped.push({ ...base, reason: pageExists && row.qrPageUrl !== url
+        ? "the QR picture is kept: the page is not published yet, and a draft address is not the address of the page"
+        : "the QR picture is already saved" });
       continue;
     }
     todo.push({ row, base, title, url });
@@ -1935,6 +1964,209 @@ async function batchPosters(body, user) {
     await appendLog(user, "POSTERS", `${rows.length} poster link(s) saved`);
   }
   return { saved: rows.length, rows, unmatched, ambiguous };
+}
+
+/* The posters of a batch, read from the Drive folder they are made in.
+   The staff choose a program and a batch and paste the link of the folder;
+   every passer of that batch is looked for by name in it — first name, last
+   name, or last name then first name, which is how the files are named. A
+   poster that was uploaded again is the newer file with the same name.
+
+   Nothing is written until the staff press Save, and a poster that is missing
+   is a warning, not a wall: the pages of the other passers go on. */
+async function postersScan(body) {
+  const link = lib.text(body.folderId);
+  const folder = intake.driveFolderId(link) || (String(body.folderId || "").trim() || photoFolderId());
+  if (!folder) {
+    throw lib.fail("no_folder",
+      "Paste the Google Drive link of the folder that holds the posters of this batch.", 400);
+  }
+  if (link && !intake.driveFolderId(link) && !/^[A-Za-z0-9_-]{10,}$/.test(link)) {
+    throw lib.fail("bad_folder",
+      "That is not a Google Drive folder link. Open the folder in Drive and copy the address; it looks like https://drive.google.com/drive/folders/…", 400);
+  }
+  const tab = await ensureIntakeTab(0);
+  const scope = scopeRows(tab.rows, body);
+  /* Only the passers: a poster is the picture of a passer's page, and a
+     student who failed has no page to put it on. A student whose result is not
+     saved yet is not a passer yet, so this step waits for step 2, as it should. */
+  const passers = scope.filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
+  if (!passers.length) {
+    throw lib.fail("no_students",
+      "No student of that program and batch is in the tab. Check the program and the batch.", 409);
+  }
+  const listing = await listImages(folder);
+  const rows = passers.map(r => ({
+    row: r.row, fullName: r.displayName, lastName: r.lastName,
+    program: r.program, batch: r.batch
+  }));
+  const m = lib.matchPhotos(rows, listing.files);
+  const byRow = new Map(passers.map(r => [r.row, r]));
+  const posterUrlOf = (id) => `https://drive.google.com/file/d/${id}/view`;
+  const scan = {
+    folderId: folder,
+    files: listing.files.length,
+    folders: listing.folders,
+    truncated: listing.truncated,
+    rows: passers.length,
+    matches: m.matches.map(x => ({
+      row: x.row.row, fullName: x.row.fullName, program: x.row.program, batch: x.row.batch,
+      fileId: x.file.id, fileName: x.file.name, folder: x.file.folder,
+      modifiedTime: x.file.at ? new Date(x.file.at).toISOString() : "",
+      how: x.how, posterUrl: posterUrlOf(x.file.id),
+      already: lib.text((byRow.get(x.row.row) || {}).posterFileId) === x.file.id
+    })),
+    replaced: m.replaced.map(f => ({
+      fileId: f.id, fileName: f.name, modifiedTime: f.at ? new Date(f.at).toISOString() : "",
+      replacedBy: { fileId: f.replacedBy.id, fileName: f.replacedBy.name, modifiedTime: f.replacedBy.at ? new Date(f.replacedBy.at).toISOString() : "" }
+    })),
+    ambiguous: m.ambiguous.map(x => ({
+      row: x.row.row, fullName: x.row.fullName, program: x.row.program,
+      files: x.files.map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder,
+        modifiedTime: f.at ? new Date(f.at).toISOString() : "" }))
+    })),
+    /* The warning the staff asked for: who of this batch has no poster yet. */
+    missing: m.rowsWithoutFile.map(r => ({
+      row: r.row, fullName: r.fullName, program: r.program, batch: r.batch,
+      reason: "no file in the folder is named after this student"
+    })),
+    unmatchedFiles: m.unmatchedFiles.slice(0, 300).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder })),
+    skipped: m.skippedFiles.slice(0, 100).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder }))
+  };
+  return withDecisions(scan, await posterDecisions());
+}
+
+/* The staff looks at the file the scan found and says yes or no. Yes is a
+   poster; no is "this is not that student", and the student waits for another
+   upload instead of being given the wrong face. */
+async function posterDecide(body, user) {
+  const row = Number(body.row);
+  const fileId = lib.text(body.fileId);
+  const approved = body.approved === true;
+  if (!Number.isInteger(row) || row < 2) throw lib.fail("invalid_row", "Choose the student first.", 400);
+  const record = await decidePoster({ row, fileId, approved, by: (user && user.email) || "", posterUrl: lib.text(body.posterUrl) });
+  await appendLog(user, "POSTERS", approved ? `poster approved for row ${row}` : `poster refused for row ${row}; the student waits for a new upload`);
+  return {
+    row, fileId, approved, by: record.by, at: record.at,
+    /* What the screen says next: no poster is written on a refusal. */
+    next: approved ? "press “Save the poster links” when the list is right" : "the page of this student uses the 2x2 picture until a new poster is uploaded"
+  };
+}
+
+/* Writes the poster links the scan found, and only the ones the staff kept:
+   a doubtful pair is never written on a guess. A row that already points at
+   the same file is left alone, so a second save is not a second change. */
+async function postersSave(body, user) {
+  const picks = Array.isArray(body.picks) ? body.picks : [];
+  if (!picks.length) throw lib.fail("nothing_to_do", "Choose at least one poster to save.", 400);
+  const tab = await ensureIntakeTab(0);
+  const raw = [];
+  const rows = [];
+  for (const pick of picks.slice(0, 500)) {
+    const row = findRow(tab.rows, pick.row, "row");
+    const fileId = lib.text(pick.fileId);
+    if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw lib.fail("invalid_file", "That is not a Google Drive file id.", 400);
+    const posterUrl = lib.text(pick.posterUrl) || `https://drive.google.com/file/d/${fileId}/view`;
+    if (lib.text(row.posterFileId) === fileId) { rows.push({ ...studentBase(row), posterUrl, posterStatus: row.posterStatus, unchanged: true }); continue; }
+    const facts = await posterFacts(posterUrl);
+    raw.push(...intakeCells(tab.columns, row.row, { posterUrl, ...facts }));
+    rows.push({ ...studentBase(row), posterUrl, ...facts });
+  }
+  const changed = rows.filter(r => !r.unchanged).length;
+  if (raw.length) {
+    await writeCells({ raw, typed: [] }, intake.INTAKE_TAB);
+    await appendLog(user, "POSTERS", `${changed} poster link(s) saved from the Drive folder`);
+  }
+  /* Saving a poster in the workbook is not the same as putting it on the page.
+     The pages are written by the Blogger run, which asks first: the answer says
+     how many of the students saved here have a page that does not show this
+     file yet, so the staff knows to run it. */
+  const wb = await loadWorkbook();
+  const shows = [];
+  for (const r of rows.filter(x => !x.unchanged)) {
+    const onPage = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(r.email) && lib.normProgram(u.program) === lib.normProgram(r.program));
+    if (!onPage) continue;
+    const pageId = lib.text(onPage.pageId);
+    if (!pageId) continue;
+    try {
+      const page = await getPage(pageId);
+      const onIt = lib.readPageFields(page.content).photo;
+      const wanted = lib.normalizePhoto(r.posterUrl, photoWidth()).url;
+      if (onIt !== wanted) shows.push({ row: r.row, fullName: r.fullName, pageId, onPage: onIt, wanted });
+    } catch (_) { /* a page that cannot be read is the run's problem, not the save's */ }
+  }
+  return { saved: changed, rows, pageNeedsUpdate: shows };
+}
+
+/* ---------- the poster decisions ---------- */
+
+/* The staff decides, student by student, which file is the poster of that
+   student. The decision is kept, so that the next scan does not ask again
+   about the same file, and so that a file the staff refused is never used
+   behind their back. A re-upload makes a new file id: that is a new question,
+   and it is asked. */
+const POSTER_DECISIONS = "blogger_poster_decisions";
+
+const decisionKey = (row, fileId) => `${row}:${fileId}`;
+
+async function posterDecisions() {
+  try { return await store.list(POSTER_DECISIONS); }
+  catch (_) { return []; }
+}
+
+async function decidePoster({ row, fileId, approved, by, posterUrl }) {
+  if (!row || !fileId) throw lib.fail("invalid_pick", "A decision needs a row and a file.", 400);
+  if (!/^[A-Za-z0-9_-]{10,}$/.test(String(fileId))) throw lib.fail("invalid_file", "That is not a Google Drive file id.", 400);
+  const id = decisionKey(row, fileId);
+  const record = {
+    id, row: Number(row), fileId: String(fileId), approved: approved === true,
+    posterUrl: lib.text(posterUrl), by: lib.text(by), at: new Date().toISOString()
+  };
+  let saved;
+  try { saved = await store.update(POSTER_DECISIONS, id, record); }
+  catch (_) { saved = null; }
+  if (!saved) {
+    try { saved = await store.create(POSTER_DECISIONS, record); }
+    catch (e) { throw lib.fail("decision_failed", "The decision could not be kept: " + (e && e.message), 500); }
+  }
+  return saved || record;
+}
+
+/* The scan, with what the staff already decided: an approved file is the one
+   offered, a refused file is left out, and a row whose only file was refused
+   is listed as waiting for a new upload. */
+function withDecisions(scan, decisions) {
+  const byKey = new Map((decisions || []).map(d => [decisionKey(d.row, d.fileId), d]));
+  const approved = new Map();
+  const refused = new Set();
+  for (const d of decisions || []) {
+    if (d.approved === true) approved.set(Number(d.row), d);
+    else refused.add(decisionKey(d.row, d.fileId));
+  }
+  const matches = [];
+  const waiting = [];
+  for (const m of scan.matches || []) {
+    const d = byKey.get(decisionKey(m.row, m.fileId));
+    if (d && d.approved !== true) { waiting.push({ ...m, note: "a file for this student was refused; upload a new poster" }); continue; }
+    matches.push({ ...m, approved: Boolean(d && d.approved === true) });
+  }
+  const seen = new Set(matches.map(m => Number(m.row)));
+  for (const [row, d] of approved) {
+    if (seen.has(row)) continue;
+    /* A decided poster that the scan did not find: the file may have been
+       renamed, and the decision still names the picture the staff chose. */
+    if (!scan.matches.some(m => Number(m.row) === row)) {
+      waiting.push({ row, fullName: "", note: "the poster chosen for this student is not in the folder any more: scan again or choose another", fileId: d.fileId });
+    }
+  }
+  return {
+    ...scan,
+    matches,
+    refused: (scan.matches || []).filter(m => refused.has(decisionKey(m.row, m.fileId)))
+      .map(m => ({ ...m, note: "refused by the staff: this file is not the poster of this student" })),
+    waiting,
+    approved: Array.from(approved.values()).map(d => ({ row: d.row, fileId: d.fileId, posterUrl: d.posterUrl, by: d.by, at: d.at }))
+  };
 }
 
 /* ---------- phase 2: the results ---------- */
@@ -2420,6 +2652,12 @@ async function sendResultEmails(body, user) {
 
 /* ---------- phase 3: Blogger ---------- */
 
+/* What a page says before the results are known. It is not a placeholder to be
+   filled by hand: step 3 writes the certificate number here, and the password
+   the moment the membership number gives one. A page that says this is a page
+   that exists and is waiting, which is exactly the point of making it early. */
+const MEMBERSHIP_PLACEHOLDER = "FOR UPDATE";
+
 const pageStatusLabel = (status) => (/^LIVE$/i.test(String(status || "")) ? "Published" : "Draft");
 
 /* The dates of a batch: the BLOG DATES row, else what SETTINGS says. */
@@ -2473,7 +2711,15 @@ function updateContent(content, row, item, picture) {
   const fields = [];
   let out = String(content || "");
   const photo = picture || wantedPhoto(row);
-  const details = lib.replaceDetails(out, { photo: photo.url, finalGrade: lib.formatGrade(row.grade) }, { logoUrl: logoUrl() });
+  /* What step 3 fills in once the results are known: the certificate number,
+     the grade and the password. A row without a result still reports what it
+     holds; only a page whose result exists gets a number. */
+  const details = lib.replaceDetails(out, {
+    photo: photo.url,
+    finalGrade: lib.formatGrade(row.grade),
+    membershipNo: lib.text(row.certNumber),
+    password: lib.text(row.pagePassword)
+  }, { logoUrl: logoUrl() });
   out = details.content;
   fields.push(...details.fields);
   notes.push(...details.notes);
@@ -2504,7 +2750,13 @@ async function bloggerPlan(body) {
     const base = { ...studentBase(row), result, grade: row.grade };
     const item = { ...base, action: "skip", pageId: "", title: "", url: "", status: "", fields: [], notes: [], student: row };
     items.push(item);
-    if (!result) { item.notes.push("no result yet: upload the results first"); continue; }
+    /* "prepare" makes the page before the exam has a result: a draft, with
+       FOR UPDATE where the number and the grade will go. The rest of the
+       step, once the results are in, fills those in and publishes. It is the
+       only way a batch of 300 pages is made before the result is known,
+       because Blogger's creation quota is not something a deadline waits for. */
+    const preparing = body.prepare === true;
+    if (!result && !preparing) { item.notes.push("no result yet: upload the results first"); continue; }
     if (!row.program) { item.notes.push("no program"); continue; }
     if (!row.displayName) { item.notes.push("no name"); continue; }
     const title = row.titleName || intake.titleNameOf(row);
@@ -2527,6 +2779,25 @@ async function bloggerPlan(body) {
     if (found.ambiguous) { item.notes.push("more than one page has this e-mail and program"); continue; }
     item.pageId = found.pageId;
     item.foundFrom = found.from;
+    if (preparing) {
+      /* A row that says a page was being made, or that its making is in doubt,
+         is not made again by a machine. The owner's script stops on those too:
+         a second page of the same student is worse than a page that waits. */
+      if (/^CREATING\b/i.test(lib.text(row.pageStatus)) || /^REVIEW\b/i.test(lib.text(row.pageStatus))) {
+        item.notes.push("this row says a page may already exist: look at the blog, then clear the remark");
+        continue;
+      }
+      /* A page that is already there is left alone, whatever its status: the
+         next step of this phase brings it up to date. Only the ones that are
+         missing are made, so a run that stops halfway continues where it
+         stopped. */
+      if (found.pageId) { item.notes.push("the page is already there"); continue; }
+      if (result === "FAILED") { item.notes.push("failed; no page is made for a failed student"); continue; }
+      item.action = "create";
+      item.status = "Draft";
+      item.publish = false;
+      continue;
+    }
     if (result === "FAILED") {
       if (body.deleteFailed === true && found.pageId) item.action = "delete";
       else item.notes.push(found.pageId ? "failed; the page is kept (delete is off)" : "failed");
@@ -2534,6 +2805,10 @@ async function bloggerPlan(body) {
     }
     item.action = found.pageId ? "update" : "create";
     item.status = found.pageId ? "" : (publish ? "Published" : "Draft");
+    /* A page the phase prepared is a draft that only waits for its number, and
+       the run that brings the number is also the run that puts it live. A page
+       with a result and no number yet is not published over a guess. */
+    if (found.pageId) item.publish = publish;
   }
   /* The picture every page would get: the poster when it can be opened */
   await runPages(items, async (item) => {
@@ -2586,7 +2861,10 @@ async function nextRowOf(title) {
 
 async function bloggerRun(body, user) {
   if (body.confirm !== true) throw lib.fail("confirm_required", "Updating Blogger is confirmed with confirm: true.", 400);
-  const plan = await bloggerPlan(body);
+  /* Preparing never publishes: the pages wait for the results, and publishing
+     is a separate, confirmed step. A batch of 300 pages made a day early is
+     the point; a batch published before the exam is a mistake. */
+  const plan = await bloggerPlan(body.prepare === true ? { ...body, prepare: true, publish: false } : body);
   const { tab, wb, settings } = plan;
   const todo = plan.items.filter(i => i.action !== "skip");
   const batch = todo.slice(0, RUN_LIMIT(body.limit, BLOG_RUN));
@@ -2614,11 +2892,20 @@ async function bloggerRun(body, user) {
         cells.posterStatus = photo.facts.posterStatus;
       }
       if (item.action === "create") {
+        /* The cell says a page is being made before it is made. A run that is
+           cut off (a deploy, a timeout, a closed laptop) leaves a row that says
+           "Creating" instead of one that looks like a page which was never
+           asked for; nobody makes it again by hand without looking. */
+        if (PAGE_DELAY_MS > 0) await pause(PAGE_DELAY_MS);
+        await writeCells({ raw: intakeCells(tab.columns, row.row, { pageStatus: CREATE_MARK }), typed: [] });
         const made = lib.newPageContent({
           photo: photo.url,
           name: row.displayName,
           programName: item.programName,
-          membershipNo: "pending",
+          /* The number the row already carries, when a result brought one.
+             Otherwise the page says plainly that it waits: a number is never
+             guessed, because a wrong membership number is printed on a card. */
+          membershipNo: lib.text(row.certNumber) || MEMBERSHIP_PLACEHOLDER,
           finalGrade: lib.formatGrade(row.grade),
           password: settings.MEMBERSHIP_PASSWORD || "",
           since: item.since,
@@ -2626,11 +2913,44 @@ async function bloggerRun(body, user) {
         }, { logoUrl: logoUrl(), template: plan.template });
         result.notes.push(...made.notes);
         if (photo.note) result.notes.push(photo.note);
-        const page = await createPage({ title: item.title, content: made.content, status: plan.publish ? "LIVE" : "DRAFT" });
+        /* A prepared run never publishes, even when the tick of the card is
+           on: the draft is the whole point of it. Every other create follows
+           the tick, and a page that first waited as a draft goes live only
+           once its number is in the page. */
+        const wanted = body.prepare === true ? false : (item.publish !== undefined ? item.publish === true : plan.publish);
+        const waitsForNumber = /FOR UPDATE/i.test(String(made.content || ""));
+        const live = wanted && !waitsForNumber;
+        if (wanted && waitsForNumber) {
+          /* The tick says publish, and the page has no number to show. It is
+             made as a draft and the row says why, instead of going out with
+             "FOR UPDATE" printed where a membership number belongs. */
+          result.notes.push("not published: the page waits for its certificate number; the results of this batch carry none");
+        }
+        let page;
+        try {
+          page = await createPage({ title: item.title, content: made.content, status: live ? "LIVE" : "DRAFT" });
+        } catch (e) {
+          /* The page may exist. A retry would make a second one, and a second
+             page of the same student is worse than a page that waits for a
+             look: the row says so, and the next run of this phase sees the
+             remark and leaves it for a person. */
+          /* A refused request (a bad title, the quota) is a page that was not
+             made: that is an answer, not a mystery. Only a call whose answer
+             never arrived leaves a page that may exist. */
+          const uncertain = !(e && e.fatal) && ![400, 401, 403, 429].includes(e && e.status);
+          try {
+            /* A refusal is the end of it: the row goes back to saying nothing
+               about a page, so the next run tries it again. A doubt keeps the
+               word that sends a person to look. */
+            await writeCells({ raw: intakeCells(tab.columns, row.row, { pageStatus: uncertain ? REVIEW_MARK : "" }), typed: [] });
+          } catch (_) { /* the remark is a courtesy, not the record */ }
+          if (uncertain) e.needsReview = true;
+          throw e;
+        }
         const pageId = String((page && page.id) || "");
         if (!pageId) throw new Error("Blogger did not answer with a page id");
         const url = lib.text(page.url) || item.url;
-        const status = pageStatusLabel(page.status || (plan.publish ? "LIVE" : "DRAFT"));
+        const status = pageStatusLabel(page.status || (live ? "LIVE" : "DRAFT"));
         result.pageId = pageId;
         result.url = url;
         result.status = "CREATED";
@@ -2675,11 +2995,30 @@ async function bloggerRun(body, user) {
         result.fields = nextContent.fields;
         result.notes.push(...nextContent.notes);
         const title = full ? item.title : lib.text(page.title);
-        if (nextContent.changed || title !== lib.text(page.title)) {
+        /* Publishing is a separate decision, and it is the last thing a page
+           of a batch needs: it is asked for by the tick in the card, and the
+           confirm names it. A page is published only when its number is on it;
+           a draft with FOR UPDATE stays a draft. */
+        const goLive = item.publish === true && !/^LIVE$/i.test(String(page.status || ""));
+        const stillWaiting = /FOR UPDATE/i.test(String(nextContent.content || ""));
+        if ((nextContent.changed || title !== lib.text(page.title) || goLive) && !(goLive && stillWaiting)) {
           await savePageBackup(page, user.email, "blogger_run");   /* so this update can be put back */
-          await putPage(item.pageId, { title, content: nextContent.content });
-          result.status = "UPDATED";
-          summary.updated++;
+          const payload = { title, content: nextContent.content };
+          if (goLive) payload.status = "LIVE";
+          await putPage(item.pageId, payload);
+          if (goLive) {
+            result.published = true;
+            result.status = "PUBLISHED";
+            summary.published = (summary.published || 0) + 1;
+            result.notes.push("the page is live");
+          } else {
+            result.status = "UPDATED";
+            summary.updated++;
+          }
+        } else if (goLive && stillWaiting) {
+          result.status = "NO CHANGE";
+          summary.unchanged++;
+          result.notes.push("not published: the page still waits for its certificate number");
         } else {
           result.status = "NO CHANGE";
           summary.unchanged++;
@@ -2780,7 +3119,23 @@ async function growGrid(title, row) {
 
 async function bloggerPreview(body) {
   const plan = await bloggerPlan(body);
-  return { dryRun: true, counts: plan.counts, items: plan.items.map(bloggerItem) };
+  /* Who of this batch has no poster is a warning the staff asked for: it is
+     said in one place, before anything is written, and it never stops the run
+     — a passer without a poster still gets a page with the 2x2 picture. */
+  const missing = plan.items
+    .filter(i => i.action !== "skip" && !lib.text(i.student && i.student.posterUrl))
+    .map(i => ({
+      row: i.row, fullName: i.fullName, email: i.email, program: i.program,
+      reason: "no poster link in the tab: use “Find the posters in Drive”, or the 2x2 picture is used"
+    }));
+  const unreadable = plan.items
+    .filter(i => i.action !== "skip" && lib.text(i.student && i.student.posterUrl) && i.pictureFrom !== "poster")
+    .map(i => ({ row: i.row, fullName: i.fullName, posterUrl: i.student.posterUrl,
+      reason: "the poster link cannot be opened, so the 2x2 picture is used" }));
+  return {
+    dryRun: true, counts: plan.counts, items: plan.items.map(bloggerItem),
+    missingPosters: missing, unreadablePosters: unreadable
+  };
 }
 
 /* ---------- page copies (backup and restore) ---------- */
@@ -3267,6 +3622,9 @@ const ACTIONS = {
   intake_save: intakeSave,
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
+  posters_scan: postersScan,
+  posters_save: postersSave,
+  poster_decide: posterDecide,
   results_check: resultsCheck,
   results_save: resultsSave,
   certificates_check: certificatesCheck,

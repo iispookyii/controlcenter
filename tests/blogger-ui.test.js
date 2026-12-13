@@ -922,6 +922,29 @@ const phaseReply = () => {
       results: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", status: "SENT", at: "Dec 8, 2026 4:15 PM", error: "" }]
     };
   }
+  if (payload.action === "posters_scan") {
+    return {
+      ok: true, folderId: "1FolderFromLink00000000", files: 40, folders: 0, rows: 3,
+      matches: [
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153", fileId: "1Castro000000000000000", fileName: "CASTRO.png", folder: "BATCH 153", modifiedTime: "2026-12-11T15:30:00.000Z", how: "exact", posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view", already: false },
+        { row: 3, fullName: "KHATRISSE JOY U. ABO", program: "NCB", batch: "153", fileId: "1Abo00000000000000000", fileName: "ABO.png", folder: "BATCH 153", modifiedTime: "2026-12-05T10:00:00.000Z", how: "exact", posterUrl: "https://drive.google.com/file/d/1Abo00000000000000000/view", already: true }
+      ],
+      replaced: [{ fileId: "1CastroOld000000000000", fileName: "CASTRO.png", modifiedTime: "2026-12-01T09:00:00.000Z", replacedBy: { fileId: "1Castro000000000000000", fileName: "CASTRO.png", modifiedTime: "2026-12-11T15:30:00.000Z" } }],
+      ambiguous: [{ row: 5, fullName: "ANGIE MAE P. ROMANDA", program: "NCB", files: [{ fileId: "1AAA", fileName: "ROMANDA.jpg", folder: "BATCH 153" }, { fileId: "1BBB", fileName: "ROMANDA ANGIE.jpg", folder: "BATCH 153" }] }],
+      missing: [{ row: 4, fullName: "NO BODY", program: "NCB", batch: "153", reason: "no file in the folder is named after this student" }],
+      unmatchedFiles: [], skipped: []
+    };
+  }
+  if (payload.action === "poster_decide") {
+    const yes = payload.approved === true;
+    return {
+      ok: true, row: payload.row, fileId: payload.fileId, approved: yes, by: "management@actinst.com", at: "2026-12-12T08:00:00.000Z",
+      next: yes ? "press “Save the poster links” when the list is right" : "the page of this student uses the 2x2 picture until a new poster is uploaded"
+    };
+  }
+  if (payload.action === "posters_save") {
+    return { ok: true, saved: (payload.picks || []).length, rows: [], pageNeedsUpdate: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", pageId: "7000000000000000001" }] };
+  }
   if (payload.action === "blogger_preview") {
     return {
       ok: true, dryRun: true, counts: { create: 1, update: 1, delete: 0, skip: 1 },
@@ -1179,11 +1202,11 @@ test("New Batch step 3: Update Blogger previews first, then asks before it chang
   t.api._test.CHANGES["blogger-delete"]({ checked: true });
   t.click({ "data-act": "blogger-run" });
   await idle(t);
-  assert.equal(t.confirms[0], "Update Blogger: 1 page(s) created, 1 updated? The new pages are published right away.");
+  assert.equal(t.confirms[0], "Update Blogger: 1 page(s) created, 1 updated? 2 page(s) go live.");
   assert.deepEqual(t.calls[1], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true });
   assert.deepEqual(t.calls[2], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true }, "the run goes on until nothing is left");
   html = t.root.innerHTML;
-  assert.match(html, /Created 2, updated 0, unchanged 0, deleted 0, errors 0\./, "the two batches are added up");
+  assert.match(html, /Created 2, updated 0, published 0, unchanged 0, deleted 0, errors 0\./, "the two batches are added up");
   assert.match(html, /CREATED/);
   assert.match(html, /MABELLE PRINCESS CASTRO, NCB/);
 
@@ -1362,4 +1385,231 @@ test("New Batch step 4: the programs and the batches are lists, not free text, a
   assert.match(t.root.innerHTML, /— choose batch —/);
   assert.match(t.root.innerHTML, /Get the details from step 2/);
   assert.doesNotMatch(t.root.innerHTML, /placeholder="Program"/, "the program is chosen, not typed");
+});
+
+/* ---------- New Batch step 3, before the exam ---------- */
+
+test("New Batch step 3: the pages can be prepared as drafts before the results, and no result is asked for", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  /* The card says what the button is for, and what it will never do. */
+  const html = t.root.innerHTML;
+  assert.match(html, /Prepare the pages \(draft\)/);
+  assert.match(html, /makes a <em>draft<\/em> page for every student of the batch/);
+  assert.match(html, /never shows a grade it does not have/);
+  assert.match(html, /It is never published by this button/);
+
+  /* Without a preview the words cannot say how many, and they say so. */
+  t.click({ "data-act": "blogger-prepare" });
+  await idle(t);
+  assert.equal(t.calls[0].action, "blogger_run");
+  assert.equal(t.calls[0].prepare, true);
+  assert.equal(t.calls[0].publish, false, "preparing never publishes");
+  assert.equal(t.calls[0].confirm, true);
+  assert.equal(t.confirms[0], "Prepare the pages as drafts: the pages that are not there yet would be made? Nothing is published.");
+  assert.match(t.root.innerHTML, /2 draft page\(s\) made/, "the batches of the run are added up");
+});
+
+test("New Batch step 3: publishing the drafts is its own button, with its own question", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-preview" });
+  await settle();
+  t.click({ "data-act": "blogger-publish" });
+  await idle(t);
+  assert.match(t.confirms[0], /Publish the drafts of this batch: 1 page\(s\)\?/);
+  assert.match(t.confirms[0], /still waits for its certificate number is not published/);
+  assert.deepEqual(t.calls[1], { action: "blogger_run", publish: true, confirm: true });
+  assert.match(t.root.innerHTML, /\d+ page\(s\) published\./);
+});
+
+test("New Batch step 3: a prepared run says nothing about publishing", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  /* The tick is on, and the prepare still does not publish: the two buttons
+     answer different questions and the draft one never borrows the tick. */
+  t.api._test.CHANGES["blogger-publish"]({ checked: true });
+  t.click({ "data-act": "blogger-prepare" });
+  await idle(t);
+  assert.equal(t.calls[0].publish, false);
+});
+
+/* ---------- step 3: the posters, from the folder in Drive ---------- */
+
+test("New Batch step 3: the posters are found in a Drive folder by the names of the files", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  let html = t.root.innerHTML;
+  assert.match(html, /Find the posters in Drive/);
+  assert.match(html, /link of the Drive folder/);
+  assert.match(html, /by the name on the file/);
+  assert.match(html, /CASTRO\.png/);
+  assert.match(html, /A poster uploaded again is the newer file of that name/);
+
+  /* Program and batch, then the folder: the same two fields as step 2. */
+  t.api._test.INPUTS["poster-program"]({ value: "NCB" });
+  t.api._test.INPUTS["poster-batch"]({ value: "153" });
+  t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
+  t.click({ "data-act": "posters-scan" });
+  await settle();
+  assert.deepEqual(t.calls[0], {
+    action: "posters_scan", folderId: "https://drive.google.com/drive/folders/1FolderFromLink00000000",
+    program: "NCB", batch: "153"
+  });
+  html = t.root.innerHTML;
+  /* The warning first: who has no poster. It is said, and nothing is blocked. */
+  assert.match(html, /1 passer\(s\) of this batch have no poster in the folder/);
+  assert.match(html, /Their page uses the 2x2 picture/);
+  assert.match(html, /NO BODY/);
+  /* The re-upload is explained, not silently chosen. */
+  assert.match(html, /Uploaded again: the newer file of the same name/);
+  assert.match(html, /replaced by a newer upload/);
+  /* A doubtful pair is a question, never a guess. */
+  assert.match(html, /These files fit more than one student/);
+  assert.match(html, /ROMANDA ANGIE\.jpg/);
+});
+
+test("New Batch step 3: saving the posters asks first, and skips the ones already saved", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
+  t.click({ "data-act": "posters-scan" });
+  await settle();
+  t.click({ "data-act": "posters-save" });
+  await idle(t);
+  /* Two files were found, one is already on its row: only the other is saved. */
+  assert.match(t.confirms[0], /Save 1 poster link\(s\)\? 1 passer\(s\) still have no poster/);
+  assert.deepEqual(t.calls[1], {
+    action: "posters_save",
+    picks: [{ row: 2, fileId: "1Castro000000000000000", posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view" }]
+  });
+  assert.match(t.root.innerHTML, /1 poster link\(s\) saved\./);
+});
+
+test("New Batch step 3: a folder link is required before the scan", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.click({ "data-act": "posters-scan" });
+  await settle();
+  assert.equal(t.calls.length, 0, "nothing is sent without a folder");
+  assert.match(t.root.innerHTML, /Paste the Google Drive link of the folder that holds the posters\./);
+});
+
+test("New Batch step 3: each poster is approved or refused by the staff, one student at a time", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
+  t.click({ "data-act": "posters-scan" });
+  await settle();
+  const html = t.root.innerHTML;
+  assert.match(html, /Look at each file before it goes on a page/);
+  assert.match(html, /Use this/);
+  assert.match(html, /Not this student/);
+
+  /* Approve the first student: the question says whose poster it is. */
+  t.click({ "data-act": "poster-approve", "data-row": "2" });
+  await idle(t);
+  assert.match(t.confirms[0], /Use CASTRO\.png as the poster of MABELLE PRINCESS CASTRO\?/);
+  assert.deepEqual(t.calls[1], {
+    action: "poster_decide", row: 2, fileId: "1Castro000000000000000",
+    posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view", approved: true
+  });
+
+  /* Refuse the second: the question says what happens to her page. */
+  t.click({ "data-act": "poster-refuse", "data-row": "3", "data-file": "1Abo00000000000000000" });
+  await idle(t);
+  assert.match(t.confirms[1], /This file is not KHATRISSE JOY U\. ABO\?/);
+  assert.match(t.confirms[1], /keeps the 2x2 picture until a new poster is uploaded/);
+  assert.equal(t.calls[3].action, "poster_decide");
+  assert.equal(t.calls[3].approved, false);
+});
+
+test("New Batch step 3: a saved poster says which pages still show the old picture", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
+  t.click({ "data-act": "posters-scan" });
+  await settle();
+  t.click({ "data-act": "posters-save" });
+  await idle(t);
+  /* Not "done": the workbook is not the page, and the staff is told which. */
+  assert.match(t.root.innerHTML, /1 page\(s\) still show the old picture/);
+  assert.match(t.root.innerHTML, /run “Update Blogger” \(Preview first\) to put the new one on the page/);
+});
+
+/* ---------- a long run, without pressing again ---------- */
+
+/* The run of step 3 asks for one batch of 12 pages at a time. A batch of 300
+   is 25 batches, and the staff should press once and watch it go — not press
+   25 times and lose count. */
+test("New Batch step 3: Prepare goes on batch after batch until nothing is left", async () => {
+  let rounds = 0;
+  const t = await openIntake({
+    reply: (payload) => {
+      if (payload.action !== "blogger_run" || payload.prepare !== true) return null;
+      rounds++;
+      /* 48 students, 12 a batch: the number left comes down every time, the
+         way the server reports it (remaining = what is still in the tab). */
+      /* 48 students: four batches of 12. The fourth makes the last 12 and
+         answers with nothing left, which is how the run knows to stop. */
+      const left = [36, 24, 12, 0][rounds - 1];
+      const made = [12, 12, 12, 12][rounds - 1];
+      return {
+        ok: true, dryRun: false, counts: { create: left, update: 0, delete: 0, skip: 0 },
+        summary: { created: made, updated: 0, unchanged: 0, deleted: 0, errors: 0 },
+        processed: made, remaining: left, done: left === 0, results: [], skipped: []
+      };
+    }
+  });
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-prepare" });
+  await idle(t);
+  assert.equal(rounds, 4, "one press, four batches");
+  assert.equal(t.calls.filter(c => c.action === "blogger_run").length, 4);
+  assert.equal(t.state.busy, false, "the run ends on its own");
+  assert.match(t.root.innerHTML, /48 draft page\(s\) made/, "the batches are added up");
+});
+
+test("New Batch step 3: a batch that cannot be written stops the run instead of looping for ever", async () => {
+  let rounds = 0;
+  const t = await openIntake({
+    reply: (payload) => {
+      if (payload.action !== "blogger_run" || payload.prepare !== true) return null;
+      rounds++;
+      /* The same student keeps failing: the count left never comes down. */
+      return {
+        ok: true, dryRun: false, counts: { create: 1, update: 0, delete: 0, skip: 0 },
+        summary: { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 1 },
+        processed: 1, remaining: 5, done: false, results: [], skipped: []
+      };
+    }
+  });
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-prepare" });
+  await idle(t);
+  /* The first batch is always tried. The second one is where the run can see
+     that nothing moved, and there it stops: it does not loop for ever. */
+  assert.ok(rounds <= 2, "a run that does not bring the count down stops (" + rounds + " batches)");
+  assert.equal(rounds, 2);
+  assert.equal(t.state.busy, false);
+  assert.match(t.root.innerHTML, /5 left: press the button again to go on/);
+});
+
+test("New Batch step 3: a batch whose answer was lost is tried again, and the run goes on", async () => {
+  let calls = 0;
+  const t = await openIntake({
+    reply: (payload) => {
+      if (payload.action !== "blogger_run" || payload.prepare !== true) return null;
+      calls++;
+      /* The first batch answers; the second never does; the third carries on. */
+      if (calls === 1) return { ok: true, counts: { create: 1, update: 0, delete: 0, skip: 0 }, summary: { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 0 }, processed: 1, remaining: 1, done: false, results: [], skipped: [] };
+      if (calls === 2) throw new Error("The connection closed before the answer arrived.");
+      return { ok: true, counts: { create: 0, update: 0, delete: 0, skip: 0 }, summary: { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 0 }, processed: 1, remaining: 0, done: true, results: [], skipped: [] };
+    }
+  });
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-prepare" });
+  await idle(t);
+  assert.equal(calls, 3, "the lost batch was asked again");
+  assert.match(t.root.innerHTML, /2 draft page\(s\) made/);
 });

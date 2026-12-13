@@ -441,7 +441,12 @@ const noPostFile = (name) => NO_POST.test(fileBase(name));
 function matchPhotos(rows, files) {
   const all = (files || []).map(f => ({
     id: String(f.id || ""), name: text(f.name), folder: text(f.folder),
-    key: fileBase(f.name), flat: compact(fileBase(f.name))
+    key: fileBase(f.name), flat: compact(fileBase(f.name)),
+    /* When a picture is re-uploaded to Drive it is a new file with the same
+       name, and the newer one is the picture of the student: the old file is
+       what she was before. Always the newest, so an older copy can never win
+       over the upload that replaced it. */
+    at: Date.parse(text(f.modifiedTime)) || 0
   }));
   const skippedFiles = all.filter(f => f.id && f.flat && noPostFile(f.name));
   const list = all.filter(f => f.id && f.flat && !noPostFile(f.name));
@@ -479,6 +484,19 @@ function matchPhotos(rows, files) {
       fileRows.get(hit.file.id).push(row);
     }
   }
+  /* The same name twice is one person uploaded twice, not two people: the
+     newest copy stands for the others and the rest are listed as replaced. */
+  const byFlat = new Map();
+  for (const file of list) {
+    if (!byFlat.has(file.flat)) byFlat.set(file.flat, []);
+    byFlat.get(file.flat).push(file);
+  }
+  const replaced = [];
+  for (const group of byFlat.values()) {
+    if (group.length < 2) continue;
+    const sorted = group.slice().sort((a, b) => b.at - a.at || String(b.id).localeCompare(String(a.id)));
+    for (const older of sorted.slice(1)) replaced.push({ ...older, replacedBy: sorted[0] });
+  }
   const matches = [];
   const ambiguous = [];
   const claimed = new Set();
@@ -487,15 +505,26 @@ function matchPhotos(rows, files) {
     const hits = claims.get(row) || [];
     if (!hits.length) { rowsWithoutFile.push(row); continue; }
     for (const hit of hits) claimed.add(hit.file.id);
-    if (hits.length === 1 && fileRows.get(hits[0].file.id).length === 1) {
-      matches.push({ row, file: hits[0].file, how: hits[0].how });
+    /* Only one of the files must be left once the same name has been folded
+       into its newest copy; a name that still fits two students stays a
+       question for the staff. */
+    const live = hits.filter(h => !replaced.some(r => r.id === h.file.id));
+    const seen = new Map();
+    for (const hit of live) if (!seen.has(hit.file.flat)) seen.set(hit.file.flat, hit);
+    const one = Array.from(seen.values());
+    if (one.length === 1 && fileRows.get(one[0].file.id).length === 1) {
+      matches.push({ row, file: one[0].file, how: one[0].how });
+    } else if (one.length) {
+      ambiguous.push({ row, files: one.map(h => h.file) });
     } else {
-      ambiguous.push({ row, files: hits.map(h => h.file) });
+      /* only the copies of a replaced name, and they are all the same person */
+      const older = hits.find(h => replaced.some(r => r.id === h.file.id));
+      matches.push({ row, file: older.file, how: older.how });
     }
   }
   // files that fit nobody: the ones in a doubtful pair are listed with it
   const unmatchedFiles = list.filter(f => !claimed.has(f.id));
-  return { matches, ambiguous, unmatchedFiles, rowsWithoutFile, skippedFiles };
+  return { matches, ambiguous, unmatchedFiles, rowsWithoutFile, skippedFiles, replaced };
 }
 
 /* ---------- dates ---------- */

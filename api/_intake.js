@@ -282,6 +282,23 @@ function indexRegistration(tabs) {
 
 /* ---------- putting the two together ---------- */
 
+/* A Drive folder link, which is not a file link: /drive/folders/<id>, or the
+   ?id= form Drive uses when a folder is opened another way. */
+function driveFolderId(value) {
+  const raw = text(value);
+  const patterns = [
+    /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([A-Za-z0-9_-]{10,})/,
+    /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([A-Za-z0-9_-]{10,})\?/,
+    /\/folders\/([A-Za-z0-9_-]{10,})/
+  ];
+  for (const re of patterns) {
+    const m = re.exec(raw);
+    if (m) return m[1];
+  }
+  /* A bare id is what "Add shortcut" copies on some screens. */
+  return /^[A-Za-z0-9_-]{10,}$/.test(raw) ? raw : "";
+}
+
 function driveFileId(value) {
   const raw = text(value);
   const patterns = [
@@ -783,6 +800,7 @@ module.exports = {
   registrationHeaderRow,
   indexRegistration,
   driveFileId,
+  driveFolderId,
   sheetIdFrom,
   fullNameOf,
   displayName,

@@ -99,6 +99,11 @@ var ACTIBlogger = (function (global) {
     mailScopes: null,       // the program and batch combinations with a result
     mailConfirmed: "",      // the scope that passed both questions
     blogger: null,          // the last blogger_preview / blogger_run answer
+    /* step 3, before the pages: the posters of a batch, found in Drive by name */
+    posterFolder: "",        // the link of the folder the posters are in
+    posterProgram: "",
+    posterBatch: "",
+    posterScan: null,        // the last posters_scan answer
     bloggerDeleteFailed: false,
     bloggerPublish: false,
     connection: null,       // the last connection_check answer
@@ -588,11 +593,18 @@ var ACTIBlogger = (function (global) {
 
   /* A long run, batch after batch, until the server says there is nothing left.
      into: the state key that is shown; sum: add up the numbers of every batch. */
+  /* How long a run may go on without anyone pressing again. 300 pages at 12 a
+     batch is 25 rounds; a round that fails to bring the count down stops it.
+     The ceiling is here so a bug cannot keep a browser awake all night. */
+  var RUN_ROUNDS_MAX = 40;
+  var RUN_RETRY_DELAY_MS = 1500;
+
   function runLoop(action, payload, into, sum, finish) {
     var all = { processed: 0, results: [], students: [] };
     var body = { action: action };
     var lastRemaining = Infinity;
     var rounds = 0;
+    var retries = 0;
     Object.keys(payload || {}).forEach(function (k) { body[k] = payload[k]; });
     var step = function () {
       return deps.api.bloggerAction(body).then(function (res) {
@@ -613,10 +625,13 @@ var ACTIBlogger = (function (global) {
         paint();
         /* A batch that does not bring the number left down (a student whose page
            cannot be written, say) stops the run instead of trying for ever. */
-        if (res.remaining > 0 && res.processed > 0 && res.remaining < lastRemaining && rounds < 200) {
+        if (res.remaining > 0 && res.processed > 0 && res.remaining < lastRemaining && rounds < RUN_ROUNDS_MAX) {
           lastRemaining = res.remaining;
           rounds++;
-          return step();
+          retries = 0;   /* a batch that answered is a batch that worked */
+          /* A short breath between batches, so the run is not a burst of calls
+             at a service that has a cool time. */
+          return new Promise(function (resolve) { setTimeout(resolve, RUN_RETRY_DELAY_MS); }).then(step);
         }
         state.busy = false;
         state.progress = null;
@@ -627,9 +642,24 @@ var ACTIBlogger = (function (global) {
         paint();
         return intakeLoad();
       }).catch(function (e) {
+        /* A batch that never answered (a timeout, a deploy) is tried again a
+           moment later, twice, because the rows are the truth and the run can
+           go on from what was written. If it still fails, the staff is told
+           what was finished and presses again. */
+        if (retries < 2 && (all.processed || 0) > 0) {
+          retries++;
+          return new Promise(function (resolve) { setTimeout(resolve, RUN_RETRY_DELAY_MS * 2); }).then(step);
+        }
         state.busy = false;
         state.progress = null;
-        state.notice = { text: message(e), error: true };
+        var done = all.processed || 0;
+        var why = message(e);
+        state[into] = { ...all, stopped: true, stoppedAt: done };
+        state.notice = {
+          text: why + (done ? " " + done + " student(s) were finished before it stopped; press the button again to go on." : " Nothing was finished; press the button again."),
+          error: true
+        };
+        toast(state.notice.text, "error");
         paint();
         return null;
       });
@@ -1039,7 +1069,15 @@ var ACTIBlogger = (function (global) {
       }
       return (x.url ? link(x.url, x.title || x.url) : '<span class="bl-muted">—</span>') + picture(x);
     };
-    return '<div class="bl-kv">' +
+    /* The posters that are missing are said before the table: a page made
+       with a 2x2 where a poster belongs is a page that will be looked at
+       again, and the staff should know it now. */
+    var missingPosters = (r.missingPosters || []).length
+      ? '<div class="concerns-notice error">' + (r.missingPosters || []).length +
+        " passer(s) have no poster: their page uses the 2x2 picture. " +
+        esc((r.missingPosters || []).map(function (m) { return m.fullName; }).join(", ").slice(0, 400)) + "</div>"
+      : "";
+    return missingPosters + '<div class="bl-kv">' +
       '<span class="badge badge-success">' + (c.create || 0) + " to create</span>" +
       '<span class="badge badge-info">' + (c.update || 0) + " to update</span>" +
       countBadge(c.delete, "to delete", "badge-error") +
@@ -1077,16 +1115,120 @@ var ACTIBlogger = (function (global) {
       "</tbody></table></div>";
   }
 
+  /* ----- step 3: the posters of a batch, found in Drive ----- */
+
+  /* The posters are named after the student — first name, or last name, or
+     last name then first name — so the folder is the list, not a file of
+     links. The staff choose the batch, paste the folder, and look at what the
+     scan found before anything is written. */
+  function posterFinderCard() {
+    var r = state.posterScan;
+    return '<div class="card"><div class="card-header"><h3>Find the posters in Drive</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="posters-scan"' + disabled() + ">Scan the folder</button>" +
+      (r && (r.matches || []).length ? '<button class="btn-sm" data-act="posters-save"' + disabled() + ">Save the poster links</button>" : "") +
+      "</div></div>" +
+      '<div class="card-body"><p class="hint">Choose the program and the batch, then paste the <strong>link of the Drive folder</strong> that holds the posters. ' +
+      "Every passer of that batch is looked for by the name on the file: <code>CASTRO.png</code>, <code>MABELLE.png</code> or <code>CASTRO MABELLE.png</code> all find Mabelle Princess Castro. " +
+      "A poster uploaded again is the newer file of that name. " +
+      "The 2x2 picture is used for a passer without a poster, and the scan says who they are.</p>" +
+      '<div class="bl-inline">' +
+      '<input class="bl-input" id="blPosterProgram" data-input="poster-program" value="' + esc(state.posterProgram) + '" placeholder="Program (NCB)">' +
+      '<input class="bl-input" id="blPosterBatch" data-input="poster-batch" value="' + esc(state.posterBatch) + '" placeholder="Batch (153)">' +
+      "</div>" +
+      '<div class="bl-inline" style="margin-top:8px;">' +
+      '<input class="bl-input bl-wide" id="blPosterFolder" data-input="poster-folder" style="min-width:380px;" value="' + esc(state.posterFolder) + '" placeholder="https://drive.google.com/drive/folders/…">' +
+      "</div>" +
+      scanView(r) + "</div></div>";
+  }
+
+  function scanView(r) {
+    if (!r) return "";
+    var out = '<div class="bl-kv" style="margin-top:10px;">' +
+      '<span class="badge badge-success">' + (r.matches || []).length + " found</span>" +
+      countBadge((r.missing || []).length, "without a poster", "badge-warning") +
+      countBadge((r.ambiguous || []).length, "doubtful", "badge-warning") +
+      countBadge((r.replaced || []).length, "replaced by a newer upload", "badge-info") +
+      '<span class="badge badge-info">' + (r.files || 0) + " file(s) in the folder</span></div>";
+    if (r.folderId) out += '<div class="bl-sub">folder <code>' + esc(r.folderId) + "</code></div>";
+    /* The warning the owner asked for: said first, and it does not stop the run. */
+    if ((r.missing || []).length) {
+      out += '<div class="concerns-notice error" style="margin-top:10px;">' + (r.missing || []).length +
+        " passer(s) of this batch have no poster in the folder. Their page uses the 2x2 picture. Upload the poster and scan again, or save the others and come back.</div>" +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program</th><th>Why</th></tr></thead><tbody>' +
+        r.missing.map(function (m) {
+          return '<tr><td><div class="bl-main">' + esc(m.fullName) + '</div><div class="bl-sub">row ' + m.row + "</div></td><td>" + esc(m.program || "—") + "</td><td>" + esc(m.reason) + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    if ((r.ambiguous || []).length) {
+      out += '<p class="hint" style="margin-top:10px;">These files fit more than one student: choose the right one in the tab. Nothing is written on a guess.</p>' +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>The files that fit</th></tr></thead><tbody>' +
+        r.ambiguous.map(function (m) {
+          return "<tr><td>" + esc(m.fullName) + '</td><td>' + m.files.map(function (f) { return esc(f.fileName); }).join(" · ") + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    if ((r.replaced || []).length) {
+      out += '<p class="hint" style="margin-top:10px;">Uploaded again: the newer file of the same name is the poster that will be used.</p>' +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>The older file</th><th>Used instead</th><th>When</th></tr></thead><tbody>' +
+        r.replaced.map(function (f) {
+          return "<tr><td>" + esc(f.fileName) + "</td><td>" + esc(f.replacedBy.fileName) + "</td><td>" + esc(shortTime(f.replacedBy.modifiedTime)) + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    if ((r.refused || []).length) {
+      out += '<p class="hint" style="margin-top:10px;">Refused by the staff. Nothing uses these files; the student waits for a new upload.</p>' +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>The file that was refused</th></tr></thead><tbody>' +
+        r.refused.map(function (m) {
+          return "<tr><td>" + esc(m.fullName) + "</td><td>" + esc(m.fileName) + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    if ((r.waiting || []).length) {
+      out += '<p class="hint" style="margin-top:10px;">Waiting for a new poster: the picture on their page is the 2x2 until one is uploaded.</p>' +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Why</th></tr></thead><tbody>' +
+        r.waiting.map(function (m) {
+          return "<tr><td>" + esc(m.fullName || ("row " + m.row)) + "</td><td>" + esc(m.note) + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    if ((r.matches || []).length) {
+      out += '<p class="hint" style="margin-top:10px;">Look at each file before it goes on a page: <strong>Use this</strong> approves it, ' +
+        "<strong>Not this student</strong> refuses it and that student waits for a new upload. A new upload is a new file, so it is asked again.</p>" +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>File</th><th>Uploaded</th><th>Look</th><th>Decide</th></tr></thead><tbody>' +
+        r.matches.map(function (m) {
+          var yes = m.approved ? '<span class="badge badge-success">approved</span>' : "";
+          return "<tr><td><div class=\"bl-main\">" + esc(m.fullName) + '</div><div class="bl-sub">' + esc(m.program || "") + " · row " + m.row + "</div></td>" +
+            "<td>" + esc(m.fileName) + (m.already ? ' <span class="badge badge-success">already saved</span>' : "") + "</td>" +
+            "<td>" + esc(shortTime(m.modifiedTime)) + "</td>" +
+            '<td><a class="bl-link" href="' + esc(m.posterUrl) + '" target="_blank" rel="noopener noreferrer">open</a></td>' +
+            '<td><div class="bl-inline">' + yes +
+            '<button class="btn-sm teal" data-act="poster-approve" data-row="' + m.row + '"' + disabled() + ">Use this</button>" +
+            '<button class="btn-sm" data-act="poster-refuse" data-row="' + m.row + '" data-file="' + esc(m.fileId) + '"' + disabled() + ">Not this student</button>" +
+            "</div></td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    return out;
+  }
+
+  function shortTime(value) {
+    if (!value) return "";
+    var d = new Date(value);
+    if (isNaN(d.getTime())) return "";
+    return d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
   function bloggerCard() {
     return '<div class="card"><div class="card-header"><h3>Update Blogger</h3>' +
       '<div class="card-actions">' +
+      '<button class="btn-sm" data-act="blogger-prepare"' + disabled() + ">Prepare the pages (draft)</button>" +
       '<button class="btn-sm teal" data-act="blogger-preview"' + disabled() + ">Preview</button>" +
       '<button class="btn-sm" data-act="blogger-run"' + disabled() + ">Update Blogger</button>" +
+      '<button class="btn-sm" data-act="blogger-publish"' + disabled() + ">Publish the drafts</button>" +
       '<button class="btn-sm" data-act="connection-check"' + disabled() + ">Check the Google connection</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">A page is made for every passer who has none, and the pages that are already there get the picture, the name, ' +
-      "the program, the grade and the dates of this batch. New pages are drafts unless you publish them. " +
-      "The membership number stays “pending” until the membership application is processed. " +
+      '<div class="card-body"><p class="hint"><strong>Prepare the pages</strong> is for before the exam: it makes a <em>draft</em> page for every ' +
+      "student of the batch, so the day the results come out the pages only need their grade, certificate number and password filled in " +
+      "&mdash; not 300 pages made. A prepared page says <strong>FOR UPDATE</strong> where the number and the grade will go, and never " +
+      "shows a grade it does not have. It is never published by this button.</p>" +
+      '<p class="hint"><strong>Update Blogger</strong> is for after the results: it fills those in, makes the page of a passer who has none, ' +
+      "and deletes the page of a student who failed if that is ticked. The membership number and the password travel with the result. " +
       "Preview first: a preview changes nothing.</p>" +
       '<div class="bl-inline">' +
       '<label class="bl-check"><input type="checkbox" data-change="blogger-delete"' + (state.bloggerDeleteFailed ? " checked" : "") + "> delete the page of a student who failed</label>" +
@@ -1123,7 +1265,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseThree() {
-    return bloggerCard();
+    return posterFinderCard() + bloggerCard();
   }
 
   function phaseFour() {
@@ -1383,6 +1525,69 @@ var ACTIBlogger = (function (global) {
         return { text: students.length + " title(s): " + saved + " QR picture(s) saved" + (failed ? ", " + failed + " failed" : "") + ".", error: failed > 0 };
       });
     },
+    /* Step 3: the posters of a batch, found by name in the folder of Drive. */
+    "posters-scan": function () {
+      if (!state.posterFolder.trim()) {
+        state.notice = { text: "Paste the Google Drive link of the folder that holds the posters.", error: true };
+        paint();
+        return null;
+      }
+      return call({
+        action: "posters_scan", folderId: state.posterFolder.trim(),
+        program: state.posterProgram.trim(), batch: state.posterBatch.trim()
+      }, { into: "posterScan", toast: "The folder was read. Nothing is written until you save." });
+    },
+    /* One student at a time, after looking at the file. Yes is a poster; no is
+       "this is not that student", and she waits for a new upload. */
+    "poster-approve": function (el) {
+      var row = Number(el.getAttribute("data-row"));
+      var m = ((state.posterScan && state.posterScan.matches) || []).filter(function (x) { return x.row === row; })[0];
+      if (!m) return null;
+      if (!ask("Use " + m.fileName + " as the poster of " + m.fullName + "?")) return null;
+      return call({ action: "poster_decide", row: row, fileId: m.fileId, posterUrl: m.posterUrl, approved: true },
+        { into: "posterDecision", toast: "Approved. Press “Save the poster links” when the list is right." }).then(function () {
+          return state.posterScan ? call({ action: "posters_scan", folderId: state.posterFolder.trim(), program: state.posterProgram.trim(), batch: state.posterBatch.trim() }, { into: "posterScan", quiet: true }) : null;
+        });
+    },
+    "poster-refuse": function (el) {
+      var row = Number(el.getAttribute("data-row"));
+      var fileId = el.getAttribute("data-file");
+      var m = ((state.posterScan && state.posterScan.matches) || []).filter(function (x) { return x.row === row; })[0];
+      if (!ask("This file is not " + (m ? m.fullName : "this student") + "? Her page keeps the 2x2 picture until a new poster is uploaded.")) return null;
+      return call({ action: "poster_decide", row: row, fileId: fileId, posterUrl: m ? m.posterUrl : "", approved: false },
+        { into: "posterDecision", toast: "Refused. Nothing uses that file for this student." }).then(function () {
+          return state.posterScan ? call({ action: "posters_scan", folderId: state.posterFolder.trim(), program: state.posterProgram.trim(), batch: state.posterBatch.trim() }, { into: "posterScan", quiet: true }) : null;
+        });
+    },
+    "posters-save": function () {
+      var r = state.posterScan;
+      var picks = (r && (r.matches || [])).filter(function (m) { return !m.already; })
+        .map(function (m) { return { row: m.row, fileId: m.fileId, posterUrl: m.posterUrl }; });
+      if (!picks.length) {
+        state.notice = { text: "Every poster the scan found is already saved.", error: false };
+        paint();
+        return null;
+      }
+      var missing = (r.missing || []).length;
+      if (!ask("Save " + picks.length + " poster link(s)?" + (missing ? " " + missing + " passer(s) still have no poster: their page uses the 2x2 picture." : ""))) return null;
+      return call({ action: "posters_save", picks: picks }, { into: "posterSave", toast: picks.length + " poster link(s) saved." }).then(function (res) {
+        if (!res) return res;
+        state.posterScan = null;
+        paint();
+        /* The workbook and the blog are two places. Saving here puts the link
+           in the tab; the page is written by the Blogger run, which shows what
+           it will change first. The staff is told, not surprised. */
+        var stale = (res.pageNeedsUpdate || []).length;
+        if (stale) {
+          state.notice = {
+            text: picks.length + " poster link(s) saved. " + stale + " page(s) still show the old picture: run “Update Blogger” (Preview first) to put the new one on the page.",
+            error: false
+          };
+          paint();
+        }
+        return res;
+      });
+    },
     "poster-save": function () {
       if (!state.posterFile) {
         state.notice = { text: "Choose the file with the poster links first.", error: true };
@@ -1534,19 +1739,45 @@ var ACTIBlogger = (function (global) {
         };
       });
     },
+    /* Before the exam: the drafts. A preview first, because 300 pages is a lot
+       of calls and the staff should see the names and the titles. */
+    "blogger-prepare": function () {
+      var c = state.blogger && state.blogger.counts;
+      var what = c ? c.create + " page(s) would be made" : "the pages that are not there yet would be made";
+      if (!ask("Prepare the pages as drafts: " + what + "? Nothing is published.")) return null;
+      return runLoop("blogger_run", { prepare: true, publish: false, confirm: true }, "blogger", true, function (r) {
+        var s = r.summary || {};
+        return { text: s.created + " draft page(s) made, " + s.updated + " updated" + (s.errors ? ", " + s.errors + " failed" : "") + ".", error: s.errors > 0 };
+      });
+    },
     "blogger-preview": function () {
       return call({ action: "blogger_preview", deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish }, { into: "blogger", toast: "Preview ready. Nothing was changed." });
     },
     "blogger-run": function () {
       var c = state.blogger && state.blogger.counts;
       var what = c ? c.create + " page(s) created, " + c.update + " updated" + (c.delete ? ", " + c.delete + " deleted" : "") : "the pages created and updated";
-      if (!ask("Update Blogger: " + what + "?" + (state.bloggerPublish ? " The new pages are published right away." : " The new pages are drafts."))) return null;
+      /* Publishing is asked about on its own, in its own words, because it is
+         the only part of the run that the public sees. */
+      var goesLive = state.bloggerPublish
+        ? " " + ((c && (c.create + c.update)) || "The") + " page(s) go live."
+        : " Nothing is published.";
+      if (!ask("Update Blogger: " + what + "?" + goesLive)) return null;
       return runLoop("blogger_run", { deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish, confirm: true }, "blogger", true, function (r) {
         var s = r.summary || {};
         return {
-          text: "Created " + (s.created || 0) + ", updated " + (s.updated || 0) + ", unchanged " + (s.unchanged || 0) + ", deleted " + (s.deleted || 0) + ", errors " + (s.errors || 0) + ".",
+          text: "Created " + (s.created || 0) + ", updated " + (s.updated || 0) + ", published " + (s.published || 0) + ", unchanged " + (s.unchanged || 0) + ", deleted " + (s.deleted || 0) + ", errors " + (s.errors || 0) + ".",
           error: (s.errors || 0) > 0
         };
+      });
+    },
+    /* Publishing the drafts that are already filled in: the last step of the
+       batch, and the only one whose whole point is the tick. */
+    "blogger-publish": function () {
+      var c = state.blogger && state.blogger.counts;
+      if (!ask("Publish the drafts of this batch: " + (c ? c.update + " page(s)" : "the pages that are waiting") + "? A page that still waits for its certificate number is not published.")) return null;
+      return runLoop("blogger_run", { publish: true, confirm: true }, "blogger", true, function (r) {
+        var s = r.summary || {};
+        return { text: (s.published || 0) + " page(s) published.", error: (s.errors || 0) > 0 };
       });
     },
     "connection-check": function () {
@@ -1817,6 +2048,9 @@ var ACTIBlogger = (function (global) {
     },
     "intake-program": function (el) { state.intakeProgram = String(el.value || ""); },
     "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); },
+    "poster-program": function (el) { state.posterProgram = String(el.value || ""); state.posterScan = null; },
+    "poster-batch": function (el) { state.posterBatch = String(el.value || ""); state.posterScan = null; },
+    "poster-folder": function (el) { state.posterFolder = String(el.value || ""); state.posterScan = null; },
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     "cert-program": function (el) { state.certProgram = String(el.value || ""); state.cert = null; },
