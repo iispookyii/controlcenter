@@ -239,7 +239,7 @@ test("the FOR POSTER (THIS WEEK) tab is read back by its headers", () => {
   const parsed = intake.parseIntake(values);
   assert.equal(parsed.rows.length, 2, "the empty row is skipped");
   assert.equal(intake.INTAKE_TAB, "FOR POSTER (THIS WEEK)");
-  assert.equal(intake.INTAKE_HEADERS.length, 36);
+  assert.equal(intake.INTAKE_HEADERS.length, 41);
   assert.deepEqual(intake.INTAKE_HEADERS.slice(12, 18), ["PROGRAM", "BATCH", "EXAM DATE", "WEEK", "ADDED AT", "ADDED BY"]);
   assert.equal(parsed.columns.sourceEmail, 0);
   assert.equal(parsed.columns.photo, 9);
@@ -257,7 +257,12 @@ test("the FOR POSTER (THIS WEEK) tab is read back by its headers", () => {
   assert.equal(parsed.columns.result, 31);
   assert.equal(parsed.columns.grade, 32);
   assert.equal(parsed.columns.resultAt, 33);
-  assert.equal(parsed.columns.emailAt, 35);
+  assert.equal(parsed.columns.certNumber, 34);
+  assert.equal(parsed.columns.resultFirstName, 35);
+  assert.equal(parsed.columns.resultMiddleName, 36);
+  assert.equal(parsed.columns.resultLastName, 37);
+  assert.equal(parsed.columns.nameDifference, 38);
+  assert.equal(parsed.columns.emailAt, 40);
   const [castro, nobody] = parsed.rows;
   assert.equal(castro.row, 2);
   assert.equal(castro.addedBy, "management@actinst.com");

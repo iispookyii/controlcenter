@@ -106,6 +106,20 @@ function load(options) {
       }
     }
   };
+  /* The two downloads of phase 4 go through atob, Blob and a link click. The
+     smallest versions of them: the bytes are kept, and the name is recorded. */
+  const saved = [];
+  context.atob = (b64) => Buffer.from(b64, "base64").toString("binary");
+  context.Blob = function (parts, options) { this.parts = parts; this.type = (options || {}).type || ""; };
+  context.URL = { createObjectURL: () => "blob:test", revokeObjectURL() {} };
+  context.setTimeout = (fn) => { fn(); return 0; };
+  context.document = {
+    body: { appendChild() {}, removeChild() {} },
+    createElement() {
+      const link = { href: "", download: "", click() { saved.push({ name: link.download, href: link.href }); } };
+      return link;
+    }
+  };
   context.window = context;
   context.globalThis = context;
   vm.createContext(context);
@@ -130,7 +144,7 @@ function load(options) {
     listeners.click.forEach(fn => fn({ target: { closest: () => target }, preventDefault() {} }));
   };
 
-  return { api, root, node, calls, confirms, toasts, el, click, deps, state: api._test.state };
+  return { api, root, node, calls, confirms, toasts, el, click, deps, saved, state: api._test.state };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -955,7 +969,7 @@ const idle = async (t) => {
   await settle();
 };
 
-test("New Batch: the three steps, and moving between them sends nothing", async () => {
+test("New Batch: the four steps, and moving between them sends nothing", async () => {
   const t = await openIntake();
   const html = t.root.innerHTML;
   assert.match(html, /class="bl-phase active" data-act="phase" data-phase="1" aria-current="step"/);
@@ -982,10 +996,18 @@ test("New Batch: the three steps, and moving between them sends nothing", async 
   assert.match(three, /delete the page of a student who failed/);
   assert.match(three, /publish the new pages right away/);
   assert.doesNotMatch(three, /type="file"/, "step 3 has nothing to upload");
-  assert.doesNotMatch(three, /Next 3 → 4/);
+  assert.match(three, /data-act="phase" data-phase="4"[^>]*>Next 3 → 4\. Certificate and ID lists/);
   assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← 2\. Results and e-mail/);
+
+  await phase(t, 4);
+  assert.equal(t.calls.length, 0, "moving to step 4 sends nothing");
+  const four = t.root.innerHTML;
+  assert.match(four, /Certificate and membership ID/);
+  assert.match(four, /Download the certificate list/);
+  assert.match(four, /Download the membership ID list/);
+  assert.doesNotMatch(four, /Upload the Blogger/);
   t.click({ "data-act": "phase", "data-phase": "9" });
-  assert.match(t.root.innerHTML, /Update Blogger/, "a step that does not exist changes nothing");
+  assert.match(t.root.innerHTML, /Certificate and membership ID/, "a step that does not exist changes nothing");
 });
 
 test("New Batch step 1: the titles and QR pictures are made after a confirmation, and the poster links are saved", async () => {
@@ -1152,4 +1174,81 @@ test("New Batch: a run that fails leaves the page usable and says what went wron
   assert.match(t.root.innerHTML, /class="concerns-notice error"/);
   assert.equal(t.state.busy, false);
   assert.match(t.root.innerHTML, /data-act="blogger-preview"/);
+});
+
+/* ---------- New Batch step 4: the two lists ---------- */
+
+const CERT_CHECK = {
+  ok: true, total: 2, withNumber: 2,
+  rows: [
+    { row: 2, name: "Mabelle Princess Castro", certNumber: "26CP10D00300", membershipFirst: "MABELLE PRINCESS", membershipMiddle: "", membershipLast: "CASTRO" },
+    { row: 3, name: "Khatrisse Joy U. Abo", certNumber: "26CP10D00301", membershipFirst: "KHATRISSE JOY", membershipMiddle: "U.", membershipLast: "ABO",
+      differs: ['last name: registration "Abo", result file "Abbo"'] }
+  ],
+  discrepancies: [{ row: 3, name: "Khatrisse Joy U. Abo", certNumber: "26CP10D00301", differs: ['last name: registration "Abo", result file "Abbo"'] }],
+  missing: []
+};
+
+test("New Batch step 4: checking the passers shows the name a certificate will carry and where it differs", async () => {
+  const t = await openIntake({ reply: (p) => (p.action === "certificates_check" ? CERT_CHECK : { ok: true }) });
+  await phase(t, 4);
+  t.click({ "data-act": "cert-check" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "certificates_check", program: "", batch: "" });
+  const html = t.root.innerHTML;
+  assert.match(html, /Mabelle Princess Castro/);
+  assert.match(html, /26CP10D00300/);
+  assert.match(html, /Khatrisse Joy U\. Abo/);
+  assert.match(html, /DIFFERS/, "the row that disagrees says so");
+  assert.match(html, /last name: registration &quot;Abo&quot;, result file &quot;Abbo&quot;/);
+  assert.match(html, /MATCH/, "the row that agrees says so");
+  assert.equal(t.saved.length, 0, "checking downloads nothing");
+});
+
+test("New Batch step 4: the certificate list is downloaded with its own file name and no second request", async () => {
+  const t = await openIntake({
+    reply: (p) => (p.action === "certificates_export"
+      ? { ok: true, fileName: "acti-certificate-2026-12-13.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", base64: Buffer.from("PK-test").toString("base64"), rows: 2 }
+      : CERT_CHECK)
+  });
+  await phase(t, 4);
+  t.click({ "data-act": "cert-certificate" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "certificates_export", kind: "certificate", program: "", batch: "" });
+  assert.equal(t.confirms.length, 0, "a download needs no confirmation");
+  assert.deepEqual(t.saved.map(s => s.name), ["acti-certificate-2026-12-13.xlsx"]);
+  assert.equal(t.toasts[0].text, "The certificate list was downloaded.");
+});
+
+test("New Batch step 4: the membership ID list is a different download with the chosen program and batch", async () => {
+  const t = await openIntake({
+    reply: (p) => (p.action === "certificates_export"
+      ? { ok: true, fileName: "acti-membership-2026-12-13.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", base64: Buffer.from("PK-test").toString("base64"), rows: 2 }
+      : CERT_CHECK)
+  });
+  await phase(t, 4);
+  t.state.certProgram = "NCB";
+  t.state.certBatch = "153";
+  t.click({ "data-act": "cert-membership" });
+  await settle();
+  assert.deepEqual(t.calls[0], { action: "certificates_export", kind: "membership", program: "NCB", batch: "153" });
+  assert.deepEqual(t.saved.map(s => s.name), ["acti-membership-2026-12-13.xlsx"]);
+  assert.equal(t.toasts[0].text, "The membership ID list was downloaded.");
+});
+
+test("New Batch step 4: a passer without a cert number is shown before anything is downloaded", async () => {
+  const t = await openIntake({
+    reply: () => ({
+      ok: true, total: 1, withNumber: 0,
+      rows: [{ row: 2, name: "Mabelle Princess Castro", certNumber: "" }],
+      discrepancies: [],
+      missing: [{ row: 2, name: "Mabelle Princess Castro", reason: "no CERT. NO." }]
+    })
+  });
+  await phase(t, 4);
+  t.click({ "data-act": "cert-check" });
+  await settle();
+  const html = t.root.innerHTML;
+  assert.match(html, /no cert number/);
+  assert.match(html, /not left blank in a list that will be printed/);
 });

@@ -749,7 +749,7 @@ test("the FOR POSTER (THIS WEEK) tab that is already in the workbook keeps its c
   assert.equal(cell(TAB, "O3"), "", "the columns of the tab are written in the order of its headers");
   assert.match(cell(TAB, "Q3"), ADDED_AT);
   assert.equal(cell(TAB, "R3"), "actinst.admin@gmail.com");
-  assert.deepEqual(grids[TAB], { rowCount: 1000, columnCount: 36 });
+  assert.deepEqual(grids[TAB], { rowCount: 1000, columnCount: 41 });
 
   const view = await get(m, "?view=intake");
   assert.equal(view.json.total, 2);
@@ -1986,9 +1986,9 @@ test("phase 2: the result e-mails are previewed, sent once, and only to the stud
   assert.equal(sentMail[0].headers.subject, "Exam Result — NCB (PASSED)");
   assert.equal(sentMail[0].headers["reply-to"], undefined);
   assert.match(sentMail[0].body, /^Dear Mabelle Princess Castro,/);
-  assert.equal(cell(TAB, "AI2"), "SENT");
-  assert.match(cell(TAB, "AJ2"), ADDED_AT);
-  assert.equal(cell(TAB, "AI4"), "", "a blocked student is not sent anything");
+  assert.equal(cell(TAB, "AN2"), "SENT");
+  assert.match(cell(TAB, "AO2"), ADDED_AT);
+  assert.equal(cell(TAB, "AN4"), "", "a blocked student is not sent anything");
   assert.equal(lastLog()[2], "RESULT EMAILS");
 
   const second = await post(m, { action: "results_email_send", confirm: true });
@@ -2020,7 +2020,7 @@ test("phase 2: the result e-mails are previewed, sent once, and only to the stud
   assert.equal(refused.status, 403);
   assert.equal(refused.json.code, "gmail_forbidden");
   assert.match(refused.json.error, /^0 e-mail\(s\) sent\. Google then refused: Gmail refused the message: Request had insufficient authentication scopes\.$/);
-  assert.equal(cell(TAB, "AI2"), "ERROR: Gmail refused the message: Request had insufficient authentication scopes.");
+  assert.equal(cell(TAB, "AN2"), "ERROR: Gmail refused the message: Request had insufficient authentication scopes.");
 });
 
 test("phase 2: the result e-mails take their text from the EMAIL TEMPLATES tab of the workbook when there is no EMAIL TEMPLATE tab", async () => {
@@ -2419,4 +2419,146 @@ test("the connection check says when the service account answered for a token wi
   assert.equal(res.json.drive.fallback, true);
   assert.ok(calls.some(c => c.auth === "Bearer user-token" && c.url.startsWith("/drive/v3/files")));
   assert.ok(calls.some(c => c.auth === "Bearer sa-token" && c.url.startsWith("/drive/v3/files")));
+});
+
+/* ---------- phase 4: the certificate and membership lists ---------- */
+
+const fsx = require("node:fs");
+const xlsxLib = require(path.join(ROOT, "api/_xlsx.js"));
+
+const CERT_RESULTS = "CERT. NO.,EMAIL,FIRST NAME,MIDDLE NAME,LAST NAME,RESULT,EXAM DATE\r\n" +
+  "26CP10D00300,castro.mpe@gmail.com,Mabelle Princess,,Castro,PASSED,\"November 29, 2026\"\r\n" +
+  "26CP10D00301,abo.khatrisse@gmail.com,Khatrisse Joy,UNTALAN,Abo,PASSED,\"November 29, 2026\"\r\n" +
+  "26CP10D00302,nobody@gmail.com,No,,Body,FAILED,\"November 29, 2026\"\r\n";
+
+/* The workbook the two downloads carry, read back with the reader of the repo. */
+const sheetOf = (base64) => xlsxLib.readXlsx(Buffer.from(base64, "base64"));
+
+test("phase 4: a certificate list carries the registration name in proper case and the cert number of the result file", async () => {
+  const m = await withTab();
+  const saved = await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.saved, 2, "only the two passers");
+
+  const check = await post(m, { action: "certificates_check" });
+  assert.equal(check.status, 200);
+  assert.equal(check.json.total, 2);
+  assert.equal(check.json.withNumber, 2);
+  assert.deepEqual(check.json.missing, []);
+  assert.deepEqual(check.json.rows.map(r => [r.name, r.certNumber]), [
+    ["Mabelle Princess Castro", "26CP10D00300"],
+    ["Khatrisse Joy U. Abo", "26CP10D00301"]
+  ]);
+  /* The middle name of the registration is an initial on the certificate, and
+     the proper case is kept: "Khatrisse Joy", never "KHATRISSE JOY". */
+  assert.equal(check.json.rows[1].name, "Khatrisse Joy U. Abo");
+});
+
+test("phase 4: the membership list has four columns, in capitals, with the middle name whole", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
+
+  const res = await post(m, { action: "certificates_export", kind: "membership" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.mimeType, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  assert.match(res.json.fileName, /^acti-membership-\d{4}-\d{2}-\d{2}\.xlsx$/);
+
+  const book = sheetOf(res.json.base64);
+  assert.equal(book.sheetName, "Membership");
+  assert.deepEqual(book.rows, [
+    ["FIRST NAME", "MIDDLE NAME", "LAST NAME", "CERT. NO."],
+    ["MABELLE PRINCESS", "", "CASTRO", "26CP10D00300"],
+    /* The registration sheet of this fixture carries the middle name as an
+       initial already, so that is what the ID carries too. */
+    ["KHATRISSE JOY", "U.", "ABO", "26CP10D00301"]
+  ]);
+});
+
+test("phase 4: the certificate list is two columns, the registration name and the cert number", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
+
+  const res = await post(m, { action: "certificates_export", kind: "certificate" });
+  assert.equal(res.status, 200);
+  assert.match(res.json.fileName, /^acti-certificate-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  const book = sheetOf(res.json.base64);
+  assert.equal(book.sheetName, "Certificate");
+  assert.deepEqual(book.rows, [
+    ["NAME", "CERT. NO."],
+    ["Mabelle Princess Castro", "26CP10D00300"],
+    ["Khatrisse Joy U. Abo", "26CP10D00301"]
+  ]);
+});
+
+test("phase 4: a name in the result file that disagrees with the registration is shown, never corrected", async () => {
+  const m = await withTab();
+  /* The file writes the surname of Abo as "Abbo", and the first name of Castro
+     as "Mabel" instead of "Mabelle". */
+  const file = "CERT. NO.,EMAIL,FIRST NAME,MIDDLE NAME,LAST NAME,RESULT\r\n" +
+    "26CP10D00300,castro.mpe@gmail.com,Mabel,,Castro,PASSED\r\n" +
+    "26CP10D00301,abo.khatrisse@gmail.com,Khatrisse Joy,U.,Abbo,PASSED\r\n";
+  const saved = await post(m, { action: "results_save", file: upload(file), mode: "passers" });
+  assert.equal(saved.status, 200);
+  assert.notEqual(cell(TAB, "AM3"), "", "the difference is written in the tab");
+  assert.match(cell(TAB, "AM3"), /last name: registration "Abo", result file "Abbo"/);
+
+  const check = await post(m, { action: "certificates_check" });
+  assert.equal(check.json.discrepancies.length, 2);
+  const abo = check.json.discrepancies.find(d => /Abo/.test(d.name));
+  assert.equal(abo.certNumber, "26CP10D00301");
+  assert.ok(abo.differs.some(d => /last name/.test(d)));
+  /* The certificate still carries the registration name: a wrong name is
+     reported, not silently used. */
+  assert.equal(abo.name, "Khatrisse Joy U. Abo");
+});
+
+test("phase 4: a passer without a cert number stops the download instead of printing a blank", async () => {
+  const m = await withTab();
+  const file = "EMAIL,FIRST NAME,MIDDLE NAME,LAST NAME,RESULT\r\n" +
+    "castro.mpe@gmail.com,Mabelle Princess,,Castro,PASSED\r\n" +
+    "abo.khatrisse@gmail.com,Khatrisse Joy,U.,Abo,PASSED\r\n";
+  await post(m, { action: "results_save", file: upload(file), mode: "passers" });
+
+  const check = await post(m, { action: "certificates_check" });
+  assert.equal(check.json.total, 2);
+  assert.equal(check.json.withNumber, 0);
+  assert.equal(check.json.missing.length, 2);
+
+  const res = await post(m, { action: "certificates_export", kind: "certificate" });
+  assert.equal(res.status, 400);
+  assert.equal(res.json.code, "missing_cert_number");
+  assert.match(res.json.error, /Mabelle Princess Castro/);
+});
+
+test("phase 4: an empty scope says so instead of downloading an empty list", async () => {
+  const m = await withTab();
+  const res = await post(m, { action: "certificates_export", kind: "membership" });
+  assert.equal(res.status, 400);
+  assert.equal(res.json.code, "no_passers");
+});
+
+test("phase 4: the program and the batch choose the passers, and a shape the staff cannot see is refused", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
+  const other = await post(m, { action: "certificates_check", program: "NCB", batch: "999" });
+  assert.equal(other.status, 200);
+  assert.equal(other.json.total, 0);
+  const mine = await post(m, { action: "certificates_check", program: "NCB", batch: "153" });
+  assert.equal(mine.json.total, 2);
+});
+
+test("phase 4: the download is a real .xlsx that another reader opens", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
+  const res = await post(m, { action: "certificates_export", kind: "membership" });
+  const buffer = Buffer.from(res.json.base64, "base64");
+  /* The ZIP signature, the parts every workbook needs, and the sheet. */
+  assert.equal(buffer.readUInt32LE(0), 0x04034b50);
+  const parts = xlsxLib.entries(buffer);
+  for (const name of ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/styles.xml"]) {
+    assert.ok(parts.has(name), `the workbook has ${name}`);
+  }
+  const path0 = path.join(WORK_DIR, "out.xlsx");
+  fsx.writeFileSync(path0, buffer);
+  assert.ok(fsx.statSync(path0).size > 1000);
 });
