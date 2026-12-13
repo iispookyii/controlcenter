@@ -256,8 +256,42 @@ dashboard for a few minutes.
   on the blog, not in Cloud; moving projects does not grant it.
 - The **service account** (`control-center@automatic-vent-516723-r1…`) is a
   different, older project and is not affected.
-- **No new code is deployed for this.** The same `dd1801b` build picks up the
-  new values from the environment.
+- **No new code is deployed for this** — but see the correction below. The same
+  `dd1801b` build picks up the new values from the environment.
+
+### CORRECTION (2026-12-13): dd1801b cannot show four green rows
+
+Redeploying `dd1801b` with the new four-scope token produces **three green rows
+and one red one**. This was checked against the old build's source, not assumed:
+
+    git show dd1801b:api/blogger.js | grep -c gmailState      -> 0
+    git show dd1801b:api/blogger.js | sed -n '2918,2932p'
+      const profile = await rawRequest(..., "/gmail/v1/users/me/profile", ...)
+      out.gmail = { ok: true, email: ... }        // no scope reasoning at all
+
+The old build asks Gmail's `users.getProfile` whether e-mail works.
+`users.getProfile` accepts only `mail.google.com`, `gmail.modify`,
+`gmail.compose`, `gmail.readonly` or `gmail.metadata`. **`gmail.send` is not
+among them** — and `gmail.send` is exactly what this project asks for. The new
+token carries `gmail.send, blogger, drive, spreadsheets`: four scopes, none of
+which can read a mailbox. So the call answers 403, the old build paints the
+E-mail row red and tells the operator to redo a consent that is already correct.
+
+Sending is unaffected: `users.messages.send` needs `gmail.send`, which the token
+has. `concern_email_sent` in the audit trail is the proof.
+
+`b78c0b4` fixes it by asking whether a Gmail *read* scope is present instead of
+probing the mailbox. So the production step is now one of these two:
+
+| | What lands in production | E-mail row |
+|---|---|---|
+| **A** — Redeploy `dd1801b` with the three values | old code, new credentials | **red**, sending still works |
+| **B** — Redeploy `b78c0b4` with the three values | the branch (also tested, 419 tests) | **green** |
+
+Choose A only if the smallest possible change matters more than the diagnosis
+being right. B is the same three-value swap, plus the code that was already
+staged on this branch, and it is the only way the "four green rows" check can
+mean anything.
 
 ## V4-C — give the token its missing scopes (the original plan)
 
