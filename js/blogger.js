@@ -28,25 +28,33 @@
 var ACTIBlogger = (function (global) {
   "use strict";
 
+  /* Three tabs in the row: the work of a batch, the templates, the setup.
+     Everything else is still there, under Setup → Tools — not deleted, not
+     forgotten, just out of the way of the everyday work. */
   var TABS = [
-    { key: "overview", label: "Overview" },
-    /* The four steps of a batch live here. The label says so, because the tab
-       used to read only "New Batch" and a person on Overview had no reason to
-       look inside for them. */
-    { key: "intake", label: "New Batch · 4 steps" },
+    { key: "intake", label: "Batch" },
     { key: "emails", label: "Email Templates" },
-    { key: "details", label: "Update Details" },
-    { key: "passwords", label: "Passwords" },
-    { key: "dates", label: "Update Dates" },
-    { key: "photos", label: "Pictures (Drive)" },
-    { key: "pages", label: "Pages" },
-    { key: "activity", label: "Activity" },
-    { key: "drafts", label: "Drafts" },
     { key: "setup", label: "Setup" }
   ];
+  /* The tools that used to be tabs of their own. Each one is the same screen
+     as before; only the way in has moved. */
+  var TOOLS = [
+    { key: "overview", label: "Overview", note: "the numbers of the workbook" },
+    { key: "details", label: "Update Details", note: "push the BLOG UPDATES rows to their pages" },
+    { key: "passwords", label: "Passwords", note: "fill the PASSWORD column with the Del123 rule" },
+    { key: "dates", label: "Update Dates", note: "SINCE, VALID UNTIL and DATE OF MEMBERSHIP of one batch" },
+    { key: "photos", label: "Pictures (Drive)", note: "pair a Drive folder with the students" },
+    { key: "pages", label: "Pages", note: "every page, and the kept copies" },
+    { key: "activity", label: "Activity", note: "what was written and when" },
+    { key: "drafts", label: "Drafts", note: "the drafts of the blog" }
+  ];
+  function isTool(key) {
+    for (var i = 0; i < TOOLS.length; i++) if (TOOLS[i].key === key) return true;
+    return false;
+  }
 
   var state = {
-    tab: "overview",
+    tab: "intake",
     data: null,
     loading: false,
     busy: false,
@@ -2179,19 +2187,50 @@ var ACTIBlogger = (function (global) {
     }
     if (state.tab === "intake") return intakeTab();
     if (state.tab === "emails") return emailsTab();
-    if (state.tab === "details") return detailsTab();
-    if (state.tab === "passwords") return passwordsTab();
-    if (state.tab === "dates") return datesTab();
-    if (state.tab === "photos") return photosTab();
-    if (state.tab === "pages") return pagesTab();
-    if (state.tab === "activity") return activityTab();
-    if (state.tab === "drafts") return '<div id="blDrafts"></div>';
     if (state.tab === "setup") return setupTab();
-    return overviewTab();
+    /* A tool opened from Setup is painted with the way back to Setup above it,
+       so nobody lands on "Passwords" and wonders where the rest went. */
+    if (state.tab === "details") return toolBar("details") + detailsTab();
+    if (state.tab === "passwords") return toolBar("passwords") + passwordsTab();
+    if (state.tab === "dates") return toolBar("dates") + datesTab();
+    if (state.tab === "photos") return toolBar("photos") + photosTab();
+    if (state.tab === "pages") return toolBar("pages") + pagesTab();
+    if (state.tab === "activity") return toolBar("activity") + activityTab();
+    if (state.tab === "drafts") return toolBar("drafts") + '<div id="blDrafts"></div>';
+    if (state.tab === "overview") return toolBar("overview") + overviewTab();
+    return intakeTab();
   }
 
   function html() {
     return header() + tabs() + notice() + body();
+  }
+
+  /* The strip above a tool that was opened from Setup: where you are, and the
+     one press that goes back. The tools did not disappear; they were put
+     together in one place so the everyday screen has three tabs, not eleven. */
+  function toolBar(key) {
+    var tool = null;
+    for (var i = 0; i < TOOLS.length; i++) if (TOOLS[i].key === key) tool = TOOLS[i];
+    if (!tool) return "";
+    return '<div class="card" style="margin-bottom:12px;"><div class="card-body">' +
+      '<div class="bl-inline"><button class="btn-sm" data-act="tab" data-tab="setup"' + disabled() + ">← Setup</button>" +
+      '<span class="bl-muted">Tools</span><span class="bl-muted">/</span>' +
+      '<strong>' + esc(tool.label) + "</strong>" +
+      '<span class="bl-muted">— ' + esc(tool.note) + "</span></div></div></div>";
+  }
+
+  /* Setup: the settings, and the way to every tool that used to be a tab. */
+  function toolsCard() {
+    return '<div class="card"><div class="card-header"><h3>Tools</h3></div><div class="card-body">' +
+      '<p class="hint">The screens that used to be tabs of their own. Nothing was removed: ' +
+      "they are here, one press away, so the row above holds only the work of a batch, the templates and this page.</p>" +
+      '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Tool</th><th>What it does</th><th></th></tr></thead><tbody>' +
+      TOOLS.map(function (t) {
+        var count = t.key === "details" && state.data && state.data.counts && state.data.counts.pending
+          ? ' <span class="badge badge-warning">' + state.data.counts.pending + "</span>" : "";
+        return "<tr><td><strong>" + esc(t.label) + "</strong>" + count + '</td><td class="bl-sub">' + esc(t.note) + "</td>" +
+          '<td><button class="btn-sm" data-act="tab" data-tab="' + t.key + '"' + disabled() + ">Open</button></td></tr>";
+      }).join("") + "</tbody></table></div></div></div>";
   }
 
   /* ---------- Overview ---------- */
@@ -2211,8 +2250,8 @@ var ACTIBlogger = (function (global) {
        Batch", and someone looking at this page has no way to know that
        unless it says so here. */
     var go = '<div class="card"><div class="card-header"><h3>Where the work is</h3>' +
-      '<div class="card-actions"><button class="btn-sm teal" data-act="tab" data-tab="intake"' + disabled() + ">Open New Batch</button></div></div>" +
-      '<div class="card-body"><p class="hint">A batch is made of four steps, and they are all inside <strong>New Batch</strong>:</p>' +
+      '<div class="card-actions"><button class="btn-sm teal" data-act="tab" data-tab="intake"' + disabled() + ">Open the batch</button></div></div>" +
+      '<div class="card-body"><p class="hint">A batch is made of four steps, and they are all in the <strong>Batch</strong> tab:</p>' +
       '<ol class="bl-steps">' +
       "<li><strong>1 · List and details</strong> — upload the list, the titles, the QR pictures and the posters.</li>" +
       "<li><strong>2 · Results and e-mail</strong> — the results of the exam file or link, then the e-mail.</li>" +
@@ -2241,13 +2280,14 @@ var ACTIBlogger = (function (global) {
       '<p class="hint">It keeps casual visitors out; it does not protect the membership number from someone who knows how to look. Say so if the tab should be protected for real.</p>' +
       "</div></div>" +
       "</div>" +
-      '<div class="card"><div class="card-header"><h3>How the tabs work</h3></div><div class="card-body">' +
+      '<div class="card"><div class="card-header"><h3>How the tools work</h3></div><div class="card-body">' +
       '<ol class="bl-steps">' +
       "<li><strong>Update Details</strong> pushes the picture, membership number, final grade and password of the BLOG UPDATES rows to their pages. Preview first: a preview changes nothing.</li>" +
       "<li><strong>Passwords</strong> fills the PASSWORD column with the Del123 rule.</li>" +
       "<li><strong>Update Dates</strong> sets SINCE, VALID UNTIL and DATE OF MEMBERSHIP for the pages of one batch.</li>" +
       "<li><strong>Pictures (Drive)</strong> pairs the files of a Drive folder with the students.</li>" +
       "<li>Every change is written back to the workbook (status, timestamp) and to its LOG tab.</li>" +
+      "<li>All of them are under <strong>Setup → Tools</strong>. The batch itself is the first tab, in its four steps.</li>" +
       "</ol></div></div>";
   }
 
@@ -2645,7 +2685,7 @@ var ACTIBlogger = (function (global) {
       "<li>Google shows “This app isn't verified”: choose Advanced → Go to ACTI Control Center → Continue. The app asks for four scopes: gmail.send, blogger, drive and spreadsheets.</li>" +
       "<li>Copy the refresh token into Vercel → Settings → Environment Variables as <code>GOOGLE_OAUTH_REFRESH_TOKEN</code> (Production, Preview, Development), then redeploy.</li>" +
       "<li>The workbook and the picture folder must be shared with the account that is used: the connected account, or the service account when the connected token has no Sheets or Drive scope.</li>" +
-      "</ol></div></div>";
+      "</ol></div></div>" + toolsCard();
   }
 
   /* ---------- mounting ---------- */

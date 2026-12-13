@@ -151,19 +151,30 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 /* ---------- the page ---------- */
 
-test("the page opens on Overview with the eleven tabs and the numbers of the workbook", async () => {
+test("the page opens on the batch, with three tabs and the tools under Setup", async () => {
   const t = load();
   await t.api.mount(t.root, t.deps);
   await settle();
   const html = t.root.innerHTML;
-  for (const label of ["Overview", "New Batch", "Email Templates", "Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts", "Setup"]) {
-    assert.ok(html.includes(">" + label + "<") || html.includes("<span>" + label + "</span>"), label);
+  /* Three tabs: the work of a batch, the templates, the setup. */
+  for (const label of ["Batch", "Email Templates", "Setup"]) {
+    assert.ok(html.includes("<span>" + label + "</span>"), label);
   }
+  for (const gone of ["Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts"]) {
+    assert.ok(!html.includes('<span>' + gone + "</span>"), gone + " is not a tab of its own any more");
+  }
+  assert.match(html, /class="tab-btn active" data-act="tab" data-tab="intake"/, "the batch is where the page opens");
   assert.match(html, /Blogger Automation/);
-  assert.match(html, /Rows to update<\/div><div class="kpi-value">2/);
-  assert.match(html, /connected/);
-  assert.match(html, /View page source/, "the page says that the password is readable in the source");
-  assert.match(html, /data-act="tab" data-tab="details"/);
+  /* The numbers live in Overview, which is now a tool under Setup. */
+  t.click({ "data-act": "tab", "data-tab": "overview" });
+  await settle();
+  const overview = t.root.innerHTML;
+  assert.match(overview, /Rows to update<\/div><div class="kpi-value">2/);
+  assert.match(overview, /connected/);
+  assert.match(overview, /View page source/, "the page says that the password is readable in the source");
+  /* The old per-tab screens are no longer tabs; Overview links to the batch. */
+  assert.match(overview, /data-act="tab" data-tab="intake"/);
+  assert.match(overview, /they are all in the <strong>Batch<\/strong> tab/);
   assert.equal(t.calls.length, 0);
 });
 
@@ -305,7 +316,7 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
   await settle();
   const html = t.root.innerHTML;
   assert.match(html, /2 student\(s\) in FOR POSTER \(THIS WEEK\): 1 ready, 1 need fixing/);
-  assert.match(html, /<span>New Batch · 4 steps<\/span><span class="badge badge-warning">1<\/span>/);
+  assert.match(html, /<span>Batch<\/span><span class="badge badge-warning">1<\/span>/);
   assert.match(html, /MABELLE PRINCESS CASTRO/);
   assert.match(html, /NO BODY/);
   assert.match(html, /No 2x2 picture/);
@@ -1614,26 +1625,33 @@ test("New Batch step 3: a batch whose answer was lost is tried again, and the ru
   assert.match(t.root.innerHTML, /2 draft page\(s\) made/);
 });
 
-test("Overview: the four steps are named, and there is a way in", async () => {
+test("the batch is the page, and Overview is a tool under Setup", async () => {
   const t = load();
   await t.api.mount(t.root, t.deps);
   await settle();
-  const html = t.root.innerHTML;
-  /* Overview is the numbers of the workbook. A person looking at it had no
-     reason to know the work of a batch lives inside New Batch. */
-  assert.match(html, /Where the work is/);
-  assert.match(html, /they are all inside <strong>New Batch<\/strong>/);
-  assert.match(html, /1 · List and details/);
-  assert.match(html, /2 · Results and e-mail/);
-  assert.match(html, /3 · Blogger/);
-  assert.match(html, /4 · Certificate and ID lists/);
-  /* The tab is named for what it holds. */
-  assert.match(html, /New Batch · 4 steps/);
+  /* The page opens on the work, not on a page of numbers about it. */
+  let html = t.root.innerHTML;
+  assert.match(html, /aria-label="The steps of a new batch"/);
+  assert.match(html, /data-phase="1"/);
+  assert.match(html, /data-phase="4"/);
 
-  t.click({ "data-act": "tab", "data-tab": "intake" });
+  /* Setup holds every screen that used to be a tab, and says so. */
+  t.click({ "data-act": "tab", "data-tab": "setup" });
   await settle();
-  const inside = t.root.innerHTML;
-  assert.match(inside, /The steps of a new batch/);
-  assert.match(inside, /data-phase="1"/);
-  assert.match(inside, /data-phase="4"/);
+  html = t.root.innerHTML;
+  assert.match(html, /The screens that used to be tabs of their own/);
+  for (const label of ["Overview", "Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts"]) {
+    assert.ok(html.includes("<strong>" + label + "</strong>"), label + " is offered under Tools");
+  }
+
+  /* A tool opens with the way back above it, and it is the same screen. */
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  await settle();
+  html = t.root.innerHTML;
+  assert.match(html, /← Setup/);
+  assert.match(html, /Tools<\/span>/);
+  assert.match(html, /Update Details/);
+  t.click({ "data-act": "tab", "data-tab": "setup" });
+  await settle();
+  assert.match(t.root.innerHTML, /The screens that used to be tabs of their own/);
 });
