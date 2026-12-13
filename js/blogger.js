@@ -866,21 +866,14 @@ var ACTIBlogger = (function (global) {
       ((r.source && r.source.sheets && r.source.sheets.length > 1)
         ? " of " + r.source.sheets.map(function (n) { return "<code>" + esc(n) + "</code>"; }).join(", ")
         : "") +
-      ". Nothing has been written yet.</p>" +
+      (r.ofLink
+        ? ". Nothing has been written yet: this is the list of the link, read as it will be saved."
+        : ". Nothing has been written yet.") +
+      "</p>" +
       resultTables(r) +
-      sayList(r.unmatched || [], "Not in the tab yet (they are saved with the results when the tab is empty)") +
+      (r.ofLink ? "" : sayList(r.unmatched || [], "Not in the tab yet (they are saved with the results when the tab is empty)")) +
       sayList(r.ambiguous || [], "More than one student matches") +
       sayList(r.noResult || [], "In the link, but without a result or a grade");
-  }
-
-  /* The two answers of a check that was pressed before a save: the names are
-     read from the link and nothing is written. */
-  function pendingView() {
-    var l = state.linkCheck || {};
-    var m = state.results || {};
-    var passers = (l.matched || []).filter(function (x) { return String(x.result || "").toUpperCase() === "PASSED"; });
-    var failures = (l.matched || []).filter(function (x) { return String(x.result || "").toUpperCase() === "FAILED"; });
-    return resultTables({ passers: passers, failures: failures });
   }
 
   /* The program and the batch of the saved results, and the link that made
@@ -945,9 +938,6 @@ var ACTIBlogger = (function (global) {
       /* One answer at a time: once the results are on the screen, the link
          check above them is the same thing said twice. */
       (state.results ? "" : linkCheckView(state.linkCheck)) +
-      /* Seen before anything is written: the names behind the link, the way
-         they will be saved. */
-      (state.results || !state.linkCheck ? "" : pendingView()) +
       /* The program and the batch are CHOSEN from the tab, not typed: a typed
          program that the tab spells differently matches nothing, and the
          screen then blames the file. "Load" reads what the tab really has. */
@@ -958,6 +948,8 @@ var ACTIBlogger = (function (global) {
       resultsScopeSelect("results-batch", state.resultsBatch, "batch") + "</label>" +
       '<button class="btn-sm" data-act="results-scopes"' + disabled() + ">Load</button>" +
       "</div>" +
+      '<p class="hint" style="margin:4px 0 0;">Check the link fills these two for you: the program of the link (or the one the workbook knows), ' +
+      "and the batch number in the name of the file. Change them only when they are wrong.</p>" +
       '<div class="bl-row" style="margin-top:8px;">' +
       '<label class="bl-field bl-field-wide"><span>What to save</span>' +
       '<select class="bl-input" data-change="results-mode">' +
@@ -1956,7 +1948,21 @@ var ACTIBlogger = (function (global) {
         paint();
         return null;
       }
-      return call({ action: "results_link_check", link: state.resultsLink }, { into: "linkCheck", quiet: true });
+      return call({ action: "results_link_check", link: state.resultsLink }, { into: "linkCheck", quiet: true }).then(function (r) {
+        /* The batch of the link is put in the two boxes, with the reason: the
+           program of the link, or the one the workbook knows, and the batch
+           number in the name of the file. A box already filled by a person is
+           left alone. */
+        var d = (r && r.detected) || {};
+        if (d.program && !state.resultsProgram) state.resultsProgram = d.program;
+        if (d.batch && !state.resultsBatch) state.resultsBatch = d.batch;
+        if (d.from) {
+          var pair = [state.resultsProgram, state.resultsBatch].filter(Boolean).join(" · Batch ");
+          if (pair) toast("Read from " + d.from + ": " + pair + ".", "success");
+        }
+        paint();
+        return r;
+      });
     },
     "results-link-save": function () {
       if (!state.resultsLink) {
@@ -1980,6 +1986,14 @@ var ACTIBlogger = (function (global) {
             state.viewBatch = res.scope.batch || state.resultsBatch;
             state.mailProgram = state.viewProgram;
             state.mailBatch = state.viewBatch;
+            /* The boxes show the batch that was really saved, so the next press
+               (clear, e-mails, the pages) speaks about the same batch. */
+            if (state.viewProgram) state.resultsProgram = state.viewProgram;
+            if (state.viewBatch) state.resultsBatch = state.viewBatch;
+            if (res.detected && res.detected.from && (res.detected.program || res.detected.batch)) {
+              toast("Saved as " + (state.viewProgram || "—") + " · Batch " + (state.viewBatch || "—") +
+                " (read from " + res.detected.from + ").", "success");
+            }
           }
           paint();
           return loadResultsView().then(function () { return afterIntake(res); });
