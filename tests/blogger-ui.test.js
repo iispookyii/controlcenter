@@ -1000,7 +1000,9 @@ test("New Batch: the four steps, and moving between them sends nothing", async (
   assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← 2\. Results and e-mail/);
 
   await phase(t, 4);
-  assert.equal(t.calls.length, 0, "moving to step 4 sends nothing");
+  /* Step 4 asks the tab which programs and batches it has, so its two lists are
+     filled from the tab: that one request is the only one. */
+  assert.deepEqual(t.calls.map(c => c.action), ["certificates_scopes"], "moving to step 4 asks the tab only");
   const four = t.root.innerHTML;
   assert.match(four, /Certificate and membership ID/);
   assert.match(four, /Download the certificate list/);
@@ -1194,7 +1196,7 @@ test("New Batch step 4: checking the passers shows the name a certificate will c
   await phase(t, 4);
   t.click({ "data-act": "cert-check" });
   await settle();
-  assert.deepEqual(t.calls[0], { action: "certificates_check", program: "", batch: "" });
+  assert.deepEqual(t.calls[t.calls.length - 1], { action: "certificates_check", program: "", batch: "" });
   const html = t.root.innerHTML;
   assert.match(html, /Mabelle Princess Castro/);
   assert.match(html, /26CP10D00300/);
@@ -1214,7 +1216,7 @@ test("New Batch step 4: the certificate list is downloaded with its own file nam
   await phase(t, 4);
   t.click({ "data-act": "cert-certificate" });
   await settle();
-  assert.deepEqual(t.calls[0], { action: "certificates_export", kind: "certificate", program: "", batch: "" });
+  assert.deepEqual(t.calls[t.calls.length - 1], { action: "certificates_export", kind: "certificate", program: "", batch: "" });
   assert.equal(t.confirms.length, 0, "a download needs no confirmation");
   assert.deepEqual(t.saved.map(s => s.name), ["acti-certificate-2026-12-13.xlsx"]);
   assert.equal(t.toasts[0].text, "The certificate list was downloaded.");
@@ -1231,7 +1233,7 @@ test("New Batch step 4: the membership ID list is a different download with the 
   t.state.certBatch = "153";
   t.click({ "data-act": "cert-membership" });
   await settle();
-  assert.deepEqual(t.calls[0], { action: "certificates_export", kind: "membership", program: "NCB", batch: "153" });
+  assert.deepEqual(t.calls[t.calls.length - 1], { action: "certificates_export", kind: "membership", program: "NCB", batch: "153" });
   assert.deepEqual(t.saved.map(s => s.name), ["acti-membership-2026-12-13.xlsx"]);
   assert.equal(t.toasts[0].text, "The membership ID list was downloaded.");
 });
@@ -1251,4 +1253,70 @@ test("New Batch step 4: a passer without a cert number is shown before anything 
   const html = t.root.innerHTML;
   assert.match(html, /no cert number/);
   assert.match(html, /not left blank in a list that will be printed/);
+});
+
+/* ---------- the link, and the scope of step 4 ---------- */
+
+test("New Batch step 2: a link can be checked and saved instead of a file, and the box is there", async () => {
+  const t = await openIntake();
+  await phase(t, 2);
+  const html = t.root.innerHTML;
+  assert.match(html, /Or paste the link of a Google Sheet/);
+  assert.match(html, /data-input="results-link"/);
+  assert.match(html, /data-act="results-link-check"/);
+  assert.match(html, /data-act="results-link-save"/);
+
+  t.click({ "data-act": "results-link-check" });
+  await settle();
+  assert.equal(t.calls.length, 0, "an empty link sends nothing and says so");
+  assert.match(t.root.innerHTML, /Paste the Google Sheets or Drive link of the results first/);
+});
+
+test("New Batch step 2: a checked link says how many rows, how many passed and how many have a number", async () => {
+  const t = await load({
+    reply: (p) => (p.action === "results_link_check"
+      ? { ok: true, source: { kind: "google-sheet", name: "EXAM RESULTS" }, total: 27, passed: 27, failed: 0, withNumber: 27 }
+      : { ok: true })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.click({ "data-act": "results-link-check" });
+  await settle();
+  assert.equal(t.calls[0].action, "results_link_check");
+  assert.equal(t.calls[0].link, "https://docs.google.com/spreadsheets/d/abc/edit");
+  assert.equal(t.state.linkCheck.total, 27);
+});
+
+test("New Batch step 2: saving from the link asks first and saves with the chosen mode", async () => {
+  const t = await openIntake({ reply: () => ({ ok: true, saved: 27 }) });
+  await phase(t, 2);
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.click({ "data-act": "results-link-save" });
+  await settle();
+  assert.match(t.confirms[0], /^Save the results behind that link to the /);
+  assert.deepEqual(t.calls[0], {
+    action: "results_link_save", link: "https://docs.google.com/spreadsheets/d/abc/edit",
+    program: "", batch: "", mode: "passers"
+  });
+});
+
+test("New Batch step 4: the programs and the batches are lists, not free text, and chosen from the tab", async () => {
+  const t = await openIntake({
+    reply: (p) => (p.action === "certificates_scopes"
+      ? { ok: true, scopes: [
+        { program: "NCB", batch: "153", total: 27, passed: 27, withNumber: 27 },
+        { program: "CBLP", batch: "155", total: 12, passed: 12, withNumber: 0 }
+      ] }
+      : { ok: true })
+  });
+  await phase(t, 4);
+  /* Opening step 4 asks the tab for its program and batch combinations. */
+  assert.ok(t.calls.some(c => c.action === "certificates_scopes"), "step 4 asks who is in the tab");
+  assert.match(t.root.innerHTML, /— choose program —/);
+  assert.match(t.root.innerHTML, /— choose batch —/);
+  assert.match(t.root.innerHTML, /Get the details from step 2/);
+  assert.doesNotMatch(t.root.innerHTML, /placeholder="Program"/, "the program is chosen, not typed");
 });

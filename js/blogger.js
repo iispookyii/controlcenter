@@ -84,6 +84,9 @@ var ACTIBlogger = (function (global) {
     certProgram: "",        // phase 4: the program and the batch of the lists
     certBatch: "",
     cert: null,             // the last certificates_check answer
+    certScopes: null,       // the program and batch combinations the tab has
+    resultsLink: "",        // phase 2: the link to a sheet, instead of an upload
+    linkCheck: null,        // what the link holds
     resultsProgram: "",
     resultsBatch: "",
     resultsMode: "passers",
@@ -732,6 +735,16 @@ var ACTIBlogger = (function (global) {
       lists.map(function (pair) { return sayList(pair[1], pair[0]); }).join("");
   }
 
+  function linkCheckView(r) {
+    if (!r) return "";
+    return '<div class="bl-kv">' + countBadge(r.total, "row(s) behind the link", "badge-info") +
+      countBadge(r.passed, "passed", "badge-success") +
+      countBadge(r.failed, "failed", "badge-error") +
+      countBadge(r.withNumber, "with a cert number", "badge-warning") +
+      "</div>" +
+      '<p class="hint">Read from ' + esc((r.source || {}).name || "the link") + ". Nothing has been written yet.</p>";
+  }
+
   function resultsCard() {
     return '<div class="card"><div class="card-header"><h3>Results</h3>' +
       '<div class="card-actions">' +
@@ -744,6 +757,14 @@ var ACTIBlogger = (function (global) {
       "A student is found by e-mail first, then by name. “Check” writes nothing.</p>" +
       '<div class="bl-inline"><input type="file" id="blResultsFile" data-change="results-file" accept="' + FILE_ACCEPT + '">' +
       fileBadge(state.resultsFile) + "</div>" +
+      '<p class="hint" style="margin-top:10px;">Or paste the link of a Google Sheet (or of a file in Drive), instead of uploading: ' +
+      "the file stays where it is and the results are read from it. The sheet needs an e-mail column and a RESULT, GRADE or CERT. NO. column. " +
+      "Make the link viewable by anyone the workbook can reach.</p>" +
+      '<div class="bl-inline"><input class="bl-input" id="blResultsLink" data-input="results-link" style="min-width:340px;" ' +
+      'value="' + esc(state.resultsLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…">' +
+      '<button class="btn-sm" data-act="results-link-check"' + disabled() + ">Check the link</button>" +
+      '<button class="btn-sm" data-act="results-link-save"' + disabled() + ">Save from the link</button></div>" +
+      linkCheckView(state.linkCheck) +
       '<div class="bl-inline" style="margin-top:8px;">' +
       '<input class="bl-input" id="blResultsProgram" data-input="results-program" value="' + esc(state.resultsProgram) + '" placeholder="Program (when the tab has several)">' +
       '<input class="bl-input" id="blResultsBatch" data-input="results-batch" value="' + esc(state.resultsBatch) + '" placeholder="Batch">' +
@@ -767,6 +788,16 @@ var ACTIBlogger = (function (global) {
         : '<span class="badge badge-success">MATCH</span>') + "</td></tr>";
   }
 
+  function scopeOptions(list, value, kind) {
+    var opts = '<option value="">— choose ' + kind + ' —</option>';
+    (list || []).forEach(function (s) {
+      var hit = kind === "program" ? s.program === value : s.batch === value;
+      opts += '<option value="' + esc(kind === "program" ? s.program : s.batch) + '"' + (hit ? " selected" : "") + ">" +
+        esc(kind === "program" ? s.program : s.batch) + "</option>";
+    });
+    return opts;
+  }
+
   function certView(c) {
     if (!c) return "";
     var rows = c.rows || [];
@@ -777,27 +808,46 @@ var ACTIBlogger = (function (global) {
       countBadge((c.missing || []).length, "no cert number", "badge-error") +
       "</div>" +
       ((c.missing || []).length
-        ? '<p class="hint">A passer without a cert number is not left blank in a list that will be printed. Put the numbers in the tab, or upload the file of passers again.</p>'
+        ? '<p class="hint">A passer without a cert number is not left blank in a list that will be printed. Put the numbers in the tab, or bring the passers in again from the link or the file.</p>'
         : "") +
       (rows.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Name on the certificate</th><th>CERT. NO.</th><th>Name check</th></tr></thead><tbody>' +
         rows.map(certRow).join("") + "</tbody></table></div>" : "");
   }
 
+  function certScopeView() {
+    var list = state.certScopes || [];
+    if (!list.length) return '<p class="hint">The tab has no program and batch yet. Save a list first (step 1), then bring the passers in (step 2).</p>';
+    var programs = [];
+    var batches = [];
+    list.forEach(function (s) {
+      if (s.program && programs.indexOf(s.program) < 0) programs.push(s.program);
+      if (s.batch && batches.indexOf(s.batch) < 0) batches.push(s.batch);
+    });
+    var chosen = list.filter(function (s) {
+      return (!state.certProgram || s.program === state.certProgram) && (!state.certBatch || s.batch === state.certBatch);
+    });
+    return '<div class="bl-inline">' +
+      '<select class="bl-input" data-change="cert-program">' + scopeOptions(programs.map(function (p) { return { program: p }; }), state.certProgram, "program") + "</select>" +
+      '<select class="bl-input" data-change="cert-batch">' + scopeOptions(batches.map(function (b) { return { batch: b }; }), state.certBatch, "batch") + "</select>" +
+      "</div>" +
+      '<p class="hint">' + chosen.map(function (s) {
+        return esc(s.program || "—") + " · " + esc(s.batch || "—") + ": " + s.total + " student(s), " + s.passed + " passed, " + s.withNumber + " with a number.";
+      }).join("<br>") + "</p>";
+  }
+
   function certCard() {
     return '<div class="card"><div class="card-header"><h3>Certificate and membership ID</h3>' +
       '<div class="card-actions">' +
-      '<button class="btn-sm teal" data-act="cert-check"' + disabled() + ">Check the passers</button>" +
+      '<button class="btn-sm" data-act="cert-scopes"' + disabled() + ">Load the programs and batches</button>" +
+      '<button class="btn-sm teal" data-act="cert-check"' + disabled() + ">Get the details from step 2</button>" +
       '<button class="btn-sm" data-act="cert-certificate"' + disabled() + ">Download the certificate list</button>" +
       '<button class="btn-sm" data-act="cert-membership"' + disabled() + ">Download the membership ID list</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">Every passer of the chosen program and batch, taken from the registration sheet. ' +
-      "The certificate list has the name in proper case with the middle initial and the cert number next to it. " +
-      "The membership ID list has four columns in capitals: first name, middle name whole, last name, and the same cert number. " +
-      "A name in the file of passers that does not agree with the registration is shown as it is: nothing is corrected quietly.</p>" +
-      '<div class="bl-inline">' +
-      '<input class="bl-input" id="blCertProgram" data-input="cert-program" value="' + esc(state.certProgram) + '" placeholder="Program">' +
-      '<input class="bl-input" id="blCertBatch" data-input="cert-batch" value="' + esc(state.certBatch) + '" placeholder="Batch">' +
-      "</div>" +
+      '<div class="card-body"><p class="hint">Choose the program and the batch, then press <strong>Get the details from step 2</strong>. ' +
+      "That reads the results saved in step 2 (the CERT. NO. travels with them) and compares the name in the file with the name in the registration sheet. " +
+      "A difference is shown, never corrected. The certificate list is the name in proper case with the middle initial and the number; " +
+      "the membership ID list is four columns in capitals with the whole middle name.</p>" +
+      certScopeView() +
       certView(state.cert) + "</div></div>";
   }
 
@@ -1213,6 +1263,7 @@ var ACTIBlogger = (function (global) {
       state.notice = null;
       paint();
       if (state.tab === "intake" && state.intakeList === null) return intakeLoad();
+      if (state.tab === "intake" && state.phase === 4 && state.certScopes === null) return ACTIONS["cert-scopes"]();
       if (state.tab === "emails" && state.emails === null) return emailsLoad(true);
       if (state.tab === "pages" && state.backups === null) return backupsLoad();
       return null;
@@ -1220,7 +1271,13 @@ var ACTIBlogger = (function (global) {
     refresh: function () { return load(true); },
     back: function () { if (deps.back) deps.back(); },
 
-    phase: function (el) { return goPhase(el.getAttribute("data-phase")); },
+    phase: function (el) {
+      var moved = goPhase(el.getAttribute("data-phase"));
+      /* Step 4 needs to know which programs and batches the tab has, so its two
+         lists are filled from the tab itself and nobody types "153" by hand. */
+      if (state.phase === 4 && state.certScopes === null) return ACTIONS["cert-scopes"]();
+      return moved;
+    },
 
     "gen-run": function (el) {
       var force = el.getAttribute("data-force") === "1";
@@ -1281,9 +1338,35 @@ var ACTIBlogger = (function (global) {
           return afterIntake(res);
         });
     },
+    "cert-scopes": function () {
+      return call({ action: "certificates_scopes" }, { into: "certScopes", quiet: true }).then(function (res) {
+        state.certScopes = (res && res.scopes) || [];
+        paint();
+        return res;
+      });
+    },
     "cert-check": function () {
       return call({ action: "certificates_check", program: state.certProgram, batch: state.certBatch },
-        { into: "cert", toast: "The passers were read. Nothing was written." });
+        { into: "cert", toast: "The details were read from step 2. Nothing was written." });
+    },
+    "results-link-check": function () {
+      if (!state.resultsLink) {
+        state.notice = { text: "Paste the Google Sheets or Drive link of the results first.", error: true };
+        paint();
+        return null;
+      }
+      return call({ action: "results_link_check", link: state.resultsLink }, { into: "linkCheck", quiet: true });
+    },
+    "results-link-save": function () {
+      if (!state.resultsLink) {
+        state.notice = { text: "Paste the Google Sheets or Drive link of the results first.", error: true };
+        paint();
+        return null;
+      }
+      var tab = (state.data && state.data.intakeTab) || "FOR POSTER (THIS WEEK)";
+      if (!ask("Save the results behind that link to the " + tab + " tab of the workbook?")) return null;
+      return call({ action: "results_link_save", link: state.resultsLink, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode },
+        { into: "results", toast: "The results were saved from the link." }).then(afterIntake);
     },
     "cert-certificate": function () {
       return call({ action: "certificates_export", kind: "certificate", program: state.certProgram, batch: state.certBatch },
@@ -1591,8 +1674,9 @@ var ACTIBlogger = (function (global) {
     "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); },
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
-    "cert-program": function (el) { state.certProgram = String(el.value || ""); },
-    "cert-batch": function (el) { state.certBatch = String(el.value || ""); },
+    "cert-program": function (el) { state.certProgram = String(el.value || ""); state.cert = null; },
+    "cert-batch": function (el) { state.certBatch = String(el.value || ""); state.cert = null; },
+    "results-link": function (el) { state.resultsLink = String(el.value || ""); state.linkCheck = null; },
     "email-name": function (el) { state.emailName = String(el.value || ""); },
     "email-grade": function (el) { state.emailGrade = String(el.value || ""); },
     "email-examdate": function (el) { state.emailExamDate = String(el.value || ""); },

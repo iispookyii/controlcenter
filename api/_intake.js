@@ -737,6 +737,20 @@ function nameDiscrepancy(reg, upload) {
   return parts.filter(Boolean);
 }
 
+/* Rows of cells -> the text of a CSV file. The results of a linked workbook
+   are turned into the same CSV an uploaded file would have been, so both paths
+   run the same code from there on. */
+function csvCell(value) {
+  const raw = text(value);
+  return /[",\r\n]/.test(raw) ? `"${raw.replace(/"/g, '""')}"` : raw;
+}
+
+function toCsv(headers, rows) {
+  const lines = [Array.isArray(headers) ? headers : []];
+  for (const row of rows || []) lines.push(Array.isArray(row) ? row : []);
+  return lines.map(line => line.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
 module.exports = {
   DEFAULT_REGISTRATION_SHEET_ID,
   INTAKE_TAB,
@@ -786,5 +800,7 @@ module.exports = {
   membershipName,
   nameCompare,
   initialAgrees,
-  nameDiscrepancy
+  nameDiscrepancy,
+  toCsv,
+  csvCell
 };
