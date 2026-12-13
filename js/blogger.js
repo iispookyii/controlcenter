@@ -839,7 +839,7 @@ var ACTIBlogger = (function (global) {
     var remaining = stats ? Math.max(0, stats.withoutPage - held) : Math.max(0, total - made);
     var canPrepare = Boolean(scope.program && scope.batch && datesConfirmed && remaining > 0);
     var datePanel = dateRow
-      ? '<div class="card bl-date-gate"><div class="card-header"><h4>Step 1 · confirm membership validity dates</h4><span class="badge ' + (datesConfirmed ? "badge-success" : "badge-warning") + '">' +
+      ? '<div class="card bl-date-gate"><div class="card-header"><h4>Confirm membership validity dates</h4><span class="badge ' + (datesConfirmed ? "badge-success" : "badge-warning") + '">' +
         (datesConfirmed ? "DATES SAVED" : "REQUIRED BEFORE BLOGGER PAGES") + '</span></div><div class="card-body">' +
         '<p class="hint">' + esc(dateRow.program) + " · " + esc(dateRow.batch) + ". These dates are written to BLOG DATES before page creation.</p>" +
         '<div class="bl-row"><label class="bl-field"><span>SINCE</span><input class="bl-input" id="blIntakeDateSince" type="date" data-input="intake-date-since" value="' + esc(since) + '"></label>' +
@@ -848,7 +848,7 @@ var ACTIBlogger = (function (global) {
         '<p class="bl-muted">' + (datesConfirmed ? "Dates are saved. You can continue to the Blogger page step." : "Save or confirm these batch dates before making pages.") + "</p></div></div>"
       : '<div class="concerns-notice error">No matching BLOG DATES row was found for ' + esc(scope.program || "this program") + " · " + esc(scope.batch || "this batch") +
         ". Add the batch’s membership dates under Setup → Update Dates first.</div>";
-    return datePanel + '<div class="card bl-confirm"><div class="card-header"><h3>Step 2 · Blogger pages and QR codes</h3>' +
+    return datePanel + '<div class="card bl-confirm"><div class="card-header"><h3>Blogger pages and QR codes</h3>' +
       '<div class="card-actions"><button class="btn-sm teal" data-act="intake-prepare-pages"' + (canPrepare ? "" : " disabled") + '>' +
       (remaining ? "Make Blogger pages + QR" : (held ? "Consent holds" : "All pages made")) + "</button></div></div>" +
       '<div class="card-body"><div class="bl-kv"><span class="badge badge-info">' + total + " students in this batch</span>" +
@@ -902,7 +902,7 @@ var ACTIBlogger = (function (global) {
   var PHASE_STEPS = {
     1: ["Check the student list", "Save it to For Poster", "Confirm dates, then create pages", "QR is saved automatically"],
     2: ["Choose the results file or link", "Preview and check the results", "Save results to the batch", "Preview, then send e-mails if needed"],
-    3: ["Review pages and missing details", "Find posters and save missing links", "Preview the Blogger changes", "Confirm the update; publish only if ready"],
+    3: ["Review results and read the page list", "Check poster links and save anything missing", "Preview, then update Blogger (publish only if ready)"],
     4: ["Check the batch and certificate numbers", "Download the certificate list", "Download the membership ID list"]
   };
   var FILE_ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -2474,9 +2474,9 @@ var ACTIBlogger = (function (global) {
      "The results of this batch" is not here at all: Phase 2 shows it, and a
      third copy on the screen of the pages was the first thing nobody read. */
   var PHASE3_SLIDES = [
-    ["p3-pages", "The pages", "what is left to write, and who has no page yet"],
-    ["p3-posters", "The posters", "the Drive folder, and who is still without one"],
-    ["p3-update", "Update Blogger", "the preview, then the pages themselves"]
+    ["p3-pages", "Step 1 · The pages", "review results and read the page list"],
+    ["p3-posters", "Step 2 · The posters", "check poster links and save anything missing"],
+    ["p3-update", "Step 3 · Update Blogger", "preview the changes, then update"]
   ];
 
   function phaseThree() {
@@ -2498,16 +2498,16 @@ var ACTIBlogger = (function (global) {
        that starts shut hides the press somebody came for, and a press they
        cannot see is a press they will not make. The fold is remembered once
        they use it, so the screen they arranged is the screen that comes back. */
-    return slide("p3-pages", "The pages", pagesSummary,
+    return slide("p3-pages", "Step 1 · The pages", pagesSummary,
         resultsViewCard("The results of this batch",
           "Read from the tab, the way Phase 2 saved them: who passed, who failed, and the link they came from. " +
           "Nothing is written here — the presses below are what write.") +
         noPagesCard() + bloggerDetailsCard(), "", true) +
-      slide("p3-posters", "The posters", postersSummary,
+      slide("p3-posters", "Step 2 · The posters", postersSummary,
         posterFinderCard() + posterCardHolder() +
         '<p class="hint">Anyone the scan does not find is on <strong>No poster</strong>, the tab above: ' +
         "paste the Drive link of their poster there and press Save.</p>", "", true) +
-      slide("p3-update", "Update Blogger",
+      slide("p3-update", "Step 3 · Update Blogger",
         (state.blogger && state.blogger.counts)
           ? (state.blogger.counts.create + state.blogger.counts.update) + " page(s) to write"
           : "the preview, then the pages",

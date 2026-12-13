@@ -1161,9 +1161,12 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.deepEqual(t.calls.map(c => c.action).sort(), ["blogger_details", "blogger_no_pages", "posters_blanks"],
     "moving to phase 3 reads the values and the list, and nothing else");
   const three = t.root.innerHTML;
-  assert.match(three, /Update Blogger/);
-  assert.match(three, /Find posters and save missing links/);
-  assert.match(three, /Preview the Blogger changes/);
+  assert.match(three, /Step 1 · The pages/);
+  assert.match(three, /Step 2 · The posters/);
+  assert.match(three, /Step 3 · Update Blogger/);
+  assert.match(three, /Review results and read the page list/);
+  assert.match(three, /Check poster links and save anything missing/);
+  assert.match(three, /Preview, then update Blogger/);
   /* The two ticks change what a run writes, so they are shown once a preview
      has named what it writes — not above a button that is still disabled. */
   assert.doesNotMatch(three, /delete the page of a student who failed/);
@@ -1819,7 +1822,9 @@ test("Phase 1 shows the date gate and page-preparation button in Blogger Pages a
   };
   t.click({ "data-act": "phase1-pane", "data-pane": "pages" });
   t.api._test.paint();
-  assert.match(t.root.innerHTML, /Step 1 · confirm membership validity dates/);
+  assert.match(t.root.innerHTML, /Confirm membership validity dates/);
+  assert.doesNotMatch(t.root.innerHTML, /Step 2 · Blogger pages and QR codes/);
+  assert.match(t.root.innerHTML, /Blogger pages and QR codes/);
   assert.match(t.root.innerHTML, /Save\/confirm dates/);
   assert.match(t.root.innerHTML, /Make Blogger pages \+ QR/);
   assert.match(t.root.innerHTML, /2 students in this batch/);
