@@ -432,7 +432,11 @@ const REAUTH_HINT =
   "Google access has expired or was revoked. Run /api/google/connect?key=<CRON_SECRET> again " +
   "and update GOOGLE_OAUTH_REFRESH_TOKEN.";
 
-/* The OAuth web client + the refresh token minted by /api/google/connect */
+/* The OAuth web client + the refresh token minted by /api/google/connect.
+   THIS IS THE STUDENT CONCERNS PATH. Moving Blogger to another Cloud project
+   must never change these three values: a refresh token is bound to the client
+   that minted it, so swapping them under Concerns turns every notice into
+   invalid_grant. */
 function oauthClient() {
   const clientId = String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
   const clientSecret = String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
@@ -440,9 +444,23 @@ function oauthClient() {
   return clientId && clientSecret && refreshToken ? { clientId, clientSecret, refreshToken } : null;
 }
 
-/* "oauth" | "service-account" | "none" */
-function gmailMode() {
-  if (oauthClient()) return "oauth";
+/* Blogger Automation may run on its OWN OAuth client, so that migrating that
+   module to another Cloud project leaves the Concerns values untouched. When
+   the BLOGGER_OAUTH_* trio is absent this returns the shared client and every
+   caller behaves exactly as it did before. */
+function bloggerClient() {
+  const clientId = String(process.env.BLOGGER_OAUTH_CLIENT_ID || "").trim();
+  const clientSecret = String(process.env.BLOGGER_OAUTH_CLIENT_SECRET || "").trim();
+  const refreshToken = String(process.env.BLOGGER_OAUTH_REFRESH_TOKEN || "").trim();
+  if (clientId && clientSecret && refreshToken) return { clientId, clientSecret, refreshToken };
+  return oauthClient();
+}
+
+/* "oauth" | "service-account" | "none". `client` is undefined for the shared
+   client (Concerns) and bloggerClient() for the automation module. */
+function gmailMode(client) {
+  const c = client === undefined ? oauthClient() : client;
+  if (c) return "oauth";
   if (isConfigured() && senderEmail()) return "service-account";
   return "none";
 }
@@ -469,11 +487,12 @@ async function httpRequest(url, options) {
 }
 
 /* Access token of the authorized user (management@actinst.com) */
-async function getUserAccessToken(force) {
-  const oauth = oauthClient();
+async function getUserAccessToken(force, client) {
+  const oauth = client === undefined ? oauthClient() : client;
   if (!oauth) {
     throw new GmailNotConfiguredError(
-      "Google OAuth is not configured (GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REFRESH_TOKEN)."
+      "Google OAuth is not configured (GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, " +
+      "GOOGLE_OAUTH_REFRESH_TOKEN — or their BLOGGER_OAUTH_* counterparts for Bloggger Automation)."
     );
   }
   const key = userTokenKey(oauth);
@@ -494,7 +513,11 @@ async function getUserAccessToken(force) {
   if (!res.ok || !data.access_token) {
     userTokens.delete(key);
     if (data.error === "invalid_client") {
-      throw googleError("Google sign-in (check GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET)", res.status, data);
+      throw googleError(
+        "Google sign-in (check GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET — or " +
+        "BLOGGER_OAUTH_CLIENT_ID / BLOGGER_OAUTH_CLIENT_SECRET when Blogger runs on its own client " +
+        "— and that the refresh token was minted by that same client)",
+        res.status, data);
     }
     if (data.error === "invalid_grant" || res.status === 401) throw new GmailReauthRequired(REAUTH_HINT);
     if (data.error === "unauthorized_client") {
@@ -524,10 +547,10 @@ async function getUserAccessToken(force) {
 
 /* The scopes the current access token was granted, or [] when Google did not
    say (then nothing may be concluded from it). */
-async function userTokenScopes(force) {
-  const token = await getUserAccessToken(force);
-  const oauth = oauthClient();
+async function userTokenScopes(force, client) {
+  const oauth = client === undefined ? oauthClient() : client;
   if (!oauth) return [];
+  const token = await getUserAccessToken(force, oauth);
   const cached = userTokens.get(userTokenKey(oauth));
   return cached && Array.isArray(cached.scopes) ? cached.scopes : [];
 }
@@ -545,9 +568,10 @@ async function authorizedUser(key, token) {
 }
 
 /* Sends as the authorized user ("me"). From: stays GOOGLE_SENDER_EMAIL. */
-async function gmailSendAsUser(raw, sender) {
-  const key = userTokenKey(oauthClient());
-  let token = await getUserAccessToken(false);
+async function gmailSendAsUser(raw, sender, client) {
+  const oauth = client === undefined ? oauthClient() : client;
+  const key = userTokenKey(oauth);
+  let token = await getUserAccessToken(false, oauth);
   let result = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     result = await httpRequest(`${API_BASE}/gmail/v1/users/me/messages/send`, {
@@ -556,7 +580,7 @@ async function gmailSendAsUser(raw, sender) {
       body: JSON.stringify({ raw })
     });
     if (result.status !== 401) break;
-    if (attempt === 0) { token = await getUserAccessToken(true); continue; } // expired early: refresh once
+    if (attempt === 0) { token = await getUserAccessToken(true, oauth); continue; } // expired early: refresh once
     throw new GmailReauthRequired(REAUTH_HINT);
   }
   if (!result.ok) throw googleError("/gmail/v1/users/me/messages/send", result.status, result.data);
@@ -581,11 +605,15 @@ async function gmailSendAsServiceAccount(raw, sender) {
   return { id: data.id };
 }
 
-/* raw: the whole MIME message, base64url encoded */
-async function gmailSend(raw) {
+/* raw: the whole MIME message, base64url encoded.
+   `client` is undefined for the shared (Concerns) client and bloggerClient()
+   for Blogger Automation, which lets the two modules run on different OAuth
+   projects without touching each other. */
+async function gmailSend(raw, client) {
   const sender = senderEmail();
   if (!sender) throw new GmailNotConfiguredError("GOOGLE_SENDER_EMAIL is not set");
-  const primary = gmailMode();
+  const oauth = client === undefined ? oauthClient() : client;
+  const primary = gmailMode(oauth);
   if (primary === "none") {
     throw new GmailNotConfiguredError(
       "Gmail is not configured: set GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET and " +
@@ -593,7 +621,7 @@ async function gmailSend(raw) {
     );
   }
   try {
-    return primary === "oauth" ? await gmailSendAsUser(raw, sender) : await gmailSendAsServiceAccount(raw, sender);
+    return primary === "oauth" ? await gmailSendAsUser(raw, sender, oauth) : await gmailSendAsServiceAccount(raw, sender);
   } catch (e) {
     // "unauthorized_client": Google does not let this OAuth client get a token
     // at all. The service account (domain-wide delegation), when it is
@@ -621,6 +649,7 @@ module.exports = {
   isConfigured,
   senderEmail,
   oauthClient,
+  bloggerClient,
   gmailMode,
   getAccessToken,
   getUserAccessToken,

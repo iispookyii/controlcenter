@@ -148,8 +148,15 @@ function connect(req, res, url) {
   if (!key) return json(res, 404, { error: "Not found" });
   if (!same(url.searchParams.get("key"), key)) return json(res, 401, { error: "Unauthorized" });
 
-  const clientId = String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
-  const clientSecret = String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
+  /* The consent screen must name the client that will later exchange the code.
+     Blogger Automation may own a separate client (BLOGGER_OAUTH_*), and this
+     link is the one that mints ITS token, so use that client when it exists.
+     The shared GOOGLE_OAUTH_* values stay untouched for Student Concerns. */
+  const bloggerId = String(process.env.BLOGGER_OAUTH_CLIENT_ID || "").trim();
+  const bloggerSecret = String(process.env.BLOGGER_OAUTH_CLIENT_SECRET || "").trim();
+  const ownClient = bloggerId && bloggerSecret;
+  const clientId = ownClient ? bloggerId : String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
+  const clientSecret = ownClient ? bloggerSecret : String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
   if (!clientId || !clientSecret) {
     return json(res, 503, {
       error: "The Google OAuth client is not configured",
@@ -208,8 +215,9 @@ async function callback(req, res, url) {
     body: new URLSearchParams({
       grant_type: "authorization_code",
       code,
-      client_id: String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim(),
-      client_secret: String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim(),
+      /* Same client that produced the consent request — see connect(). */
+      client_id: String(process.env.BLOGGER_OAUTH_CLIENT_ID || process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim(),
+      client_secret: String(process.env.BLOGGER_OAUTH_CLIENT_SECRET || process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim(),
       redirect_uri: payload.r   // exactly the URI used in the consent request
     }).toString()
   });

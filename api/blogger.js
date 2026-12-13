@@ -312,11 +312,11 @@ function driveOps(token) {
 
 const OPS = {
   sheets: {
-    user: () => sheetsOps(() => google.getUserAccessToken(false)),
+    user: () => sheetsOps(() => google.getUserAccessToken(false, google.bloggerClient())),
     "service-account": () => sheetsOps(() => google.getAccessToken([google.SCOPES.sheets]))
   },
   drive: {
-    user: () => driveOps(() => google.getUserAccessToken(false)),
+    user: () => driveOps(() => google.getUserAccessToken(false, google.bloggerClient())),
     "service-account": () => driveOps(() => google.getAccessToken([google.SCOPES.drive]))
   }
 };
@@ -346,7 +346,7 @@ function fallbackIdentity() {
 
 async function via(kind, op, ...args) {
   const can = [];
-  if (google.oauthClient()) can.push("user");
+  if (google.bloggerClient()) can.push("user");
   if (fallbackIdentity() === "service-account") can.push("service-account");
   if (!can.length) {
     throw lib.fail("not_configured", serviceAccountAllowed()
@@ -373,7 +373,7 @@ async function via(kind, op, ...args) {
 
 function who(kind) {
   if (identity[kind] === "service-account") return `the service account ${serviceAccountEmail() || "(not configured)"}`;
-  if (identity[kind] === "user" || google.oauthClient()) return "the connected Google account (management@actinst.com)";
+  if (identity[kind] === "user" || google.bloggerClient()) return "the connected Google account (management@actinst.com)";
   return fallbackIdentity() === "service-account" ? `the service account ${serviceAccountEmail() || "(not configured)"}` : "management@actinst.com";
 }
 
@@ -456,7 +456,7 @@ function bloggerError(e) {
 
 /* The Blogger API only works with a user token: a service account has no blog. */
 async function bloggerCall(path, options = {}) {
-  if (!google.oauthClient()) {
+  if (!google.bloggerClient()) {
     const error = lib.fail("blogger_not_connected",
       "Blogger is not connected yet. Open /api/google/connect?key=<CRON_SECRET>, sign in as management@actinst.com, " +
       "and put the new refresh token in Vercel as GOOGLE_OAUTH_REFRESH_TOKEN.", 503);
@@ -464,7 +464,7 @@ async function bloggerCall(path, options = {}) {
     throw error;
   }
   const fresh = async (force) => {
-    try { return await google.getUserAccessToken(force); }
+    try { return await google.getUserAccessToken(force, google.bloggerClient()); }
     catch (e) { throw bloggerError(e); }
   };
   let token = await fresh(false);
@@ -646,9 +646,9 @@ function overview(wb) {
     registrationSheetId: registrationSheetId(),
     intakeTab: intake.INTAKE_TAB,
     google: {
-      sheets: identity.sheets || (google.oauthClient() ? "user" : fallbackIdentity()),
-      drive: identity.drive || (google.oauthClient() ? "user" : fallbackIdentity()),
-      blogger: google.oauthClient() ? "user" : "none",
+      sheets: identity.sheets || (google.bloggerClient() ? "user" : fallbackIdentity()),
+      drive: identity.drive || (google.bloggerClient() ? "user" : fallbackIdentity()),
+      blogger: google.bloggerClient() ? "user" : "none",
       serviceAccount: serviceAccountEmail(),
       serviceAccountAllowed: serviceAccountAllowed()
     },
@@ -2311,9 +2311,11 @@ async function sendResultEmails(body, user) {
     let status = "SENT";
     let error = "";
     try {
+      /* The result e-mails belong to this module, so they go out through the
+         Blogger client - not the shared one Student Concerns uses. */
       await google.gmailSend(base64url(resultMime({
         from: from.email, fromName: from.name, to: s.email, subject: s.subject, text: s.body, replyTo: from.replyTo
-      })));
+      })), google.bloggerClient());
       sent++;
     } catch (e) {
       error = mailErrorText(e);
@@ -2913,7 +2915,7 @@ async function pageRestore(body, user) {
    refusal: an all-refused 403 looks identical whether the token is send-only
    or has no Gmail scope at all. */
 async function gmailState(token) {
-  const granted = await google.userTokenScopes(false).catch(() => []);
+  const granted = await google.userTokenScopes(false, google.bloggerClient()).catch(() => []);
   const hasSend = granted.length === 0 || granted.includes(google.SCOPES.gmail);
   if (!hasSend) {
     return { ok: false, code: "gmail_forbidden", error: "The token has no gmail.send scope: open /api/google/connect?key=<CRON_SECRET>, sign in as management@actinst.com, then update GOOGLE_OAUTH_REFRESH_TOKEN in Vercel." };
@@ -2974,7 +2976,7 @@ async function connectionCheck() {
     out.blogger = { ok: true, name: lib.text(blog.name), url: lib.text(blog.url), pages: Number(blog.pages && blog.pages.totalItems) || 0 };
   } catch (e) { out.blogger = { ok: false, error: e.message, code: e.code || "" }; }
   try {
-    const token = await google.getUserAccessToken(false);
+    const token = await google.getUserAccessToken(false, google.bloggerClient());
     out.gmail = await gmailState(token);
   } catch (e) {
     const code = e && e.code ? e.code : e && (e.status === 401 || e.status === 403) ? "gmail_forbidden" : "";
