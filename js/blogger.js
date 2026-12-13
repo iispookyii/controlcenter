@@ -134,8 +134,9 @@ var ACTIBlogger = (function (global) {
     /* Phase 3, the values of the passers before an update: grade, password,
        poster link, and what the page says now. */
     bloggerDetails: null,
+    showAllFields: false,
     bloggerDetailsLoading: false,
-    posterBlanks: [],
+    posterBlanks: null,      // null = not read yet; the pane reads it when it opens
     posterBlanksLoaded: false,
     phaseThreePane: "work",
     bloggerDeleteFailed: false,
@@ -1407,10 +1408,10 @@ var ACTIBlogger = (function (global) {
       countBadge(c.skip, "skipped", "badge-warning") + "</div>" +
       (s ? '<div class="bl-kv">' + countBadge(s.created, "created", "badge-success") + countBadge(s.updated, "updated", "badge-success") +
         countBadge(s.unchanged, "unchanged") + countBadge(s.deleted, "deleted", "badge-error") + countBadge(s.errors, "error(s)", "badge-error") + "</div>" : "") +
-      /* What the run would write on each page, before it writes: the number,
-         the grade, the password and the picture. A count of "27 to update"
-         says nothing about the numbers that are about to change. */
-      previewFieldsView(r) +
+      /* The values are NOT repeated here: the card "What will change on the
+         pages" above is the one place where every field is read beside what
+         the page has now. Two lists of the same numbers, one under the other,
+         only made the screen long. */
       (items.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Result</th><th>What</th><th>Page</th><th>Notes</th></tr></thead><tbody>' +
         items.map(function (x) {
           return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email) + "</div></td>" +
@@ -1419,101 +1420,82 @@ var ACTIBlogger = (function (global) {
         }).join("") + "</tbody></table></div>" : "");
   }
 
-  /* The values a run would put on the pages of the batch, grouped by the
-     wording of the page itself. Read-only: this is a preview. */
-  function previewFieldsView(r) {
-    var list = r.fields || [];
-    if (!list.length) return "";
-    var byRow = {};
-    (r.items || []).forEach(function (x) { byRow[x.row] = x; });
-    var rows = list.map(function (f) {
-      var item = byRow[f.row] || {};
-      return '<tr><td><div class="bl-main">' + esc(item.fullName || ("row " + f.row)) + '</div><div class="bl-sub">' + esc(item.email || "") + "</div></td>" +
-        '<td><div class="bl-inline">' + (f.list || []).map(function (v) {
-          return '<span class="bl-field-note"><span>' + esc(v.label) + '</span><strong>' + esc(v.value) + '</strong></span>';
-        }).join("") + "</div></td></tr>";
-    }).join("");
-    return '<div class="bl-subhead"><h4>What would be written on the pages (' + list.length + ")</h4></div>" +
-      '<p class="hint">The number, the grade, the password and the picture of each page, and the dates of the batch. ' +
-      "Nothing is written until <strong>Update Blogger</strong> is pressed.</p>" +
-      '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Would be written</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
+  /* Every passer of the batch with every field the run would write, beside
+     what the page says now. The table is quiet on purpose: one short line per
+     field, and only the fields left to write until "Show all fields" is
+     pressed. A page with two fields to write does not need nine lines. */
+  function shortPicture(value) {
+    if (!value) return "";
+    var m = /\/d\/([A-Za-z0-9_-]+)/.exec(value);
+    return m ? "the file " + m[1].slice(0, 8) + "…" : "a picture";
   }
 
-  /* Every passer of the batch with every field the run would write, beside
-     what the page says now: the name, the program, the membership number, the
-     grade, the password, the picture, SINCE, VALID UNTIL and DATE OF
-     MEMBERSHIP. A page that has the picture but not the grade is not done, and
-     this card is where that is seen. Read-only. */
-  var PAGE_FIELDS = [
-    ["name", "NAME"], ["program", "PROGRAM"], ["membershipNo", "MEMBERSHIP NO."],
-    ["finalGrade", "FINAL GRADE"], ["password", "PASSWORD"], ["picture", "PICTURE"],
-    ["since", "SINCE"], ["validUntil", "VALID UNTIL"], ["dateOfMembership", "DATE OF MEMBERSHIP"]
-  ];
-
-  function shortValue(key, value) {
-    if (key === "picture") {
-      if (!value) return "";
-      var m = /\/d\/([A-Za-z0-9_-]+)/.exec(value);
-      return m ? "the file " + m[1].slice(0, 8) + "…" : "a picture";
-    }
-    return value;
+  function fieldValue(f) {
+    return f.key === "picture" ? shortPicture(f.value) : f.value;
   }
 
   function bloggerDetailsCard() {
     var d = state.bloggerDetails;
     var head = '<div class="card"><div class="card-header"><h3>What will change on the pages</h3>' +
       '<div class="card-actions">' +
+      (d ? '<button class="btn-sm" data-act="blogger-details-all"' + disabled() + ">" +
+        (state.showAllFields ? "Show only what is left" : "Show all fields") + "</button>" : "") +
       '<button class="btn-sm teal" data-act="blogger-details"' + disabled() + ">" +
       (state.bloggerDetailsLoading ? "Reading…" : "Read the values") + "</button>" +
       "</div></div>";
     if (!d) {
-      return head + '<div class="card-body"><p class="hint">Every passer of the batch, with <strong>all</strong> the fields the run would write — ' +
-        "name, program, membership number, final grade, password, picture, SINCE, VALID UNTIL and DATE OF MEMBERSHIP — and what " +
-        "the page says now beside each one. Press <strong>Read the values</strong>: nothing is written here.</p></div></div>";
+      return head + '<div class="card-body"><p class="hint">Every passer of the batch, with the fields the run would write — ' +
+        "name, program, membership number, final grade, password, picture, SINCE, VALID UNTIL and DATE OF MEMBERSHIP — " +
+        "and what the page says now beside each one. Nothing is written here.</p></div></div>";
     }
     var rows = d.rows || [];
     var body = rows.map(function (r) {
-      /* One chip per field: what is left to write is said in dark, what is
-         already right is said in grey with the word "same". */
-      var chips = (r.fields || []).map(function (f) {
-        var show = shortValue(f.key, f.value);
-        if (!show) {
-          return '<span class="bl-field-note bl-field-skip"><span>' + esc(f.label) + '</span><strong>—</strong></span>';
+      var shown = (r.fields || []).filter(function (f) { return state.showAllFields || f.changed; });
+      var lines = shown.map(function (f) {
+        var value = fieldValue(f);
+        if (!value) {
+          return '<div class="bl-fline bl-fline-off"><span class="bl-fname">' + esc(f.label) +
+            '</span><span class="bl-fval">—</span></div>';
         }
-        var mark = f.changed
-          ? '<span class="bl-field-note bl-field-todo"><span>' + esc(f.label) + '</span><strong>' + esc(show) + "</strong></span>"
-          : '<span class="bl-field-note bl-field-same"><span>' + esc(f.label) + '</span><strong>' + esc(show) + "</strong>" +
-            (f.now ? "" : "") + "</span>";
-        var now = f.changed && f.now ? '<div class="bl-sub">now: ' + esc(shortValue(f.key, f.now)) + "</div>" : "";
-        return mark + now;
+        var note = "";
+        if (f.changed) {
+          if (f.now && f.now !== f.value) {
+            note = '<span class="bl-fnow">now: ' + esc(f.key === "picture" ? shortPicture(f.now) : f.now) + "</span>";
+          }
+        } else {
+          note = '<span class="bl-fsame">same</span>';
+        }
+        var open = f.key === "picture" && f.value
+          ? ' <a class="bl-link" href="' + esc(f.value) + '" target="_blank" rel="noopener noreferrer">open</a>' : "";
+        return '<div class="bl-fline' + (f.changed ? " bl-fline-todo" : " bl-fline-same") + '">' +
+          '<span class="bl-fname">' + esc(f.label) + '</span>' +
+          '<span class="bl-fval">' + esc(value) + open + "</span>" + note + "</div>";
       }).join("");
       var status = !r.pageId
-        ? '<span class="badge badge-info">no page yet — all fields are new</span>'
-        : (r.changeCount ? '<span class="badge badge-warning">' + r.changeCount + " to write</span>"
+        ? '<span class="badge badge-info">new page</span>'
+        : (r.changeCount ? '<span class="badge badge-warning">' + r.changeCount + " left</span>"
           : '<span class="badge badge-success">up to date</span>');
-      var picture = r.fields && r.fields.filter ? r.fields.filter(function (f) { return f.key === "picture"; })[0] : null;
-      var poster = picture && picture.now
-        ? '<div class="bl-sub"><a class="bl-link" href="' + esc(picture.value || picture.now) + '" target="_blank" rel="noopener noreferrer">open the poster</a></div>'
-        : "";
-      return '<tr><td><div class="bl-main">' + esc(r.fullName || ("row " + r.row)) + '</div><div class="bl-sub">' + esc(r.email) +
-        " · row " + r.row + "</div>" + poster + "</td>" +
-        "<td>" + esc(r.program || "—") + '<div class="bl-sub">' + esc(r.batch ? "Batch " + r.batch : "") + "</div></td>" +
-        "<td>" + status + "</td><td><div class=\"bl-inline\">" + chips + "</div></td></tr>";
+      return '<tr><td class="bl-who"><div class="bl-main">' + esc(r.fullName || ("row " + r.row)) + "</div>" +
+        '<div class="bl-sub">' + esc(r.email) + " · row " + r.row + "</div>" +
+        '<div class="bl-sub">' + esc(r.program || "—") + (r.batch ? " · Batch " + esc(r.batch) : "") +
+        (r.url ? ' · <a class="bl-link" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">the page</a>' : "") +
+        "</div></td><td>" + status + "</td><td>" +
+        (lines || '<div class="bl-fline bl-fline-same"><span class="bl-fname">—</span>' +
+          '<span class="bl-fval">nothing to write</span></div>') +
+        "</td></tr>";
     }).join("");
     return head + '<div class="card-body">' +
-      '<p class="hint">Every field the run would write, with what the page says now beside it. ' +
-      "Nothing here is written: the page changes only when <strong>Update Blogger</strong> is pressed.</p>" +
       '<div class="bl-kv">' +
       countBadge(d.total, "passer(s)", "badge-info") +
       countBadge(d.toUpdate, "with something to write", d.toUpdate ? "badge-warning" : "badge-success") +
       countBadge(d.ready, "already up to date", "badge-success") +
       "</div>" +
+      '<p class="hint" style="margin:6px 0 10px;">Only the fields left to write are shown; ' +
+      "<strong>Show all fields</strong> adds the ones already right. Nothing is written here.</p>" +
       (rows.length
-        ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program / batch</th><th>State</th>' +
-          "<th>Every field the page gets</th></tr></thead><tbody>" + body + "</tbody></table></div>"
+        ? '<div class="bl-wrap"><table class="bl-table bl-what"><thead><tr><th>Student</th>' +
+          "<th>State</th><th>Fields to write</th></tr></thead><tbody>" + body + "</tbody></table></div>"
         : '<p class="hint">No passer is in this program and batch yet. Save the results in Phase 2 first.</p>') +
-      '<p class="hint" style="margin-top:8px;">A field in <strong>dark</strong> is what is left to write; a field marked ' +
-      "<em>same</em> is already right on the page. A field with no value is not on this batch yet.</p>" +
       "</div></div>";
   }
 
@@ -1553,9 +1535,9 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm teal" data-act="posters-scan"' + disabled() + ">Scan the folder</button>" +
       (r && (r.matches || []).length ? '<button class="btn-sm" data-act="posters-save"' + disabled() + ">Save the poster links</button>" : "") +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">Choose the program and the batch, then paste the <strong>link of the Drive folder</strong> ' +
-      "of that program — every program has its own folder. Every passer is looked for by the name on the file, " +
-      "and the ones the scan does not find land in <strong>Walang poster</strong> above.</p>" +
+      '<div class="card-body"><p class="hint">One folder per program: paste the <strong>link of the Drive folder</strong> of this one. ' +
+      "Each file is matched to a passer <strong>by the name on the file</strong>; anyone the scan does not find lands in " +
+      "<strong>No poster</strong> above.</p>" +
       helpMore("How a poster is found, and who is named when it is not", [
         "<code>CASTRO.png</code>, <code>MABELLE.png</code> and <code>CASTRO MABELLE.png</code> all find Mabelle Princess Castro.",
         "A poster uploaded again is the newer file of that name.",
@@ -1582,7 +1564,7 @@ var ACTIBlogger = (function (global) {
      the work itself: nothing has to be typed here. */
   function posterBlanksView() {
     var list = state.posterBlanks;
-    var head = '<div class="card"><div class="card-header"><h3>Walang poster</h3>' +
+    var head = '<div class="card"><div class="card-header"><h3>No poster</h3>' +
       '<div class="card-actions">' +
       '<button class="btn-sm teal" data-act="posters-blanks"' + disabled() + '>' +
       (state.posterBlanksLoading ? "Reading…" : "Read the list") + "</button>" +
@@ -1714,16 +1696,21 @@ var ACTIBlogger = (function (global) {
   }
 
   function bloggerCard() {
+    /* Two buttons where the work happens, and the three that are pressed once
+       a batch — a strip of five equal buttons made nobody read any of them. */
     return '<div class="card"><div class="card-header"><h3>Update Blogger</h3>' +
       '<div class="card-actions">' +
-      '<button class="btn-sm" data-act="blogger-prepare"' + disabled() + ">Prepare the pages (draft)</button>" +
-      '<button class="btn-sm teal" data-act="blogger-preview"' + disabled() + ">Preview</button>" +
-      '<button class="btn-sm" data-act="blogger-run"' + disabled() + ">Update Blogger</button>" +
-      '<button class="btn-sm" data-act="blogger-publish"' + disabled() + ">Publish the drafts</button>" +
-      '<button class="btn-sm" data-act="connection-check"' + disabled() + ">Check the Google connection</button>" +
+      '<button class="btn-sm" data-act="blogger-preview"' + disabled() + ">Preview</button>" +
+      '<button class="btn-sm teal" data-act="blogger-run"' + disabled() + ">Update Blogger</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint"><strong>Prepare the pages</strong> makes a draft page per student before the exam; ' +
-      "<strong>Update Blogger</strong> fills in the grade, the number and the password after the results. Preview first: it changes nothing.</p>" +
+      '<div class="card-body"><p class="hint"><strong>Update Blogger</strong> writes the grade, the number, the password, the picture and the dates. ' +
+      "<strong>Preview</strong> first: it changes nothing.</p>" +
+      '<div class="bl-btnrow">' +
+      '<span class="bl-btnrow-label">Once a batch</span>' +
+      '<button class="btn-sm quiet" data-act="blogger-prepare"' + disabled() + ">Prepare the pages (draft)</button>" +
+      '<button class="btn-sm quiet" data-act="blogger-publish"' + disabled() + ">Publish the drafts</button>" +
+      '<button class="btn-sm quiet" data-act="connection-check"' + disabled() + ">Check the Google connection</button>" +
+      "</div>" +
       helpMore("What each press does", [
         "<strong>Prepare the pages</strong> makes a <em>draft</em> page for every student of the batch, so the day the results come out only the grade, the certificate number and the password are filled in — not 300 pages made.",
         "A prepared page says <strong>FOR UPDATE</strong> where the number and the grade will go, and never shows a grade it does not have. It is never published by this button.",
@@ -1773,8 +1760,8 @@ var ACTIBlogger = (function (global) {
      screen of its own at the top of the app: it belongs to this phase, where
      the posters are scanned and where the pages are updated. */
   function phaseThreeTabs() {
-    var keys = [["work", "The pages"], ["missing", "Walang poster"]];
-    var count = state.posterBlanks ? state.posterBlanks.length : 0;
+    var keys = [["work", "The pages"], ["missing", "No poster"]];
+    var count = state.posterBlanks ? (state.posterBlanks.waitingCount || 0) : 0;
     return '<div class="bl-subtabs">' + keys.map(function (k) {
       var extra = k[0] === "missing" && count ? '<span class="badge badge-warning">' + count + "</span>" : "";
       return '<button class="bl-subtab' + (state.phaseThreePane === k[0] ? " active" : "") + '" data-act="phase3-pane" data-pane="' + k[0] + '">' +
@@ -1782,8 +1769,48 @@ var ACTIBlogger = (function (global) {
     }).join("") + "</div>";
   }
 
+  /* The one question of this phase: what is left to do, and which press does
+     it. Read from the two answers the phase already has — the values of the
+     pages and the list of the ones without a poster — so it asks the server
+     for nothing a card below is already showing. */
+  function phaseThreeBanner() {
+    var d = state.bloggerDetails;
+    var nb = state.posterBlanks;
+    if (!d && !nb) return "";
+    var parts = [];
+    var next = null;
+    var toWrite = d ? (d.toUpdate || 0) : 0;
+    var waiting = nb ? (nb.waitingCount || 0) : 0;
+    if (toWrite) {
+      parts.push('<span class="bl-step"><b>' + toWrite + "</b> passer(s) still have something to write on their page — " +
+        "the grade, the number, the password, the picture or the dates.</span>");
+      next = ["work", "Read the values below, then press Preview and Update Blogger."];
+    } else if (d) {
+      parts.push('<span class="bl-step ok">Every page of this batch is up to date.</span>');
+    }
+    if (waiting) {
+      parts.push('<span class="bl-step warn"><b>' + waiting + "</b> passer(s) have no poster yet; their page shows the 2x2 picture.</span>");
+      if (!next) next = ["missing", "Upload the poster to the program's Drive folder, then Scan the folder."];
+    } else if (nb) {
+      parts.push('<span class="bl-step ok">Every passer who was scanned has a poster.</span>');
+    }
+    if (!parts.length) return "";
+    var done = Boolean(d) && !toWrite && Boolean(nb) && !waiting;
+    return '<div class="card"><div class="card-body"><div class="bl-banner">' +
+      '<div class="bl-steps">' + parts.join("") + "</div>" +
+      (next
+        ? '<div class="bl-banner-next"><span>Next</span><strong>' + esc(next[1]) + "</strong>" +
+          '<button class="btn-sm teal" data-act="phase3-pane" data-pane="' + next[0] + '">Go there</button></div>'
+        : "") +
+      '<div class="bl-banner-done"><button class="btn-sm' + (done ? " teal" : "") + '" data-act="phase3-done"' + disabled() + ">Done</button>" +
+      '<span class="bl-sub">' + (done ? "everything of this batch is written and every scanned passer has a poster"
+        : "checks what is left, then says the batch is done") + "</span></div>" +
+      "</div></div></div>";
+  }
+
   function phaseThree() {
-    return phaseThreeTabs() + (state.phaseThreePane === "missing" ? posterBlanksView() : phaseThreeWork());
+    return phaseThreeTabs() + phaseThreeBanner() +
+      (state.phaseThreePane === "missing" ? posterBlanksView() : phaseThreeWork());
   }
 
   function phaseThreeWork() {
@@ -2036,6 +2063,10 @@ var ACTIBlogger = (function (global) {
       /* Step 4 needs to know which programs and batches the tab has, so its two
          lists are filled from the tab itself and nobody types "153" by hand. */
       if (state.phase === 4 && state.certScopes === null) return ACTIONS["cert-scopes"]();
+      /* Step 3 opens with its answers already read: a phase whose first screen
+         is four buttons nobody pressed is a phase where nobody knows where
+         they are. */
+      if (state.phase === 3 && state.tab === "intake") return ACTIONS["phase3-load"]();
       return moved;
     },
 
@@ -2061,6 +2092,38 @@ var ACTIBlogger = (function (global) {
       paint();
       if (pane === "missing" && !state.posterBlanksLoaded) return ACTIONS["posters-blanks"]();
       return;
+    },
+    /* The two answers this phase needs are read once, when the phase opens:
+       what is left to write, and who still has no poster. The staff should not
+       have to press two buttons to find out where they are. */
+    "phase3-load": function () {
+      /* One after the other, not at once: both of them paint, and the busy
+         flag of the first would swallow the second. */
+      var first = !state.bloggerDetails ? ACTIONS["blogger-details"]() : null;
+      return Promise.resolve(first).then(function () {
+        return !state.posterBlanksLoaded ? ACTIONS["posters-blanks"]() : null;
+      });
+    },
+    /* The batch is finished: this is the press that says so. It writes no page
+       — it reads what is left, says it in one line, and only then calls the
+       batch done. */
+    "phase3-done": function () {
+      return ACTIONS["blogger-details"]().then(function () {
+        var d = state.bloggerDetails || {};
+        var nb = state.posterBlanks || {};
+        var left = [];
+        if (d.toUpdate) left.push(d.toUpdate + " passer(s) still have something to write on their page.");
+        if (nb.waitingCount) left.push(nb.waitingCount + " passer(s) still have no poster.");
+        if (left.length) {
+          toast(left.join(" ") + " Fix those first — nothing was marked as done.", "error");
+          return;
+        }
+        toast((d.total || 0) + " page(s) are up to date and every scanned passer has a poster. This batch is done.", "success");
+      });
+    },
+    "blogger-details-all": function () {
+      state.showAllFields = !state.showAllFields;
+      paint();
     },
     /* The grade, the password and the poster link of the passers of this
        program and batch, read from the same plan the run uses. */
@@ -2426,7 +2489,7 @@ var ACTIBlogger = (function (global) {
            the pane says "3 still waiting" with the names, not only a count of
            errors that is gone by the next screen. */
         var b = r.blanks || {};
-        var tail = b.added ? " " + b.added + " passer(s) whose picture was not updated are on Walang poster." : "";
+        var tail = b.added ? " " + b.added + " passer(s) whose picture was not updated are on No poster." : "";
         /* The list is marked for a fresh read, not read here: the pane reads it
            the moment it is opened, so a run does not put a second request in
            the middle of its own answer. */
