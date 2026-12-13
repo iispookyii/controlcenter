@@ -197,6 +197,22 @@
 .bl-subtab:hover { color: var(--ink, #111827); }
 .bl-subtab.active { color: var(--ink, #111827); border-bottom-color: var(--teal, #0f766e); }
 .bl-phase1-tabs { flex-wrap: wrap; }
+/* Keep the batch workflow legible at every phase: section titles use the same
+   teal-and-white treatment as the main navigation, while their card bodies
+   stay white and calm for reading. */
+.bl-batch-work .card-header { background: var(--teal, #0e90a2); border-bottom-color: var(--teal-dark, #087184); }
+.bl-batch-work .card-header h3,
+.bl-batch-work .card-header h4,
+.bl-batch-work .card-header > span:not(.badge) { color: #fff; }
+.bl-batch-work .bl-phase1-tabs { gap: 6px; border-bottom: 0; }
+.bl-batch-work .bl-phase1-tabs .bl-subtab {
+  background: var(--teal, #0e90a2); color: #fff; border: 1px solid var(--teal, #0e90a2);
+  border-radius: 8px 8px 0 0; margin-bottom: 0;
+}
+.bl-batch-work .bl-phase1-tabs .bl-subtab:hover,
+.bl-batch-work .bl-phase1-tabs .bl-subtab.active {
+  background: var(--teal-dark, #087184); color: #fff; border-color: var(--teal-dark, #087184);
+}
 @media (max-width: 540px) {
   .bl-phase1-tabs .bl-subtab { flex: 1 1 calc(50% - 6px); justify-content: flex-start; }
 }

@@ -248,7 +248,7 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   await settle();
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
-  assert.match(t.root.innerHTML, /FOR POSTER list/);
+  assert.match(t.root.innerHTML, /FOR POSTER \(THIS WEEK\)/);
   assert.match(t.root.innerHTML, /SOURCE EMAIL, FIRST NAME, MIDDLE NAME/);
 
   t.click({ "data-act": "intake-check" });
@@ -280,7 +280,7 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   assert.equal(t.calls[1].action, "intake_save");
   assert.equal(t.calls[1].file.filename, "list.csv");
   assert.match(t.root.innerHTML, /<strong>3<\/strong> new row\(s\) saved to FOR POSTER \(THIS WEEK\)/);
-  assert.match(t.root.innerHTML, /Make Blogger pages \+ QR/);
+  assert.doesNotMatch(t.root.innerHTML, /Make Blogger pages \+ QR/, "page creation is on the Blogger Pages tab, after the list is saved");
   assert.match(t.root.innerHTML, /Preview before download/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="intake-save"/, "a saved list cannot be saved again");
   assert.match(t.toasts[t.toasts.length - 1].text, /3 student\(s\) saved to FOR POSTER \(THIS WEEK\)/);
@@ -1230,6 +1230,13 @@ test("Phase 1: edit and save the poster list, preview its download, confirm date
   assert.match(csv, /2X2,CONSENT,REMARKS,PROGRAM,BATCH/);
   assert.match(csv, /https:\/\/drive\.google\.com\/file\/d\/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP\/view,YES/);
 
+  t.state.intakeList = {
+    ok: true, exists: true, total: 1,
+    rows: [{ row: 2, program: "CBLP", batch: "CBLP BATCH" }],
+    batches: [{ program: "CBLP", batch: "CBLP BATCH", total: 1, withPage: 0, withoutPage: 1, withQr: 0, publicHold: 0, heldWithoutPage: 0 }]
+  };
+  t.click({ "data-act": "phase1-pane", "data-pane": "pages" });
+  await settle();
   t.node("blIntakeDateSince").value = "2026-12-15";
   t.node("blIntakeDateUntil").value = "2028-12-15";
   t.click({ "data-act": "intake-save-dates", "data-row": "2" });
@@ -1768,10 +1775,15 @@ test("New Batch step 4: the programs and the batches are lists, not free text, a
 
 /* ---------- New Batch step 3, before the exam ---------- */
 
-test("Phase 1 shows the page-preparation button only after saving the list", async () => {
+test("Phase 1 shows the date gate and page-preparation button in Blogger Pages after a list is saved", async () => {
   const t = await openIntake();
   assert.doesNotMatch(t.root.innerHTML, /intake-prepare-pages/);
-  t.state.intake = { dryRun: false, saved: 2, students: [{ program: "CBLP", batch: "CBLP BATCH" }] };
+  t.state.intakeList = {
+    ok: true, exists: true, total: 2,
+    rows: [{ row: 2, program: "CBLP", batch: "CBLP BATCH" }, { row: 3, program: "CBLP", batch: "CBLP BATCH" }],
+    batches: [{ program: "CBLP", batch: "CBLP BATCH", total: 2, withPage: 0, withoutPage: 2, withQr: 0, publicHold: 0, heldWithoutPage: 0 }]
+  };
+  t.click({ "data-act": "phase1-pane", "data-pane": "pages" });
   t.api._test.paint();
   assert.match(t.root.innerHTML, /Step 1 · confirm membership validity dates/);
   assert.match(t.root.innerHTML, /Save\/confirm dates/);
@@ -2174,17 +2186,37 @@ test("Phase 2 hides completed Phase 3 rows from the checked-link preview", async
   assert.match(t.root.innerHTML, /1 successfully updated in Phase 3 hidden from this preview/);
 });
 
-test("Phase 1 keeps list, titles and QR, and batch pages in top tabs", async () => {
+test("Phase 1 puts New batch, FOR POSTER, Blogger Pages, then QR in workflow order", async () => {
   const t = await openIntake();
-  assert.match(t.root.innerHTML, /data-act="phase1-pane" data-pane="intake"/);
-  assert.match(t.root.innerHTML, /data-act="phase1-pane" data-pane="titles"/);
-  assert.match(t.root.innerHTML, /data-act="phase1-pane" data-pane="pages"/);
-  assert.match(t.root.innerHTML, /data-act="phase1-pane" data-pane="list"/);
-  assert.doesNotMatch(t.root.innerHTML, /data-act="batch-pages"/, "the long page table is not at the bottom of the upload view");
-  assert.doesNotMatch(t.root.innerHTML, /data-act="gen-run"/, "title and QR actions live in their own tab");
+  const html = t.root.innerHTML;
+  assert.match(html, /data-act="phase1-pane" data-pane="intake"/);
+  assert.match(html, /data-act="phase1-pane" data-pane="list"/);
+  assert.match(html, /data-act="phase1-pane" data-pane="pages"/);
+  assert.match(html, /data-act="phase1-pane" data-pane="titles"/);
+  const labels = ["New batch", "FOR POSTER", "Blogger Pages", "QR"];
+  const positions = labels.map(label => html.indexOf('><span>' + label + '</span>'));
+  assert.ok(positions.every(position => position >= 0), "all four workflow tabs are named");
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b), "tabs follow the requested work order");
+  assert.doesNotMatch(html, /data-act="batch-pages"/, "the long page table is not at the bottom of the upload view");
+  assert.doesNotMatch(html, /data-act="gen-run"/, "the QR-only action is kept for the last tab");
   t.click({ "data-act": "phase1-pane", "data-pane": "list" });
   assert.match(t.root.innerHTML, /View list/);
   assert.match(t.root.innerHTML, /FOR POSTER list/);
+
+  t.state.intakeList = {
+    ok: true, exists: true, total: 2, rows: [
+      { row: 2, program: "CBLP", batch: "CBLP BATCH" }, { row: 3, program: "CBLP", batch: "CBLP BATCH" }
+    ],
+    batches: [{ program: "CBLP", batch: "CBLP BATCH", total: 2, withPage: 0, withoutPage: 2, withQr: 0, publicHold: 0, heldWithoutPage: 0 }]
+  };
+  t.click({ "data-act": "phase1-pane", "data-pane": "pages" });
+  assert.match(t.root.innerHTML, /REQUIRED BEFORE BLOGGER PAGES/);
+  assert.match(t.root.innerHTML, /Save\/confirm dates/);
+  assert.match(t.root.innerHTML, /Make Blogger pages \+ QR/);
+  assert.match(t.root.innerHTML, /Every new draft page gets its QR saved to Drive immediately/);
+  assert.match(t.root.innerHTML, /The pages of this batch/);
+  t.click({ "data-act": "phase1-pane", "data-pane": "titles" });
+  assert.match(t.root.innerHTML, /Titles and QR pictures/);
 
   await phase(t, 3);
   assert.match(t.root.innerHTML, /The posters/);

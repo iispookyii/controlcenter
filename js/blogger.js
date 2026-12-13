@@ -761,8 +761,8 @@ var ACTIBlogger = (function (global) {
       '<div class="card-actions"><button class="btn-sm" data-act="intake-refresh"' + disabled() + ">" + (state.intakeLoading ? "Loading…" : "Refresh") + "</button></div>", "", false);
   }
 
-  function intakeBatchScope() {
-    var students = state.intake ? intakeResultRows(state.intake) : [];
+  function intakeBatchScope(savedOnly) {
+    var students = savedOnly ? [] : (state.intake ? intakeResultRows(state.intake) : []);
     if (!students.length) students = (state.intakeList && state.intakeList.rows) || [];
     var pairs = {};
     students.forEach(function (s) {
@@ -822,16 +822,16 @@ var ACTIBlogger = (function (global) {
   }
 
   function intakeNextCard() {
-    var r = state.intake;
-    if (!r || r.dryRun || !(r.saved > 0)) return "";
-    var scope = intakeBatchScope();
+    var savedList = state.intakeList;
+    if (!savedList || !savedList.exists || !(Number(savedList.total) > 0)) return "";
+    var scope = intakeBatchScope(true);
     var dateRow = intakeDateRow(scope);
     var rowId = dateRow ? Number(dateRow.row) : 0;
     var since = rowId && state.intakeDatesConfirmedRow === rowId ? state.intakeDateSince : (dateRow && dateRow.sinceIso) || "";
     var until = rowId && state.intakeDatesConfirmedRow === rowId ? state.intakeDateUntil : (dateRow && dateRow.validUntilIso) || "";
     var datesConfirmed = Boolean(rowId && state.intakeDatesConfirmedRow === rowId && since);
     var stats = intakeBatchStats(scope);
-    var total = stats ? stats.total : r.saved;
+    var total = stats ? stats.total : Number(savedList.total || 0);
     var made = stats ? stats.withPage : 0;
     var held = stats ? (stats.heldWithoutPage || 0) : 0;
     var remaining = stats ? Math.max(0, stats.withoutPage - held) : Math.max(0, total - made);
@@ -2330,12 +2330,11 @@ var ACTIBlogger = (function (global) {
         "Put the Google Drive link of the student's 2x2 picture in <code>2X2</code>. It stays in the generated list as a Drive link; when blank, the registration-form 2x2 is used.",
         "CONSENT=NO is displayed as information, not as a data error. It still keeps a public Blogger page from being made or updated."
       ]) + "</div></div>" +
-      (state.intake ? intakeResult(state.intake) : "") +
-      intakeNextCard();
+      (state.intake ? intakeResult(state.intake) : "");
   }
 
   function phaseOneTabs() {
-    var keys = [["intake", "New batch"], ["titles", "Titles + QR"], ["pages", "The pages of this batch"], ["list", "FOR POSTER list"]];
+    var keys = [["intake", "New batch"], ["list", "FOR POSTER"], ["pages", "Blogger Pages"], ["titles", "QR"]];
     var saved = state.intakeList && Number(state.intakeList.total);
     return '<div class="bl-subtabs bl-phase1-tabs" role="tablist" aria-label="Phase 1 work">' + keys.map(function (item) {
       var badge = item[0] === "list" && saved ? '<span class="badge badge-info">' + saved + "</span>" : "";
@@ -2345,12 +2344,12 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseOne() {
-    var content = state.phaseOnePane === "titles"
-      ? genCard(intakeBatchScope())
+    var content = state.phaseOnePane === "list"
+      ? intakeListCard()
       : state.phaseOnePane === "pages"
-        ? batchPagesCard(intakeBatchScope())
-        : state.phaseOnePane === "list"
-          ? intakeListCard()
+        ? intakeNextCard() + batchPagesCard(intakeBatchScope(true))
+        : state.phaseOnePane === "titles"
+          ? genCard(intakeBatchScope())
           : phaseOneIntake();
     return phaseOneTabs() + content;
   }
@@ -2483,12 +2482,12 @@ var ACTIBlogger = (function (global) {
   }
 
   function intakeTab() {
-    return phaseBar() +
+    return '<div class="bl-batch-work">' + phaseBar() +
       (state.phase === 1 ? phaseOne()
         : state.phase === 2 ? phaseTwo()
         : state.phase === 3 ? phaseThree()
         : phaseFour()) +
-      phaseFoot();
+      phaseFoot() + '</div>';
   }
 
   /* ---------- Email Templates ---------- */
@@ -2729,7 +2728,7 @@ var ACTIBlogger = (function (global) {
 
     "phase1-pane": function (el) {
       var pane = el.getAttribute("data-pane");
-      if (["intake", "titles", "pages", "list"].indexOf(pane) < 0) return null;
+      if (["intake", "list", "pages", "titles"].indexOf(pane) < 0) return null;
       state.phaseOnePane = pane;
       paint();
       if (pane === "pages") return ACTIONS["batch-pages"]();
