@@ -30,7 +30,10 @@ var ACTIBlogger = (function (global) {
 
   var TABS = [
     { key: "overview", label: "Overview" },
-    { key: "intake", label: "New Batch" },
+    /* The four steps of a batch live here. The label says so, because the tab
+       used to read only "New Batch" and a person on Overview had no reason to
+       look inside for them. */
+    { key: "intake", label: "New Batch · 4 steps" },
     { key: "emails", label: "Email Templates" },
     { key: "details", label: "Update Details" },
     { key: "passwords", label: "Passwords" },
@@ -2203,7 +2206,20 @@ var ACTIBlogger = (function (global) {
     var c = d.counts || {};
     var g = d.google || {};
     var connected = g.blogger === "user";
-    return '<div class="kpi-row">' +
+    /* This page is the numbers of the workbook. The work of a batch — the
+       list, the results, the pages, the lists — is four steps inside "New
+       Batch", and someone looking at this page has no way to know that
+       unless it says so here. */
+    var go = '<div class="card"><div class="card-header"><h3>Where the work is</h3>' +
+      '<div class="card-actions"><button class="btn-sm teal" data-act="tab" data-tab="intake"' + disabled() + ">Open New Batch</button></div></div>" +
+      '<div class="card-body"><p class="hint">A batch is made of four steps, and they are all inside <strong>New Batch</strong>:</p>' +
+      '<ol class="bl-steps">' +
+      "<li><strong>1 · List and details</strong> — upload the list, the titles, the QR pictures and the posters.</li>" +
+      "<li><strong>2 · Results and e-mail</strong> — the results of the exam file or link, then the e-mail.</li>" +
+      "<li><strong>3 · Blogger</strong> — the posters from the Drive folder, the pages, the drafts and the publish.</li>" +
+      "<li><strong>4 · Certificate and ID lists</strong> — the two lists downloaded from the saved results.</li>" +
+      "</ol></div></div>";
+    return go + '<div class="kpi-row">' +
       '<div class="kpi"><div class="kpi-label">Pages in the sheet</div><div class="kpi-value">' + (c.pages || 0) + '</div><div class="kpi-delta neu">' + (c.students || 0) + " students in PROGRAM</div></div>" +
       '<div class="kpi"><div class="kpi-label">Rows to update</div><div class="kpi-value">' + (c.pending || 0) + '</div><div class="kpi-delta neu">' + (c.updated || 0) + " already updated</div></div>" +
       '<div class="kpi"><div class="kpi-label">Rows with errors</div><div class="kpi-value">' + (c.errors || 0) + '</div><div class="kpi-delta neu">' + (c.noPageId || 0) + " without a Page ID</div></div>" +

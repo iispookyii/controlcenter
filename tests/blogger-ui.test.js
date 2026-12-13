@@ -305,7 +305,7 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
   await settle();
   const html = t.root.innerHTML;
   assert.match(html, /2 student\(s\) in FOR POSTER \(THIS WEEK\): 1 ready, 1 need fixing/);
-  assert.match(html, /<span>New Batch<\/span><span class="badge badge-warning">1<\/span>/);
+  assert.match(html, /<span>New Batch · 4 steps<\/span><span class="badge badge-warning">1<\/span>/);
   assert.match(html, /MABELLE PRINCESS CASTRO/);
   assert.match(html, /NO BODY/);
   assert.match(html, /No 2x2 picture/);
@@ -1612,4 +1612,28 @@ test("New Batch step 3: a batch whose answer was lost is tried again, and the ru
   await idle(t);
   assert.equal(calls, 3, "the lost batch was asked again");
   assert.match(t.root.innerHTML, /2 draft page\(s\) made/);
+});
+
+test("Overview: the four steps are named, and there is a way in", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  const html = t.root.innerHTML;
+  /* Overview is the numbers of the workbook. A person looking at it had no
+     reason to know the work of a batch lives inside New Batch. */
+  assert.match(html, /Where the work is/);
+  assert.match(html, /they are all inside <strong>New Batch<\/strong>/);
+  assert.match(html, /1 · List and details/);
+  assert.match(html, /2 · Results and e-mail/);
+  assert.match(html, /3 · Blogger/);
+  assert.match(html, /4 · Certificate and ID lists/);
+  /* The tab is named for what it holds. */
+  assert.match(html, /New Batch · 4 steps/);
+
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  const inside = t.root.innerHTML;
+  assert.match(inside, /The steps of a new batch/);
+  assert.match(inside, /data-phase="1"/);
+  assert.match(inside, /data-phase="4"/);
 });
