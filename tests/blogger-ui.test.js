@@ -151,19 +151,30 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 /* ---------- the page ---------- */
 
-test("the page opens on Overview with the eleven tabs and the numbers of the workbook", async () => {
+test("the page opens on the batch, with three tabs and the tools under Setup", async () => {
   const t = load();
   await t.api.mount(t.root, t.deps);
   await settle();
   const html = t.root.innerHTML;
-  for (const label of ["Overview", "New Batch", "Email Templates", "Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts", "Setup"]) {
-    assert.ok(html.includes(">" + label + "<") || html.includes("<span>" + label + "</span>"), label);
+  /* Three tabs: the work of a batch, the templates, the setup. */
+  for (const label of ["Batch", "Email Templates", "Setup"]) {
+    assert.ok(html.includes("<span>" + label + "</span>"), label);
   }
+  for (const gone of ["Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts"]) {
+    assert.ok(!html.includes('<span>' + gone + "</span>"), gone + " is not a tab of its own any more");
+  }
+  assert.match(html, /class="tab-btn active" data-act="tab" data-tab="intake"/, "the batch is where the page opens");
   assert.match(html, /Blogger Automation/);
-  assert.match(html, /Rows to update<\/div><div class="kpi-value">2/);
-  assert.match(html, /connected/);
-  assert.match(html, /View page source/, "the page says that the password is readable in the source");
-  assert.match(html, /data-act="tab" data-tab="details"/);
+  /* The numbers live in Overview, which is now a tool under Setup. */
+  t.click({ "data-act": "tab", "data-tab": "overview" });
+  await settle();
+  const overview = t.root.innerHTML;
+  assert.match(overview, /Rows to update<\/div><div class="kpi-value">2/);
+  assert.match(overview, /connected/);
+  assert.match(overview, /View page source/, "the page says that the password is readable in the source");
+  /* The old per-tab screens are no longer tabs; Overview links to the batch. */
+  assert.match(overview, /data-act="tab" data-tab="intake"/);
+  assert.match(overview, /they are all in the <strong>Batch<\/strong> tab/);
   assert.equal(t.calls.length, 0);
 });
 
@@ -305,7 +316,7 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
   await settle();
   const html = t.root.innerHTML;
   assert.match(html, /2 student\(s\) in FOR POSTER \(THIS WEEK\): 1 ready, 1 need fixing/);
-  assert.match(html, /<span>New Batch<\/span><span class="badge badge-warning">1<\/span>/);
+  assert.match(html, /<span>Batch<\/span><span class="badge badge-warning">1<\/span>/);
   assert.match(html, /MABELLE PRINCESS CASTRO/);
   assert.match(html, /NO BODY/);
   assert.match(html, /No 2x2 picture/);
@@ -997,35 +1008,41 @@ const idle = async (t) => {
   await settle();
 };
 
-test("New Batch: the four steps, and moving between them sends nothing", async () => {
+test("the batch: the four phases, and moving between them sends nothing", async () => {
   const t = await openIntake();
   const html = t.root.innerHTML;
+  /* The four phases, in the owner's words. */
   assert.match(html, /class="bl-phase active" data-act="phase" data-phase="1" aria-current="step"/);
-  assert.match(html, /<span class="bl-phase-n">2<\/span><span>Results and e-mail<\/span>/);
-  assert.match(html, /<span class="bl-phase-n">3<\/span><span>Blogger<\/span>/);
-  assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next 1 → 2\. Results and e-mail/);
+  assert.match(html, /bl-phases-label">Phases</);
+  assert.match(html, /<span class="bl-phase-n">1<\/span><span>Blogger and QR<\/span>/);
+  assert.match(html, /<span class="bl-phase-n">2<\/span><span>Results<\/span>/);
+  assert.match(html, /<span class="bl-phase-n">3<\/span><span>Update Blogger<\/span>/);
+  assert.match(html, /<span class="bl-phase-n">4<\/span><span>Cert and ID list<\/span>/);
+  /* And what the open phase is for, in one line under the bar. */
+  assert.match(html, /class="hint bl-phase-hint">the list, the titles, the QR pictures and the posters</);
+  assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next 1 → 2\. Results</);
   assert.doesNotMatch(html, /← 0\./);
   assert.match(html, /Upload the list of students/);
   assert.match(html, /Titles and QR pictures/);
   assert.match(html, /Posters/);
 
   await phase(t, 2);
-  assert.equal(t.calls.length, 0, "moving to step 2 sends nothing");
+  assert.equal(t.calls.length, 0, "moving to phase 2 sends nothing");
   assert.match(t.root.innerHTML, /Check the results/);
   assert.match(t.root.innerHTML, /Preview the e-mails/);
   assert.doesNotMatch(t.root.innerHTML, /Upload the list of students/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← 1\. List and details/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next 2 → 3\. Blogger/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← 1\. Blogger and QR/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next 2 → 3\. Update Blogger/);
 
   await phase(t, 3);
-  assert.equal(t.calls.length, 0, "moving to step 3 sends nothing");
+  assert.equal(t.calls.length, 0, "moving to phase 3 sends nothing");
   const three = t.root.innerHTML;
   assert.match(three, /Update Blogger/);
   assert.match(three, /delete the page of a student who failed/);
   assert.match(three, /publish the new pages right away/);
-  assert.doesNotMatch(three, /type="file"/, "step 3 has nothing to upload");
-  assert.match(three, /data-act="phase" data-phase="4"[^>]*>Next 3 → 4\. Certificate and ID lists/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← 2\. Results and e-mail/);
+  assert.doesNotMatch(three, /type="file"/, "phase 3 has nothing to upload");
+  assert.match(three, /data-act="phase" data-phase="4"[^>]*>Next 3 → 4\. Cert and ID list/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← 2\. Results/);
 
   await phase(t, 4);
   /* Step 4 asks the tab which programs and batches it has, so its two lists are
@@ -1612,4 +1629,35 @@ test("New Batch step 3: a batch whose answer was lost is tried again, and the ru
   await idle(t);
   assert.equal(calls, 3, "the lost batch was asked again");
   assert.match(t.root.innerHTML, /2 draft page\(s\) made/);
+});
+
+test("the batch is the page, and Overview is a tool under Setup", async () => {
+  const t = load();
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  /* The page opens on the work, not on a page of numbers about it. */
+  let html = t.root.innerHTML;
+  assert.match(html, /aria-label="The four phases of a batch"/);
+  assert.match(html, /data-phase="1"/);
+  assert.match(html, /data-phase="4"/);
+
+  /* Setup holds every screen that used to be a tab, and says so. */
+  t.click({ "data-act": "tab", "data-tab": "setup" });
+  await settle();
+  html = t.root.innerHTML;
+  assert.match(html, /The screens that used to be tabs of their own/);
+  for (const label of ["Overview", "Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts"]) {
+    assert.ok(html.includes("<strong>" + label + "</strong>"), label + " is offered under Tools");
+  }
+
+  /* A tool opens with the way back above it, and it is the same screen. */
+  t.click({ "data-act": "tab", "data-tab": "details" });
+  await settle();
+  html = t.root.innerHTML;
+  assert.match(html, /← Setup/);
+  assert.match(html, /Tools<\/span>/);
+  assert.match(html, /Update Details/);
+  t.click({ "data-act": "tab", "data-tab": "setup" });
+  await settle();
+  assert.match(t.root.innerHTML, /The screens that used to be tabs of their own/);
 });

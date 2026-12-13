@@ -122,10 +122,18 @@ the results come out is a batch that misses its deadline.
 | **A refused file is never used** | **added** | the student is listed under "waiting for a new poster" and her page keeps the 2x2. A re-upload is a **new file id**, so it is a new question and is asked |
 | **Saving a poster link does not write the blog** | **by design** | `posters_save` returns `pageNeedsUpdate`; the page is written by the **Update Blogger** run, which previews first. A change to a live public page still passes the approval gate (§5) |
 
-What the staff see, in order: **1** list and details → titles, QR, posters
-(**Prepare** is offered here) → **2** results and e-mail → **3** the pages
-filled in, the failed pages deleted, the dates fixed, **Publish**. Step 1
-makes the pages; step 3 never makes a page for a student who has one.
+What the staff see, in the owner's own words:
+
+| Phase | Name | What it makes |
+|---|---|---|
+| 1 | **Blogger and QR** | the list, the titles, the QR pictures and the posters — and the **draft pages**, early, because Blogger has a cool time |
+| 2 | **Results** | the results of the exam, from a file or a link (no e-mail) |
+| 3 | **Update Blogger** | the pages filled in, the posters from Drive, the failed pages deleted, the dates, **Publish** |
+| 4 | **Cert and ID list** | the two lists downloaded from the saved results |
+
+The row of tabs above them is only **Batch · Email Templates · Setup**; every
+older screen (Overview, Update Details, Passwords, Update Dates, Pictures,
+Pages, Activity, Drafts) is under **Setup → Tools**, unchanged.
 
 ### What is still not true
 
