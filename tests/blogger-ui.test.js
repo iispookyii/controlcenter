@@ -1152,11 +1152,16 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
 
   t.click({ "data-act": "mail-preview" });
   await settle();
-  assert.deepEqual(t.calls[3], { action: "results_email_preview", program: "NCB", batch: "153", resend: false });
+  assert.deepEqual(t.calls[3], { action: "results_email_preview", program: "NCB", batch: "153", resend: false, sendFailed: false });
   html = t.root.innerHTML;
   assert.match(html, /2 with a result/);
   assert.match(html, /1 ready/);
   assert.match(html, /1 cannot be sent/);
+  /* The switch that lets a held failure go, and the line that says the
+     failures are not sent by the button alone. */
+  assert.match(html, /data-change="mail-failed"/);
+  assert.match(html, /send the failures too/);
+  assert.match(html, /never sent by a press of/);
   assert.match(html, /From ACTI Board of Examination &lt;management@actinst.com&gt;, replies to examresults@acti\.ph/);
   assert.match(html, /Exam Result — NCB \(PASSED\)/);
   assert.match(html, /the e-mail is missing: Grade/);
@@ -1186,8 +1191,8 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
 
   t.click({ "data-act": "mail-yes-bank" });
   await idle(t);
-  assert.deepEqual(t.calls[4], { action: "results_email_send", program: "NCB", batch: "153", resend: false, confirm: true });
-  assert.deepEqual(t.calls[5], { action: "results_email_send", program: "NCB", batch: "153", resend: false, confirm: true }, "the sending goes on until nothing is left");
+  assert.deepEqual(t.calls[4], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailed: false, confirm: true });
+  assert.deepEqual(t.calls[5], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailed: false, confirm: true }, "the sending goes on until nothing is left");
   assert.match(t.root.innerHTML, /2 e-mail\(s\) sent, 1 could not be sent\./, "the two batches are added up");
   assert.match(t.root.innerHTML, /Dec 8, 2026 4:15 PM/);
 

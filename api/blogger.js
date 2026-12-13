@@ -2513,12 +2513,29 @@ async function mailPlan(body) {
       subject: mail.subject, body: appendPassword(mail.body, password)
     });
   }
+  /* A FAILURE is never sent because a run was pressed. The failures are held
+     back, and only a run that says so — a human saying "yes, the failures
+     too" — sends them. The passers go as they always did. */
+  const held = body.sendFailed === true ? [] : ["FAILED"];
+  for (const s of students) {
+    if (s.state === "ready" && held.includes(String(s.result).toUpperCase())) {
+      s.state = "held";
+      s.reason = "a failure — held back until you choose to send the failures too";
+    }
+  }
   const count = (state) => students.filter(s => s.state === state).length;
-  return { tab, from, total: students.length, ready: count("ready"), blocked: count("blocked"), sent: count("sent"), students, logRows };
+  const of = (result) => students.filter(s => String(s.result).toUpperCase() === result).length;
+  return {
+    tab, from, total: students.length,
+    ready: count("ready"), blocked: count("blocked"), sent: count("sent"), held: count("held"),
+    passed: of("PASSED"), failed: of("FAILED"),
+    students, logRows
+  };
 }
 
 const mailAnswer = (plan) => ({
-  total: plan.total, ready: plan.ready, blocked: plan.blocked, sent: plan.sent, from: plan.from, students: plan.students
+  total: plan.total, ready: plan.ready, blocked: plan.blocked, sent: plan.sent, held: plan.held,
+  passed: plan.passed, failed: plan.failed, from: plan.from, students: plan.students
 });
 
 /* Sending is the one step that cannot be taken back. When the tab holds more
@@ -2572,6 +2589,12 @@ const base64url = (value) => Buffer.from(value, "utf8").toString("base64").repla
 
 const MAIL_FATAL = new Set(["gmail_not_configured", "gmail_reauth_required", "gmail_unauthorized"]);
 
+/* What a run may send: the rows the preview called ready. A held failure is
+   not ready, so a run without "send the failures too" never reaches it. */
+function mailTodo(plan) {
+  return plan.students.filter(s => s.state === "ready");
+}
+
 /* What is written in the tab when a message is not sent. */
 function mailErrorText(e) {
   const said = String((e && (e.googleMessage || e.message)) || e || "unknown error");
@@ -2616,7 +2639,7 @@ async function sendResultEmails(body, user) {
   const plan = await mailPlan(body);
   const from = plan.from;
   if (!from.email) throw lib.fail("gmail_not_configured", "E-mail is not connected (GOOGLE_SENDER_EMAIL is missing).", 503);
-  const todo = plan.students.filter(s => s.state === "ready");
+  const todo = mailTodo(plan);
   const batch = todo.slice(0, RUN_LIMIT(body.limit, MAIL_RUN));
   const remaining = todo.length - batch.length;
   if (!batch.length) {
