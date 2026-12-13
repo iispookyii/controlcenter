@@ -412,6 +412,32 @@ async function driveDownload(fileId, client) {
   }
 }
 
+/* The name and the type of one file in Drive, without downloading it: the
+   name decides whether a link is an .xlsx or a CSV, and the type says whether
+   the file is a Google Doc at all. A file that cannot be asked about keeps
+   the name "" and is read as a workbook anyway. */
+async function driveName(fileId, client) {
+  const token = client ? await getUserAccessToken(false, client) : await getAccessToken([SCOPES.drive]);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE}/drive/v3/files/${encodeURIComponent(fileId)}?fields=name,mimeType&supportsAllDrives=true`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      let data = text;
+      try { data = JSON.parse(text); } catch (_) { /* keep the text */ }
+      throw googleError("drive name", res.status, data);
+    }
+    const file = await res.json();
+    return { name: String((file && file.name) || ""), mimeType: String((file && file.mimeType) || "") };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /* ---------- Gmail ---------- */
 
 /* Typed errors, so api/_mailer.js can tell the staff exactly what to do. */
@@ -672,6 +698,7 @@ module.exports = {
   driveTrash,
   driveMakePublic,
   driveDownload,
+  driveName,
   driveList,
   gmailSend
 };

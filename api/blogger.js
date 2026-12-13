@@ -3546,23 +3546,46 @@ async function readLinkedSheet(link) {
   const raw = lib.text(link);
   if (!raw) throw lib.fail("no_link", "Paste the Google Sheets or Drive link of the results first.", 400);
   const sheetId = intake.sheetIdFrom(raw);
+  /* The id of the file behind a Drive link, and the kind of link it is. An
+     "open?id=" link, or a link to a .xlsx that happens to sit in Drive, is a
+     FILE, not a spreadsheet: the Sheets API answers "this operation is not
+     supported for this document. The document must not be an Office file" and
+     the file below is the one that would have opened. The difference is the
+     link itself, so it is read before anything is asked of Google. */
+  const fileLink = /\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(raw) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(raw);
+  /* A Sheets link that ends in xlsx, or an "open?id=" link, may point at an
+     Office file: the sheet API is tried, and if it says the file is not an
+     Office file, the same id is downloaded and read as a workbook. */
   if (sheetId) {
     let tabs;
     try { tabs = await via("sheets", "metaIn", sheetId); }
-    catch (e) { throw sheetsError(e, "The linked workbook could not be opened"); }
-    const first = tabs.map(t => t.properties || t)[0];
-    if (!first) throw lib.fail("empty_sheet", "The linked workbook has no tab.", 400);
-    const title = String(first.title);
-    const rows = await via("sheets", "readIn", sheetId, title, "A1:ZZ", "FORMATTED_STRING");
-    return { kind: "google-sheet", name: title, sheetId, rows: (rows || []).map(r => (Array.isArray(r) ? r : [])) };
+    catch (e) {
+      /* Not a spreadsheet, but a file with an id we already have: read it as a
+         workbook rather than telling the staff to change their link. */
+      const officeFile = e && e.status === 400 && /Office file|not supported for this document/i.test(String(e.googleMessage || ""));
+      if (!officeFile) throw sheetsError(e, "The linked workbook could not be opened");
+    }
+    if (tabs) {
+      const first = tabs.map(t => t.properties || t)[0];
+      if (!first) throw lib.fail("empty_sheet", "The linked workbook has no tab.", 400);
+      const title = String(first.title);
+      const rows = await via("sheets", "readIn", sheetId, title, "A1:ZZ", "FORMATTED_STRING");
+      return { kind: "google-sheet", name: title, sheetId, rows: (rows || []).map(r => (Array.isArray(r) ? r : [])) };
+    }
+    return readDriveWorkbook(sheetId);
   }
   /* Not a Sheets link: a file id in Drive. */
-  const fileId = /\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(raw) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(raw);
-  const id = fileId ? fileId[1] : "";
+  const id = fileLink ? fileLink[1] : "";
   if (!id) throw lib.fail("bad_link", "That does not look like a Google Sheets or Google Drive link. Open the file, press Share, copy the link, and paste it here.", 400);
-  /* The file is read as the connected account, because the file belongs to it:
-     the workbook of this institute is owned by management@actinst.com, and the
-     service account has no business in a file nobody shared with it. */
+  return readDriveWorkbook(id);
+}
+
+/* One file in Drive, read as a workbook: an .xlsx or a CSV, downloaded and
+   parsed by the same reader as an uploaded file. The file is read as the
+   connected account, because the file belongs to it: the workbook of this
+   institute is owned by management@actinst.com, and the service account has no
+   business in a file nobody shared with it. */
+async function readDriveWorkbook(id) {
   let buffer;
   try { buffer = await google.driveDownload(id, google.bloggerClient()); }
   catch (e) {
@@ -3570,11 +3593,34 @@ async function readLinkedSheet(link) {
       `The file behind that link could not be read as management@actinst.com: ${shortSaid(e)}. ` +
       "If the file is not shared with that account, open it and press Share to give it access.", 400);
   }
+  /* The name decides how the file is read: an .xlsx is a ZIP, a CSV is text,
+     and a Google Doc downloaded as a file is neither. */
+  let name = "";
+  try {
+    const info = await google.driveName(id, google.bloggerClient());
+    name = info.name || "";
+    if (/^application\/vnd\.google-apps\./.test(info.mimeType)) {
+      throw lib.fail("office_file",
+        "That link is a Google Doc, not a sheet of results. Use the Google Sheets link, or upload the .xlsx file.", 400);
+    }
+  } catch (e) {
+    /* A file that cannot be asked about is read as a workbook anyway; the
+       download below says what is really wrong with it. */
+    if (e && e.code) throw e;
+  }
+  /* The bytes decide, not the name: a file called .xlsx may be a CSV exported
+     by a phone, and a file called .csv may be a workbook. A ZIP starts with
+     "PK"; everything else is read as text. */
+  const isZip = buffer.length > 4 && buffer.readUInt32LE(0) === 0x04034b50;
   let parsed;
-  try { parsed = intake.readList({ name: "linked", base64: buffer.toString("base64") }); }
-  catch (e) { throw lib.fail("bad_file", `The file behind that link could not be read: ${e.message}`, 400); }
+  try {
+    parsed = intake.readList({ filename: isZip ? "linked.xlsx" : "linked.csv", base64: buffer.toString("base64") });
+  } catch (e) {
+    throw lib.fail("bad_file", `The file behind that link could not be read: ${e.message}`, 400);
+  }
   return {
-    kind: "drive-file", name: "linked file", sheetId: "", rows: [parsed.headers || [], ...(parsed.rows || [])]
+    kind: parsed.kind === "xlsx" ? "drive-xlsx" : "drive-file",
+    name: name || "linked file", sheetId: "", rows: [parsed.headers || [], ...(parsed.rows || [])]
   };
 }
 

@@ -83,6 +83,8 @@ let modes;
 let registration;
 /* A workbook the staff can reach with a link, kept apart from the tab. */
 const LINK_ID = "1Link0000000000000000000000000000000000";
+/* An .xlsx that sits in Drive and whose link looks like a spreadsheet id. */
+const OFFICE_ID = "1ieFPkK7h-olc0000000000000000000";
 let linkedBook;
 let grids;
 let uploads;
@@ -156,6 +158,11 @@ function sheets(req, entry, url, pathname) {
   /* A third workbook: the one a link in the results step points at. */
   const linked = id === LINK_ID;
   const book = other ? registration : linked ? linkedBook : sheet;
+  /* A Drive link to an .xlsx: the id is well formed and the Sheets API
+     answers with the words Google really uses for it. */
+  if (id === OFFICE_ID) {
+    return { status: 400, body: { error: { code: 400, message: "This operation is not supported for this document. The document must not be an Office file. Please use the Drive API to access this file." } } };
+  }
   if (!other && !linked && id !== fx.SHEET_ID) return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
   if (modes.sheets === "forbidden") return { status: 403, body: { error: { code: 403, message: "The caller does not have permission." } } };
   if (modes.sheets === "missing") return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
@@ -364,11 +371,18 @@ function drive(req, entry, url, pathname) {
   if (rest[0] === "files" && rest.length === 2) {
     const file = driveFiles.find(f => f.id === rest[1]) || driveFolders.find(f => f.id === rest[1]);
     if (!file) return { status: 404, body: { error: { code: 404, message: "File not found." } } };
+
     if (req.method === "PATCH") {
       assert.deepEqual(entry.json, { trashed: true });
       file.trashed = true;
       trashed.push(rest[1]);
       return { body: { id: file.id, trashed: true } };
+    }
+    /* The name and the type of one file, without its bytes: what decides
+       whether a link is a workbook or a Google Doc. Asked only when the query
+       names those fields, so the older calls keep their answer. */
+    if (req.method === "GET" && /\bmimeType\b/.test(String(url.searchParams.get("fields") || ""))) {
+      return { body: { id: file.id, name: file.name, mimeType: mimeOf(file) } };
     }
     return { body: { id: file.id, name: file.name, parents: [file.folder], ...(file.trashed ? { trashed: true } : {}) } };
   }
@@ -2684,6 +2698,29 @@ test("phase 4: a file link is read as management@actinst.com, not as the service
   const download = calls.find(c => c.url.includes("alt=media"));
   assert.ok(download, "the file was downloaded");
   assert.equal(download.auth, "Bearer user-token", "as the connected account, which owns the file");
+});
+
+test("phase 4: a link to an .xlsx in Drive is read as a workbook, not refused by the Sheets API", async () => {
+  const m = await withTab();
+  /* The link the staff really paste: an .xlsx exported from Excel and left in
+     Drive. Its id parses as a sheet id, so the Sheets API is asked first and
+     answers "the document must not be an Office file". The same id is a file
+     in Drive, and the file below is the one that opens. */
+  const sheet = xlsxLib.writeXlsx([{ title: "EXAM RESULTS", rows: [
+    ["CERT. NO.", "EMAIL", "FIRST NAME", "LAST NAME", "RESULT"],
+    ["26CP10D00300", "castro.mpe@gmail.com", "Mabelle Princess", "Castro", "PASSED"]
+  ] }]);
+  driveFiles.push({
+    id: OFFICE_ID, name: "results.xlsx", folder: "1Elsewhere0000000000000000",
+    owner: "management@actinst.com", bytesBuffer: sheet, permissions: []
+  });
+  delete linkedBook["EXAM RESULTS"];
+  const res = await post(m, { action: "results_link_check", link: "https://docs.google.com/spreadsheets/d/" + OFFICE_ID + "/edit" });
+  assert.equal(res.status, 200, res.json && res.json.error);
+  assert.equal(res.json.total, 1);
+  assert.equal(res.json.withNumber, 1);
+  assert.equal(res.json.source.kind, "drive-xlsx");
+  assert.equal(res.json.rows[0].result, "PASSED");
 });
 
 test("phase 4: a file nobody shared is refused with what to do, not read with another identity", async () => {
