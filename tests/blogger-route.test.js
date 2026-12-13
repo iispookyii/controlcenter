@@ -3981,3 +3981,81 @@ test("step 3: on a page that already exists, each field says what the page has a
   const changed = castro.changes;
   assert.ok(Array.isArray(changed), "the list of what is left is there");
 });
+
+/* ---------- the incident of 2026-12-13 ----------
+
+   A program folder holds one folder per batch, and the scan of it walks them
+   all. The poster of a student who was already in an older batch of the same
+   program must not answer for the newer one: the newer export is the picture,
+   and its file name may spell one middle initial less. */
+
+test("step 3: the newest batch folder answers, not the older copy of the same student", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\n") });
+  /* Two batch folders inside the program folder the staff paste. */
+  const OLD_FOLDER = "1OldBatchFolder0000000000";
+  const NEW_FOLDER = "1NewBatchFolder0000000000";
+  driveFiles.push(
+    { id: "1AboOld00000000000000000", name: "ABO, KHATRISSE JOY U..jpg", folder: OLD_FOLDER, modifiedTime: "2026-10-22T11:56:12.199Z", permissions: [] },
+    { id: "1AboNew00000000000000000", name: "ABO, KHATRISSE JOY.jpg", folder: NEW_FOLDER, modifiedTime: "2026-12-04T08:36:44.985Z", permissions: [] },
+    { id: "1Castro0000000000000000A", name: "CASTRO, MABELLE PRINCESS.jpg", folder: NEW_FOLDER, modifiedTime: "2026-12-04T08:36:45.000Z", permissions: [] }
+  );
+  driveFolders.push(
+    { id: OLD_FOLDER, name: "CBLP BATCH 09", folder: "1ProgramFolder00000000000" },
+    { id: NEW_FOLDER, name: "BATCH 10", folder: "1ProgramFolder00000000000" }
+  );
+
+  const scan = await post(m, { action: "posters_scan", folderId: "1ProgramFolder00000000000", program: "NCB", batch: "153" });
+  assert.equal(scan.status, 200);
+  assert.deepEqual(scan.json.matches.map(x => [x.fullName, x.fileId]).sort(), [
+    ["KHATRISSE JOY U. ABO", "1AboNew00000000000000000"],
+    ["MABELLE PRINCESS CASTRO", "1Castro0000000000000000A"]
+  ], "the December export answers for the student, not the October copy");
+  assert.deepEqual(scan.json.ambiguous, [], "one student, one poster: nothing is left to decide");
+  assert.deepEqual(scan.json.replaced.map(r => [r.fileId, r.replacedBy.fileId]),
+    [["1AboOld00000000000000000", "1AboNew00000000000000000"]],
+    "the older copy is named, with the file that stands for it");
+
+  /* And the save that follows writes the newer file, not the older one. */
+  const picks = scan.json.matches.map(x => ({ row: x.row, fileId: x.fileId, posterUrl: x.posterUrl }));
+  const saved = await post(m, { action: "posters_save", picks });
+  assert.equal(saved.status, 200);
+  const aboRow = saved.json.rows.find(r => r.fullName === "KHATRISSE JOY U. ABO");
+  assert.equal(aboRow.posterFileId, "1AboNew00000000000000000");
+});
+
+/* ---------- a page that carries the old doubled initial ----------
+
+   The middle initial was printed twice for a while ("KHATRISSE JOY U. U. ABO,
+   CBLP"), and the page of that student carries it in its title. The name is
+   now computed with one initial, so the title no longer equals the page's:
+   the page must still be recognised, because a second page of the same
+   certificate is worse than an old name the run copies over. */
+
+test("phase 3: a page whose title carries the doubled initial is found, not made twice", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const saved = await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
+  });
+  assert.equal(saved.json.saved, 4);
+  /* Abo's page on the blog, with the name the old code produced, and no e-mail
+     of its own: only the title can lead to it, which is the path here. */
+  const page = blogPages.get("3876164650486634502");
+  page.title = "KHATRISSE JOY U. U. ABO, NCB";
+  page.email = "";
+  /* The tab does not know the page id of this student yet. */
+  const row = sheet[TAB].find(r => String(r[0]).toLowerCase() === "abo.khatrisse@gmail.com");
+  const at = sheet[TAB][0].findIndex(h => /PAGE ID/i.test(String(h)));
+  if (at >= 0) row[at] = "";
+  /* The FOR BLOGGER row keeps the doubled title but loses its e-mail, so the
+     title is the only thing left that can lead to the page. */
+  const pageRow = sheet["FOR BLOGGER"].find(r => String(r[3]) === "3876164650486634502");
+  pageRow[0] = "KHATRISSE JOY U. U. ABO, NCB";
+  pageRow[5] = "";
+
+  const res = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  const abo = res.json.items.find(i => i.email === "abo.khatrisse@gmail.com");
+  assert.equal(abo.pageId, "3876164650486634502", "the page is found by its title, doubled initial and all");
+  assert.notEqual(abo.action, "create", "a second page is never made for the same certificate");
+});

@@ -3062,6 +3062,14 @@ function findExistingPage(row, title, wb) {
   if (inUpdates.length === 1) return { pageId: String(inUpdates[0].pageId), from: "BLOG UPDATES (e-mail)", page: null };
   const byTitle = pages.filter(p => lib.normName(p.title) === lib.normName(title));
   if (byTitle.length === 1) return { pageId: String(byTitle[0].pageId), from: "FOR BLOGGER (title)", page: byTitle[0] };
+  /* A page made before the middle initial was printed once carries it twice
+     ("KHATRISSE JOY U. U. ABO, CBLP"). Its student is this one, and only one
+     page may exist: a second page for the same certificate is worse than an
+     old name, which the run corrects on the page itself. */
+  const sameButInitial = (value) => lib.normName(lib.text(value).replace(/(\b\p{L})\.\s+\1\./gu, "$1."));
+  const wanted = lib.normName(title);
+  const twin = pages.filter(p => sameButInitial(p.title) === wanted);
+  if (twin.length === 1) return { pageId: String(twin[0].pageId), from: "FOR BLOGGER (title, made before the fix)", page: twin[0] };
   return { pageId: "", from: "", page: null };
 }
 

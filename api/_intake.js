@@ -483,12 +483,33 @@ function fullNameOf(student) {
 /* FIRST NAME M. LAST NAME in capitals, the way the passer pages and the
    posters show a name. A middle name that is not applicable is left out. */
 function displayName(student) {
-  const first = text(student.firstName);
-  const middle = NOT_APPLICABLE.test(text(student.middleName)) ? "" : text(student.middleName);
-  const last = text(student.lastName);
+  const clean = (value) => text(value).replace(/\s+/g, " ").trim();
+  const dropTail = (whole, tail) => {
+    const end = " " + tail.toUpperCase();
+    return tail && whole.toUpperCase().endsWith(end) ? whole.slice(0, whole.length - tail.length).trim() : whole;
+  };
+  let first = clean(student.firstName);
+  let last = clean(student.lastName);
+  let middle = NOT_APPLICABLE.test(text(student.middleName)) ? "" : clean(student.middleName);
   if (!first && !last) return text(student.fullName).toUpperCase();
+  /* A name typed into the middle-name box by mistake ("MA. SANTINA MALAYAS"
+     with "Malayas" beside it) is printed once, not twice — and the initial of
+     it still opens the surname, as the page of that passer already shows. The
+     first name must keep two words of its own when it happens: "Anna Marie"
+     with a middle name of "Marie" is a name, not a doubled one. */
+  const withoutMiddle = dropTail(first, middle);
+  if (middle && withoutMiddle !== first && withoutMiddle.split(" ").filter(Boolean).length >= 2) first = withoutMiddle;
+  /* The initial of the first name stands for the middle name here, as it does
+     on the poster of the batch ("KHATRISSE JOY U. ABO"): carrying the whole
+     middle name as well printed a second initial ("U. U.") on 19 pages of one
+     batch, and in the address of the page itself. */
+  const firstInitial = /(?:^|\s)(\p{L})\.?$/u.exec(first);
+  if (firstInitial && middle && firstInitial[1].toUpperCase() === middle.charAt(0).toUpperCase()) middle = "";
+  /* The surname typed into the first name too ("MA. SANTINA ABRAHAM" with
+     "Abraham" beside it) is printed once. */
+  if (last) first = dropTail(first, last);
   const initial = middle ? middle.charAt(0).toUpperCase() + "." : "";
-  return [first, initial, last].filter(Boolean).join(" ").replace(/\s+/g, " ").toUpperCase();
+  return [first, initial, last].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().toUpperCase();
 }
 
 /* One student: the row of the list, what the registration sheet knows about

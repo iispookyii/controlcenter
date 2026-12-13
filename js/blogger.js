@@ -1717,7 +1717,7 @@ var ACTIBlogger = (function (global) {
       "<strong>No poster</strong> above.</p>" +
       helpMore("How a poster is found, and who is named when it is not", [
         "<code>CASTRO.png</code>, <code>MABELLE.png</code> and <code>CASTRO MABELLE.png</code> all find Mabelle Princess Castro.",
-        "A poster uploaded again is the newer file of that name.",
+        "A poster uploaded again is the newer file of that name — even one batch folder down, and even when the newer export leaves a middle initial out.",
         "The 2x2 picture is used for a passer without a poster, and the scan names who they are."
       ]) +
       '<div class="bl-row">' +
@@ -1832,8 +1832,8 @@ var ACTIBlogger = (function (global) {
         }).join("") + "</tbody></table></div>";
     }
     if ((r.replaced || []).length) {
-      out += '<p class="hint" style="margin-top:10px;">Uploaded again: the newer file of the same name is the poster that will be used.</p>' +
-        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>The older file</th><th>Used instead</th><th>When</th></tr></thead><tbody>' +
+      out += '<p class="hint" style="margin-top:10px;">Uploaded again: the newer file of that name is the poster that will be used — even when the newer export spells one middle initial less, and even when it sits in another batch folder.</p>' +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Not used</th><th>Used instead</th><th>When</th></tr></thead><tbody>' +
         r.replaced.map(function (f) {
           return "<tr><td>" + esc(f.fileName) + "</td><td>" + esc(f.replacedBy.fileName) + "</td><td>" + esc(shortTime(f.replacedBy.modifiedTime)) + "</td></tr>";
         }).join("") + "</tbody></table></div>";

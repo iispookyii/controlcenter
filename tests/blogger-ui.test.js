@@ -1722,7 +1722,8 @@ test("New Batch step 3: the posters are found in a Drive folder by the names of 
   assert.match(html, /Their page uses the 2x2 picture/);
   assert.match(html, /NO BODY/);
   /* The re-upload is explained, not silently chosen. */
-  assert.match(html, /Uploaded again: the newer file of the same name/);
+  assert.match(html, /Uploaded again: the newer file of that name/);
+  assert.match(html, /even when the newer export spells one middle initial less/);
   assert.match(html, /replaced by a newer upload/);
   /* A doubtful pair is a question, never a guess. */
   assert.match(html, /These files fit more than one student/);
