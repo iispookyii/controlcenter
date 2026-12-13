@@ -593,11 +593,18 @@ var ACTIBlogger = (function (global) {
 
   /* A long run, batch after batch, until the server says there is nothing left.
      into: the state key that is shown; sum: add up the numbers of every batch. */
+  /* How long a run may go on without anyone pressing again. 300 pages at 12 a
+     batch is 25 rounds; a round that fails to bring the count down stops it.
+     The ceiling is here so a bug cannot keep a browser awake all night. */
+  var RUN_ROUNDS_MAX = 40;
+  var RUN_RETRY_DELAY_MS = 1500;
+
   function runLoop(action, payload, into, sum, finish) {
     var all = { processed: 0, results: [], students: [] };
     var body = { action: action };
     var lastRemaining = Infinity;
     var rounds = 0;
+    var retries = 0;
     Object.keys(payload || {}).forEach(function (k) { body[k] = payload[k]; });
     var step = function () {
       return deps.api.bloggerAction(body).then(function (res) {
@@ -618,10 +625,13 @@ var ACTIBlogger = (function (global) {
         paint();
         /* A batch that does not bring the number left down (a student whose page
            cannot be written, say) stops the run instead of trying for ever. */
-        if (res.remaining > 0 && res.processed > 0 && res.remaining < lastRemaining && rounds < 200) {
+        if (res.remaining > 0 && res.processed > 0 && res.remaining < lastRemaining && rounds < RUN_ROUNDS_MAX) {
           lastRemaining = res.remaining;
           rounds++;
-          return step();
+          retries = 0;   /* a batch that answered is a batch that worked */
+          /* A short breath between batches, so the run is not a burst of calls
+             at a service that has a cool time. */
+          return new Promise(function (resolve) { setTimeout(resolve, RUN_RETRY_DELAY_MS); }).then(step);
         }
         state.busy = false;
         state.progress = null;
@@ -632,9 +642,24 @@ var ACTIBlogger = (function (global) {
         paint();
         return intakeLoad();
       }).catch(function (e) {
+        /* A batch that never answered (a timeout, a deploy) is tried again a
+           moment later, twice, because the rows are the truth and the run can
+           go on from what was written. If it still fails, the staff is told
+           what was finished and presses again. */
+        if (retries < 2 && (all.processed || 0) > 0) {
+          retries++;
+          return new Promise(function (resolve) { setTimeout(resolve, RUN_RETRY_DELAY_MS * 2); }).then(step);
+        }
         state.busy = false;
         state.progress = null;
-        state.notice = { text: message(e), error: true };
+        var done = all.processed || 0;
+        var why = message(e);
+        state[into] = { ...all, stopped: true, stoppedAt: done };
+        state.notice = {
+          text: why + (done ? " " + done + " student(s) were finished before it stopped; press the button again to go on." : " Nothing was finished; press the button again."),
+          error: true
+        };
+        toast(state.notice.text, "error");
         paint();
         return null;
       });

@@ -1536,3 +1536,80 @@ test("New Batch step 3: a saved poster says which pages still show the old pictu
   assert.match(t.root.innerHTML, /1 page\(s\) still show the old picture/);
   assert.match(t.root.innerHTML, /run “Update Blogger” \(Preview first\) to put the new one on the page/);
 });
+
+/* ---------- a long run, without pressing again ---------- */
+
+/* The run of step 3 asks for one batch of 12 pages at a time. A batch of 300
+   is 25 batches, and the staff should press once and watch it go — not press
+   25 times and lose count. */
+test("New Batch step 3: Prepare goes on batch after batch until nothing is left", async () => {
+  let rounds = 0;
+  const t = await openIntake({
+    reply: (payload) => {
+      if (payload.action !== "blogger_run" || payload.prepare !== true) return null;
+      rounds++;
+      /* 48 students, 12 a batch: the number left comes down every time, the
+         way the server reports it (remaining = what is still in the tab). */
+      /* 48 students: four batches of 12. The fourth makes the last 12 and
+         answers with nothing left, which is how the run knows to stop. */
+      const left = [36, 24, 12, 0][rounds - 1];
+      const made = [12, 12, 12, 12][rounds - 1];
+      return {
+        ok: true, dryRun: false, counts: { create: left, update: 0, delete: 0, skip: 0 },
+        summary: { created: made, updated: 0, unchanged: 0, deleted: 0, errors: 0 },
+        processed: made, remaining: left, done: left === 0, results: [], skipped: []
+      };
+    }
+  });
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-prepare" });
+  await idle(t);
+  assert.equal(rounds, 4, "one press, four batches");
+  assert.equal(t.calls.filter(c => c.action === "blogger_run").length, 4);
+  assert.equal(t.state.busy, false, "the run ends on its own");
+  assert.match(t.root.innerHTML, /48 draft page\(s\) made/, "the batches are added up");
+});
+
+test("New Batch step 3: a batch that cannot be written stops the run instead of looping for ever", async () => {
+  let rounds = 0;
+  const t = await openIntake({
+    reply: (payload) => {
+      if (payload.action !== "blogger_run" || payload.prepare !== true) return null;
+      rounds++;
+      /* The same student keeps failing: the count left never comes down. */
+      return {
+        ok: true, dryRun: false, counts: { create: 1, update: 0, delete: 0, skip: 0 },
+        summary: { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 1 },
+        processed: 1, remaining: 5, done: false, results: [], skipped: []
+      };
+    }
+  });
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-prepare" });
+  await idle(t);
+  /* The first batch is always tried. The second one is where the run can see
+     that nothing moved, and there it stops: it does not loop for ever. */
+  assert.ok(rounds <= 2, "a run that does not bring the count down stops (" + rounds + " batches)");
+  assert.equal(rounds, 2);
+  assert.equal(t.state.busy, false);
+  assert.match(t.root.innerHTML, /5 left: press the button again to go on/);
+});
+
+test("New Batch step 3: a batch whose answer was lost is tried again, and the run goes on", async () => {
+  let calls = 0;
+  const t = await openIntake({
+    reply: (payload) => {
+      if (payload.action !== "blogger_run" || payload.prepare !== true) return null;
+      calls++;
+      /* The first batch answers; the second never does; the third carries on. */
+      if (calls === 1) return { ok: true, counts: { create: 1, update: 0, delete: 0, skip: 0 }, summary: { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 0 }, processed: 1, remaining: 1, done: false, results: [], skipped: [] };
+      if (calls === 2) throw new Error("The connection closed before the answer arrived.");
+      return { ok: true, counts: { create: 0, update: 0, delete: 0, skip: 0 }, summary: { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 0 }, processed: 1, remaining: 0, done: true, results: [], skipped: [] };
+    }
+  });
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-prepare" });
+  await idle(t);
+  assert.equal(calls, 3, "the lost batch was asked again");
+  assert.match(t.root.innerHTML, /2 draft page\(s\) made/);
+});
