@@ -1635,6 +1635,8 @@ test("New Batch step 3: the posters are found in a Drive folder by the names of 
   assert.match(html, /Find the posters in Drive/);
   assert.match(html, /link of the Drive folder/);
   assert.match(html, /by the name on the file/);
+  /* Phase 3 has the standing list beside the work of the pages. */
+  assert.match(html, /Walang poster/);
   assert.match(html, /CASTRO\.png/);
   assert.match(html, /A poster uploaded again is the newer file of that name/);
 
@@ -2013,4 +2015,132 @@ test("New Batch step 3: the preview shows the number, the grade, the password an
   assert.match(html, /the poster/);
   assert.match(html, /26CP10D00301/);
   assert.match(html, /Nothing is written until/);
+});
+
+
+test("New Batch step 3: the tab of the ones without a poster is a pane of this phase, and it says who to name a file for", async () => {
+  const t = await load({
+    reply: (p) => {
+      if (p.action === "posters_blanks") {
+        return {
+          ok: true, tab: "NO POSTER", waitingCount: 2, foundCount: 1, programs: 2,
+          rows: [
+            { row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+              whatIsWritten: "the 2x2 picture", note: "updated, but the picture on the page is the 2x2: no poster was found",
+              lookedFor: ["CASTRO, MABELLE PRINCESS", "CASTRO"], foundAt: "", foundOn: "", waiting: true },
+            { row: 3, email: "donanrosemay@gmail.com", fullName: "ROSE MAY DONAN", program: "NCB", batch: "153",
+              whatIsWritten: "no page yet", note: "", lookedFor: ["DONAN, ROSE MAY", "DONAN"], foundAt: "", foundOn: "", waiting: true },
+            { row: 4, email: "abo.khatrisse@gmail.com", fullName: "KHATRISSE JOY U. ABO", program: "NCB", batch: "153",
+              whatIsWritten: "the 2x2 picture", note: "", lookedFor: ["ABO, KHATRISSE JOY U", "ABO"],
+              foundAt: "Dec 12, 2026", foundOn: "Dec 12, 2026", waiting: false }
+          ],
+          waiting: [
+            { row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+              whatIsWritten: "the 2x2 picture", note: "updated, but the picture on the page is the 2x2: no poster was found",
+              lookedFor: ["CASTRO, MABELLE PRINCESS", "CASTRO"], waiting: true },
+            { row: 3, email: "donanrosemay@gmail.com", fullName: "ROSE MAY DONAN", program: "NCB", batch: "153",
+              whatIsWritten: "no page yet", note: "", lookedFor: ["DONAN, ROSE MAY", "DONAN"], waiting: true }
+          ],
+          scopes: [
+            { program: "CBLP", batch: "10", waiting: 1, found: 0 },
+            { program: "NCB", batch: "153", waiting: 1, found: 1 }
+          ]
+        };
+      }
+      return { ok: true };
+    }
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  await phase(t, 3);
+
+  /* The pane exists inside Phase 3, beside the work of the pages. */
+  let html = t.root.innerHTML;
+  assert.match(html, /data-act="phase3-pane" data-pane="work"/);
+  assert.match(html, /data-act="phase3-pane" data-pane="missing"/);
+
+  /* Before anything is read, the pane says where the list lives and how it is
+     filled: it is the NO POSTER tab, written by the scan and by the run. */
+  t.click({ "data-act": "phase3-pane", "data-pane": "missing" });
+  await settle();
+  html = t.root.innerHTML;
+  assert.match(html, /NO POSTER/);
+  assert.match(html, /Every passer whose picture was not updated/);
+  /* It reads itself when it is first opened. */
+  assert.equal(t.state.phaseThreePane, "missing");
+
+  /* Two programs on the list, each with how many still wait. */
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /ROSE MAY DONAN/);
+  assert.match(html, /2 still without a picture/);
+  assert.match(html, /1 found/);
+  /* The name a file has to carry for the next scan to find it. */
+  assert.match(html, /CASTRO, MABELLE PRINCESS/);
+  assert.match(html, /DONAN, ROSE MAY/);
+  /* And why the person is on the list: the 2x2 went on the page. */
+  assert.match(html, /updated, but the picture on the page is the 2x2/);
+
+  /* Going back to the work does not lose anything. */
+  t.click({ "data-act": "phase3-pane", "data-pane": "work" });
+  await settle();
+  html = t.root.innerHTML;
+  assert.match(html, /Find the posters in Drive/);
+});
+
+test("New Batch step 3: after Update Blogger the ones whose picture was not updated are named on Walang poster", async () => {
+  /* The run's own answer carries the list: the screen says how many went on
+     it, and the pane reads the tab again the next time it is opened. */
+  let runs = 0;
+  const t = await load({
+    reply: (p) => {
+      if (p.action === "blogger_preview") {
+        return { ok: true, dryRun: true, counts: { create: 2, update: 0, delete: 0, skip: 0 }, items: [], missingPosters: [], unreadablePosters: [], fields: [] };
+      }
+      if (p.action === "blogger_run") {
+        runs += 1;
+        return {
+          ok: true, dryRun: false, counts: { create: 2, update: 0, delete: 0, skip: 0 },
+          summary: { created: 2, updated: 0, unchanged: 0, deleted: 0, errors: 0 },
+          processed: 2, remaining: 0, done: true,
+          results: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", action: "create", status: "CREATED", pictureFrom: "2x2" }],
+          skipped: [],
+          blanks: { added: 2, already: 0, tab: "NO POSTER", count: 2 }
+        };
+      }
+      if (p.action === "posters_blanks") {
+        return {
+          ok: true, tab: "NO POSTER", waitingCount: 1, foundCount: 0, programs: 1,
+          rows: [{ row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153",
+            whatIsWritten: "the 2x2 picture", note: "updated, but the picture on the page is the 2x2: no poster was found",
+            lookedFor: ["CASTRO, MABELLE PRINCESS"], waiting: true }],
+          waiting: [{ row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153",
+            whatIsWritten: "the 2x2 picture", note: "updated, but the picture on the page is the 2x2: no poster was found",
+            lookedFor: ["CASTRO, MABELLE PRINCESS"], waiting: true }],
+          scopes: [{ program: "NCB", batch: "153", waiting: 1, found: 0 }]
+        };
+      }
+      return { ok: true };
+    }
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-run" });
+  await idle(t);
+
+  /* The message of the run names the list, not only a count of errors. */
+  const html = t.root.innerHTML;
+  assert.match(html, /2 passer\(s\) whose picture was not updated are on Walang poster\./);
+  assert.equal(runs, 1);
+  assert.ok(!t.calls.some(c => c.action === "posters_blanks"), "the run does not read the list in the middle of its answer");
+
+  /* Opening the pane reads it, and the name is there. */
+  t.click({ "data-act": "phase3-pane", "data-pane": "missing" });
+  await settle();
+  assert.ok(t.calls.some(c => c.action === "posters_blanks"));
+  assert.match(t.root.innerHTML, /MABELLE PRINCESS CASTRO/);
 });

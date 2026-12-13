@@ -87,6 +87,16 @@ const INTAKE_STATE = [
   { key: "emailStatus", header: "EMAIL STATUS" },
   { key: "emailAt", header: "EMAIL AT" }
 ];
+/* The standing list of the passers whose picture is still not on their page.
+   It is a tab of its own, beside the list, so a batch worked in March can
+   still be seen in June: who was already given a poster, who is still waiting,
+   and which program and batch the wait belongs to. */
+const BLANK_TAB = "NO POSTER";
+const BLANK_HEADERS = [
+  "EMAIL", "STUDENT", "PROGRAM", "BATCH", "ROW", "WHAT IS WRITTEN", "LOOKED FOR",
+  "FOUND AT", "FOUND ON", "NOTE"
+];
+
 const INTAKE_HEADERS = [
   ...LIST_HEADERS, ...LIST_EXTRA.map(f => f.header), "ADDED AT", "ADDED BY", ...INTAKE_STATE.map(f => f.header)
 ];
@@ -946,6 +956,8 @@ module.exports = {
   POSTER_FIELDS,
   INTAKE_STATE,
   INTAKE_HEADERS,
+  BLANK_TAB,
+  BLANK_HEADERS,
   REG_KEYS,
   BLOCKING,
   norm,

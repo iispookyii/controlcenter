@@ -1985,7 +1985,7 @@ async function batchPosters(body, user) {
 
    Nothing is written until the staff press Save, and a poster that is missing
    is a warning, not a wall: the pages of the other passers go on. */
-async function postersScan(body) {
+async function postersScan(body, user) {
   const link = lib.text(body.folderId);
   const folder = intake.driveFolderId(link) || (String(body.folderId || "").trim() || photoFolderId());
   if (!folder) {
@@ -1997,6 +1997,9 @@ async function postersScan(body) {
       "That is not a Google Drive folder link. Open the folder in Drive and copy the address; it looks like https://drive.google.com/drive/folders/…", 400);
   }
   const tab = await ensureIntakeTab(0);
+  /* Every program keeps its own Drive folder, so a scan is always the scan of
+     one folder: the program and the batch decide which passers that folder is
+     for. */
   const scope = scopeRows(tab.rows, body);
   /* Only the passers: a poster is the picture of a passer's page, and a
      student who failed has no page to put it on. A student whose result is not
@@ -2004,7 +2007,7 @@ async function postersScan(body) {
   const passers = scope.filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
   if (!passers.length) {
     throw lib.fail("no_students",
-      "No student of that program and batch is in the tab. Check the program and the batch.", 409);
+      `No student of ${lib.text(body.program) || "that program"} · Batch ${lib.text(body.batch) || "—"} is in the tab. Check the program and the batch.`, 409);
   }
   const listing = await listImages(folder);
   const rows = passers.map(r => ({
@@ -2049,7 +2052,47 @@ async function postersScan(body) {
     unmatchedFiles: m.unmatchedFiles.slice(0, 300).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder })),
     skipped: m.skippedFiles.slice(0, 100).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder }))
   };
+  /* A scan is the moment a person's absence is known, so it is written down:
+     the passers of this folder who are still without a poster go on the
+     standing list, program and batch and all. A found poster later clears them
+     in the same place — see postersSave. */
+  scan.blanks = await recordBlanks(passers, `seen by a scan ${nowText()}`, user);
   return withDecisions(scan, await posterDecisions());
+}
+
+/* Puts the passers without a poster on the NO POSTER tab, and never twice:
+   the line of a person who is already waiting is left as it is, with the day
+   they were first seen. A found entry that goes missing again is written as a
+   new wait; the old FOUND AT was true when it was written. */
+async function recordBlanks(rows, note, user) {
+  const waiting = blanksOf(rows);
+  if (!waiting.length) return { added: 0, already: 0 };
+  try {
+    const tab = await ensureBlankTab();
+    const { fresh, again } = await writeBlanks(tab, waiting, note, nowText());
+    const raw = [];
+    let at = tab.nextRow;
+    for (const f of fresh) {
+      raw.push({ range: blankRange(`A${at}:${lib.colLetter(intake.BLANK_HEADERS.length - 1)}${at}`), values: [f.values] });
+      at += 1;
+    }
+    /* Back on the list after being found: FOUND AT and FOUND ON are cleared,
+       the note says why, and the day is today. */
+    for (const a of again) {
+      if (a.line.foundAt) {
+        raw.push({ range: blankRange(`A${a.line.row}:${lib.colLetter(intake.BLANK_HEADERS.length - 1)}${a.line.row}`), values: [a.values] });
+      }
+    }
+    if (raw.length) {
+      await writeCells({ raw, typed: [] }, intake.BLANK_TAB);
+      await appendLog(user, "POSTERS", `${fresh.length} passer(s) written on ${intake.BLANK_TAB}`);
+    }
+    return { added: fresh.length, already: again.filter(a => !a.line.foundAt).length };
+  } catch (e) {
+    /* The list is a record, not the work: a workbook that refuses the tab must
+       not fail a scan that did its job. The warning says so plainly. */
+    return { added: 0, already: 0, warning: `the ${intake.BLANK_TAB} tab could not be written: ${String(e && (e.googleMessage || e.message) || e)}` };
+  }
 }
 
 /* The staff looks at the file the scan found and says yes or no. Yes is a
@@ -2093,6 +2136,10 @@ async function postersSave(body, user) {
     await writeCells({ raw, typed: [] }, intake.INTAKE_TAB);
     await appendLog(user, "POSTERS", `${changed} poster link(s) saved from the Drive folder`);
   }
+  /* A poster written in the list is the end of that person's wait: the standing
+     tab says so with the day it happened, instead of quietly still saying they
+     have none. */
+  const settled = await settleBlanks(rows.filter(r => !r.unchanged), user);
   /* Saving a poster in the workbook is not the same as putting it on the page.
      The pages are written by the Blogger run, which asks first: the answer says
      how many of the students saved here have a page that does not show this
@@ -2111,7 +2158,196 @@ async function postersSave(body, user) {
       if (onIt !== wanted) shows.push({ row: r.row, fullName: r.fullName, pageId, onPage: onIt, wanted });
     } catch (_) { /* a page that cannot be read is the run's problem, not the save's */ }
   }
-  return { saved: changed, rows, pageNeedsUpdate: shows };
+  return { saved: changed, rows, pageNeedsUpdate: shows, blanksSettled: settled };
+}
+
+/* FOUND AT on the standing list, for the people whose poster was just saved.
+   Only a line that was waiting is touched: a line of another program with the
+   same e-mail is a different wait, and its key says so. */
+async function settleBlanks(rows, user) {
+  if (!rows.length) return 0;
+  try {
+    const tab = await ensureBlankTab();
+    if (!tab.rows.length) return 0;
+    const want = new Map(rows.map(r => [blankKey({ email: r.email, program: r.program }), r]));
+    const raw = [];
+    const when = nowText();
+    for (const line of tab.rows) {
+      if (line.foundAt) continue;
+      const hit = want.get(blankKey(line));
+      if (!hit) continue;
+      raw.push({
+        range: blankRange(`H${line.row}:J${line.row}`),
+        values: [[when, when, `poster saved${user && user.email ? ` by ${user.email}` : ""}`]]
+      });
+    }
+    if (!raw.length) return 0;
+    await writeCells({ raw, typed: [] }, intake.BLANK_TAB);
+    return raw.length;
+  } catch (_) {
+    /* the list is a record; a save that worked is not undone by it */
+    return 0;
+  }
+}
+
+/* ---------- the standing list: who is still without a poster ----------
+
+   One Drive folder per program, and a batch worked on a Tuesday. The question
+   that follows the staff around is not "what did this scan find" but "who is
+   still waiting", program after program, week after week. That list is kept in
+   a tab of its own — NO POSTER, beside the list — so it survives the session,
+   the deploy and the batch: a person is written there when a scan or an update
+   finds them without a picture, and FOUND AT is filled in on the day a picture
+   reaches their page. Nothing is deleted: the tab is the record. */
+
+const blankRange = (range) => `'${intake.BLANK_TAB}'!${range}`;
+
+/* The tab, made the first time it is used and never again: a workbook that
+   already has one keeps it, with whatever it has learned. */
+async function ensureBlankTab() {
+  const title = intake.BLANK_TAB;
+  const lastColumn = lib.colLetter(intake.BLANK_HEADERS.length - 1);
+  const sheets = await via("sheets", "meta");
+  const found = sheets.map(s => s.properties || s).find(p => String(p.title) === title);
+  if (!found) {
+    try {
+      await via("sheets", "add", title, 1000, intake.BLANK_HEADERS.length);
+    } catch (e) {
+      if (!/already exists/i.test(String(e.googleMessage || ""))) throw sheetsError(e, `Creating the ${title} tab failed`);
+    }
+    await writeCells({ raw: [{ range: blankRange(`A1:${lastColumn}1`), values: [intake.BLANK_HEADERS] }], typed: [] });
+    return { rows: [], heads: intake.BLANK_HEADERS, created: true, nextRow: 2 };
+  }
+  let values = await read(title, `A1:${lastColumn}`);
+  let heads = (values[0] || []).map(lib.normHeader);
+  const missing = intake.BLANK_HEADERS.filter(h => !heads.includes(h));
+  if (missing.length) {
+    const at = heads.reduce((n, h, i) => (h ? i + 1 : n), 0);
+    try { await via("sheets", "grid", title, 1, at + missing.length); }
+    catch (e) { throw sheetsError(e, `Widening the ${title} tab failed`); }
+    await writeCells({ raw: [{ range: blankRange(`${lib.colLetter(at)}1:${lib.colLetter(at + missing.length - 1)}1`), values: [missing] }], typed: [] });
+    values = await read(title, `A1:${lastColumn}`);
+    heads = (values[0] || []).map(lib.normHeader);
+  }
+  const rows = [];
+  for (let i = 1; i < values.length; i++) {
+    const line = values[i] || [];
+    const get = (header) => {
+      const at = heads.indexOf(lib.normHeader(header));
+      return at >= 0 ? lib.text(line[at]) : "";
+    };
+    const email = lib.normEmail(get("EMAIL"));
+    if (!email) continue;
+    const row = { row: i + 1 };
+    for (const header of intake.BLANK_HEADERS) row[headerKeyOf(header)] = get(header);
+    row.email = email;
+    row.emailText = get("EMAIL");
+    rows.push(row);
+  }
+  return { rows, heads, created: false, nextRow: rows.length ? rows[rows.length - 1].row + 1 : 2 };
+}
+
+/* "WHAT IS WRITTEN" → whatIsWritten, for the answers the screen reads. */
+function headerKeyOf(header) {
+  return String(header).toLowerCase().replace(/[^a-z0-9]+([a-z0-9])/g, (_, c) => c.toUpperCase());
+}
+
+/* The key of a person on this list: one e-mail, one program, one wait. A
+   student who moves to another program is a second line, not a lost one. */
+function blankKey(row) {
+  return [lib.normEmail(row.email), lib.normProgram(row.program)].join("|");
+}
+
+/* Writes one line per person, keeping the line that is already there: FOUND AT
+   is the only cell a run may fill in later, and a person who waits again after
+   a page lost their picture gets a new FOUND AT — the old one was true when it
+   was written, and the note says which run saw what. */
+async function writeBlanks(tab, found, note, when) {
+  const byKey = new Map(tab.rows.map(r => [blankKey(r), r]));
+  const fresh = [];
+  const again = [];
+  for (const row of found) {
+    const key = blankKey(row);
+    const line = byKey.get(key);
+    /* One value per header, in order: the row number of the list is what the
+       staff search for, so it is written with the rest. */
+    const values = [
+      row.emailText || row.email, row.fullName || row.displayName || "", row.program || "", row.batch || "",
+      String(row.row || ""),
+      row.whatIsWritten || (row.hasPage ? "a 2x2 picture" : "no page yet"),
+      (row.lookedFor || []).join(" | "), "", when, row.note || note || ""
+    ];
+    if (line) { again.push({ line, values, row }); continue; }
+    fresh.push({ values, row, key });
+  }
+  return { fresh, again };
+}
+
+/* Reads the list for the screen: the waiting ones first, the found ones after,
+   program by program, so the pane can count them without reading the sheet
+   again on every paint. */
+async function posterBlanks() {
+  const tab = await ensureBlankTab();
+  const rows = tab.rows.map(r => ({
+    row: r.row,
+    email: r.email,
+    fullName: r.student,
+    program: r.program,
+    batch: r.batch,
+    intakeRow: Number(r.row || 0) || null,
+    whatIsWritten: r.whatIsWritten || "",
+    lookedFor: String(r.lookedFor || "").split("|").map(x => x.trim()).filter(Boolean),
+    foundAt: r.foundAt || "",
+    foundOn: r.foundOn || "",
+    note: r.note || "",
+    waiting: !r.foundAt
+  }));
+  const waiting = rows.filter(r => r.waiting);
+  const groups = new Map();
+  for (const r of rows) {
+    const key = `${lib.normProgram(r.program)}|${lib.normBatch(r.batch)}`;
+    if (!groups.has(key)) groups.set(key, { program: r.program, batch: r.batch, waiting: 0, found: 0 });
+    const g = groups.get(key);
+    if (r.waiting) g.waiting += 1; else g.found += 1;
+  }
+  return {
+    tab: intake.BLANK_TAB,
+    rows,
+    waiting,
+    scopes: [...groups.values()].sort((a, b) =>
+      String(a.program).localeCompare(String(b.program)) || String(a.batch).localeCompare(String(b.batch))),
+    waitingCount: waiting.length,
+    foundCount: rows.length - waiting.length,
+    programs: groups.size
+  };
+}
+
+/* The passers of the batches a press was for, who have no poster link at all:
+   what the scan and the update write into the list. A passer who has a poster
+   link is not on it — their picture may still be missing from the page, and
+   that is the update's own answer (see the run). */
+function blanksOf(rows, extra) {
+  const out = [];
+  for (const row of rows) {
+    if (intake.resultOf(row, intake.PASSING_GRADE) !== "PASSED") continue;
+    if (lib.text(row.posterUrl)) continue;
+    out.push({
+      /* What the caller already worked out wins over what the list can guess:
+         a line from a run brings its own names and the reason it is there. */
+      ...row,
+      row: row.row,
+      email: row.sourceEmail || row.email || "",
+      emailText: row.sourceEmail || row.email || "",
+      fullName: row.fullName || row.displayName || "",
+      program: lib.text(row.program),
+      batch: lib.text(row.batch),
+      whatIsWritten: row.whatIsWritten || (lib.text(row.pageId) ? "the 2x2 picture" : "no page yet"),
+      lookedFor: row.lookedFor || lib.missingKeys(row),
+      hasPage: Boolean(lib.text(row.pageId)),
+      ...extra
+    });
+  }
+  return out;
 }
 
 /* ---------- the poster decisions ---------- */
@@ -2985,12 +3221,21 @@ async function bloggerRun(body, user) {
   const summary = { created: 0, updated: 0, unchanged: 0, deleted: 0, errors: 0 };
   for (const item of batch) {
     const row = item.student;
-    const result = { ...studentBase(row), result: item.result, action: item.action, status: "", pageId: item.pageId, url: item.url, title: item.title, pictureFrom: item.pictureFrom || "", fields: [], notes: [...item.notes], error: "" };
+    const result = { ...studentBase(row), result: item.result, grade: row.grade, gradeScale: row.gradeScale,
+      /* the names a file may be given, so the list says what to upload next */
+      lookedFor: lib.missingKeys({
+        firstName: row.firstName, middleName: row.middleName, lastName: row.lastName,
+        fullName: row.fullName || row.displayName
+      }), action: item.action, status: "", pageId: item.pageId, url: item.url, title: item.title, pictureFrom: item.pictureFrom || "", fields: [], notes: [...item.notes], error: "" };
     const cells = {};
     const raw = [];
     try {
       /* the picture is checked again, and opened to anyone with the link */
       const photo = item.action === "delete" ? null : await pagePicture(row, state);
+      /* Which picture the page ends up with is the question this phase is
+         really asked, so it is answered per student and kept: "poster" is the
+         poster itself, "2x2" is the stand-in that says the poster is missing. */
+      result.pictureFrom = (photo && photo.from) || "";
       if (photo && photo.facts && photo.facts.posterStatus !== row.posterStatus) {
         cells.posterFileId = photo.facts.posterFileId;
         cells.posterFileName = photo.facts.posterFileName;
@@ -3207,13 +3452,42 @@ async function bloggerRun(body, user) {
     }
     results.push(result);
   }
+  /* Who left this run with the 2x2 picture instead of a poster: that is the
+     list the staff asked for, and it is written down where the next run and
+     the next week can see it — the pages were touched, the picture was not.
+     The list is written before the run's own log line, so the last word of the
+     LOG tab stays "Blogger", as the screen and the staff read it. */
+  const notUpdated = results.filter(r => r.action !== "delete" && r.pictureFrom !== "poster");
+  for (const r of notUpdated) r.posterMissing = true;
+  const blanks = await recordBlanks(notUpdated.map(r => ({
+    row: r.row,
+    email: r.email,
+    emailText: r.email,
+    fullName: r.fullName,
+    program: r.program,
+    batch: r.batch,
+    result: r.result,
+    grade: r.grade,
+    gradeScale: r.gradeScale,
+    pageId: r.pageId,
+    hasPage: Boolean(r.pageId),
+    posterUrl: "",
+    sourceEmail: r.email,
+    lookedFor: r.lookedFor,
+    note: /^ERROR/i.test(String(r.status))
+      ? "the run could not touch this page, so no poster was written"
+      : "updated, but the picture on the page is the 2x2: no poster was found"
+  })), "", user);
   if (batch.length) {
     await appendLog(user, "BLOGGER",
-      `${summary.created} created, ${summary.updated} updated, ${summary.unchanged} unchanged, ${summary.deleted} deleted, ${summary.errors} error(s)`);
+      `${summary.created} created, ${summary.updated} updated, ${summary.unchanged} unchanged, ${summary.deleted} deleted, ${summary.errors} error(s)` +
+      (blanks.added ? `; ${blanks.added} passer(s) written on ${intake.BLANK_TAB} without a poster` : ""));
   }
   return {
     dryRun: false, counts: plan.counts, summary, processed: batch.length, remaining, done: remaining === 0,
-    results, skipped: plan.items.filter(i => i.action === "skip").map(bloggerItem)
+    results, skipped: plan.items.filter(i => i.action === "skip").map(bloggerItem),
+    /* The tab that keeps the answer, and how many this run put on it. */
+    blanks: { ...blanks, tab: intake.BLANK_TAB, count: (blanks.added || 0) + (blanks.already || 0) }
   };
 }
 
@@ -4190,6 +4464,7 @@ const ACTIONS = {
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
   posters_scan: postersScan,
+  posters_blanks: posterBlanks,
   posters_save: postersSave,
   poster_decide: posterDecide,
   results_check: resultsCheck,

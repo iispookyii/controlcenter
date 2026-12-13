@@ -3646,3 +3646,94 @@ test("step 3: the preview says what would be written on each page, not only how 
   /* A preview still writes nothing to the blog. */
   assert.equal(preview.json.dryRun, true);
 });
+
+test("step 3: the passers of a scan who have no poster are written in the NO POSTER tab, with the names to name a file for", async () => {
+  /* One folder per program, one list for the whole institute: a scan writes
+     its own passers onto the list, and the tab is made once, with its headers.
+     A passer who has a poster link in the tab is not on it. */
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,60\r\n") });
+  posterFixtures();
+  const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER, program: "NCB", batch: "153" });
+  assert.equal(scan.status, 200, JSON.stringify(scan.json));
+  /* The two passers of the batch, neither of them with a poster: ABO has a
+     2x2 picture, which is the very thing this list is about. NOBODY failed the
+     exam, so a poster is never asked of them. */
+  assert.equal(scan.json.blanks.added, 2);
+  const blanks = sheet["NO POSTER"];
+  assert.ok(blanks, "the standing list was made by the scan");
+  assert.deepEqual(blanks[0], intake.BLANK_HEADERS);
+  const lines = blanks.slice(1).filter(r => r && r[0]);
+  assert.deepEqual(lines.map(r => [r[0], r[2], r[3]]), [
+    ["castro.mpe@gmail.com", "NCB", "153"],
+    ["abo.khatrisse@gmail.com", "NCB", "153"]
+  ]);
+  /* The line carries the names a file may be given, and no FOUND AT yet. */
+  assert.match(lines[0][6], /CASTRO/);
+  assert.match(lines[1][6], /ABO/);
+  assert.equal(lines[0][7], "");
+  /* A second scan with the same answer writes nothing new. */
+  const again = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER, program: "NCB", batch: "153" });
+  assert.equal(again.status, 200, JSON.stringify(again.json));
+  assert.deepEqual(again.json.blanks, { added: 0, already: 2 });
+  assert.equal(sheet["NO POSTER"].slice(1).filter(r => r && r[0]).length, 2, "two lines, not four");
+});
+
+test("step 3: the run writes on the NO POSTER tab who was updated with the 2x2 instead of a poster", async () => {
+  /* The moment the question is really asked: the pages were touched, and the
+     picture that went on them was the 2x2. Those are the people the staff must
+     see again — not in a message that is gone by the next screen, but in a tab
+     that is still there tomorrow. */
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  const made = await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  assert.equal(made.status, 200, JSON.stringify(made.json));
+  /* The prepared run made the 2x2 picture the picture of every page. */
+  /* The two passers of the batch; the student who failed is not asked for a
+     poster, because there is no page of theirs to put one on. */
+  assert.equal(made.json.blanks.count, 2);
+  assert.equal(made.json.blanks.added, 2);
+  assert.equal(made.json.blanks.tab, "NO POSTER");
+  const blanks = sheet["NO POSTER"];
+  assert.ok(blanks, "the run made the tab");
+  const lines = blanks.slice(1).filter(r => r && r[0]).map(r => [r[0], r[2], r[3], r[5], r[6], r[9]]);
+  assert.ok(lines.every(l => l[0]), JSON.stringify(lines));
+  assert.equal(lines.length, 2);
+  /* WHAT IS WRITTEN names the picture the page got, LOOKED FOR names the file
+     to upload, and NOTE says what really happened — not just "no poster". */
+  assert.ok(lines.every(l => /2x2/.test(l[3])), JSON.stringify(lines));
+  assert.ok(lines.every(l => l[4] && l[4].length), "each line says what to name a file for");
+  assert.ok(lines.every(l => /2x2/.test(l[5])), JSON.stringify(lines));
+
+  /* Then the poster of one of them is saved, and the run puts it on the page:
+     that person's line is settled, with the day it happened. */
+  driveFiles.push({ id: "1CastroPoster00000000000", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T15:30:00.000Z", permissions: [] });
+  const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER });
+  const one = scan.json.matches.find(x => x.row === 2);
+  const saved = await post(m, { action: "posters_save", picks: [{ row: 2, fileId: one.fileId, posterUrl: one.posterUrl }] });
+  assert.equal(saved.json.blanksSettled, 1, "the wait of that student is over");
+  const after = sheet["NO POSTER"].slice(1).filter(r => r && r[0]);
+  const castro = after.find(r => r[0] === "castro.mpe@gmail.com");
+  assert.ok(castro[7], "FOUND AT has the day the poster was saved");
+  const still = after.filter(r => !r[7]).map(r => r[0]).sort();
+  assert.deepEqual(still, ["abo.khatrisse@gmail.com"], "the other passer still waits");
+});
+
+test("step 3: the standing list can be read, with its waiting and its found", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  const empty = await post(m, { action: "posters_blanks" });
+  assert.equal(empty.status, 200, JSON.stringify(empty.json));
+  assert.equal(empty.json.tab, "NO POSTER");
+  assert.equal(empty.json.waitingCount, 0, "nobody waits before a scan or a run");
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const list = await post(m, { action: "posters_blanks" });
+  assert.equal(list.status, 200, JSON.stringify(list.json));
+  assert.equal(list.json.waitingCount, 2, "the two passers");
+  assert.equal(list.json.foundCount, 0);
+  /* Program and batch travel with each line: the list is for the whole
+     institute, and a person is read with where they belong. */
+  assert.deepEqual(list.json.waiting.map(r => [r.program, r.batch]), [["NCB", "153"], ["NCB", "153"]]);
+  assert.deepEqual(list.json.scopes.map(s => [s.program, s.batch, s.waiting, s.found]), [["NCB", "153", 2, 0]]);
+  assert.ok(list.json.waiting.every(r => Array.isArray(r.lookedFor) && r.lookedFor.length), "each line says what to name a file for");
+});

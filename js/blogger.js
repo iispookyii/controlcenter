@@ -128,6 +128,12 @@ var ACTIBlogger = (function (global) {
     posterProgram: "",
     posterBatch: "",
     posterScan: null,        // the last posters_scan answer
+    /* Phase 3, the second pane: the passers whose picture was not updated,
+       kept from every scan and every Update Blogger, program by program. It is
+       a record, so a batch worked yesterday is still there today. */
+    posterBlanks: [],
+    posterBlanksLoaded: false,
+    phaseThreePane: "work",
     bloggerDeleteFailed: false,
     bloggerPublish: false,
     connection: null,       // the last connection_check answer
@@ -1466,7 +1472,8 @@ var ACTIBlogger = (function (global) {
       (r && (r.matches || []).length ? '<button class="btn-sm" data-act="posters-save"' + disabled() + ">Save the poster links</button>" : "") +
       "</div></div>" +
       '<div class="card-body"><p class="hint">Choose the program and the batch, then paste the <strong>link of the Drive folder</strong> ' +
-      "that holds the posters. Every passer is looked for by the name on the file.</p>" +
+      "of that program — every program has its own folder. Every passer is looked for by the name on the file, " +
+      "and the ones the scan does not find land in <strong>Walang poster</strong> above.</p>" +
       helpMore("How a poster is found, and who is named when it is not", [
         "<code>CASTRO.png</code>, <code>MABELLE.png</code> and <code>CASTRO MABELLE.png</code> all find Mabelle Princess Castro.",
         "A poster uploaded again is the newer file of that name.",
@@ -1478,11 +1485,73 @@ var ACTIBlogger = (function (global) {
       '<label class="bl-field"><span>Batch</span>' +
       '<input class="bl-input" id="blPosterBatch" data-input="poster-batch" value="' + esc(state.posterBatch) + '" placeholder="153"></label>' +
       '<label class="bl-field bl-field-wide"><span>Drive folder' +
-      (state.posterFolderMissing ? ' <b style="color:#b91c1c;">— needed</b>' : "") + "</span>" +
+      (state.posterFolderMissing ? ' <b style="color:#b91c1c;">— needed</b>' : "") +
+      "</span>" +
       '<input class="bl-input' + (state.posterFolderMissing ? " bl-input-bad" : "") + '" id="blPosterFolder" data-input="poster-folder" ' +
       'value="' + esc(state.posterFolder) + '" placeholder="https://drive.google.com/drive/folders/…"></label>' +
       "</div>" +
       scanView(r) + "</div></div>";
+  }
+
+  /* Phase 3, second pane: the standing list of the passers whose picture was
+     not updated — the ones a scan did not find a file for, and the ones an
+     Update Blogger put the 2x2 on instead of a poster. It is a tab of the
+     workbook (NO POSTER), so it is still there tomorrow, and it is written by
+     the work itself: nothing has to be typed here. */
+  function posterBlanksView() {
+    var list = state.posterBlanks;
+    var head = '<div class="card"><div class="card-header"><h3>Walang poster</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="posters-blanks"' + disabled() + '>' +
+      (state.posterBlanksLoading ? "Reading…" : "Read the list") + "</button>" +
+      "</div></div><div class=\"card-body\">";
+    if (!list) {
+      return head + '<p class="hint">Every passer whose picture was not updated: the ones a <strong>Scan the folder</strong> did not find ' +
+        "a file for, and the ones <strong>Update Blogger</strong> had to give the 2x2 picture. The list is kept in the " +
+        "<code>NO POSTER</code> tab of the workbook, so it does not go away when the screen is closed.</p>" +
+        '<p class="hint">Press <strong>Read the list</strong> to see who is still waiting.</p></div></div>';
+    }
+    var waiting = list.waiting || [];
+    var rows = list.rows || [];
+    var found = rows.filter(function (r) { return !r.waiting; });
+    var summary = '<div class="bl-kv">' +
+      '<span class="badge badge-warning">' + (list.waitingCount || 0) + " still without a picture</span>" +
+      '<span class="badge badge-success">' + (list.foundCount || 0) + " found</span>" +
+      '<span class="badge badge-info">' + (list.programs || 0) + " program(s)</span>" +
+      '<span class="bl-muted">in the <code>' + esc(list.tab || "NO POSTER") + "</code> tab</span></div>";
+    var table = function (list_, withFound) {
+      return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program / batch</th>' +
+        "<th>What is written</th><th>Name the file</th>" + (withFound ? "<th>Found</th>" : "") + "</tr></thead><tbody>" +
+        list_.map(function (r) {
+          return "<tr><td><div class=\"bl-main\">" + esc(r.fullName) + '</div><div class="bl-sub">' + esc(r.email) + "</div></td>" +
+            "<td>" + esc(r.program || "—") + '<div class="bl-sub">' + esc(r.batch ? "Batch " + r.batch : "") + "</div></td>" +
+            "<td>" + esc(r.whatIsWritten || "—") +
+            (r.note ? '<div class="bl-sub">' + esc(r.note) + "</div>" : "") + "</td>" +
+            '<td><div class="bl-inline">' + (r.lookedFor || []).map(function (k) { return "<code>" + esc(k) + "</code>"; }).join(" · ") + "</div></td>" +
+            (withFound ? "<td>" + esc(r.foundOn || "") + "</td>" : "") + "</tr>";
+        }).join("") + "</tbody></table></div>";
+    };
+    var scopes = (list.scopes || []).map(function (sc) {
+      return "<tr><td><div class=\"bl-main\">" + esc(sc.program || "—") + '</div><div class="bl-sub">' +
+        esc(sc.batch ? "Batch " + sc.batch : "") + "</div></td><td>" + sc.waiting + "</td><td>" + sc.found + "</td></tr>";
+    }).join("");
+    return head + '<p class="hint">Every passer whose picture was not updated: the ones a <strong>Scan the folder</strong> did not find a file for, ' +
+      "and the ones <strong>Update Blogger</strong> had to give the 2x2 picture. It is the <code>" + esc(list.tab || "NO POSTER") +
+      "</code> tab of the workbook, written by the work itself — nothing is typed here.</p>" +
+      summary +
+      (waiting.length
+        ? '<div class="bl-subhead"><h4>Still waiting (' + waiting.length + ")</h4></div>" + table(waiting, false)
+        : '<p class="hint" style="color:#065f46;">Nobody is waiting: every passer has a poster on their page.</p>') +
+      (scopes
+        ? '<div class="bl-subhead"><h4>By program and batch</h4></div>' +
+          '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Program / batch</th><th>Waiting</th><th>Found</th></tr></thead><tbody>' +
+          scopes + "</tbody></table></div>"
+        : "") +
+      (found.length
+        ? '<details class="bl-help"><summary>Already found (' + found.length + ")</summary><div class=\"bl-help-body\">" +
+          table(found, true) + "</div></details>"
+        : "") +
+      "</div></div>";
   }
 
   function scanView(r) {
@@ -1617,7 +1686,25 @@ var ACTIBlogger = (function (global) {
       "“View the results” only reads what “Save result” already wrote.");
   }
 
+  /* Phase 3 has two panes: the work of the pages, and the standing list of
+     the passers whose picture is still not on their page. The list is not a
+     screen of its own at the top of the app: it belongs to this phase, where
+     the posters are scanned and where the pages are updated. */
+  function phaseThreeTabs() {
+    var keys = [["work", "The pages"], ["missing", "Walang poster"]];
+    var count = state.posterBlanks ? state.posterBlanks.length : 0;
+    return '<div class="bl-subtabs">' + keys.map(function (k) {
+      var extra = k[0] === "missing" && count ? '<span class="badge badge-warning">' + count + "</span>" : "";
+      return '<button class="bl-subtab' + (state.phaseThreePane === k[0] ? " active" : "") + '" data-act="phase3-pane" data-pane="' + k[0] + '">' +
+        "<span>" + esc(k[1]) + "</span>" + extra + "</button>";
+    }).join("") + "</div>";
+  }
+
   function phaseThree() {
+    return phaseThreeTabs() + (state.phaseThreePane === "missing" ? posterBlanksView() : phaseThreeWork());
+  }
+
+  function phaseThreeWork() {
     return resultsViewCard("The results of this batch",
       "Read from the tab, the way Phase 2 saved them: who passed, who failed, and the link they came from. " +
       "Nothing is written here — the pages below are what write.") + posterFinderCard() + bloggerCard();
@@ -1883,6 +1970,26 @@ var ACTIBlogger = (function (global) {
       });
     },
     /* Step 3: the posters of a batch, found by name in the folder of Drive. */
+    /* The two panes of Phase 3. The list is read the first time it is opened,
+       so the badge on the tab is right without a press of its own. */
+    "phase3-pane": function (el) {
+      var pane = el.getAttribute("data-pane");
+      if (pane !== "missing" && pane !== "work") return;
+      state.phaseThreePane = pane;
+      paint();
+      if (pane === "missing" && !state.posterBlanksLoaded) return ACTIONS["posters-blanks"]();
+      return;
+    },
+    "posters-blanks": function () {
+      state.posterBlanksLoading = true;
+      paint();
+      return call({ action: "posters_blanks" }, { into: "posterBlanks", quiet: true }).then(function (res) {
+        state.posterBlanksLoading = false;
+        state.posterBlanksLoaded = true;
+        paint();
+        return res;
+      });
+    },
     "posters-scan": function () {
       if (!state.posterFolder.trim()) {
         /* The message points at the field it is about, and the field is
@@ -2220,8 +2327,18 @@ var ACTIBlogger = (function (global) {
       if (!ask("Update Blogger: " + what + "?" + goesLive)) return null;
       return runLoop("blogger_run", { deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish, confirm: true }, "blogger", true, function (r) {
         var s = r.summary || {};
+        /* The run has just said who it could not give a poster to. That is the
+           list of this phase, so it is read again before the message is shown:
+           the pane says "3 still waiting" with the names, not only a count of
+           errors that is gone by the next screen. */
+        var b = r.blanks || {};
+        var tail = b.added ? " " + b.added + " passer(s) whose picture was not updated are on Walang poster." : "";
+        /* The list is marked for a fresh read, not read here: the pane reads it
+           the moment it is opened, so a run does not put a second request in
+           the middle of its own answer. */
+        state.posterBlanksLoaded = false;
         return {
-          text: "Created " + (s.created || 0) + ", updated " + (s.updated || 0) + ", published " + (s.published || 0) + ", unchanged " + (s.unchanged || 0) + ", deleted " + (s.deleted || 0) + ", errors " + (s.errors || 0) + ".",
+          text: "Created " + (s.created || 0) + ", updated " + (s.updated || 0) + ", published " + (s.published || 0) + ", unchanged " + (s.unchanged || 0) + ", deleted " + (s.deleted || 0) + ", errors " + (s.errors || 0) + "." + tail,
           error: (s.errors || 0) > 0
         };
       });
