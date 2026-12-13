@@ -106,9 +106,11 @@
 }
 .bl-phase-foot .btn-sm { min-height: 27px; padding: 3px 8px; font-size: 0.66rem; line-height: 1.2; }
 .bl-phase-guide {
+  position: sticky; top: 52px; z-index: 29;
   display: flex; align-items: flex-start; flex-wrap: wrap; gap: 7px 12px;
   margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--line, #dbe3ec);
-  border-radius: 8px; background: rgba(255, 255, 255, 0.76);
+  border-radius: 8px; background: rgba(255, 255, 255, 0.97); backdrop-filter: blur(8px);
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.04);
 }
 .bl-phase-guide-title {
   flex: none; padding-top: 2px; color: var(--ink-dim, #64748b);
@@ -143,6 +145,7 @@
   .bl-phase-arrow { display: none; }
   .bl-phase-foot { margin-left: -4px; margin-right: -4px; }
   .bl-phase-foot .btn-sm { padding: 3px 6px; font-size: 0.62rem; }
+  .bl-phase-guide { top: 88px; }
   .bl-phase-step-list { flex-basis: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; }
   .bl-phase-step-list li { align-items: flex-start; }
 }

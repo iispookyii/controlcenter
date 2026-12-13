@@ -1130,6 +1130,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(html, /Check the student list/);
   assert.match(html, /Confirm dates, then create pages/);
   assert.match(CSS, /\.bl-phase-foot \.btn-sm\s*\{[^}]*min-height:\s*27px/s);
+  assert.match(CSS, /\.bl-phase-guide\s*\{[^}]*position:\s*sticky;[^}]*top:\s*52px;/s);
   assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next: Results →</);
   assert.doesNotMatch(html, /← 0\./);
   assert.match(html, /Upload the list of students/);
