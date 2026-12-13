@@ -2641,7 +2641,7 @@ test("phase 4: a Google Sheets link is read as a source, and the check says what
     ["26CP10D00302", "nobody@gmail.com", "No", "", "Body", "FAILED"]];
 
   const res = await post(m, { action: "results_link_check", link });
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 200, JSON.stringify(res.json));
   assert.equal(res.json.source.kind, "google-sheet");
   assert.equal(res.json.total, 3);
   assert.equal(res.json.passed, 2);

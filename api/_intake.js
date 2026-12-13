@@ -175,8 +175,29 @@ function readList(input) {
   if (/\.xls$/i.test(name)) throw new Error("An old .xls file cannot be read. Save it as .xlsx or as CSV.");
   const zip = buffer.length > 4 && buffer.readUInt32LE(0) === 0x04034b50;
   if (/\.xlsx$/i.test(name) || zip) {
-    const sheet = readXlsx(buffer);
-    return { name, kind: "xlsx", sheetName: sheet.sheetName, rows: sheet.rows };
+    /* Every tab, so the list can pick the one that names the students. */
+    const sheet = readSheets(buffer);
+    const all = sheet;
+    /* A workbook of the institute is not one table. The first tab of it is
+       QUIZ 1, a column of quiz codes that has no name and no e-mail: reading it
+       turned the list of a batch into 42 rows of nothing. The tab of the
+       STUDENTS is the one with a header that names them, so it is the one
+       taken; only a workbook whose every tab lacks one falls back to the first.
+       RANK is never read: it is an order, not a list. */
+    const usable = all.filter(s => !NOT_RESULT_TAB.includes(norm(s.sheetName)));
+    /* Which tab names the students is not a question of being first: every
+       QUIZ tab has a name and an e-mail, and so does PASSED. The tab of the
+       RESULT is taken first (PASSED and FAILED are the two halves of it), then
+       any tab whose header names a student, then the first tab as before. */
+    const pair = usable.filter(s => RESULT_TAB_PAIR.includes(norm(s.sheetName)));
+    const wanted = pair.find(s => norm(s.sheetName) === "passed") || pair[0]
+      || usable.find(s => RESULT_TAB_NAMES.includes(norm(s.sheetName)));
+    const named = wanted || usable.find(s => listHeaderAt(s.rows) >= 0);
+    const chosen = named || usable[0] || all[0] || { sheetName: "", rows: [] };
+    return {
+      name, kind: "xlsx", sheetName: chosen.sheetName || "", rows: chosen.rows || [],
+      sheets: all.map(s => s.sheetName), picked: chosen.sheetName || ""
+    };
   }
   return { name, kind: "csv", rows: parseCsv(buffer.toString("utf8")) };
 }
@@ -216,37 +237,10 @@ function readResults(input) {
      either tab is a student with a result, and both get the e-mail. */
   const pair = sheets.filter(s => RESULT_TAB_PAIR.includes(norm(s.sheetName)));
   if (pair.length) {
-    const rows = [];
-    /* The two tabs do not have their columns in the same place: PASSED has
-       CERT. NO. before GRADE, and FAILED has GRADE before REMARKS. Copying the
-       rows of one into the columns of the other put "FAILED" where the grade
-       belongs and left the real grade (15.67%) in an unnamed column. The
-       columns of the FIRST tab are the ones kept, and every later tab is
-       mapped to them BY ITS HEADER. */
-    let master = null;
-    for (const sheet of pair) {
-      const header = resultsHeaderAt(sheet.rows);
-      if (header < 0) continue;
-      const names = (sheet.rows[header] || []).map(c => norm(c));
-      if (!master) {
-        master = names;
-        rows.push(...sheet.rows.slice(header));
-        continue;
-      }
-      for (const raw of sheet.rows.slice(header + 1)) {
-        const row = [];
-        names.forEach((name, at) => {
-          if (!name) return;
-          const to = master.indexOf(name);
-          if (to >= 0) row[to] = raw[at];
-        });
-        if (row.some(cell => text(cell))) rows.push(row);
-      }
-    }
     return {
       name, kind: "xlsx",
       sheetName: pair.map(s => s.sheetName).join(" + "),
-      rows, sheets: sheets.map(s => s.sheetName),
+      rows: joinResultTabs(pair).rows, sheets: sheets.map(s => s.sheetName),
       picked: pair.map(s => s.sheetName).join(" + ")
     };
   }
@@ -262,6 +256,37 @@ function readResults(input) {
   };
 }
 
+/* PASSED and FAILED are two halves of the same answer, and they do not have
+   their columns in the same place: PASSED has CERT. NO. before GRADE, FAILED
+   has GRADE before REMARKS. The columns of the FIRST tab are the ones kept,
+   and every later tab is mapped to them BY ITS HEADER — copying the cells by
+   position puts "FAILED" where the grade belongs. The same join serves a
+   downloaded .xlsx and a Google Sheet read tab by tab. */
+function joinResultTabs(tabs) {
+  const rows = [];
+  let master = null;
+  for (const sheet of tabs) {
+    const header = resultsHeaderAt(sheet.rows);
+    if (header < 0) continue;
+    const names = (sheet.rows[header] || []).map(c => norm(c));
+    if (!master) {
+      master = names;
+      rows.push(...sheet.rows.slice(header));
+      continue;
+    }
+    for (const raw of sheet.rows.slice(header + 1)) {
+      const row = [];
+      names.forEach((name, at) => {
+        if (!name) return;
+        const to = master.indexOf(name);
+        if (to >= 0) row[to] = raw[at];
+      });
+      if (row.some(cell => text(cell))) rows.push(row);
+    }
+  }
+  return { sheetName: tabs.map(t => t.sheetName).join(" + "), rows };
+}
+
 /* Where the header of a results table is, or -1: the same reading as
    resultsFromRows, so the two never disagree. */
 function resultsHeaderAt(rows) {
@@ -273,11 +298,27 @@ function resultsHeaderAt(rows) {
   return -1;
 }
 
+/* Where the header of a LIST of students is, or -1: the same reading as
+   listFromRows, so a tab that is picked is a tab that can be read. */
+function listHeaderAt(rows) {
+  const table = (rows || []).slice(0, 10);
+  for (let i = 0; i < table.length; i++) {
+    const keys = (table[i] || []).map(cell => MATCH.get(norm(cell))).filter(Boolean);
+    if (keys.length >= 3 || (keys.length >= 1 && keys.includes("sourceEmail"))) return i;
+  }
+  return -1;
+}
+
 /* What the tabs of the workbook are, for the screen: every tab, and the one
    the results would be read from. */
 function sheetReport(list) {
+  /* The list of tabs is handed back as NAMES. It used to be the objects the
+     reader returns, so every screen that wrote `.map(s => s.sheetName)` printed
+     the same empty string for every tab, and an .xlsx looked like a workbook
+     with ten blank tabs. */
+  const names = (list.sheets || []).map(s => text(typeof s === "string" ? s : s && s.sheetName)).filter(Boolean);
   return {
-    sheets: list.sheets || [],
+    sheets: names,
     sheet: list.sheetName || "",
     picked: list.picked || list.sheetName || ""
   };
@@ -913,7 +954,11 @@ module.exports = {
   readResults,
   resultsHeaderAt,
   sheetReport,
+  listHeaderAt,
+  joinResultTabs,
   RESULT_TAB_NAMES,
+  RESULT_TAB_PAIR,
+  NOT_RESULT_TAB,
   listFromRows,
   isEmail,
   firstNameOf,

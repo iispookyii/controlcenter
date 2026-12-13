@@ -3682,11 +3682,40 @@ async function readLinkedSheet(link) {
       if (!officeFile) throw sheetsError(e, "The linked workbook could not be opened");
     }
     if (tabs) {
-      const first = tabs.map(t => t.properties || t)[0];
-      if (!first) throw lib.fail("empty_sheet", "The linked workbook has no tab.", 400);
-      const title = String(first.title);
-      const rows = await via("sheets", "readIn", sheetId, title, "A1:ZZ", "FORMATTED_STRING");
-      return { kind: "google-sheet", name: title, sheetId, rows: (rows || []).map(r => (Array.isArray(r) ? r : [])) };
+      /* A spreadsheet has tabs, and the first one is not the answer: the first
+         tab of a workbook of the institute is QUIZ 1, a column of quiz codes
+         with no name and no grade in it. Reading it turned 27 passers into
+         "30 in the file, 0 passed". The tabs are read the same way as a
+         downloaded .xlsx: PASSED and FAILED together, then the tab that names
+         a result, then the first as before. */
+      const names = tabs.map(t => String((t.properties || t).title || "")).filter(Boolean);
+      if (!names.length) throw lib.fail("empty_sheet", "The linked workbook has no tab.", 400);
+      const wanted = names.filter(n => intake.RESULT_TAB_PAIR.includes(intake.norm(n)));
+      const pair = wanted.length ? wanted : [];
+      const order = pair.length ? pair
+        : [names.find(n => intake.RESULT_TAB_NAMES.includes(intake.norm(n)))]
+          .concat(names.filter(n => !intake.NOT_RESULT_TAB.includes(intake.norm(n))))
+          .filter(Boolean);
+      const readOne = async (title) => {
+        const rows = await via("sheets", "readIn", sheetId, title, "A1:ZZ", "FORMATTED_STRING");
+        return { sheetName: title, rows: (rows || []).map(r => (Array.isArray(r) ? r : [])) };
+      };
+      /* Both halves of the answer, put together by header name, so a FAILED
+         row keeps its GRADE under GRADE and not under CERT. NO. */
+      if (order.length > 1 && pair.length) {
+        const read = [];
+        for (const title of order) read.push(await readOne(title));
+        const joined = intake.joinResultTabs(read);
+        /* The tab the answer came from, and every tab of the workbook: the
+           screen says "read from PASSED + FAILED" instead of nothing. */
+        return {
+          kind: "google-sheet", name: pair.join(" + "), sheetId, rows: joined.rows,
+          sheet: { sheetName: joined.sheetName, picked: pair.join(" + "), sheets: names }
+        };
+      }
+      const title = order[0] || names[0];
+      const one = await readOne(title);
+      return { kind: "google-sheet", name: title, sheetId, rows: one.rows, sheet: { sheetName: title, picked: title, sheets: names } };
     }
     return readDriveWorkbook(sheetId);
   }
