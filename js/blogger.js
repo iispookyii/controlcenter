@@ -123,6 +123,7 @@ var ACTIBlogger = (function (global) {
     mailScopes: null,       // the program and batch combinations with a result
     mailConfirmed: "",      // the scope that passed both questions
     blogger: null,          // the last blogger_preview / blogger_run answer
+    bloggerPreviewStale: true,   // true until a Preview has been read for this run
     /* step 3, before the pages: the posters of a batch, found in Drive by name */
     posterFolder: "",        // the link of the folder the posters are in
     posterProgram: "",
@@ -608,6 +609,12 @@ var ACTIBlogger = (function (global) {
       var scope = phaseTwoScope();
       if (scope) return loadResultsView();
     }
+    /* Phase 1 opens with the pages of the batch already read: the QR folder of
+       the batch is the thing the staff look for there, and a link behind a
+       press is a link nobody opens. Reading writes nothing. */
+    if (wanted === 1 && state.tab === "intake" && state.batchPages === null) {
+      return ACTIONS["batch-pages"]();
+    }
     return null;
   }
 
@@ -785,6 +792,25 @@ var ACTIBlogger = (function (global) {
      program, and the Drive folder its QR pictures land in — one folder per
      program and batch, with the link to open it. Read from the tab, so it is
      the same list the blog was given when the pages were made. */
+  /* The folder every QR picture of the blog is kept in — QR UPLOADING. It is
+     the link the staff asked for, and it is on the screen whether or not the
+     list below has been read: the root id is the one the workbook already
+     gave, so nothing has to be sent to show it. */
+  function qrRoot() {
+    var d = state.data || {};
+    var id = d.qrFolderId || (d.settings && d.settings.QR_FOLDER_ID) || "";
+    if (/^[A-Za-z0-9_-]{20,}$/.test(String(id))) return String(id);
+    return d.qrRoot || "";
+  }
+
+  function qrRootLine() {
+    var root = qrRoot();
+    if (!root) return "";
+    var url = "https://drive.google.com/drive/folders/" + root;
+    return '<p class="hint bl-qrlink">QR pictures: <a class="bl-link" href="' + esc(url) +
+      '" target="_blank" rel="noopener noreferrer">open QR UPLOADING in Drive</a></p>';
+  }
+
   function batchPagesCard() {
     var d = state.batchPages;
     var head = '<div class="card"><div class="card-header"><h3>The pages of this batch</h3>' +
@@ -795,7 +821,8 @@ var ACTIBlogger = (function (global) {
     if (!d) {
       return head + '<div class="card-body"><p class="hint">Every page that already exists for this program and batch, ' +
         "with its address and its QR picture — and the Drive folder the QR pictures of the batch are kept in, " +
-        "so the link can be opened without looking for it. Nothing is written here.</p></div></div>";
+        "so the link can be opened without looking for it. Nothing is written here.</p>" +
+        qrRootLine() + "</div></div>";
     }
     var batches = d.batches || [];
     var pages = d.pages || [];
@@ -816,6 +843,7 @@ var ACTIBlogger = (function (global) {
         "<td>" + (p.qrUrl ? link(p.qrUrl, "the QR picture") : '<span class="bl-muted">—</span>') + "</td></tr>";
     }).join("");
     return head + '<div class="card-body">' +
+      qrRootLine() +
       '<div class="bl-kv">' +
       '<span class="badge badge-info">' + (d.total || 0) + " passer(s) of this batch</span>" +
       '<span class="badge badge-success">' + (d.withPage || 0) + " with a page</span>" +
@@ -1826,11 +1854,18 @@ var ACTIBlogger = (function (global) {
        a batch — a strip of five equal buttons made nobody read any of them. */
     return '<div class="card"><div class="card-header"><h3>Update Blogger</h3>' +
       '<div class="card-actions">' +
-      '<button class="btn-sm" data-act="blogger-preview"' + disabled() + ">Preview</button>" +
-      '<button class="btn-sm teal" data-act="blogger-run"' + disabled() + ">Update Blogger</button>" +
+      '<button class="btn-sm' + (state.bloggerPreviewStale ? " teal" : "") + '" data-act="blogger-preview"' + disabled() + ">" +
+      (state.blogger && state.bloggerPreviewStale ? "Preview again" : "Preview") + "</button>" +
+      /* A run that has not been read first is a run nobody can name the size
+         of. Update Blogger waits for the Preview, and says why in its title. */
+      '<button class="btn-sm' + (state.bloggerPreviewStale ? "" : " teal") + '" data-act="blogger-run"' +
+      (state.busy || state.bloggerPreviewStale ? " disabled" : "") +
+      (state.bloggerPreviewStale ? ' title="Press Preview first: it reads the pages and says what would change, and writes nothing."' : "") +
+      ">Update Blogger</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint"><strong>Update Blogger</strong> writes the grade, the number, the password, the picture and the dates. ' +
-      "<strong>Preview</strong> first: it changes nothing.</p>" +
+      '<div class="card-body"><p class="hint"><strong>Preview</strong> first: it reads the pages, says what would change and how many, and changes nothing. ' +
+      "<strong>Update Blogger</strong> then writes the grade, the number, the password, the picture and the dates. " +
+      (state.bloggerPreviewStale ? "<strong>Update Blogger is waiting for a Preview.</strong>" : "The Preview above is the list this run writes.") + "</p>" +
       '<div class="bl-btnrow">' +
       '<span class="bl-btnrow-label">Once a batch</span>' +
       '<button class="btn-sm quiet" data-act="blogger-prepare"' + disabled() + ">Prepare the pages (draft)</button>" +
@@ -2275,7 +2310,7 @@ var ACTIBlogger = (function (global) {
     "batch-pages": function () {
       state.batchPagesLoading = true;
       paint();
-      return call({ action: "blogger_pages_view", program: state.intakeProgram, batch: state.intakeBatch },
+      return call({ action: "blogger_pages_view", peek: true, program: state.intakeProgram, batch: state.intakeBatch },
         { into: "batchPages", quiet: true }).then(function (res) {
         state.batchPagesLoading = false;
         paint();
@@ -2662,11 +2697,20 @@ var ACTIBlogger = (function (global) {
       });
     },
     "blogger-preview": function () {
-      return call({ action: "blogger_preview", deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish }, { into: "blogger", toast: "Preview ready. Nothing was changed." });
+      state.bloggerPreviewStale = false;
+      return call({ action: "blogger_preview", deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish }, { into: "blogger", toast: "Preview ready. Nothing was changed." }).then(function (res) {
+        if (res) state.bloggerPreviewStale = false;
+        return res;
+      });
     },
     "blogger-run": function () {
+      if (state.bloggerPreviewStale) {
+        state.notice = { text: "Press Preview first: it reads the pages and says what would change. It writes nothing.", error: true };
+        paint();
+        return null;
+      }
       var c = state.blogger && state.blogger.counts;
-      var what = c ? c.create + " page(s) created, " + c.update + " updated" + (c.delete ? ", " + c.delete + " deleted" : "") : "the pages created and updated";
+      var what = c.create + " page(s) created, " + c.update + " updated" + (c.delete ? ", " + c.delete + " deleted" : "");
       /* Publishing is asked about on its own, in its own words, because it is
          the only part of the run that the public sees. */
       var goesLive = state.bloggerPublish
@@ -3032,8 +3076,17 @@ var ACTIBlogger = (function (global) {
       state.mailStep = 0;
       state.mailConfirmed = "";
     },
-    "blogger-delete": function (el) { state.bloggerDeleteFailed = !!el.checked; },
-    "blogger-publish": function (el) { state.bloggerPublish = !!el.checked; },
+    "blogger-delete": function (el) {
+      state.bloggerDeleteFailed = !!el.checked;
+      /* The preview was read with the old answer: the run must be read again. */
+      state.bloggerPreviewStale = true;
+      paint();
+    },
+    "blogger-publish": function (el) {
+      state.bloggerPublish = !!el.checked;
+      state.bloggerPreviewStale = true;
+      paint();
+    },
     "email-program": function (el) {
       state.emailProgram = String(el.value || "");
       return emailPreviewRun();
