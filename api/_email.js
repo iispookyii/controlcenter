@@ -291,6 +291,10 @@ function cleanFields(fields, input) {
 /* ---------- making the e-mail ---------- */
 
 const OPTIONAL = new Set(["FB GROUP"]);
+/* The words that own a block of lines: when the first of them is empty, the
+   labels below it are empty too, so the block goes together. */
+const BLOCK_HEADS = new Set(["BANK NAME"]);
+const withBlock = (key) => BLOCK_HEADS.has(key);
 const TOKEN = /\[([A-Za-z][A-Za-z ]*)\]/g;
 const keyOf = (name) => String(name).toUpperCase().replace(/\s+/g, " ").trim();
 
@@ -343,24 +347,51 @@ function render(template, ctx) {
     if (!out.trim() && !OPTIONAL.has(key) && !missingKeys.has(key)) { missingKeys.add(key); missing.push(name); }
     return out;
   });
-  /* An optional word with no value takes its whole block with it: the line
-     it is on, and the lines after it up to the next blank line. */
-  const startsBlock = (line) => {
+  /* A group of lines that has a word with no value loses the whole group: the
+     title above it, the lines it governs, down to the next blank line. An
+     optional word is one of these; so is the bank: when a program names an
+     institute that has no bank details, "Bank Details: / Bank Name: / Account
+     Name: / Account Number:" would otherwise go out as labels with nothing
+     after them. The e-mail is still blocked for the missing account number;
+     the preview is simply not a torn page. */
+  const block = (line) => {
     TOKEN.lastIndex = 0;
     let m;
     while ((m = TOKEN.exec(line))) {
       const key = keyOf(m[1]);
-      if (OPTIONAL.has(key) && blank(key)) return true;
+      if ((OPTIONAL.has(key) || withBlock(key)) && blank(key)) return key;
     }
-    return false;
+    return "";
   };
-  const kept = [];
-  let dropping = false;
-  for (const line of bodyText(tpl.body).split("\n")) {
-    if (!line.trim()) dropping = false;
-    else if (dropping || startsBlock(line)) { dropping = true; continue; }
-    kept.push(line);
-  }
+  const lines = bodyText(tpl.body).split("\n");
+  /* Mark the groups that go: each one runs from the line before the empty
+     word (its title, if that line is words and a colon) to the blank line. */
+  const gone = new Array(lines.length).fill(false);
+  lines.forEach((line, at) => {
+    if (!block(line)) return;
+    let start = at;
+    const above = lines[at - 1];
+    if (above && /[A-Za-z][A-Za-z ]*:\s*$/.test(above) && !TOKEN.test(above)) start = at - 1;
+    else if (above && /[A-Za-z][A-Za-z ]*:\s*$/.test(above)) start = at - 1;
+    TOKEN.lastIndex = 0;
+    let end = at;
+    while (end + 1 < lines.length && lines[end + 1].trim()) end += 1;
+    for (let i = start; i <= end; i += 1) gone[i] = true;
+  });
+  /* A block that was taken out still owes its words: an e-mail must not go
+     quiet about a bank account it forgot to fill. The block goes from the
+     preview; its words stay in "missing", so the send is blocked. */
+  lines.forEach((line, at) => {
+    if (!gone[at]) return;
+    TOKEN.lastIndex = 0;
+    let m;
+    while ((m = TOKEN.exec(line))) {
+      const key = keyOf(m[1]);
+      if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
+      if (blank(key) && !OPTIONAL.has(key) && !missingKeys.has(key)) { missingKeys.add(key); missing.push(m[1]); }
+    }
+  });
+  const kept = lines.filter((line, at) => !gone[at]);
   const body = kept.map(fill).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return { subject: fill(tpl.subject), body, missing, unknown };
 }
