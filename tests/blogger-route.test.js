@@ -2714,7 +2714,7 @@ test("phase 4: the membership list has four columns, in capitals, with the middl
   const res = await post(m, { action: "certificates_export", kind: "membership" });
   assert.equal(res.status, 200);
   assert.equal(res.json.mimeType, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  assert.match(res.json.fileName, /^acti-membership-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  assert.equal(res.json.fileName, "memb_ID_NCB_153.xlsx");
 
   const book = sheetOf(res.json.base64);
   assert.equal(book.sheetName, "Membership");
@@ -2727,13 +2727,34 @@ test("phase 4: the membership list has four columns, in capitals, with the middl
   ]);
 });
 
+test("phase 4: a middle initial typed in FIRST NAME prints once on the certificate and not in the ID first-name column", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
+  const row = sheet[TAB].find(r => r[0] === "abo.khatrisse@gmail.com");
+  assert.ok(row, "the registered passer is in the tab");
+  row[1] = "Khatrisse Joy U.";
+  row[2] = "Untalan";
+  row[3] = "Abo";
+
+  const check = await post(m, { action: "certificates_check" });
+  const abo = check.json.rows.find(r => r.certNumber === "26CP10D00301");
+  assert.equal(abo.name, "Khatrisse Joy U. Abo");
+
+  const res = await post(m, { action: "certificates_export", kind: "membership" });
+  assert.equal(res.json.fileName, "memb_ID_NCB_153.xlsx");
+  const book = sheetOf(res.json.base64);
+  assert.deepEqual(book.rows.find(r => r[3] === "26CP10D00301"), [
+    "KHATRISSE JOY", "UNTALAN", "ABO", "26CP10D00301"
+  ]);
+});
+
 test("phase 4: the certificate list is two columns, the registration name and the cert number", async () => {
   const m = await withTab();
   await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
 
   const res = await post(m, { action: "certificates_export", kind: "certificate" });
   assert.equal(res.status, 200);
-  assert.match(res.json.fileName, /^acti-certificate-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  assert.equal(res.json.fileName, "cert_NCB_153.xlsx");
   const book = sheetOf(res.json.base64);
   assert.equal(book.sheetName, "Certificate");
   assert.deepEqual(book.rows, [

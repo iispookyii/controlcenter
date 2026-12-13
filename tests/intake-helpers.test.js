@@ -431,6 +431,14 @@ test("a certificate name is proper case with the middle initial, and an accent i
   assert.equal(intake.certificateName({ firstName: "NIÑA KEITH", middleName: "VILLANUEVA", lastName: "DIMAYUGA" }), "Niña Keith V. Dimayuga");
   assert.equal(intake.certificateName({ firstName: "Ma. Santina", middleName: "MALAYAS", lastName: "ABRAHAM" }), "Ma. Santina M. Abraham");
   assert.equal(intake.certificateName({ firstName: "FADLIA", middleName: "N/A", lastName: "ZACARIA" }), "Fadlia Zacaria");
+  assert.equal(intake.certificateName({ firstName: "KHATRISSE JOY U.", middleName: "UNTALAN", lastName: "ABO" }), "Khatrisse Joy U. Abo", "the first-name initial and the middle-name initial print once");
+  assert.equal(intake.certificateName({ firstName: "NIA KEITH V.", middleName: "VILLANUEVA", lastName: "DIMAYUGA" }), "Nia Keith V. Dimayuga");
+  assert.equal(intake.certificateName({ firstName: "NORJANAH B. B.", middleName: "BANGOTE", lastName: "ALIMODING" }), "Norjanah B. Alimoding");
+  assert.equal(intake.membershipFirstName({ firstName: "KHATRISSE JOY U.", middleName: "UNTALAN" }), "KHATRISSE JOY");
+  assert.equal(intake.membershipFirstName({ firstName: "NORJANAH B. B.", middleName: "BANGOTE" }), "NORJANAH");
+  assert.equal(intake.membershipName({ firstName: "KHATRISSE JOY U.", middleName: "UNTALAN", lastName: "ABO" }), "KHATRISSE JOY UNTALAN ABO");
+  assert.equal(intake.membershipFirstName({ firstName: "MA. SANTINA MALAYAS", middleName: "MALAYAS", lastName: "ABRAHAM" }), "MA. SANTINA");
+  assert.equal(intake.membershipName({ firstName: "MA. SANTINA MALAYAS", middleName: "MALAYAS", lastName: "ABRAHAM" }), "MA. SANTINA MALAYAS ABRAHAM");
   assert.equal(intake.membershipName({ firstName: "KHATRISSE JOY", middleName: "UNTALAN", lastName: "ABO" }), "KHATRISSE JOY UNTALAN ABO");
   assert.equal(intake.membershipName({ firstName: "FADLIA", middleName: "N/A", lastName: "ZACARIA" }), "FADLIA ZACARIA");
 });

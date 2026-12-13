@@ -902,20 +902,52 @@ function initialOf(middle) {
   return word ? word.charAt(0).toUpperCase() + "." : "";
 }
 
-/* The name a certificate carries: proper case, middle initial. */
-function certificateName(student) {
+/* The first-name field of a membership ID must not carry the middle initial:
+   the middle name has its own column. Some exam lists put that initial at the
+   end of FIRST NAME as well as keeping the whole middle name in MIDDLE NAME
+   ("KHATRISSE JOY U." + "UNTALAN"). Remove it from the first-name field, and
+   collapse an initial repeated inside that field ("NORJANAH B. B."). */
+function membershipFirstName(student) {
+  let first = text(student && student.firstName).replace(/\s+/g, " ").trim();
   const p = nameParts(student);
-  if (!p.first && !p.last) return properCase(text(student && student.fullName));
-  const middle = initialOf(p.middle);
-  return [properCase(p.first), middle, properCase(p.last), properCase(p.suffix)]
-    .filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  const middle = p.middle;
+  const dropTail = (whole, tail) => {
+    const end = " " + tail.toUpperCase();
+    return tail && whole.toUpperCase().endsWith(end) ? whole.slice(0, whole.length - tail.length).trim() : whole;
+  };
+  const withoutMiddle = dropTail(first, middle);
+  if (middle && withoutMiddle !== first && withoutMiddle.split(/\s+/).filter(Boolean).length >= 2) first = withoutMiddle;
+  first = dropTail(first, p.last);
+  while (true) {
+    const collapsed = first.replace(/(^|\s)(\p{L})\.?\s+\2\.?(?=\s|$)/giu, "$1$2.").replace(/\s+/g, " ").trim();
+    if (collapsed === first) break;
+    first = collapsed;
+  }
+  const firstTail = /(?:^|\s)(\p{L})\.?$/u.exec(first);
+  const middleInitial = initialOf(middle).replace(/\./g, "");
+  if (firstTail && middleInitial && firstTail[1].toUpperCase() === middleInitial.toUpperCase()) {
+    first = first.replace(/\s+\p{L}\.?$/u, "").trim();
+  }
+  return first;
 }
 
-/* The name a membership ID carries: the whole middle name, in capitals. */
+/* The certificate name uses one middle initial. displayName already handles
+   an initial typed in FIRST NAME, a repeated initial inside that field, and a
+   whole middle name accidentally repeated at its end. Reuse that same
+   canonicalization here, then restore the certificate's proper case. */
+function certificateName(student) {
+  const p = nameParts(student);
+  const name = displayName(student);
+  if (!name) return properCase(text(student && student.fullName));
+  return [properCase(name), properCase(p.suffix)].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+}
+
+/* The name a membership ID carries: the normalized first-name field and the
+   whole middle name, in capitals. */
 function membershipName(student) {
   const p = nameParts(student);
   if (!p.first && !p.last) return text(student && student.fullName).toUpperCase();
-  return [p.first, p.middle, p.last, p.suffix]
+  return [membershipFirstName(student), p.middle, p.last, p.suffix]
     .map(part => text(part).toUpperCase()).filter(Boolean)
     .join(" ").replace(/\s+/g, " ").trim();
 }
@@ -1034,6 +1066,7 @@ module.exports = {
   properCase,
   initialOf,
   certificateName,
+  membershipFirstName,
   membershipName,
   nameCompare,
   initialAgrees,

@@ -1260,8 +1260,9 @@ var ACTIBlogger = (function (global) {
       helpMore("What comes out of the two downloads", [
         "The results saved in step 2 carry the CERT. NO. with them; nothing is typed again here.",
         "A name that differs from the registration sheet is <strong>shown, never corrected</strong>.",
-        "The certificate list: proper case, with the middle initial and the number.",
-        "The membership ID list: four columns, in capitals, with the whole middle name."
+        "The certificate list: proper case, with the middle initial only once and the number.",
+        "The membership ID list: four columns, in capitals, with the whole middle name; the first-name column does not repeat its initial.",
+        "The downloads use the program and batch in the file name: cert_PROGRAM_BATCH.xlsx and memb_ID_PROGRAM_BATCH.xlsx."
       ]) +
       certView(state.cert) + "</div></div>";
   }

@@ -4426,7 +4426,7 @@ async function certificatesPlan(body) {
       name: intake.certificateName(row),
       certNumber: lib.text(row.certNumber),
       /* The membership ID: four columns, in capitals, middle name whole. */
-      membershipFirst: lib.text(parts.first).toUpperCase(),
+      membershipFirst: intake.membershipFirstName(row).toUpperCase(),
       membershipMiddle: lib.text(parts.middle).toUpperCase(),
       membershipLast: lib.text(parts.last).toUpperCase(),
       membershipName: intake.membershipName(row),
@@ -4491,11 +4491,24 @@ async function certificatesExport(body, user) {
       `${plan.missing.length} passer(s) have no CERT. NO.: ${plan.missing.map(m => m.name).join(", ")}. Put the numbers in the tab, or upload the file of passers again.`, 400);
   }
   const buffer = xlsx.writeXlsx([{ title, widths, rows: [header, ...values] }]);
-  const stamp = new Date().toISOString().slice(0, 10);
+  const scopeValue = (requested, key) => {
+    const chosen = lib.text(requested);
+    if (chosen) return chosen;
+    const values = [...new Set(plan.rows.map(row => lib.text(row[key])).filter(Boolean))];
+    return values.length === 1 ? values[0] : "all";
+  };
+  const filePart = (value) => lib.text(value).normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase() || "ALL";
+  const programPart = filePart(scopeValue(body.program, "program"));
+  const batchPart = filePart(scopeValue(body.batch, "batch"));
+  const fileName = kind === "membership"
+    ? `memb_ID_${programPart}_${batchPart}.xlsx`
+    : `cert_${programPart}_${batchPart}.xlsx`;
   const label = kind === "membership" ? "membership" : "certificate";
   await appendLog(user, "CERTIFICATES", `${plan.rows.length} ${label} row(s) exported`);
   return {
-    fileName: `acti-${label}-${stamp}.xlsx`,
+    fileName,
     mimeType: XLSX_MIME,
     base64: buffer.toString("base64"),
     rows: plan.rows.length,
