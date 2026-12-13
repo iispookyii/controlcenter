@@ -55,6 +55,7 @@ function googleDefault(req, entry) {
   }
   if (req.url === "/gmail/v1/users/me/messages/send") return { body: { id: "msg-1", threadId: "th-1" } };
   if (req.url === "/gmail/v1/users/me/profile") return { body: { emailAddress: SENDER } };
+  if (String(req.url).startsWith("/drive/v3/about")) return { body: { user: { emailAddress: SENDER, displayName: "ACTI Management" } } };
   return { status: 404, body: { error: { message: "not found" } } };
 }
 
@@ -519,9 +520,11 @@ test("callback: a rejected code reports Google's reason, without the code", asyn
 });
 
 test("callback: warns when another mailbox consented", async () => {
+  /* The account behind the token is read from Drive now (gmail.send cannot
+     read a mailbox), so that is where a wrong account must show up. */
   const { route } = load({ ...GOOGLE_ENV, CRON_SECRET: "s3cret" });
-  respond = (req, entry) => req.url === "/gmail/v1/users/me/profile"
-    ? { body: { emailAddress: "someone.else@actinst.com" } }
+  respond = (req, entry) => String(req.url).startsWith("/drive/v3/about")
+    ? { body: { user: { emailAddress: "someone.else@actinst.com" } } }
     : googleDefault(req, entry);
   const state = await stateFromConnect(route);
   const res = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}`);
@@ -538,6 +541,45 @@ test("the connect flow never writes secrets to the logs", async () => {
   });
   const secrets = [OAUTH.GOOGLE_OAUTH_CLIENT_SECRET, OAUTH.GOOGLE_OAUTH_REFRESH_TOKEN, "1//new-refresh", "fresh-access", "s3cret", "AUTH-CODE"];
   for (const line of lines) for (const value of secrets) assert.ok(!line.includes(value), `a log line leaked ${value}`);
+});
+
+test("callback: names the account from Drive, because gmail.send cannot read a mailbox", async () => {
+  /* The four-scope token cannot call /gmail/v1/users/me/profile: gmail.send
+     does not permit reading a mailbox. It CAN call drive's about endpoint,
+     because auth/drive is one of the four scopes. The token page must not say
+     "unknown" - it exists so the operator can see WHICH account consented. */
+  const { route } = load({ ...GOOGLE_ENV, CRON_SECRET: "s3cret" });
+  let profileAsked = false;
+  respond = (req, entry) => {
+    if (req.url === "/gmail/v1/users/me/profile") {
+      profileAsked = true;
+      return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
+    }
+    if (String(req.url).startsWith("/drive/v3/about")) {
+      return { body: { user: { emailAddress: SENDER, displayName: "ACTI Management" } } };
+    }
+    return googleDefault(req, entry);
+  };
+  const state = await stateFromConnect(route);
+  const res = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}`);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /Authorized account: <strong>management@actinst\.com<\/strong>/);
+  assert.ok(!res.body.includes("unknown"), "the page must not answer 'unknown' for the account it just authorized");
+  assert.equal(profileAsked, false, "Gmail's profile endpoint is not usable on a send-only token");
+});
+
+test("callback: falls back to the mailbox when Drive does not answer", async () => {
+  const { route } = load({ ...GOOGLE_ENV, CRON_SECRET: "s3cret" });
+  respond = (req, entry) => {
+    if (String(req.url).startsWith("/drive/v3/about")) {
+      return { status: 403, body: { error: { code: 403, message: "insufficient", errors: [{ reason: "insufficientPermissions" }] } } };
+    }
+    return googleDefault(req, entry);
+  };
+  const state = await stateFromConnect(route);
+  const res = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}`);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /Authorized account: <strong>management@actinst\.com<\/strong>/);
 });
 
 test("other methods and paths are refused", async () => {
