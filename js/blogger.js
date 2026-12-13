@@ -905,6 +905,7 @@ var ACTIBlogger = (function (global) {
   var PHASE_STEPS = {
     1: ["Check the student list", "Save it to For Poster", "Confirm dates, then create pages", "QR is saved automatically"],
     2: ["Choose the results file or link", "Preview and check the results", "Save results to the batch", "Preview, then send e-mails if needed"],
+    3: ["Load batch results and review the page list", "Open No poster and save missing poster links", "Preview, then update Blogger; publish only if ready"],
     4: ["Check the batch and certificate numbers", "Download the certificate list", "Download the membership ID list"]
   };
   var PHASE3_STEPS = ["The pages", "No poster", "Preview and update"];
@@ -925,12 +926,17 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseStepGuide() {
-    if (state.phase === 3) return "";
     var steps = PHASE_STEPS[state.phase] || [];
-    return '<div class="bl-phase-guide" aria-label="Steps to follow in this phase">' +
+    var currentStep = state.phase === 3 ? Number(state.phaseThreeStep) || 1 : 0;
+    var ariaLabel = state.phase === 3 ? "Update Blogger steps" : "Steps to follow in this phase";
+    if (!steps.length) return "";
+    return '<div class="bl-phase-guide' + (state.phase === 3 ? " bl-phase3-guide" : "") + '" aria-label="' + ariaLabel + '">' +
       '<span class="bl-phase-guide-title">Do in order</span>' +
       '<ol class="bl-phase-step-list">' + steps.map(function (step, index) {
-        return '<li><span class="bl-phase-step-n">' + (index + 1) + '</span><span>' + esc(step) + '</span></li>';
+        var number = index + 1;
+        var cls = state.phase === 3 ? " class=\"bl-phase3-step" + (number === currentStep ? " active" : number < currentStep ? " visited" : "") + "\"" : "";
+        var current = state.phase === 3 && number === currentStep ? ' aria-current="step"' : "";
+        return '<li' + cls + current + '><span class="bl-phase-step-n">' + number + '</span><span>' + esc(step) + '</span></li>';
       }).join("") + '</ol></div>';
   }
 
@@ -2443,23 +2449,13 @@ var ACTIBlogger = (function (global) {
     state.phaseThreePane = wanted === 2 ? "missing" : "work";
     state.phaseThreeOptionsOpen = false;
     paint();
-    var stepper = root && root.querySelector ? root.querySelector(".bl-phase3-stepper") : null;
-    if (stepper && typeof stepper.scrollIntoView === "function") stepper.scrollIntoView({ behavior: "smooth", block: "start" });
+    var guide = root && root.querySelector ? root.querySelector(".bl-phase3-guide") : null;
+    if (guide && typeof guide.scrollIntoView === "function") guide.scrollIntoView({ behavior: "smooth", block: "start" });
     var direction = state.phaseThreeTransition;
     setTimeout(function () {
       if (state.phaseThreeTransition === direction) state.phaseThreeTransition = "";
     }, 280);
     return null;
-  }
-
-  function phaseThreeStepper() {
-    return '<ol class="bl-phase3-stepper" aria-label="Update Blogger steps">' +
-      PHASE3_STEPS.map(function (label, index) {
-        var number = index + 1;
-        var cls = "bl-phase3-step" + (number === state.phaseThreeStep ? " active" : number < state.phaseThreeStep ? " visited" : "");
-        return '<li class="' + cls + '"' + (number === state.phaseThreeStep ? ' aria-current="step"' : "") +
-          '><span>' + esc(label) + "</span></li>";
-      }).join('<li class="bl-phase3-arrow" aria-hidden="true">→</li>') + '</ol>';
   }
 
   function phaseThreeStepContent() {
@@ -2492,7 +2488,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseThree() {
-    return phaseThreeStepper() + phaseThreeStepContent();
+    return phaseStepGuide() + phaseThreeStepContent();
   }
 
   function phaseFour() {

@@ -1171,6 +1171,12 @@ test("the batch: the four phases, and moving between them sends nothing", async 
     "moving to phase 3 reads the values and the list, and nothing else");
   const three = t.root.innerHTML;
   assert.match(three, /aria-label="Update Blogger steps"/);
+  assert.match(three, /class="bl-phase-guide bl-phase3-guide"/);
+  assert.match(three, /Do in order/);
+  assert.match(three, /Load batch results and review the page list/);
+  assert.match(three, /Open No poster and save missing poster links/);
+  assert.match(three, /Preview, then update Blogger; publish only if ready/);
+  assert.doesNotMatch(three, /Step 1|Step 2|Step 3/, "the guide avoids nested Step labels");
   assert.match(three, /data-substep="1"/);
   assert.match(three, /Load batch results and review the page list/);
   assert.doesNotMatch(three, /No poster<\/h3>/, "the poster step opens only after Next");
