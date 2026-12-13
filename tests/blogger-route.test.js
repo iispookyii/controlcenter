@@ -3403,6 +3403,52 @@ test("phase 2: the check shows the names of the link, even when the tab has nobo
   assert.equal((sheet[TAB] || []).length, 1, "a check writes nothing");
 });
 
+test("phase 2: the check shows the grade as a percentage, and the batch beside each name", async () => {
+  /* The real workbook of CBLP Batch 10 writes the grade as a fraction of 1
+     (0.7683333) and its PASSED tab carries neither PROGRAM nor BATCH. The
+     screen showed the raw number and a dash; both are read the way the tab
+     will keep them. */
+  const m = await signedIn();
+  sheet[TAB] = [["SOURCE EMAIL", "FIRST NAME", "LAST NAME", "FULL NAME", "PROGRAM", "BATCH"]];
+  sheet["CBLP-EXAMLIST"] = [["NAME", "EMAIL"], ["Abo, Khatrisse", "khatrisse26@gmail.com"]];
+  /* A file in Drive, with the grade column the real workbook has: a fraction
+     of 1, and no PROGRAM or BATCH column at all. */
+  driveFiles.push({
+    id: "1Cblp10File00000000000000", name: "CBLP 10 (1).xlsx", folder: "1Elsewhere0000000000000000",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    owner: "management@actinst.com", permissions: [{ type: "user", role: "owner" }],
+    /* A name with a comma in it is quoted, as a CSV has to quote it. */
+    csv: "NAME,EMAIL,CERT NO,GRADE,REMARKS\r\n" +
+      "\"Abo, Khatrisse Joy U.\",khatrisse26@gmail.com,26CP10D00300,0.7683333333333332,PASSED\r\n" +
+      "\"Puno, Joshua Joseph\",joshuajosephpuno@gmail.com,,0.6566666666666666,FAILED\r\n"
+  });
+  const link = "https://drive.google.com/file/d/1Cblp10File00000000000000/view";
+  const res = await post(m, { action: "results_link_check", link, program: "CBLP" });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  /* A fraction of 1 is a percentage: 0.7683 is 76.83%, not 0.7683. */
+  assert.equal(res.json.passers[0].grade, "76.83%");
+  assert.equal(res.json.failures[0].grade, "65.67%");
+  /* The name of the file is the batch, so every row shows it. */
+  assert.equal(res.json.passers[0].program, "CBLP");
+  assert.equal(res.json.passers[0].batch, "10");
+  assert.equal(res.json.failures[0].batch, "10");
+  assert.equal(res.json.passers[0].certNumber, "26CP10D00300");
+});
+
+test("phase 2: a grade out of its own scale is a percentage, a grade already written is left alone", async () => {
+  const m = await withTab();
+  linkedBook["EXAM RESULTS"] = [["EMAIL", "GRADE/25.00", "RESULT"],
+    ["castro.mpe@gmail.com", "22", "PASSED"]];
+  const res = await post(m, { action: "results_link_check", link: "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit", program: "NCB", batch: "153" });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.passers[0].grade, "88.00%", "22 out of 25 is 88%");
+  /* "88%" is written as it is: the screen and the tab say the same thing. */
+  const tab = require(path.join(ROOT, "api/_blogger.js"));
+  assert.equal(tab.formatGrade("88%"), "88%");
+  assert.equal(tab.formatGrade("0.5"), "50.00%");
+  assert.equal(tab.formatGrade("88"), "88.00%");
+});
+
 test("phase 2: the program and the batch of a link are worked out, not typed", async () => {
   /* "CBLP 10 (1).xlsx": the program is the one the workbook names and the
      batch is the number in the name of the file. The save uses them, so a
