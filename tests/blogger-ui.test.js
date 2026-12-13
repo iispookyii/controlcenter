@@ -1160,15 +1160,16 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
 
   t.click({ "data-act": "mail-preview" });
   await settle();
-  assert.deepEqual(t.calls[3], { action: "results_email_preview", program: "NCB", batch: "153", resend: false, sendFailed: false, sendFailedRows: [] });
+  assert.deepEqual(t.calls[3], { action: "results_email_preview", program: "NCB", batch: "153", resend: false, sendFailedRows: [] });
   html = t.root.innerHTML;
   assert.match(html, /2 with a result/);
   assert.match(html, /1 ready/);
   assert.match(html, /1 cannot be sent/);
-  /* The switch that lets a held failure go, and the line that says the
-     failures are not sent by the button alone. */
-  assert.match(html, /data-change="mail-failed"/);
-  assert.match(html, /send the failures too/);
+  /* The failures are held, each with its own tick, and there is no whole-batch
+     switch left: one way to say yes is one way to send one by mistake. */
+  assert.doesNotMatch(html, /data-change="mail-failed"/);
+  assert.doesNotMatch(html, /send the failures too/);
+  assert.match(html, /data-change="fail-pick" data-row="3"/);
   assert.match(html, /never sent by a press of/);
   assert.match(html, /From ACTI Board of Examination &lt;management@actinst.com&gt;, replies to examresults@acti\.ph/);
   assert.match(html, /Exam Result — NCB \(PASSED\)/);
@@ -1202,8 +1203,8 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
 
   t.click({ "data-act": "mail-yes-bank" });
   await idle(t);
-  assert.deepEqual(t.calls[4], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailed: false, sendFailedRows: [], confirm: true });
-  assert.deepEqual(t.calls[5], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailed: false, sendFailedRows: [], confirm: true }, "the sending goes on until nothing is left");
+  assert.deepEqual(t.calls[4], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailedRows: [], confirm: true });
+  assert.deepEqual(t.calls[5], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailedRows: [], confirm: true }, "the sending goes on until nothing is left");
   assert.match(t.root.innerHTML, /2 e-mail\(s\) sent, 1 could not be sent\./, "the two batches are added up");
   assert.match(t.root.innerHTML, /Dec 8, 2026 4:15 PM/);
 
@@ -1709,4 +1710,28 @@ test("a failure is ticked one student at a time, and only that student is sent",
   /* A row number that is not a tick is not sent: untick empties the list. */
   t.api._test.CHANGES["fail-pick"]({ checked: false, getAttribute: (name) => (name === "data-row" ? "3" : null) });
   assert.deepEqual(Object.keys(t.state.failPicks), []);
+});
+
+test("tick all and untick all are buttons in the list of failures, not a switch", async () => {
+  const t = await openIntake();
+  await phase(t, 2);
+  t.api._test.CHANGES["mail-program"]({ value: "NCB" });
+  t.api._test.CHANGES["mail-batch"]({ value: "153" });
+  await settle();
+  t.click({ "data-act": "mail-preview" });
+  await settle();
+  /* The two buttons live in the table's header, and the whole-batch switch is
+     gone: "all of them" is a choice made here, not a switch already on. */
+  assert.match(t.root.innerHTML, /data-act="fail-all"/);
+  assert.match(t.root.innerHTML, /data-act="fail-none"/);
+  assert.doesNotMatch(t.root.innerHTML, /data-change="mail-failed"/);
+  assert.equal(t.state.failPicks["3"], undefined, "nothing is ticked by itself");
+
+  t.click({ "data-act": "fail-all" });
+  await settle();
+  assert.equal(t.state.failPicks["3"], true, "tick all ticks the failures that can go");
+
+  t.click({ "data-act": "fail-none" });
+  await settle();
+  assert.deepEqual(Object.keys(t.state.failPicks), [], "untick all empties the list");
 });

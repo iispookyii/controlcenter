@@ -104,8 +104,10 @@ var ACTIBlogger = (function (global) {
     mail: null,             // the last results_email_preview answer
     mailSend: null,         // the last results_email_send answer
     mailResend: false,
-    sendFailed: false,      // the whole batch of failures at once (rarely what a press should mean)
-    failPicks: {},          // the failures ticked ONE BY ONE: row -> true
+    /* The failures ticked ONE BY ONE: row -> true. There is no "send all the
+       failures" switch, on purpose: a failure is a decision about one student,
+       and two ways to say yes is one way to send one by mistake. */
+    failPicks: {},
     mailProgram: "",        // phase 2: the program and the batch the e-mails are for
     mailBatch: "",
     mailStep: 0,            // 0 nothing asked, 1 the batch, 2 the bank, 3 sending
@@ -962,10 +964,19 @@ var ACTIBlogger = (function (global) {
     if (!list.length) return "";
     var picks = failPickedRows();
     var sendable = list.filter(function (f) { return f.canSend; });
+    var allTicked = sendable.length > 0 && picks.length === sendable.length;
     return '<div class="bl-subhead"><h4>The failures of this batch</h4>' +
-      '<span class="hint">' + picks.length + " of " + sendable.length + " ticked</span></div>" +
+      '<span class="hint">' + picks.length + " of " + sendable.length + " ticked</span>" +
+      /* Two buttons, one table: "all of them" is still a choice a person
+         makes, made here, not a switch that is already on. */
+      (sendable.length
+        ? '<span class="bl-inline" style="margin-left:8px;">' +
+          '<button class="btn-sm" data-act="fail-all"' + (allTicked ? " disabled" : "") + ">Tick all</button>" +
+          '<button class="btn-sm" data-act="fail-none"' + (!picks.length ? " disabled" : "") + ">Untick all</button></span>"
+        : "") +
+      "</div>" +
       '<p class="hint">A <strong>FAILED</strong> row is never sent by &ldquo;Send the e-mails&rdquo;. ' +
-      "Tick the students who are meant to receive it &mdash; each one on its own.</p>" +
+      "Tick the students who are meant to receive it &mdash; each one on its own, or all of them.</p>" +
       '<div class="bl-wrap"><table class="bl-table"><thead><tr>' +
       "<th>Send</th><th>Student</th><th>Grade</th><th>State</th></tr></thead><tbody>" +
       list.map(function (f) {
@@ -997,7 +1008,7 @@ var ACTIBlogger = (function (global) {
       countBadge(r.sent, "already sent") + "</div>" +
       (r.held
         ? '<p class="hint"><strong>' + r.held + "</strong> failure(s) are <strong>held back</strong>. " +
-          "They are not sent by &ldquo;Send the e-mails&rdquo;. Tick &ldquo;send the failures too&rdquo; above, then preview again, if they are meant to go.</p>"
+          "They are not sent by &ldquo;Send the e-mails&rdquo;. Tick them in the list of failures above, then preview again, if they are meant to go.</p>"
         : "") +
       (from.email ? '<p class="hint">From ' + esc(from.name || "") + " &lt;" + esc(from.email) + "&gt;" + (from.replyTo ? ", replies to " + esc(from.replyTo) : "") + ".</p>" : "") +
       (students.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Result</th><th>State</th><th>Subject</th><th>Message</th></tr></thead><tbody>' +
@@ -1038,17 +1049,8 @@ var ACTIBlogger = (function (global) {
       "(the delivery log), which remembers a send even after the results are cleared.</p>" +
       mailScopeView() +
       '<label class="bl-check"><input type="checkbox" data-change="mail-resend"' + (state.mailResend ? " checked" : "") + "> send again to the students who already received it</label>" +
-      /* The failures are held back by the server. This is the only thing that
-         lets them go, and it is a human choice, made one at a time. */
-      '<label class="bl-check"><input type="checkbox" data-change="mail-failed"' + (state.sendFailed ? " checked" : "") + ">" +
-      " send the failures too" +
-      (function () {
-        var held = state.mail && state.mail.held;
-        return held ? ' <span class="badge badge-warning">' + held + " held back</span>" : "";
-      })() +
-      "</label>" +
       '<p class="hint">A <strong>FAILED</strong> result is never sent by a press of &ldquo;Send the e-mails&rdquo;. ' +
-      "It is held back, and a failure leaves only when it is ticked here first &mdash; the passers go as they always did. " +
+      "Every failure is held back, and it leaves only when its own tick is set below &mdash; the passers go as they always did. " +
       "The failures of a batch are the students whose result is really FAILED (the FAILED tab of the workbook), not the students who are simply not in the file.</p>" +
       mailConfirmView() +
       failPickView(state.mail) +
@@ -1115,7 +1117,7 @@ var ACTIBlogger = (function (global) {
         (failReady ? " and <strong>" + failReady + "</strong> failure(s)" : "") + ".</p>" +
         (failHeld
           ? '<p class="hint"><strong>' + failHeld + "</strong> failure(s) are <strong>held back</strong> and will not be sent: " +
-            "tick &ldquo;send the failures too&rdquo; first if they are meant to go.</p>"
+            "go back and tick them in the list of failures first, if they are meant to go.</p>"
           : "") +
         '<p class="hint">If this is not right, press No: nothing is sent, and you can choose again.</p>' +
         '<div class="bl-inline"><button class="btn-sm teal" data-act="mail-yes-batch"' + disabled() + ">Yes, this is the batch</button>" +
@@ -1799,13 +1801,39 @@ var ACTIBlogger = (function (global) {
         return all[0];
       });
     },
+    /* Tick all / untick all: still a choice a person makes here, in the list,
+       not a switch that is already on. */
+    "fail-all": function () {
+      var list = (state.mail && state.mail.failures) || [];
+      var picks = {};
+      list.forEach(function (f) { if (f.canSend) picks[String(f.row)] = true; });
+      state.failPicks = picks;
+      /* The answer is KEPT: the table stays on the screen with the new ticks,
+         and the next "Preview the e-mails" reads the same list from the
+         server again. Dropping it here would empty the very table the staff
+         are looking at. */
+      paint();
+      return null;
+    },
+    "fail-none": function () {
+      state.failPicks = {};
+      paint();
+      return null;
+    },
     "mail-preview": function () {
       if (!state.mailProgram && !state.mailBatch) {
         state.notice = { text: "Choose the program and the batch these e-mails are for first.", error: true };
         paint();
         return null;
       }
-      return call({ action: "results_email_preview", program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, sendFailed: state.sendFailed, sendFailedRows: failPickedRows() }, { into: "mail", quiet: true });
+      /* Read again with the ticks as they are now, and say the count out loud
+         so the staff see what the next press would do before they press it. */
+      var picked = failPickedRows();
+      return call({ action: "results_email_preview", program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, sendFailedRows: picked },
+        { into: "mail", quiet: true }).then(function (r) {
+        if (picked.length) toast(picked.length + " failure(s) ticked: they go with the passers.", "success");
+        return r;
+      });
     },
     "mail-send": function () {
       if (!state.mailProgram && !state.mailBatch) {
@@ -1845,7 +1873,7 @@ var ACTIBlogger = (function (global) {
       state.mailStep = 3;
       state.mailConfirmed = (state.mailProgram || "") + "|" + (state.mailBatch || "");
       paint();
-      return runLoop("results_email_send", { program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, sendFailed: state.sendFailed, sendFailedRows: failPickedRows(), confirm: true }, "mailSend", false, function (r) {
+      return runLoop("results_email_send", { program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, sendFailedRows: failPickedRows(), confirm: true }, "mailSend", false, function (r) {
         return {
           text: r.sent + " e-mail(s) sent" + (r.failed ? ", " + r.failed + " failed" : "") + (r.blocked ? ", " + r.blocked + " could not be sent" : "") + ".",
           error: r.failed > 0
@@ -2193,12 +2221,6 @@ var ACTIBlogger = (function (global) {
     "poster-file": function (el) { return fileChosen(el, "posterFile", "Press “Save the poster links”."); },
     "results-file": function (el) { return fileChosen(el, "resultsFile", "Press “Check the results”."); },
     "results-mode": function (el) { state.resultsMode = el.value === "all" ? "all" : "passers"; },
-    /* The failures too: the only switch that lets a held FAILED row go. */
-    "mail-failed": function (el) {
-      state.sendFailed = el.checked === true;
-      /* The preview is read again, because the number of held rows changes. */
-      if (state.mail) state.mail = null;
-    },
     /* One failure, chosen by a human: the row number travels, never the
        e-mail, so a typo cannot send to somebody else. */
     "fail-pick": function (el) {
