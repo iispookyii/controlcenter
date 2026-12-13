@@ -3229,7 +3229,14 @@ async function bloggerPlan(body) {
     if (!result && !preparing) { item.notes.push("no result yet: upload the results first"); continue; }
     if (!row.program) { item.notes.push("no program"); continue; }
     if (!row.displayName) { item.notes.push("no name"); continue; }
-    const title = row.titleName || intake.titleNameOf(row);
+    /* The title is worked out from the name every time, never taken from the
+       cell of the tab: that cell is written once and then goes stale. The
+       tab of one batch still says "KHATRISSE JOY U. U. ABO, CBLP" and the
+       page it made is at .../khatrisse-joy-u-u-abo-cblp.html, long after the
+       doubled initial was fixed. Reading the name again is what heals the
+       name on the page; the address of the page stays where it is (it is
+       printed on a QR), so the title and the address are two questions. */
+    const title = intake.titleNameOf(row);
     item.title = title;
     item.url = intake.pageUrl(settings.BLOG_URL || "", title);
     if (template.note) item.notes.push(template.note);

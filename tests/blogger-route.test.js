@@ -2413,13 +2413,22 @@ test("phase 3: the preview says what would be done, and the run makes the pages,
   assert.equal(gone[9], "Deleted");
   assert.equal(gone[10], "DELETED");
 
-  /* a second run has nothing left to do */
+  /* A second run: every page is written once more, for the title the run
+     works out now. The page of DONAN was made by hand as "ROSE MAY G. DONAN,
+     NCB"; the list says "Rose May Donan", and the run used to copy the stale
+     TITLE NAME cell and leave the page as it was. The title is worked out
+     from the name every time, so the second run is the one that heals it —
+     the address of the page is not touched (a QR is printed with it). */
+  assert.equal(cell(TAB, "S5"), "ROSE MAY G. DONAN, NCB", "the cell of the tab was stale before the run");
   const again = await post(m, { action: "blogger_run", deleteFailed: true, confirm: true });
   assert.equal(again.status, 200);
-  assert.deepEqual(again.json.summary, { created: 0, updated: 0, unchanged: 3, deleted: 0, errors: 0 });
+  assert.deepEqual(again.json.summary, { created: 0, updated: 1, unchanged: 2, deleted: 0, errors: 0 });
   assert.deepEqual(again.json.results.map(r => [r.email, r.status]), [
-    ["castro.mpe@gmail.com", "NO CHANGE"], ["abo.khatrisse@gmail.com", "NO CHANGE"], ["donanrosemay@gmail.com", "NO CHANGE"]
+    ["castro.mpe@gmail.com", "NO CHANGE"], ["abo.khatrisse@gmail.com", "NO CHANGE"], ["donanrosemay@gmail.com", "UPDATED"]
   ]);
+  assert.equal(blogPages.get("2222222222222222222").title, "ROSE MAY DONAN, NCB", "the title on the page follows the name in the list");
+  assert.equal(blogPages.get("2222222222222222222").url, "https://www.acti-passers.com/p/old-address.html", "the address is not moved: a QR points at it");
+  assert.equal(cell(TAB, "S5"), "ROSE MAY DONAN, NCB", "and the cell of the tab is healed too");
   assert.equal(again.json.skipped.map(s => s.email).join(), "nobody@gmail.com");
   assert.equal(uploads.length, 5);
 });
