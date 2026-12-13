@@ -81,6 +81,9 @@ let driveFolders;
 let puts;
 let modes;
 let registration;
+/* A workbook the staff can reach with a link, kept apart from the tab. */
+const LINK_ID = "1Link0000000000000000000000000000000000";
+let linkedBook;
 let grids;
 let uploads;
 let trashed;
@@ -150,8 +153,10 @@ function sheets(req, entry, url, pathname) {
   const rest = pathname.slice("/v4/spreadsheets/".length).split("/");
   const id = rest[0].replace(/:batchUpdate$/, "");
   const other = id === batch.REG_ID;
-  const book = other ? registration : sheet;
-  if (!other && id !== fx.SHEET_ID) return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
+  /* A third workbook: the one a link in the results step points at. */
+  const linked = id === LINK_ID;
+  const book = other ? registration : linked ? linkedBook : sheet;
+  if (!other && !linked && id !== fx.SHEET_ID) return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
   if (modes.sheets === "forbidden") return { status: 403, body: { error: { code: 403, message: "The caller does not have permission." } } };
   if (modes.sheets === "missing") return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
   if (modes.sheets === "user-forbidden" && entry.auth === "Bearer user-token") {
@@ -201,6 +206,7 @@ function sheets(req, entry, url, pathname) {
     if (!book[title]) return { status: 400, body: { error: { code: 400, message: `Unable to parse range: ${rest.slice(2).join("/")}` } } };
     const render = url.searchParams.get("valueRenderOption");
     if (other) assert.equal(render, "FORMATTED_STRING", "the registration sheet is read as it is shown");
+    else if (linked) assert.equal(render, "FORMATTED_STRING", "a linked sheet is read as it is shown too");
     else assert.equal(render, "UNFORMATTED_VALUE");
     return { body: { range: rest.slice(2).join("/"), majorDimension: "ROWS", values: readRange(book[title], a1) } };
   }
@@ -451,6 +457,7 @@ function resetFixture() {
   pageSeq = 0;
   driveSeq = 0;
   registration = batch.registration();
+  linkedBook = { "EXAM RESULTS": [] };
   grids = {};
 }
 
@@ -2561,4 +2568,67 @@ test("phase 4: the download is a real .xlsx that another reader opens", async ()
   const path0 = path.join(WORK_DIR, "out.xlsx");
   fsx.writeFileSync(path0, buffer);
   assert.ok(fsx.statSync(path0).size > 1000);
+});
+
+/* ---------- phase 4: the link, the lists, the scope ---------- */
+
+test("phase 4: a Google Sheets link is read as a source, and the check says what would be saved", async () => {
+  const m = await withTab();
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit?usp=sharing";
+  /* The linked workbook is a workbook of its own, reachable only through the
+     link; the tab of the batch is a different one. */
+  linkedBook["EXAM RESULTS"] = [[ "CERT. NO.", "EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "RESULT" ],
+    ["26CP10D00300", "castro.mpe@gmail.com", "Mabelle Princess", "", "Castro", "PASSED"],
+    ["26CP10D00301", "abo.khatrisse@gmail.com", "Khatrisse Joy", "U.", "Abo", "PASSED"],
+    ["26CP10D00302", "nobody@gmail.com", "No", "", "Body", "FAILED"]];
+
+  const res = await post(m, { action: "results_link_check", link });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.source.kind, "google-sheet");
+  assert.equal(res.json.total, 3);
+  assert.equal(res.json.passed, 2);
+  assert.equal(res.json.failed, 1);
+  assert.equal(res.json.withNumber, 3);
+  assert.deepEqual(res.json.rows.map(r => [r.email, r.result, r.certNumber]), [
+    ["castro.mpe@gmail.com", "PASSED", "26CP10D00300"],
+    ["abo.khatrisse@gmail.com", "PASSED", "26CP10D00301"],
+    ["nobody@gmail.com", "FAILED", "26CP10D00302"]
+  ]);
+  assert.equal(((sheet[TAB] || [])[1] || [])[31] || "", "", "a check writes nothing");
+});
+
+test("phase 4: the same results can be saved from the link instead of an upload", async () => {
+  const m = await withTab();
+  linkedBook["EXAM RESULTS"] = [["CERT. NO.", "EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "RESULT"],
+    ["26CP10D00300", "castro.mpe@gmail.com", "Mabelle Princess", "", "Castro", "PASSED"],
+    ["26CP10D00301", "abo.khatrisse@gmail.com", "Khatrisse Joy", "U.", "Abo", "PASSED"]];
+  const res = await post(m, {
+    action: "results_link_save", mode: "passers",
+    link: "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit"
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.saved, 2);
+  /* The number travelled with the result into the tab, and Phase 4 can now
+     build both lists from it. */
+  assert.equal(cell(TAB, "AI2"), "26CP10D00300");
+  const cert = await post(m, { action: "certificates_export", kind: "certificate" });
+  assert.equal(cert.status, 200);
+  const book = xlsxLib.readXlsx(Buffer.from(cert.json.base64, "base64"));
+  assert.deepEqual(book.rows, [["NAME", "CERT. NO."], ["Mabelle Princess Castro", "26CP10D00300"], ["Khatrisse Joy U. Abo", "26CP10D00301"]]);
+});
+
+test("phase 4: a link that is not a sheet or a file is refused with what to do", async () => {
+  const m = await withTab();
+  const res = await post(m, { action: "results_link_check", link: "not a link" });
+  assert.equal(res.status, 400);
+  assert.equal(res.json.code, "bad_link");
+  assert.match(res.json.error, /Share/);
+});
+
+test("phase 4: the program and batch combinations come from the tab, with how many passed", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
+  const res = await post(m, { action: "certificates_scopes" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.scopes, [{ program: "NCB", batch: "153", total: 3, passed: 2, withNumber: 2 }]);
 });

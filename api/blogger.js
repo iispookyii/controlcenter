@@ -3116,6 +3116,112 @@ async function certificatesExport(body, user) {
   };
 }
 
+/* The program and batch combinations that have students in the tab. The screen
+   offers them as two lists, so nobody has to type "153" and wonder later
+   whether it was "153 " or "0153". */
+async function certificatesScopes() {
+  const tab = await readIntakeTab();
+  const seen = new Map();
+  for (const row of tab.rows) {
+    const program = lib.text(row.program);
+    const batch = lib.text(row.batch);
+    if (!program && !batch) continue;
+    const key = `${lib.normProgram(program)}|${lib.normBatch(batch)}`;
+    const found = seen.get(key);
+    if (!found) seen.set(key, { program, batch, total: 0, passed: 0, withNumber: 0 });
+    const entry = seen.get(key);
+    entry.total += 1;
+    if (String(row.result || "").toUpperCase() === "PASSED") {
+      entry.passed += 1;
+      if (lib.text(row.certNumber)) entry.withNumber += 1;
+    }
+  }
+  const scopes = [...seen.values()].sort((a, b) =>
+    String(a.program).localeCompare(String(b.program)) || String(a.batch).localeCompare(String(b.batch)));
+  return { scopes };
+}
+
+/* ---------- phase 4: where the details come from ---------- */
+
+/* The workbook a link points at. A Google Sheets link is read as a workbook,
+   with the ranges the Sheets API understands. A link to any other file in
+   Drive (an .xlsx, a CSV) is downloaded and read with the reader in
+   api/_xlsx.js. That is what makes "paste the link" enough: the staff keep
+   the file where it already is. */
+async function readLinkedSheet(link) {
+  const raw = lib.text(link);
+  if (!raw) throw lib.fail("no_link", "Paste the Google Sheets or Drive link of the results first.", 400);
+  const sheetId = intake.sheetIdFrom(raw);
+  if (sheetId) {
+    let tabs;
+    try { tabs = await via("sheets", "metaIn", sheetId); }
+    catch (e) { throw sheetsError(e, "The linked workbook could not be opened"); }
+    const first = tabs.map(t => t.properties || t)[0];
+    if (!first) throw lib.fail("empty_sheet", "The linked workbook has no tab.", 400);
+    const title = String(first.title);
+    const rows = await via("sheets", "readIn", sheetId, title, "A1:ZZ", "FORMATTED_STRING");
+    return { kind: "google-sheet", name: title, sheetId, rows: (rows || []).map(r => (Array.isArray(r) ? r : [])) };
+  }
+  /* Not a Sheets link: a file id in Drive. */
+  const fileId = /\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(raw) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(raw);
+  const id = fileId ? fileId[1] : "";
+  if (!id) throw lib.fail("bad_link", "That does not look like a Google Sheets or Google Drive link. Open the file, press Share, copy the link, and paste it here.", 400);
+  let buffer;
+  try { buffer = await google.driveDownload(id); }
+  catch (e) { throw lib.fail("link_unreadable", `The file behind that link could not be read: ${shortSaid(e)}. Make sure the link is set to “Anyone with the link can view”.`, 400); }
+  let parsed;
+  try { parsed = intake.readList({ name: "linked", base64: buffer.toString("base64") }); }
+  catch (e) { throw lib.fail("bad_file", `The file behind that link could not be read: ${e.message}`, 400); }
+  return {
+    kind: "drive-file", name: "linked file", sheetId: "", rows: [parsed.headers || [], ...(parsed.rows || [])]
+  };
+}
+
+/* The plan of the passers of a scope, straight from the linked workbook, so the
+   screen can show what would be saved before anything is written. */
+async function resultsFromLink(body) {
+  const linked = await readLinkedSheet(body.link);
+  const parsed = intake.resultsFromRows(linked.rows);
+  if (!parsed.rows.length) {
+    throw lib.fail("no_students",
+      "No student was found behind that link. The first row must be the header, with an e-mail column (EMAIL) and a CERT. NO., RESULT or GRADE column.", 400);
+  }
+  const passing = Number(body.passing) > 0 ? Number(body.passing) : intake.PASSING_GRADE;
+  const rows = parsed.rows.map(r => ({
+    line: r.line, email: r.sourceEmail, fullName: r.fullName,
+    result: intake.resultOf(r, passing), grade: r.grade, certNumber: r.certNumber
+  }));
+  return {
+    source: { kind: linked.kind, name: linked.name, sheetId: linked.sheetId },
+    headers: parsed.headers,
+    total: rows.length,
+    passed: rows.filter(r => r.result === "PASSED").length,
+    failed: rows.filter(r => r.result === "FAILED").length,
+    withNumber: rows.filter(r => r.certNumber).length,
+    rows
+  };
+}
+
+/* The link is a source as good as an uploaded file: it is read into the same
+   shape and the same results_save runs, so a batch saved from a link and a
+   batch saved from a file end up identical in the tab. */
+async function resultsLinkCheck(body) {
+  return { ...(await resultsFromLink(body)), dryRun: true };
+}
+
+async function resultsLinkSave(body, user) {
+  const linked = await readLinkedSheet(body.link);
+  /* The link is turned into the CSV an uploaded file would have been, and the
+     same results_save runs from there: one code path, one behaviour. The rows
+     are the cells of the sheet, not parsed students, so the e-mail, the name
+     and the number arrive in the shape results_save expects. */
+  const file = {
+    filename: `${linked.name || "linked"} (link).csv`,
+    base64: Buffer.from(intake.toCsv([], linked.rows)).toString("base64")
+  };
+  return resultsSave({ program: body.program, batch: body.batch, mode: body.mode, passing: body.passing, file }, user);
+}
+
 const ACTIONS = {
   update_details: updateDetails,
   inspect_row: inspectRow,
@@ -3136,7 +3242,10 @@ const ACTIONS = {
   results_check: resultsCheck,
   results_save: resultsSave,
   certificates_check: certificatesCheck,
+  certificates_scopes: certificatesScopes,
   certificates_export: certificatesExport,
+  results_link_check: resultsLinkCheck,
+  results_link_save: resultsLinkSave,
   results_clear: resultsClear,
   results_email_preview: resultsEmailPreview,
   results_email_send: resultsEmailSend,
