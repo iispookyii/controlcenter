@@ -899,6 +899,12 @@ var ACTIBlogger = (function (global) {
     { n: 3, label: "Update Blogger", hint: "the pages filled in, the posters, the publish" },
     { n: 4, label: "Cert and ID list", hint: "the two lists downloaded from the saved results" }
   ];
+  var PHASE_STEPS = {
+    1: ["Check the student list", "Save it to For Poster", "Confirm dates, then create pages", "QR is saved automatically"],
+    2: ["Choose the results file or link", "Preview and check the results", "Save results to the batch", "Preview, then send e-mails if needed"],
+    3: ["Review pages and missing details", "Find posters and save missing links", "Preview the Blogger changes", "Confirm the update; publish only if ready"],
+    4: ["Check the batch and certificate numbers", "Download the certificate list", "Download the membership ID list"]
+  };
   var FILE_ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
   function phaseBar() {
@@ -913,6 +919,15 @@ var ACTIBlogger = (function (global) {
       /* What the open phase is for, in one line under the bar, so the name does
          not have to carry the whole explanation. */
       (PHASES[state.phase - 1] ? '<p class="hint bl-phase-hint">' + esc(PHASES[state.phase - 1].hint) + "</p>" : "");
+  }
+
+  function phaseStepGuide() {
+    var steps = PHASE_STEPS[state.phase] || [];
+    return '<div class="bl-phase-guide" aria-label="Steps to follow in this phase">' +
+      '<span class="bl-phase-guide-title">Do in order</span>' +
+      '<ol class="bl-phase-step-list">' + steps.map(function (step, index) {
+        return '<li><span class="bl-phase-step-n">' + (index + 1) + '</span><span>' + esc(step) + '</span></li>';
+      }).join("") + '</ol></div>';
   }
 
   function phaseFoot() {
@@ -2512,7 +2527,7 @@ var ACTIBlogger = (function (global) {
       : phaseFour();
     var motion = state.phaseTransition ? " bl-page-enter-" + state.phaseTransition : "";
     return '<div class="bl-batch-work">' + phaseBar() +
-      '<div class="bl-phase-page' + motion + '" data-phase="' + state.phase + '">' + phasePage + '</div>' +
+      '<div class="bl-phase-page' + motion + '" data-phase="' + state.phase + '">' + phaseStepGuide() + phasePage + '</div>' +
       phaseFoot() + '</div>';
   }
 

@@ -1126,6 +1126,10 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   /* And what the open phase is for, in one line under the bar. */
   assert.match(html, /class="hint bl-phase-hint">save the list, then make draft pages with dates and QR pictures</);
   assert.match(html, /class="bl-phase-page" data-phase="1"/);
+  assert.match(html, /Do in order/);
+  assert.match(html, /Check the student list/);
+  assert.match(html, /Confirm dates, then create pages/);
+  assert.match(CSS, /\.bl-phase-foot \.btn-sm\s*\{[^}]*min-height:\s*27px/s);
   assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next: Results →</);
   assert.doesNotMatch(html, /← 0\./);
   assert.match(html, /Upload the list of students/);
@@ -1139,6 +1143,8 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(t.root.innerHTML, /class="bl-phase-page bl-page-enter-forward" data-phase="2"/);
   /* Phase 2 is the link and only the link: the list of a new batch is Phase 1
      and is not named here. */
+  assert.match(t.root.innerHTML, /Choose the results file or link/);
+  assert.match(t.root.innerHTML, /Preview and check the results/);
   assert.match(t.root.innerHTML, /Check the link/);
   assert.match(t.root.innerHTML, /Save result</);
   assert.match(t.root.innerHTML, /Preview the e-mails/);
@@ -1156,6 +1162,8 @@ test("the batch: the four phases, and moving between them sends nothing", async 
     "moving to phase 3 reads the values and the list, and nothing else");
   const three = t.root.innerHTML;
   assert.match(three, /Update Blogger/);
+  assert.match(three, /Find posters and save missing links/);
+  assert.match(three, /Preview the Blogger changes/);
   /* The two ticks change what a run writes, so they are shown once a preview
      has named what it writes — not above a button that is still disabled. */
   assert.doesNotMatch(three, /delete the page of a student who failed/);
@@ -1179,6 +1187,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
     "moving to step 4 asks the tab only");
   const four = t.root.innerHTML;
   assert.match(four, /Certificate and membership ID/);
+  assert.match(four, /Check the batch and certificate numbers/);
   assert.match(four, /Download the certificate list/);
   assert.match(four, /Download the membership ID list/);
   assert.doesNotMatch(four, /Upload the Blogger/);

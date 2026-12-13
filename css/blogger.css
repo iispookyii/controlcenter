@@ -100,11 +100,29 @@
 .bl-phase-hint { margin: -6px 0 14px; }
 .bl-phase-foot {
   position: sticky; bottom: 0; z-index: 29; display: flex; justify-content: space-between; align-items: center;
-  gap: 8px; margin: 14px -8px -8px; padding: 8px; border-top: 1px solid var(--line, #dbe3ec);
+  gap: 6px; margin: 10px -8px -8px; padding: 4px 8px; border-top: 1px solid var(--line, #dbe3ec);
   background: rgba(255, 255, 255, 0.97); backdrop-filter: blur(10px);
-  box-shadow: 0 -5px 12px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 -4px 9px rgba(15, 23, 42, 0.045);
 }
-.bl-phase-foot .btn-sm { min-height: 36px; }
+.bl-phase-foot .btn-sm { min-height: 27px; padding: 3px 8px; font-size: 0.66rem; line-height: 1.2; }
+.bl-phase-guide {
+  display: flex; align-items: flex-start; flex-wrap: wrap; gap: 7px 12px;
+  margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--line, #dbe3ec);
+  border-radius: 8px; background: rgba(255, 255, 255, 0.76);
+}
+.bl-phase-guide-title {
+  flex: none; padding-top: 2px; color: var(--ink-dim, #64748b);
+  font-size: 0.62rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+}
+.bl-phase-step-list {
+  display: flex; flex: 1 1 420px; flex-wrap: wrap; gap: 6px 12px;
+  margin: 0; padding: 0; list-style: none;
+}
+.bl-phase-step-list li { display: inline-flex; align-items: center; gap: 5px; color: var(--ink, #334155); font-size: 0.67rem; line-height: 1.35; }
+.bl-phase-step-n {
+  display: inline-flex; flex: none; width: 17px; height: 17px; align-items: center; justify-content: center;
+  border-radius: 50%; background: #eef2f6; color: #64748b; font-size: 0.58rem; font-weight: 700;
+}
 .bl-phase-page { transform-origin: center center; backface-visibility: hidden; }
 .bl-page-enter-forward { animation: bl-page-turn-forward 260ms cubic-bezier(.2, .7, .2, 1) both; }
 .bl-page-enter-back { animation: bl-page-turn-back 260ms cubic-bezier(.2, .7, .2, 1) both; }
@@ -124,6 +142,9 @@
   .bl-phase { flex: 1 1 calc(50% - 6px); justify-content: flex-start; font-size: 0.68rem; }
   .bl-phase-arrow { display: none; }
   .bl-phase-foot { margin-left: -4px; margin-right: -4px; }
+  .bl-phase-foot .btn-sm { padding: 3px 6px; font-size: 0.62rem; }
+  .bl-phase-step-list { flex-basis: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; }
+  .bl-phase-step-list li { align-items: flex-start; }
 }
 .bl-mail-body { margin-top: 2px; min-width: 160px; }
 .bl-mail-body summary { cursor: pointer; color: var(--teal-dark); font-size: 0.68rem; font-weight: 600; }
