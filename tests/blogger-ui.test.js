@@ -2144,3 +2144,70 @@ test("New Batch step 3: after Update Blogger the ones whose picture was not upda
   assert.ok(t.calls.some(c => c.action === "posters_blanks"));
   assert.match(t.root.innerHTML, /MABELLE PRINCESS CASTRO/);
 });
+
+test("New Batch step 3: the grade, the password and the poster link of every passer are on the screen before an update", async () => {
+  const t = await load({
+    reply: (p) => {
+      if (p.action === "blogger_details") {
+        return {
+          ok: true, total: 2, withPoster: 1, withoutPoster: 1, badLinks: [],
+          note: "nothing is written here",
+          rows: [
+            {
+              row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "NCB", batch: "153",
+              finalGrade: "88.00%", gradeRaw: "88", certNumber: "26CP10D00300", membershipNo: "26CP10D00300",
+              password: "Cas300", passwordFrom: "Del-rule",
+              posterUrl: "https://drive.google.com/file/d/1CastroPoster00000000000/view",
+              posterStatus: "READY", pictureFrom: "poster",
+              pictureUrl: "https://lh3.googleusercontent.com/d/1CastroPoster00000000000=w400",
+              action: "update", pageId: "1111111111111111111", url: "https://www.acti-passers.com/p/castro-ncb.html",
+              onPage: { finalGrade: "88.00%", membershipNo: "26CP10D00300", password: "Cas300", picture: "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400" },
+              notes: []
+            },
+            {
+              row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", program: "NCB", batch: "153",
+              finalGrade: "90.00%", membershipNo: "26CP10D00301", password: "Abo301", passwordFrom: "Del-rule",
+              posterUrl: "", pictureFrom: "2x2", action: "create", pageId: "", url: "",
+              onPage: null, notes: ["no poster"]
+            }
+          ]
+        };
+      }
+      return { ok: true };
+    }
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  await phase(t, 3);
+
+  /* The card is there, beside the results, before the scan and the run. */
+  let html = t.root.innerHTML;
+  assert.match(html, /Grade, password and poster/);
+  assert.match(html, /Read the values/);
+  assert.match(html, /nothing is written here/i);
+
+  t.click({ "data-act": "blogger-details" });
+  await settle();
+  assert.ok(t.calls.some(c => c.action === "blogger_details"));
+  html = t.root.innerHTML;
+  /* The three values, per passer. */
+  assert.match(html, /88\.00%/);
+  assert.match(html, /Cas300/);
+  assert.match(html, /26CP10D00300/);
+  assert.match(html, /90\.00%/);
+  assert.match(html, /Abo301/);
+  /* The poster link is a link that opens the file itself. */
+  assert.match(html, /open the poster/);
+  assert.match(html, /1CastroPoster00000000000/);
+  assert.match(html, /goes on the page/);
+  /* And what the page says now, so a change is seen. */
+  assert.match(html, /same on the page/);
+  /* The one without a poster says so plainly. */
+  assert.match(html, /no poster link/);
+  assert.match(html, /the 2x2 picture is used/);
+  assert.match(html, /no page yet/);
+  /* Reading the values writes nothing. */
+  assert.ok(!t.calls.some(c => c.action === "blogger_run"));
+});

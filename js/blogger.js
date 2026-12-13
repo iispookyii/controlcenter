@@ -131,6 +131,10 @@ var ACTIBlogger = (function (global) {
     /* Phase 3, the second pane: the passers whose picture was not updated,
        kept from every scan and every Update Blogger, program by program. It is
        a record, so a batch worked yesterday is still there today. */
+    /* Phase 3, the values of the passers before an update: grade, password,
+       poster link, and what the page says now. */
+    bloggerDetails: null,
+    bloggerDetailsLoading: false,
     posterBlanks: [],
     posterBlanksLoaded: false,
     phaseThreePane: "work",
@@ -1435,6 +1439,76 @@ var ACTIBlogger = (function (global) {
       '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Would be written</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
   }
 
+  /* Every passer of the batch with the three values the staff must read with
+     their own eyes before an update: the final grade, the password, and the
+     poster link — with what the page says now beside each one, so a change is
+     seen instead of hoped for. Read-only: this card writes nothing. */
+  function bloggerDetailsCard() {
+    var d = state.bloggerDetails;
+    var head = '<div class="card"><div class="card-header"><h3>Grade, password and poster</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="blogger-details"' + disabled() + ">" +
+      (state.bloggerDetailsLoading ? "Reading…" : "Read the values") + "</button>" +
+      "</div></div>";
+    if (!d) {
+      return head + '<div class="card-body"><p class="hint">Who passes this batch, with the <strong>final grade</strong>, the ' +
+        "<strong>password</strong> and the <strong>poster link</strong> that would go on each page — and what the page says now. " +
+        "Press <strong>Read the values</strong>: nothing is written here.</p></div></div>";
+    }
+    var rows = d.rows || [];
+    var same = function (a, b) {
+      return String(a || "").trim() !== "" && String(a || "").trim() === String(b || "").trim();
+    };
+    var cell = function (now, wanted) {
+      if (!wanted && !now) return '<span class="bl-muted">—</span>';
+      var out = '<div class="bl-main">' + esc(wanted || "—") + "</div>";
+      if (now !== undefined && now !== null && now !== "") {
+        out += '<div class="bl-sub">' + (same(now, wanted) ? "same on the page" : "page now: " + esc(now)) + "</div>";
+      }
+      return out;
+    };
+    var body = rows.map(function (r) {
+      var op = r.onPage || {};
+      var poster = r.posterUrl
+        ? '<a class="bl-link" href="' + esc(r.posterUrl) + '" target="_blank" rel="noopener noreferrer">open the poster</a>' +
+          '<div class="bl-sub">' + (r.pictureFrom === "poster" ? "goes on the page" : "not opened: the 2x2 is used") + "</div>"
+        : '<span class="badge badge-warning">no poster link</span><div class="bl-sub">the 2x2 picture is used</div>';
+      return "<tr><td><div class=\"bl-main\">" + esc(r.fullName || ("row " + r.row)) + '</div><div class="bl-sub">' + esc(r.email) +
+        " · row " + r.row + "</div></td>" +
+        "<td>" + esc(r.program || "—") + '<div class="bl-sub">' + esc(r.batch ? "Batch " + r.batch : "") + "</div></td>" +
+        "<td>" + cell(op.finalGrade, r.finalGrade) + "</td>" +
+        "<td>" + cell(op.membershipNo, r.membershipNo) + "</td>" +
+        "<td>" + cell(op.password, r.password) + '<div class="bl-sub">' + esc(r.passwordFrom || "") + "</div></td>" +
+        "<td>" + poster + "</td>" +
+        "<td>" + (r.pageId
+          ? (r.url ? '<a class="bl-link" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">the page</a>' : "the page")
+          : '<span class="badge badge-info">no page yet</span>') + "</td></tr>";
+    }).join("");
+    return head + '<div class="card-body">' +
+      '<p class="hint">The <strong>final grade</strong>, the <strong>password</strong> and the <strong>poster link</strong> of every passer of this batch, ' +
+      "with what the page says now under each one. Nothing here is written: the page changes only when <strong>Update Blogger</strong> is pressed.</p>" +
+      '<div class="bl-kv">' +
+      countBadge(d.total, "passer(s)", "badge-info") +
+      countBadge(d.withPoster, "with a poster", "badge-success") +
+      countBadge(d.withoutPoster, "with the 2x2", d.withoutPoster ? "badge-warning" : "badge-success") +
+      (d.badLinks && d.badLinks.length ? countBadge(d.badLinks.length, "poster link cannot be opened", "badge-warning") : "") +
+      "</div>" +
+      (rows.length
+        ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Final grade</th>' +
+          "<th>Membership no.</th><th>Password</th><th>Poster</th><th>Page</th></tr></thead><tbody>" + body + "</tbody></table></div>"
+        : '<p class="hint">No passer is in this program and batch yet. Save the results in Phase 2 first.</p>') +
+      (d.badLinks && d.badLinks.length
+        ? '<div class="concerns-notice error" style="margin-top:10px;">These poster links cannot be opened, so the page would use the 2x2 picture. ' +
+          "Put the file in the folder again and scan, or paste a link that anyone with it can open.</div>" +
+          '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Link</th></tr></thead><tbody>' +
+          d.badLinks.map(function (b) {
+            return "<tr><td>" + esc(b.fullName) + '</td><td><a class="bl-link" href="' + esc(b.posterUrl) +
+              '" target="_blank" rel="noopener noreferrer">' + esc(b.posterUrl) + "</a></td></tr>";
+          }).join("") + "</tbody></table></div>"
+        : "") +
+      "</div></div>";
+  }
+
   function connectionView(r) {
     if (!r) return "";
     var who = function (x) {
@@ -1707,7 +1781,7 @@ var ACTIBlogger = (function (global) {
   function phaseThreeWork() {
     return resultsViewCard("The results of this batch",
       "Read from the tab, the way Phase 2 saved them: who passed, who failed, and the link they came from. " +
-      "Nothing is written here — the pages below are what write.") + posterFinderCard() + bloggerCard();
+      "Nothing is written here — the pages below are what write.") + bloggerDetailsCard() + posterFinderCard() + bloggerCard();
   }
 
   function phaseFour() {
@@ -1979,6 +2053,18 @@ var ACTIBlogger = (function (global) {
       paint();
       if (pane === "missing" && !state.posterBlanksLoaded) return ACTIONS["posters-blanks"]();
       return;
+    },
+    /* The grade, the password and the poster link of the passers of this
+       program and batch, read from the same plan the run uses. */
+    "blogger-details": function () {
+      state.bloggerDetailsLoading = true;
+      paint();
+      return call({ action: "blogger_details", program: state.viewProgram, batch: state.viewBatch },
+        { into: "bloggerDetails", quiet: true }).then(function (res) {
+        state.bloggerDetailsLoading = false;
+        paint();
+        return res;
+      });
     },
     "posters-blanks": function () {
       state.posterBlanksLoading = true;

@@ -3536,6 +3536,89 @@ async function bloggerPreview(body) {
   };
 }
 
+/* What Phase 3 shows before anything is written: one line per passer of the
+   batch, with the three things the staff must read with their own eyes — the
+   final grade, the password and the poster link — and what the page says now,
+   so a change is a thing that is seen, not a thing that is hoped for.
+
+   The password is worked out the way the run works it out: the one the page
+   already carries, or the Del-rule password of the membership number, or the
+   password of the batch in SETTINGS. It is the same answer the page will get;
+   a second copy of the rule here would be a second rule. */
+async function bloggerDetails(body) {
+  const tab = await readIntakeTab();
+  const scope = scopeRows(tab.rows, body);
+  const passers = scope.filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
+  const plan = passers.length ? await bloggerPlan({ ...body, rows: passers.map(r => r.row) }) : { items: [], settings: null };
+  const byRow = new Map(plan.items.map(i => [i.row, i]));
+  const rows = [];
+  for (const row of passers) {
+    const item = byRow.get(row.row) || {};
+    const password = pagePassword(row, item.update, plan.settings || {});
+    const posterUrl = lib.text(row.posterUrl);
+    const finalGrade = lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade);
+    /* What the page shows now, when the page could be read at all. A page
+       that cannot be read is not an error of this list: the line says so. */
+    let page = null;
+    if (item.page) page = lib.readPageFields(item.page.content);
+    rows.push({
+      row: row.row,
+      fullName: row.displayName || row.fullName || "",
+      email: row.sourceEmail || "",
+      program: lib.text(row.program),
+      batch: lib.text(row.batch),
+      finalGrade,
+      gradeRaw: lib.text(row.grade),
+      certNumber: lib.text(row.certNumber),
+      /* the number the page will print: what a result brought, or nothing yet */
+      membershipNo: lib.text(item.student && item.student.certNumber) || lib.text(row.certNumber),
+      password,
+      /* Where the password came from, in the words of the workbook: the one
+         the BLOG UPDATES row keeps, the Del rule of the membership number, or
+         the password of the batch in SETTINGS. */
+      passwordFrom: item.update && item.update.password ? "from the tab"
+        : (item.update && item.update.membershipNo) || row.certNumber ? "Del-rule" : "SETTINGS",
+      posterUrl,
+      posterStatus: lib.text(row.posterStatus),
+      posterFileId: lib.text(row.posterFileId),
+      posterFileName: lib.text(row.posterFileName),
+      /* Which picture the page will get, and the exact address it points at. */
+      pictureFrom: item.pictureFrom || "",
+      pictureUrl: item.picture ? item.picture.url : "",
+      action: item.action || "",
+      /* What the page says now, for a page that is there. */
+      onPage: page ? {
+        finalGrade: page.finalGrade || "",
+        membershipNo: page.membershipNo || "",
+        password: page.password || "",
+        picture: page.photo || ""
+      } : null,
+      pageId: item.pageId || lib.text(row.pageId),
+      url: item.url || lib.text(row.liveUrl),
+      notes: item.notes || []
+    });
+  }
+  /* A poster link that is not a Drive link, or a file that cannot be opened,
+     is named here: the picture on the page would be the 2x2, and a link on a
+     line is not the same as a picture on a page. */
+  const badLinks = rows
+    .filter(r => r.posterUrl && r.pictureFrom !== "poster")
+    .map(r => ({ row: r.row, fullName: r.fullName, posterUrl: r.posterUrl,
+      reason: "the poster link cannot be opened, so the 2x2 picture is used" }));
+  return {
+    program: lib.text(body.program),
+    batch: lib.text(body.batch),
+    total: passers.length,
+    rows, badLinks,
+    withPoster: rows.filter(r => r.pictureFrom === "poster").length,
+    withoutPoster: rows.filter(r => r.pictureFrom !== "poster").length,
+    /* The poster link is not secret and it is what the staff compare against
+       the folder; the password is shown because it is about to be printed on
+       a public page, and a wrong one is printed for as long as nobody looks. */
+    note: "the grade, the password and the poster link the pages would get; nothing is written here"
+  };
+}
+
 /* ---------- page copies (backup and restore) ---------- */
 
 /* A copy of a page is kept in the Control Center database before the page is
@@ -4479,6 +4562,7 @@ const ACTIONS = {
   results_email_preview: resultsEmailPreview,
   results_email_send: resultsEmailSend,
   blogger_preview: bloggerPreview,
+  blogger_details: bloggerDetails,
   blogger_run: bloggerRun,
   page_backup: pageBackup,
   page_restore: pageRestore,
