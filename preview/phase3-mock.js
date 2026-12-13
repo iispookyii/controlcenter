@@ -13,6 +13,7 @@
     blogId: "7849997954804289339",
     blogUrl: "https://www.acti-passers.com",
     photoFolderId: "1Folder0000000000000000",
+    qrFolderId: "135kJ6uzuOXWnLm6hi2FHzJAFOoVI6CT5",
     photoWidth: 400,
     logoUrl: "",
     allowOtherPhotos: false,

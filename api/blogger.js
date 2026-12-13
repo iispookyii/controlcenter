@@ -654,6 +654,10 @@ function overview(wb) {
     blogId: blogId(),
     blogUrl: wb.settings.BLOG_URL || "",
     photoFolderId: photoFolderId(),
+    /* The folder every QR picture is kept in, so the screen can link to it
+       without a press: the staff look for the codes of a batch, not for a
+       button that reads a tab. */
+    qrFolderId: qrRootId(wb.settings),
     photoWidth: photoWidth(),
     logoUrl: logoUrl(),
     allowOtherPhotos: allowOtherPhotos(),
@@ -3744,6 +3748,8 @@ async function bloggerMakePages(body, user) {
    the run, kept beside the row it belongs to. */
 async function bloggerPagesView(body) {
   const tab = await ensureIntakeTab(0);
+  /* Read-only, so it is safe to read it for the screen without a press. */
+  const readOnly = body && body.peek === true;
   const settings = lib.parseSettings(await read(lib.TABS.settings, "A:B"));
   const rootId = qrRootId(settings);
   const inScope = scopeRows(tab.rows, body)
@@ -3770,6 +3776,7 @@ async function bloggerPagesView(body) {
   }
   return {
     tab: intake.INTAKE_TAB,
+    peek: readOnly,
     qrRoot: rootId,
     qrRootUrl: `https://drive.google.com/drive/folders/${rootId}`,
     total: inScope.length,

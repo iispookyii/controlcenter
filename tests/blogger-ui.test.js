@@ -1246,11 +1246,21 @@ test("New Batch step 3: Update Blogger previews first, then asks before it chang
 
   t.api._test.CHANGES["blogger-publish"]({ checked: true });
   t.api._test.CHANGES["blogger-delete"]({ checked: true });
+  /* The two ticks change what the run does, so the preview is read again:
+     Update Blogger never runs on a list that is no longer true. */
+  t.click({ "data-act": "blogger-run" });
+  await idle(t);
+  assert.equal(t.confirms.length, 0, "a run without a fresh preview asks nothing and sends nothing");
+  assert.match(t.root.innerHTML, /Press Preview first/);
+  t.click({ "data-act": "blogger-preview" });
+  await idle(t);
   t.click({ "data-act": "blogger-run" });
   await idle(t);
   assert.equal(t.confirms[0], "Update Blogger: 1 page(s) created, 1 updated? 2 page(s) go live.");
-  assert.deepEqual(pressCalls(t)[1], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true });
-  assert.deepEqual(pressCalls(t)[2], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true }, "the run goes on until nothing is left");
+  /* the fresh preview is one more call before the run */
+  const runs = pressCalls(t).filter(c => c.action === "blogger_run");
+  assert.deepEqual(runs[0], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true });
+  assert.deepEqual(runs[1], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true }, "the run goes on until nothing is left");
   html = t.root.innerHTML;
   assert.match(html, /Created 2, updated 0, published 0, unchanged 0, deleted 0, errors 0\./, "the two batches are added up");
   assert.match(html, /CREATED/);
@@ -1258,7 +1268,7 @@ test("New Batch step 3: Update Blogger previews first, then asks before it chang
 
   t.click({ "data-act": "connection-check" });
   await settle();
-  assert.equal(pressCalls(t)[3].action, "connection_check");
+  assert.equal(pressCalls(t).pop().action, "connection_check");
   html = t.root.innerHTML;
   assert.match(html, /10 rows of SETTINGS, read as the connected account/);
   assert.match(html, /3 file\(s\) in the folder, read as the service account/);
@@ -1282,6 +1292,8 @@ test("New Batch: a run that fails leaves the page usable and says what went wron
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 3);
+  t.click({ "data-act": "blogger-preview" });
+  await settle();
   t.click({ "data-act": "blogger-run" });
   await settle();
   assert.match(t.root.innerHTML, /The connected Google account cannot edit this blog\./);
@@ -2037,7 +2049,7 @@ test("phase 1: the pages a batch already has are read, with the QR folder of the
 
   t.click({ "data-act": "batch-pages" });
   await idle(t);
-  assert.deepEqual(t.calls[t.calls.length - 1], { action: "blogger_pages_view", program: "", batch: "" });
+  assert.deepEqual(t.calls[t.calls.length - 1], { action: "blogger_pages_view", peek: true, program: "", batch: "" });
   html = t.root.innerHTML;
   /* one folder per program and batch, with a link to open it */
   assert.match(html, /NCB BATCH 153/);
@@ -2281,6 +2293,8 @@ test("New Batch step 3: after Update Blogger the ones whose picture was not upda
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 3);
+  t.click({ "data-act": "blogger-preview" });
+  await settle();
   t.click({ "data-act": "blogger-run" });
   await idle(t);
 
