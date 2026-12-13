@@ -80,7 +80,7 @@
      BLOGGER_PHOTO_FOLDER_ID     Drive folder with the student pictures and
                                  the folders inside it (default: "POSTER
                                  PASSERS PER PROGRAM" of management@actinst.com)
-     BLOGGER_PHOTO_WIDTH         picture width on the page (default 400)
+     BLOGGER_PHOTO_WIDTH         picture width on the page (default 1200)
      BLOGGER_ALLOW_OTHER_PHOTOS  "1" also accepts pictures that are not in Drive
      BLOGGER_ALLOW_SERVICE_ACCOUNT  "1" lets the service account read the
                                  workbook and Drive when the connected
@@ -1331,6 +1331,8 @@ function intakeSummary(upload, id, index, merged) {
     total: merged.students.length,
     ready: merged.ready.length,
     blocked: merged.blocked.length,
+    needsAttention: merged.students.filter(s => s.needsAttention).length,
+    publicHold: merged.students.filter(s => s.publicHold).length,
     students: merged.students
   };
 }
@@ -1431,6 +1433,8 @@ async function intakeView() {
     total: parsed.rows.length,
     ready: parsed.rows.filter(r => !r.blocked).length,
     blocked: parsed.rows.filter(r => r.blocked).length,
+    needsAttention: parsed.rows.filter(r => r.needsAttention).length,
+    publicHold: parsed.rows.filter(r => r.publicHold).length,
     rows
   };
 }
@@ -3227,6 +3231,8 @@ async function bloggerPlan(body) {
        because Blogger's creation quota is not something a deadline waits for. */
     const preparing = body.prepare === true;
     if (!result && !preparing) { item.notes.push("no result yet: upload the results first"); continue; }
+    const privacyHold = (row.warnings || []).find(w => w.code === "no_consent" || w.code === "dont_post");
+    if (privacyHold) { item.notes.push(`${privacyHold.text}; no public page is made or updated`); continue; }
     if (!row.program) { item.notes.push("no program"); continue; }
     if (!row.displayName) { item.notes.push("no name"); continue; }
     /* The title is worked out from the name every time, never taken from the

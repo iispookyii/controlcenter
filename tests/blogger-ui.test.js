@@ -132,7 +132,7 @@ function load(options) {
   context.document = {
     body: { appendChild() {}, removeChild() {} },
     createElement() {
-      const link = { href: "", download: "", click() { saved.push({ name: link.download, href: link.href }); } };
+      const link = { href: "", download: "", click() { saved.push({ name: link.download, href: link.href }); }, remove() {} };
       return link;
     }
   };
@@ -247,7 +247,7 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   await settle();
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
-  assert.match(t.root.innerHTML, /The workbook has no FOR POSTER \(THIS WEEK\) tab yet/);
+  assert.match(t.root.innerHTML, /Previously saved rows/);
   assert.match(t.root.innerHTML, /SOURCE EMAIL, FIRST NAME, MIDDLE NAME/);
 
   t.click({ "data-act": "intake-check" });
@@ -262,14 +262,14 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   await settle();
   assert.deepEqual(t.calls[0], { action: "intake_check", file: { filename: "list.csv", base64: "U09VUkNFIEVNQUlM" }, program: "", batch: "" });
   const html = t.root.innerHTML;
-  assert.match(html, /3 students/);
+  assert.match(html, /3 student\(s\) in this list/);
   assert.match(html, /2 ready/);
-  assert.match(html, /1 need fixing/);
+  assert.match(html, /1 need attention/);
   assert.match(html, /MABELLE PRINCESS CASTRO/);
   assert.match(html, /NEEDS FIXING/);
   assert.match(html, /Not in the registration sheet/);
   assert.match(html, /Registration sheet: 3 student\(s\) in 1 tab\(s\)/);
-  assert.match(html, /Nothing was written yet/);
+  assert.match(html, /Check the rows, then save this list/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
 
@@ -278,9 +278,38 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   assert.equal(t.confirms[0], "Save 3 student(s) to the FOR POSTER (THIS WEEK) tab of the workbook?");
   assert.equal(t.calls[1].action, "intake_save");
   assert.equal(t.calls[1].file.filename, "list.csv");
-  assert.match(t.root.innerHTML, /<strong>3<\/strong> row\(s\) written to the FOR POSTER \(THIS WEEK\) tab \(rows 2–4\)/);
+  assert.match(t.root.innerHTML, /<strong>3<\/strong> new row\(s\) saved to FOR POSTER \(THIS WEEK\)/);
+  assert.match(t.root.innerHTML, /Make Blogger pages \+ dates \+ QR \(drafts\)/);
+  assert.match(t.root.innerHTML, /Download list/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="intake-save"/, "a saved list cannot be saved again");
   assert.match(t.toasts[t.toasts.length - 1].text, /3 student\(s\) saved to FOR POSTER \(THIS WEEK\)/);
+});
+
+test("after saving, the list shows only newly saved rows and recalculates their counts", async () => {
+  const subset = {
+    ...SAVED,
+    saved: 1,
+    skipped: [
+      { line: 3, email: "x@gmail.com", reason: "already in FOR POSTER (THIS WEEK)" },
+      { line: 4, email: "nobody@gmail.com", reason: "already in FOR POSTER (THIS WEEK)" }
+    ]
+  };
+  const t = load({ reply: (payload) => payload.action === "intake_save" ? subset : CHECK });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  t.api._test.CHANGES["intake-file"]({ files: [{ name: "list.csv" }] });
+  await settle();
+  t.click({ "data-act": "intake-check" });
+  await settle();
+  t.click({ "data-act": "intake-save" });
+  await settle();
+  assert.match(t.root.innerHTML, /1 student\(s\) in this list/);
+  assert.match(t.root.innerHTML, /1 ready/);
+  assert.doesNotMatch(t.root.innerHTML, /1 need attention/);
+  assert.match(t.root.innerHTML, /MABELLE PRINCESS CASTRO/);
+  assert.doesNotMatch(t.root.innerHTML, /NO BODY|&lt;script&gt;alert/);
+  assert.match(t.root.innerHTML, /<th>Address<\/th>/);
 });
 
 test("New Batch: a list is not saved when the confirmation is refused", async () => {
@@ -317,6 +346,28 @@ test("New Batch: the students who need fixing can be listed on their own", async
   assert.match(t.root.innerHTML, /no file chosen/);
 });
 
+test("CONSENT=NO stays visible without becoming a need-attention warning", async () => {
+  const row = {
+    ...CHECK.students[0], consent: "NO", consentYes: false, blocked: true,
+    needsAttention: false, publicHold: true,
+    warnings: [{ code: "no_consent", text: "No consent to post", blocking: true }]
+  };
+  const checked = { ...CHECK, total: 1, ready: 0, blocked: 1, needsAttention: 0, publicHold: 1, students: [row] };
+  const t = load({ reply: () => checked });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  t.api._test.CHANGES["intake-file"]({ files: [{ name: "list.csv" }] });
+  await settle();
+  t.click({ "data-act": "intake-check" });
+  await settle();
+  assert.match(t.root.innerHTML, /<span class="badge badge-info">NO<\/span>/);
+  assert.match(t.root.innerHTML, /1 not for public posting/);
+  assert.doesNotMatch(t.root.innerHTML, /need attention|NEEDS FIXING/);
+  assert.doesNotMatch(t.root.innerHTML, /<span>Phase 1–4<\/span><span class="badge badge-warning">1<\/span>/);
+  assert.match(t.root.innerHTML, /NO — NOT PUBLIC/);
+});
+
 test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of students who need fixing on the tab", async () => {
   const rows = [
     { row: 4, sourceEmail: "nobody@gmail.com", fullName: "No Body", displayName: "NO BODY", program: "NCB", batch: "153", course: "", school: "",
@@ -331,11 +382,14 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   const html = t.root.innerHTML;
-  assert.match(html, /2 student\(s\) in FOR POSTER \(THIS WEEK\): 1 ready, 1 need fixing/);
+  t.click({ "data-act": "fold", "data-key": "p1-saved-history" });
+  await settle();
+  const expanded = t.root.innerHTML;
+  assert.match(expanded, /2 saved student\(s\) in FOR POSTER \(THIS WEEK\): 1 ready for the poster list, 1 need attention/);
   assert.match(html, /<span>Phase 1–4<\/span><span class="badge badge-warning">1<\/span>/);
-  assert.match(html, /MABELLE PRINCESS CASTRO/);
-  assert.match(html, /NO BODY/);
-  assert.match(html, /No 2x2 picture/);
+  assert.match(expanded, /MABELLE PRINCESS CASTRO/);
+  assert.match(expanded, /NO BODY/);
+  assert.match(expanded, /No 2x2 picture/);
 
   const failing = load({ intakeFails: true });
   await failing.api.mount(failing.root, failing.deps);
@@ -1062,17 +1116,18 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   /* The four phases, in the owner's words. */
   assert.match(html, /class="bl-phase active" data-act="phase" data-phase="1" aria-current="step"/);
   assert.match(html, /bl-phases-label">Phases</);
-  assert.match(html, /<span class="bl-phase-n">1<\/span><span>Blogger and QR<\/span>/);
+  assert.match(html, /Poster list \+ pages/);
   assert.match(html, /<span class="bl-phase-n">2<\/span><span>Results<\/span>/);
   assert.match(html, /<span class="bl-phase-n">3<\/span><span>Update Blogger<\/span>/);
   assert.match(html, /<span class="bl-phase-n">4<\/span><span>Cert and ID list<\/span>/);
   /* And what the open phase is for, in one line under the bar. */
-  assert.match(html, /class="hint bl-phase-hint">the list, the titles, the QR pictures and the posters</);
+  assert.match(html, /class="hint bl-phase-hint">save the list, then make draft pages with dates and QR pictures</);
   assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next 1 → 2\. Results</);
   assert.doesNotMatch(html, /← 0\./);
   assert.match(html, /Upload the list of students/);
-  assert.match(html, /Titles and QR pictures/);
-  assert.match(html, /Posters/);
+  assert.match(html, /Generate for poster list/);
+  assert.doesNotMatch(html, /Titles and QR pictures/);
+  assert.doesNotMatch(html, /Poster links from a file/);
 
   await phase(t, 2);
   assert.equal(t.calls.length, 0, "moving to phase 2 sends nothing");
@@ -1084,7 +1139,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.doesNotMatch(t.root.innerHTML, /Save from the link/);
   assert.doesNotMatch(t.root.innerHTML, /type="file"/, "phase 2 has nothing to upload");
   assert.doesNotMatch(t.root.innerHTML, /Upload the list of students/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← 1\. Blogger and QR/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← 1\. Poster list \+ pages/);
   assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next 2 → 3\. Update Blogger/);
 
   await phase(t, 3);
@@ -1099,7 +1154,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
      has named what it writes — not above a button that is still disabled. */
   assert.doesNotMatch(three, /delete the page of a student who failed/);
   assert.doesNotMatch(three, /publish the new pages right away/);
-  assert.match(three, /Prepare the pages \(draft\)/, "a draft is prepared before the results exist");
+  assert.doesNotMatch(three, /Prepare the pages \(draft\)/, "draft pages are prepared from Phase 1 after the list is saved");
   t.click({ "data-act": "blogger-preview" });
   await settle();
   assert.match(t.root.innerHTML, /delete the page of a student who failed/);
@@ -1125,50 +1180,32 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(t.root.innerHTML, /Certificate and membership ID/, "a step that does not exist changes nothing");
 });
 
-test("New Batch step 1: the titles and QR pictures are made after a confirmation, and the poster links are saved", async () => {
-  const t = await openIntake();
-  t.click({ "data-act": "gen-run", "data-force": "0" });
+test("Phase 1: the generated poster list is saved, downloadable, then offers draft pages with dates and QR", async () => {
+  const oneBatch = { ...CHECK, total: 1, ready: 1, blocked: 0, students: [CHECK.students[0]] };
+  const savedBatch = { ...SAVED, ...oneBatch, dryRun: false, saved: 1, skipped: [] };
+  const t = await openIntake({ reply: (p) => p.action === "intake_save" ? savedBatch : p.action === "intake_check" ? oneBatch : null });
+  t.api._test.CHANGES["intake-file"]({ files: [{ name: "sample for poster generated.csv" }] });
   await settle();
-  assert.match(t.confirms[0], /^Make the title and the QR picture of every student who has none yet\?$/);
-  assert.deepEqual(t.calls[0], { action: "batch_generate", force: false });
-  const html = t.root.innerHTML;
-  assert.match(html, /1 title\(s\)/);
-  assert.match(html, /1 QR saved/);
-  assert.match(html, /1 without a poster yet/);
-  assert.match(html, /MABELLE PRINCESS CASTRO, NCB/);
-  assert.match(html, /CASTRO\.png/);
-  assert.match(html, /the QR picture is already saved/);
+  t.click({ "data-act": "intake-check" });
+  await settle();
+  assert.match(t.root.innerHTML, /Generate for poster list/);
+  t.click({ "data-act": "intake-save" });
+  await settle();
+  assert.match(t.root.innerHTML, /2x2 \/ Drive link/);
+  assert.match(t.root.innerHTML, /Consent/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="poster-row"/, "poster links are not saved one row at a time here");
+  assert.match(t.root.innerHTML, /Make Blogger pages \+ dates \+ QR \(drafts\)/);
+  t.click({ "data-act": "intake-download" });
+  assert.equal(t.saved[0].name, "poster-list_NCB_153.csv");
 
-  t.click({ "data-act": "gen-run", "data-force": "1" });
+  t.click({ "data-act": "intake-prepare-pages" });
   await idle(t);
-  assert.match(t.confirms[1], /written over in place/);
-  assert.deepEqual(t.calls[1], { action: "batch_generate", force: true });
-  assert.deepEqual(t.calls[2], { action: "batch_generate", force: true }, "the run goes on until nothing is left");
-
-  t.click({ "data-act": "poster-save" });
-  assert.match(t.root.innerHTML, /Choose the file with the poster links first/);
-  assert.equal(t.calls.length, 3);
-  t.api._test.CHANGES["poster-file"]({ files: [{ name: "posters.csv" }] });
-  await settle();
-  assert.match(t.root.innerHTML, /posters\.csv is ready/);
-  t.click({ "data-act": "poster-save" });
-  await settle();
-  assert.deepEqual(t.calls[3], { action: "batch_posters", file: { filename: "posters.csv", base64: "U09VUkNFIEVNQUlM" } });
-  assert.match(t.root.innerHTML, /1 poster link\(s\) saved/);
-  assert.match(t.root.innerHTML, /no student with this e-mail in the tab/);
-
-  const rows = [{ row: 2, sourceEmail: "castro.mpe@gmail.com", fullName: "Mabelle Princess Castro", displayName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153",
-    course: "", school: "", photoUrl: "", consentYes: true, blocked: false, warnings: [], posterUrl: "", posterStatus: "" }];
-  const withRow = load({ reply: phaseReply(), intake: { ok: true, exists: true, tab: "FOR POSTER (THIS WEEK)", total: 1, ready: 1, blocked: 0, rows } });
-  await withRow.api.mount(withRow.root, withRow.deps);
-  await settle();
-  withRow.click({ "data-act": "tab", "data-tab": "intake" });
-  await settle();
-  assert.match(withRow.root.innerHTML, /id="blPoster2" value="" placeholder="Google Drive link of the poster"/);
-  withRow.node("blPoster2").value = "  https://drive.google.com/file/d/1Poster/view  ";
-  withRow.click({ "data-act": "poster-row", "data-row": "2" });
-  await settle();
-  assert.deepEqual(withRow.calls[0], { action: "batch_posters", rows: [{ row: 2, posterUrl: "https://drive.google.com/file/d/1Poster/view" }] });
+  assert.match(t.confirms[1], /Prepare draft Blogger pages for 1 saved student\(s\) in NCB · Batch 153/);
+  assert.match(t.confirms[1], /page is made first, then its QR picture/);
+  assert.deepEqual(t.calls.filter(c => c.action === "blogger_run")[0], {
+    action: "blogger_run", prepare: true, publish: false, confirm: true, program: "NCB", batch: "153"
+  });
+  assert.match(t.root.innerHTML, /draft Blogger page\(s\) made with dates and QR/);
 });
 
 test("New Batch step 2: the e-mails are previewed and sent, and a failure never goes without its own tick", async () => {
@@ -1693,25 +1730,13 @@ test("New Batch step 4: the programs and the batches are lists, not free text, a
 
 /* ---------- New Batch step 3, before the exam ---------- */
 
-test("New Batch step 3: the pages can be prepared as drafts before the results, and no result is asked for", async () => {
+test("Phase 1 shows the page-preparation button only after saving the list", async () => {
   const t = await openIntake();
-  await phase(t, 3);
-  /* The card says what the button is for, and what it will never do. */
-  const html = t.root.innerHTML;
-  assert.match(html, /Prepare the pages \(draft\)/);
-  assert.match(html, /makes a <em>draft<\/em> page for every student of the batch/);
-  assert.match(html, /never shows a grade it does not have/);
-  assert.match(html, /It is never published by this button/);
-
-  /* Without a preview the words cannot say how many, and they say so. */
-  t.click({ "data-act": "blogger-prepare" });
-  await idle(t);
-  assert.equal(pressCalls(t)[0].action, "blogger_run");
-  assert.equal(pressCalls(t)[0].prepare, true);
-  assert.equal(pressCalls(t)[0].publish, false, "preparing never publishes");
-  assert.equal(pressCalls(t)[0].confirm, true);
-  assert.equal(t.confirms[0], "Prepare the pages as drafts: the pages that are not there yet would be made? Nothing is published.");
-  assert.match(t.root.innerHTML, /2 draft page\(s\) made/, "the batches of the run are added up");
+  assert.doesNotMatch(t.root.innerHTML, /intake-prepare-pages/);
+  t.state.intake = { dryRun: false, saved: 2, students: [{ program: "NCB", batch: "153" }] };
+  t.api._test.paint();
+  assert.match(t.root.innerHTML, /Make Blogger pages \+ dates \+ QR \(drafts\)/);
+  assert.match(t.root.innerHTML, /confirm this batch’s dates in BLOG DATES/);
 });
 
 test("New Batch step 3: publishing the drafts is its own button, with its own question", async () => {
@@ -2084,51 +2109,16 @@ test("New Batch step 2: a tab that cannot be read is said in the card, and the l
   assert.match(html, /Share the workbook/);
 });
 
-test("phase 1: the pages a batch already has are read, with the QR folder of the batch", async () => {
-  const t = await load({
-    reply: (p) => {
-      if (p.action !== "blogger_pages_view") return null;
-      return {
-        ok: true, tab: "FOR POSTER (THIS WEEK)", qrRoot: "1Folder0000000000000000",
-        qrRootUrl: "https://drive.google.com/drive/folders/1Folder0000000000000000",
-        total: 2, withPage: 1, withoutPage: 1,
-        batches: [{
-          program: "NCB", batch: "153", name: "NCB BATCH 153", total: 2, withPage: 1, withQr: 1,
-          folderUrl: "https://drive.google.com/drive/folders/1Folder0000000000000000"
-        }],
-        pages: [
-          { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "NCB", batch: "153",
-            title: "MABELLE PRINCESS CASTRO, NCB", pageId: "7000000000000000001", pageStatus: "Published",
-            url: "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html",
-            qrUrl: "https://drive.google.com/file/d/1QrCastro00000000000000/view", qrStatus: "SAVED" },
-          { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", program: "NCB", batch: "153",
-            title: "", pageId: "", pageStatus: "", url: "", qrUrl: "", qrStatus: "" }
-        ]
-      };
-    }
-  });
-  await t.api.mount(t.root, t.deps);
-  await settle();
-  let html = t.root.innerHTML;
-  /* the card is there before it is pressed, and it says what it is for */
-  assert.match(html, /The pages of this batch/);
-  assert.match(html, /the Drive folder the QR pictures of the batch are kept in/i);
-  assert.match(html, /data-act="batch-pages"/);
-
-  t.click({ "data-act": "batch-pages" });
-  await idle(t);
-  assert.deepEqual(t.calls[t.calls.length - 1], { action: "blogger_pages_view", peek: true, program: "", batch: "" });
-  html = t.root.innerHTML;
-  /* one folder per program and batch, with a link to open it */
-  assert.match(html, /NCB BATCH 153/);
-  assert.match(html, /open the QR folder/);
-  assert.match(html, /1 of 2/);
-  /* the pages that were made, with their address and their code */
-  assert.match(html, /The pages that were made \(1\)/);
-  assert.match(html, /mabelle-princess-castro-ncb\.html/);
-  assert.match(html, /the QR picture/);
-  assert.match(html, /1 with no page yet/);
-  assert.doesNotMatch(html, /blogger_make_pages|blogger_run/, "reading the pages writes nothing");
+test("Phase 1 keeps saved history folded and moves poster work to Phase 3", async () => {
+  const t = await openIntake();
+  assert.match(t.root.innerHTML, /Previously saved rows/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="batch-pages"/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="gen-run"/);
+  assert.doesNotMatch(t.root.innerHTML, /Poster links from a file/);
+  await phase(t, 3);
+  assert.match(t.root.innerHTML, /The posters/);
+  assert.match(t.root.innerHTML, /Poster links from a file/);
+  assert.match(t.root.innerHTML, /Find the posters in Drive/);
 });
 
 test("New Batch step 3: the passers with no page are named before anything is made", async () => {

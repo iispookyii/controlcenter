@@ -571,6 +571,8 @@ function describe(row, reg, duplicates, options) {
   if (NO_POST.test(s.remarks)) warn("dont_post", "The remarks say not to post");
   s.warnings = warnings;
   s.blocked = warnings.some(w => BLOCKING.has(w.code));
+  s.publicHold = warnings.some(w => w.code === "no_consent" || w.code === "dont_post");
+  s.needsAttention = warnings.some(w => w.blocking && w.code !== "no_consent" && w.code !== "dont_post");
   return s;
 }
 
