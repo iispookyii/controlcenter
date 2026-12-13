@@ -795,6 +795,10 @@ var ACTIBlogger = (function (global) {
       countBadge((r.noResult || []).length, "without a result", "badge-warning") +
       countBadge((r.unmatched || []).length, "not in the tab", "badge-warning") +
       countBadge((r.ambiguous || []).length, "ambiguous", "badge-warning") + "</div>" +
+      (r.seeded && r.seeded.saved
+        ? '<p class="hint" style="color:#065f46;"><strong>' + r.seeded.saved + "</strong> student(s) were saved to the tab from the same link first (it was empty), " +
+          "then the results were written onto them.</p>"
+        : "") +
       (r.dryRun
         ? '<p class="hint">Nothing was written. “Save the results” writes ' + (r.mode === "all" ? "the passers, the failures and the students who are not in the file" : "the passers") + " to the tab.</p>"
         : '<p class="hint"><strong>' + r.saved + "</strong> result(s) written to the tab.</p>") +

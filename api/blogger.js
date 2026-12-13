@@ -3806,7 +3806,59 @@ async function resultsLinkCheck(body) {
    and the check a moment before says exactly what the save will do. */
 async function resultsLinkSave(body, user) {
   const source = await resultsFromLink(body);
-  return resultsSave(body, user, source);
+  /* A result is written onto a student who is already in the tab, and the tab
+     of a batch whose list was never saved holds nobody. The link carries the
+     names too, so the list is saved from the same link first — once, and only
+     when the tab is empty. Nobody has to go back to Phase 1 to make Phase 2
+     work. */
+  const seeded = await seedListFromSource(source, body, user);
+  /* One save, after the list is in the tab: resultsPlan reads the tab it is
+     about to write to, so seeding first is what makes the match see them. */
+  const answer = await resultsSave(body, user, source);
+  /* `seeded: null` says out loud that nothing was written before the results:
+     the tab already had its students. */
+  return { ...answer, seeded: seeded || null };
+}
+
+/* The names of the link, written to the tab when the tab has nobody in it and
+   the link is the whole answer (PASSED + FAILED). A list with a scope that is
+   already saved is left alone: this never duplicates a student. */
+async function seedListFromSource(source, body, user) {
+  const tab = await readIntakeTab();
+  if (tab.rows.length) return null;
+  /* source.rows is already parsed by resultsFromRows: one student per row,
+     with a name and an e-mail. The raw cells of the link are not read again
+     here, so nothing has to agree with a second reading. */
+  const students = (source.rows || []).filter(r => r.sourceEmail || r.fullName)
+    /* The program and the batch are the ones the staff chose on the screen:
+       the FAILED tab of a workbook does not repeat them in every row, and a
+       student saved without a batch is a student no scope can find again. */
+    .map(r => ({
+      ...r,
+      program: lib.text(r.program) || lib.text(body.program),
+      batch: lib.text(r.batch) || lib.text(body.batch)
+    }));
+  if (!students.length) return { refused: "the link has no column that names a student" };
+  const id = registrationSheetId(body);
+  const index = await loadRegistration(id);
+  const merged = intake.mergeList(students, index);
+  const target = await ensureIntakeTab(merged.students.length);
+  const seen = new Set(target.rows.map(intake.intakeKey));
+  const values = [];
+  const addedAt = nowText();
+  for (const student of merged.students) {
+    const key = intake.intakeKey(student);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    values.push(intake.intakeRowValues(target.heads, student, addedAt, user && user.email));
+  }
+  if (!values.length) return { saved: 0, skipped: merged.students.length };
+  const width = Math.max(...values.map(r => r.length));
+  const last = lib.colLetter(width - 1);
+  const padded = values.map(r => (r.length === width ? r : [...r, ...new Array(width - r.length).fill("")]));
+  await writeCells({ raw: [{ range: intakeRange(`A${target.nextRow}:${last}${target.nextRow + padded.length - 1}`), values: padded }], typed: [] });
+  await appendLog(user, "NEW BATCH", `${padded.length} students saved to ${intake.INTAKE_TAB} (from the results link)`);
+  return { saved: padded.length, skipped: merged.students.length - padded.length };
 }
 
 const ACTIONS = {
