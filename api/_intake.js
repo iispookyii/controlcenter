@@ -75,6 +75,15 @@ const INTAKE_STATE = [
   { key: "result", header: "RESULT" },
   { key: "grade", header: "GRADE" },
   { key: "resultAt", header: "RESULT AT" },
+  /* The number the certificate and the membership ID share, taken from the
+     file of passers when the results are saved. */
+  { key: "certNumber", header: "CERT NO." },
+  /* The name exactly as the file of passers wrote it. It is kept so that the
+     certificate list can show where the file and the registration disagree. */
+  { key: "resultFirstName", header: "RESULT FIRST NAME" },
+  { key: "resultMiddleName", header: "RESULT MIDDLE NAME" },
+  { key: "resultLastName", header: "RESULT LAST NAME" },
+  { key: "nameDifference", header: "NAME DIFFERENCE" },
   { key: "emailStatus", header: "EMAIL STATUS" },
   { key: "emailAt", header: "EMAIL AT" }
 ];
@@ -489,6 +498,10 @@ const RESULT_FIELDS = [
   { key: "examDate", header: "EXAM DATE", match: ["EXAMDATE", "DATEOFEXAM", "EXAMINATIONDATE", "DATE"] },
   { key: "program", header: "PROGRAM", match: ["PROGRAM", "PROGRAMS", "CERTIFICATIONPROGRAM", "CERTIFICATIONPROGRAMS"] },
   { key: "batch", header: "BATCH", match: ["BATCH", "BATCHNO", "BATCHNUMBER"] },
+  /* The number of the certificate and of the membership ID are the same
+     number, so one column carries both. It is read here because the file of
+     passers is where the staff put it. */
+  { key: "certNumber", header: "CERT. NO.", match: ["CERTNO", "CERTNUMBER", "MEMBERSHIPNO", "MEMBERSHIPNUMBER", "MEMBERNO"] },
   { key: "posterUrl", header: "POSTER LINK", match: ["POSTERLINK", "POSTER", "POSTERURL", "PUBMAT", "PUBMATLINK", "POSTERPICTURE"] }
 ];
 const RESULT_HEADERS = RESULT_FIELDS.map(f => f.header);
@@ -593,6 +606,10 @@ function matchResults(resultRows, intakeRows, options) {
     const entry = {
       line: r.line, email, fullName: text(r.fullName), grade: text(r.grade), examDate: text(r.examDate),
       program: text(r.program), batch: text(r.batch),
+      /* The name of the file as well as the name of the tab, so the certificate
+         list can show where the two disagree. */
+      firstName: text(r.firstName), middleName: text(r.middleName), lastName: text(r.lastName),
+      certNumber: text(r.certNumber),
       result: resultOf(r, passing)
     };
     if (!candidates.length) {
@@ -619,6 +636,105 @@ function matchResults(resultRows, intakeRows, options) {
     });
   }
   return { matched, unmatched, ambiguous };
+}
+
+/* ---------- phase 4: the certificate and membership lists ---------- */
+
+/* The parts of a name, kept as the registration wrote them. The registration
+   sheet is the source of truth, so its case and its punctuation stay: "Ma.",
+   "Niña", "De los Reyes" and a "Jr." are not rewritten. */
+function nameParts(student) {
+  return {
+    first: text(student && student.firstName),
+    middle: NOT_APPLICABLE.test(text(student && student.middleName)) ? "" : text(student && student.middleName),
+    last: text(student && student.lastName),
+    suffix: text(student && student.suffix)
+  };
+}
+
+/* Proper case, keeping what is already a capital on purpose: "Ma." stays
+   "Ma.", "Niña" stays "Niña", "Mc" and "dela" are not guessed at. Only a word
+   written in ALL CAPS or all small letters is rewritten. */
+function properCase(value) {
+  const raw = text(value);
+  if (!raw) return "";
+  /* A name that is already mixed case was written that way on purpose: "Ma.",
+     "McArthur", "dela Cruz" are kept. A name that is all capitals (Ñ
+     included) or all small letters is rewritten. */
+  const letters = raw.match(/\p{L}/gu) || [];
+  const allUpper = letters.length > 0 && letters.every(ch => ch === ch.toUpperCase());
+  const allLower = letters.length > 0 && letters.every(ch => ch === ch.toLowerCase());
+  if (!allUpper && !allLower) return raw;
+  return raw.toLowerCase().replace(/(^|[\s.'-])(\p{L})/gu, (all, before, ch) => before + ch.toUpperCase());
+}
+
+/* "Dela" -> "D." The middle name of a certificate is an initial; a middle name
+   that is already an initial keeps its dot. */
+function initialOf(middle) {
+  const raw = text(middle).replace(/\./g, " ").trim();
+  const word = raw.split(/\s+/).filter(Boolean)[0];
+  return word ? word.charAt(0).toUpperCase() + "." : "";
+}
+
+/* The name a certificate carries: proper case, middle initial. */
+function certificateName(student) {
+  const p = nameParts(student);
+  if (!p.first && !p.last) return properCase(text(student && student.fullName));
+  const middle = initialOf(p.middle);
+  return [properCase(p.first), middle, properCase(p.last), properCase(p.suffix)]
+    .filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+}
+
+/* The name a membership ID carries: the whole middle name, in capitals. */
+function membershipName(student) {
+  const p = nameParts(student);
+  if (!p.first && !p.last) return text(student && student.fullName).toUpperCase();
+  return [p.first, p.middle, p.last, p.suffix]
+    .map(part => text(part).toUpperCase()).filter(Boolean)
+    .join(" ").replace(/\s+/g, " ").trim();
+}
+
+/* The one name a comparison uses. Case, a dot after an initial and the order
+   of the words do not make a difference. */
+const nameCompare = (value) => text(value).normalize("NFC").toUpperCase()
+  .replace(/[^A-Z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+
+/* Does an initial agree with a whole middle name? "V." agrees with "Villanueva"
+   and with "V"; "M." does not agree with "Untalan". */
+function initialAgrees(initial, whole) {
+  const a = nameCompare(initial).replace(/\s/g, "");
+  const b = nameCompare(whole).replace(/\s/g, "");
+  if (!a || !b) return true;
+  return a.charAt(0) === b.charAt(0);
+}
+
+/* Compares the name the registration carries with the name the result file
+   carries. A difference is not corrected: it is reported, so the staff can look
+   at the paper before a certificate is printed. The certificate itself always
+   uses the registration side. */
+function nameDiscrepancy(reg, upload) {
+  const parts = [];
+  const r = nameParts(reg || {});
+  const u = nameParts(upload || {});
+  const whole = (value) => text(value);
+  for (const key of ["first", "last"]) {
+    const a = nameCompare(r[key]);
+    const b = nameCompare(u[key]);
+    if (!a || !b || a === b) continue;
+    parts.push(key === "first"
+      ? `first name: registration "${whole(r.first)}", result file "${whole(u.first)}"`
+      : `last name: registration "${whole(r.last)}", result file "${whole(u.last)}"`);
+  }
+  if (r.middle && u.middle && !initialAgrees(initialOf(r.middle), u.middle)) {
+    parts.push(`middle name: registration "${whole(r.middle)}", result file "${whole(u.middle)}"`);
+  }
+  if (!u.first && !u.last && !u.middle) {
+    const a = nameCompare(fullNameOf(r));
+    const b = nameCompare(upload && upload.fullName);
+    if (a && b && a !== b) parts.push(`full name: registration "${fullNameOf(r)}", result file "${text(upload.fullName)}"`);
+    else if (!a && b) parts.push("");
+  }
+  return parts.filter(Boolean);
 }
 
 module.exports = {
@@ -662,5 +778,13 @@ module.exports = {
   parseIntake,
   intakeKey,
   intakeValues,
-  intakeRowValues
+  intakeRowValues,
+  nameParts,
+  properCase,
+  initialOf,
+  certificateName,
+  membershipName,
+  nameCompare,
+  initialAgrees,
+  nameDiscrepancy
 };

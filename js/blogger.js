@@ -81,6 +81,9 @@ var ACTIBlogger = (function (global) {
     posters: null,          // the last batch_posters answer
     resultsFile: null,      // { filename, base64 } of the file with the results
     results: null,          // the last results_check / results_save answer
+    certProgram: "",        // phase 4: the program and the batch of the lists
+    certBatch: "",
+    cert: null,             // the last certificates_check answer
     resultsProgram: "",
     resultsBatch: "",
     resultsMode: "passers",
@@ -510,7 +513,8 @@ var ACTIBlogger = (function (global) {
   var PHASES = [
     { n: 1, label: "List and details" },
     { n: 2, label: "Results and e-mail" },
-    { n: 3, label: "Blogger" }
+    { n: 3, label: "Blogger" },
+    { n: 4, label: "Certificate and ID lists" }
   ];
   var FILE_ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -750,6 +754,71 @@ var ACTIBlogger = (function (global) {
       resultsView(state.results) + "</div></div>";
   }
 
+
+  /* ---------- Phase 4: the certificate and the membership ID ---------- */
+
+  function certRow(r) {
+    var hasDiff = r.differs && r.differs.length;
+    return "<tr" + (hasDiff ? ' class="bl-warn-row"' : "") + ">" +
+      "<td>" + esc(r.name || "—") + "</td>" +
+      "<td>" + esc(r.certNumber || "—") + "</td>" +
+      "<td>" + (hasDiff
+        ? '<span class="badge badge-warning">DIFFERS</span><div class="bl-sub">' + esc(r.differs.join("; ")) + "</div>"
+        : '<span class="badge badge-success">MATCH</span>') + "</td></tr>";
+  }
+
+  function certView(c) {
+    if (!c) return "";
+    var rows = c.rows || [];
+    return '<div class="bl-kv">' +
+      countBadge(c.total, "passer" + (c.total === 1 ? "" : "s"), "badge-info") +
+      countBadge(c.withNumber, "with a cert number", "badge-success") +
+      countBadge((c.discrepancies || []).length, "name difference" + ((c.discrepancies || []).length === 1 ? "" : "s"), "badge-warning") +
+      countBadge((c.missing || []).length, "no cert number", "badge-error") +
+      "</div>" +
+      ((c.missing || []).length
+        ? '<p class="hint">A passer without a cert number is not left blank in a list that will be printed. Put the numbers in the tab, or upload the file of passers again.</p>'
+        : "") +
+      (rows.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Name on the certificate</th><th>CERT. NO.</th><th>Name check</th></tr></thead><tbody>' +
+        rows.map(certRow).join("") + "</tbody></table></div>" : "");
+  }
+
+  function certCard() {
+    return '<div class="card"><div class="card-header"><h3>Certificate and membership ID</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="cert-check"' + disabled() + ">Check the passers</button>" +
+      '<button class="btn-sm" data-act="cert-certificate"' + disabled() + ">Download the certificate list</button>" +
+      '<button class="btn-sm" data-act="cert-membership"' + disabled() + ">Download the membership ID list</button>" +
+      "</div></div>" +
+      '<div class="card-body"><p class="hint">Every passer of the chosen program and batch, taken from the registration sheet. ' +
+      "The certificate list has the name in proper case with the middle initial and the cert number next to it. " +
+      "The membership ID list has four columns in capitals: first name, middle name whole, last name, and the same cert number. " +
+      "A name in the file of passers that does not agree with the registration is shown as it is: nothing is corrected quietly.</p>" +
+      '<div class="bl-inline">' +
+      '<input class="bl-input" id="blCertProgram" data-input="cert-program" value="' + esc(state.certProgram) + '" placeholder="Program">' +
+      '<input class="bl-input" id="blCertBatch" data-input="cert-batch" value="' + esc(state.certBatch) + '" placeholder="Batch">' +
+      "</div>" +
+      certView(state.cert) + "</div></div>";
+  }
+
+  /* The two downloads arrive as base64, so the browser saves them without a
+     second request and the workbook never leaves the page. */
+  function saveWorkbook(res) {
+    var binary = atob(res.base64);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    var blob = new Blob([bytes], { type: res.mimeType });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = res.fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    return res;
+  }
+
   var mailState = function (s) {
     if (s.state === "ready") return '<span class="badge badge-success">READY</span>';
     if (s.state === "sent") return '<span class="badge badge-info">SENT</span>';
@@ -915,9 +984,16 @@ var ACTIBlogger = (function (global) {
     return bloggerCard();
   }
 
+  function phaseFour() {
+    return certCard();
+  }
+
   function intakeTab() {
     return phaseBar() +
-      (state.phase === 1 ? phaseOne() : state.phase === 2 ? phaseTwo() : phaseThree()) +
+      (state.phase === 1 ? phaseOne()
+        : state.phase === 2 ? phaseTwo()
+        : state.phase === 3 ? phaseThree()
+        : phaseFour()) +
       phaseFoot();
   }
 
@@ -1204,6 +1280,18 @@ var ACTIBlogger = (function (global) {
           paint();
           return afterIntake(res);
         });
+    },
+    "cert-check": function () {
+      return call({ action: "certificates_check", program: state.certProgram, batch: state.certBatch },
+        { into: "cert", toast: "The passers were read. Nothing was written." });
+    },
+    "cert-certificate": function () {
+      return call({ action: "certificates_export", kind: "certificate", program: state.certProgram, batch: state.certBatch },
+        { quiet: true }).then(function (res) { saveWorkbook(res); state.cert = res; toast("The certificate list was downloaded.", "success"); paint(); return res; });
+    },
+    "cert-membership": function () {
+      return call({ action: "certificates_export", kind: "membership", program: state.certProgram, batch: state.certBatch },
+        { quiet: true }).then(function (res) { saveWorkbook(res); state.cert = res; toast("The membership ID list was downloaded.", "success"); paint(); return res; });
     },
     "mail-preview": function () {
       return call({ action: "results_email_preview", program: state.resultsProgram, batch: state.resultsBatch, resend: state.mailResend }, { into: "mail", quiet: true });
@@ -1503,6 +1591,8 @@ var ACTIBlogger = (function (global) {
     "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); },
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
+    "cert-program": function (el) { state.certProgram = String(el.value || ""); },
+    "cert-batch": function (el) { state.certBatch = String(el.value || ""); },
     "email-name": function (el) { state.emailName = String(el.value || ""); },
     "email-grade": function (el) { state.emailGrade = String(el.value || ""); },
     "email-examdate": function (el) { state.emailExamDate = String(el.value || ""); },

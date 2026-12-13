@@ -107,9 +107,13 @@ const lib = require("./_blogger");
 const intake = require("./_intake");
 const email = require("./_email");
 const qr = require("./_qr");
+const xlsx = require("./_xlsx");
 
 const TIMEOUT_MS = 20000;
 const CACHE_MS = 20 * 1000;
+
+/* The type of the two lists of phase 4. */
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const CONCURRENCY = 5;
 const MAX_BATCH = 40;
 const LOG_LIMIT = 100;
@@ -1971,7 +1975,13 @@ async function resultsPlan(body, forWrite) {
   const found = intake.matchResults(withResult, inScope, { passing });
   const matched = found.matched.map(m => ({
     line: m.line, row: m.row, fullName: m.student.displayName || m.student.fullName, email: m.student.sourceEmail,
-    program: m.student.program, batch: m.student.batch, result: m.result, grade: m.grade, examDate: m.examDate, matchedBy: m.matchedBy
+    program: m.student.program, batch: m.student.batch, result: m.result, grade: m.grade, examDate: m.examDate, matchedBy: m.matchedBy,
+    /* The number is read from the file of passers, and the tab keeps it once
+       the results are saved. */
+    certNumber: m.certNumber || m.student.certNumber || "",
+    /* The name as the file wrote it, so the save can compare it with the
+       registration and keep the difference. */
+    firstName: m.firstName, middleName: m.middleName, lastName: m.lastName
   }));
   const touched = new Set(matched.map(m => m.row));
   /* A student who is in the file but has no result is not "absent": the file
@@ -2012,6 +2022,23 @@ async function resultsSave(body, user) {
     const cells = { result: m.result, grade: lib.formatGrade(m.grade), resultAt: at };
     const row = plan.tab.rows.find(r => r.row === m.row);
     if (m.examDate && row && !row.examDate) cells.examDate = m.examDate;
+    /* The number of the certificate and of the membership ID travel with the
+       result, because the file of passers is where they are written. A number
+       already in the tab is only replaced when the file carries one. */
+    if (m.certNumber) cells.certNumber = m.certNumber;
+    /* The name of the file next to the name of the registration, and what
+       differs. Nothing is corrected here: a certificate that silently changed a
+       name would be printed wrong. */
+    const differs = intake.nameDiscrepancy(
+      row || {},
+      { firstName: m.firstName, middleName: m.middleName, lastName: m.lastName, fullName: m.fullName }
+    );
+    if (m.firstName || m.lastName) {
+      cells.resultFirstName = m.firstName || "";
+      cells.resultMiddleName = m.middleName || "";
+      cells.resultLastName = m.lastName || "";
+    }
+    if (differs.length) cells.nameDifference = differs.join("; ");
     raw.push(...intakeCells(plan.tab.columns, m.row, cells));
   }
   for (const s of plan.absence) raw.push(...intakeCells(plan.tab.columns, s.row, { result: "FAILED", grade: "", resultAt: at }));
@@ -2990,6 +3017,105 @@ async function connectionCheck() {
 
 /* ---------- route ---------- */
 
+/* ---------- phase 4: the certificate and the membership lists ---------- */
+
+/* Every passer of the scope, ready for the two lists. The registration sheet is
+   the source of truth for a name, so the certificate and the membership ID are
+   built from it. A name in the file of passers that disagrees with it is
+   reported next to the row: nothing is corrected silently. */
+async function certificatesPlan(body) {
+  const tab = await ensureIntakeTab(0);
+  const inScope = scopeRows(tab.rows, body)
+    .filter(r => String(r.result || "").toUpperCase() === "PASSED");
+  const rows = [];
+  const discrepancies = [];
+  const missing = [];
+  for (const row of inScope) {
+    const parts = intake.nameParts(row);
+    const entry = {
+      row: row.row,
+      /* The certificate: proper case, middle initial. */
+      name: intake.certificateName(row),
+      certNumber: lib.text(row.certNumber),
+      /* The membership ID: four columns, in capitals, middle name whole. */
+      membershipFirst: lib.text(parts.first).toUpperCase(),
+      membershipMiddle: lib.text(parts.middle).toUpperCase(),
+      membershipLast: lib.text(parts.last).toUpperCase(),
+      membershipName: intake.membershipName(row),
+      program: lib.text(row.program),
+      batch: lib.text(row.batch)
+    };
+    if (!entry.certNumber) {
+      missing.push({ row: row.row, name: entry.name, reason: "no CERT. NO." });
+    }
+    /* The difference was already worked out when the results were saved, and
+       it is kept in the tab, so the list still shows it a week later. */
+    const kept = lib.text(row.nameDifference);
+    if (kept) {
+      entry.differs = kept.split("; ").filter(Boolean);
+      discrepancies.push({ row: row.row, name: entry.name, certNumber: entry.certNumber, differs: entry.differs });
+    }
+    rows.push(entry);
+  }
+  return { rows, discrepancies, missing };
+}
+
+async function certificatesCheck(body) {
+  const plan = await certificatesPlan(body);
+  return {
+    total: plan.rows.length,
+    withNumber: plan.rows.filter(r => r.certNumber).length,
+    discrepancies: plan.discrepancies,
+    missing: plan.missing,
+    rows: plan.rows,
+    summary: `${plan.rows.length} passer(s)`
+  };
+}
+
+/* The download. Both lists are .xlsx, which Excel and Google Sheets open as
+   they are. The certificate list is the paper that is printed; the membership
+   list is the four columns the ID is made from. */
+async function certificatesExport(body, user) {
+  const plan = await certificatesPlan(body);
+  if (!plan.rows.length) {
+    throw lib.fail("no_passers", "No passer was found in this program and batch. Save the results of the exam first.", 400);
+  }
+  const kind = String(body.kind || "certificate");
+  let title;
+  let header;
+  let widths;
+  let values;
+  if (kind === "membership") {
+    title = "Membership";
+    header = ["FIRST NAME", "MIDDLE NAME", "LAST NAME", "CERT. NO."];
+    widths = [26, 26, 26, 18];
+    values = plan.rows.map(r => [r.membershipFirst, r.membershipMiddle, r.membershipLast, r.certNumber]);
+  } else {
+    title = "Certificate";
+    header = ["NAME", "CERT. NO."];
+    widths = [36, 18];
+    values = plan.rows.map(r => [r.name, r.certNumber]);
+  }
+  /* A passer without a number must not quietly leave a blank cell in a list
+     that is going to be printed. The download says so and refuses. */
+  if (plan.missing.length) {
+    throw lib.fail("missing_cert_number",
+      `${plan.missing.length} passer(s) have no CERT. NO.: ${plan.missing.map(m => m.name).join(", ")}. Put the numbers in the tab, or upload the file of passers again.`, 400);
+  }
+  const buffer = xlsx.writeXlsx([{ title, widths, rows: [header, ...values] }]);
+  const stamp = new Date().toISOString().slice(0, 10);
+  const label = kind === "membership" ? "membership" : "certificate";
+  await appendLog(user, "CERTIFICATES", `${plan.rows.length} ${label} row(s) exported`);
+  return {
+    fileName: `acti-${label}-${stamp}.xlsx`,
+    mimeType: XLSX_MIME,
+    base64: buffer.toString("base64"),
+    rows: plan.rows.length,
+    discrepancies: plan.discrepancies,
+    summary: `${plan.rows.length} ${label} row(s)`
+  };
+}
+
 const ACTIONS = {
   update_details: updateDetails,
   inspect_row: inspectRow,
@@ -3009,6 +3135,8 @@ const ACTIONS = {
   batch_posters: batchPosters,
   results_check: resultsCheck,
   results_save: resultsSave,
+  certificates_check: certificatesCheck,
+  certificates_export: certificatesExport,
   results_clear: resultsClear,
   results_email_preview: resultsEmailPreview,
   results_email_send: resultsEmailSend,
