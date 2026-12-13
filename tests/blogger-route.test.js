@@ -211,10 +211,26 @@ function sheets(req, entry, url, pathname) {
   if (rest[1] === "values") {
     const { title, a1 } = splitRange(rest.slice(2).join("/"));
     if (!book[title]) return { status: 400, body: { error: { code: 400, message: `Unable to parse range: ${rest.slice(2).join("/")}` } } };
+    /* Google's own contract, enforced here so a wrong option can never pass:
+       valueRenderOption takes FORMATTED_VALUE | UNFORMATTED_VALUE | FORMULA,
+       and FORMATTED_STRING is only ever a dateTimeRenderOption. Sent as a
+       valueRenderOption it is a 400, and every tab of a sheet that reads
+       perfectly well is then skipped — which is exactly how a good
+       registration sheet came to be reported as having no e-mail column. */
     const render = url.searchParams.get("valueRenderOption");
-    if (other) assert.equal(render, "FORMATTED_STRING", "the registration sheet is read as it is shown");
-    else if (linked) assert.equal(render, "FORMATTED_STRING", "a linked sheet is read as it is shown too");
-    else assert.equal(render, "UNFORMATTED_VALUE");
+    const when = url.searchParams.get("dateTimeRenderOption");
+    if (!["FORMATTED_VALUE", "UNFORMATTED_VALUE", "FORMULA"].includes(render)) {
+      return { status: 400, body: { error: { code: 400, message: `Invalid value at 'value_render_option' (type.googleapis.com/google.apps.sheets.v4.ValueRenderOption), "${render}"` } } };
+    }
+    if (when && !["SERIAL_NUMBER", "FORMATTED_STRING"].includes(when)) {
+      return { status: 400, body: { error: { code: 400, message: `Invalid value at 'date_time_render_option' (type.googleapis.com/google.apps.sheets.v4.DateTimeRenderOption), "${when}"` } } };
+    }
+    if (other || linked) {
+      assert.equal(render, "FORMATTED_VALUE", "a registration or linked sheet is read as it is shown");
+      assert.equal(when, "FORMATTED_STRING", "dates come back as the sheet shows them");
+    } else {
+      assert.equal(render, "UNFORMATTED_VALUE");
+    }
     return { body: { range: rest.slice(2).join("/"), majorDimension: "ROWS", values: readRange(book[title], a1) } };
   }
   const gridOf = (title) => grids[title] || { rowCount: 2000, columnCount: 26 };

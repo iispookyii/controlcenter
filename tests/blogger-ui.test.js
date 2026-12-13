@@ -1454,6 +1454,54 @@ test("New Batch step 2: after Save result the batch is shown as the tab holds it
   assert.deepEqual(t.calls.map(c => c.action), ["results_link_save", "results_view"]);
 });
 
+test("New Batch step 2: what was saved can be opened and read in Phase 2 itself", async () => {
+  /* The owner saved a batch from Phase 2 and then had to leave the phase to
+     see it: the read-only card lived in Phase 3 and 4 alone. It is here now,
+     so the person who saved the batch can look at it without moving. */
+  const t = await load({
+    reply: (p) => {
+      if (p.action === "results_link_save") {
+        return {
+          ok: true, dryRun: false, saved: 2, total: 2, passed: 1, failed: 1, mode: "passers",
+          file: { name: "PASSED + FAILED" }, scope: { program: "CBLP", batch: "10", total: 2, passed: 1, failed: 1 },
+          seeded: { saved: 2, skipped: 0 }, linkSaved: true, matched: [], unmatched: [], ambiguous: [], noResult: []
+        };
+      }
+      if (p.action === "results_view") {
+        return {
+          ok: true, program: "CBLP", batch: "10", total: 2, passed: 1, failed: 1,
+          link: "https://docs.google.com/spreadsheets/d/abc/edit", savedAt: "Dec 12, 2026 9:05 AM", savedBy: "management@actinst.com",
+          passers: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "CBLP", batch: "10", result: "PASSED", grade: "88.00%", certNumber: "26CP10D00300" }],
+          failures: [{ row: 4, fullName: "JOSHUA JOSEPH PUNO", email: "joshuajosephpuno@gmail.com", program: "CBLP", batch: "10", result: "FAILED", grade: "65.00%", certNumber: "" }],
+          scopes: []
+        };
+      }
+      return { ok: true };
+    }
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  await phase(t, 2);
+  /* The door is on the Phase 2 screen before anything is pressed. */
+  assert.match(t.root.innerHTML, /data-act="results-view"/);
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.click({ "data-act": "results-link-save" });
+  await settle();
+  const before = t.calls.length;
+  t.click({ "data-act": "results-view" });
+  await settle();
+  const after = t.calls.slice(before).map(c => c.action);
+  /* One read, and nothing else: opening the list never writes. */
+  assert.deepEqual(after, ["results_view"]);
+  const html = t.root.innerHTML;
+  assert.match(html, /The results of this batch/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /JOSHUA JOSEPH PUNO/);
+  assert.match(html, /the link they came from/);
+});
+
 test("New Batch step 3 and step 4: the results of the batch are on the screen, read-only", async () => {
   const t = await openIntake({
     reply: (p) => (p.action === "results_view"

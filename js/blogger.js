@@ -957,6 +957,14 @@ var ACTIBlogger = (function (global) {
       '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">also mark the students who are not in the file as FAILED</option>" +
       "</select></label></div>" +
       resultsView(state.results) +
+      /* The same read-only card Phase 3 and Phase 4 open, in Phase 2 as well:
+         the person who saved the batch is the person who wants to see it, and
+         until now the only way to look at what was just written was to move to
+         the next phase. It reads, it never writes, so it cannot disturb a save
+         that is about to happen. */
+      resultsViewCard("The results of this batch",
+        "The same list Phase 3 and Phase 4 show, read from the tab. Nothing is written here: " +
+        "“View the results” only reads what “Save result” already wrote.") +
       /* What the tab holds now, read back after the save: the same two lists
          Phase 3 and Phase 4 show, so the staff see the batch once and know it
          is really written. */
