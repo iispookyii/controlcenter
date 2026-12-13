@@ -100,6 +100,41 @@ never touches. All four must be on **before** the client is used:
 Check <https://console.cloud.google.com/apis/dashboard?project=acti-control-center-516623>
 shows all four **Enabled**.
 
+### Step 2a — consent screen: KEEP IT INTERNAL
+
+`acti-control-center-516623` offers **Internal** as the user type. That option is
+only shown for a project inside a **Google Workspace organization**, which means
+`management@actinst.com` consents as a member of that same organization — and
+that is the best case, not a problem to fix.
+
+| Choice | Verification | Token life | Verdict |
+|---|---|---|---|
+| **Internal** (keep it) | none | does not expire on a schedule | **use this** |
+| External + *Testing* | none | **refresh token dies after 7 days** | breaks the automation weekly |
+| External + *Production* | Google review | fine once approved | blocked without full branding |
+
+Why *Production* is the wrong button here: Google requires a **privacy policy
+URL** (the institute has none published), and the scope list includes
+`auth/drive` — a **restricted** scope. Restricted scopes in external production
+normally need Google verification **plus a paid CASA security assessment**, which
+takes weeks and costs money. None of that is needed for an Internal app used by
+one organization's own account.
+
+So: **Cancel** the "Make external?" dialog. Fill in Branding anyway (it costs
+nothing and is required for the client to look right), then leave the user type
+on **Internal**.
+
+What Branding must contain, and one thing it must not:
+
+- App name: `ACTI Control Center`
+- Support e-mail: `management@actinst.com`
+- **Authorized domains:** `acti.ph` only — **remove**
+  `controlcenter-owner-identity-test.vercel.app`. That is a leftover test
+  project (there is an empty `controlcenter-owner-identity-test` Vercel project
+  in the account); it does not belong in a production consent screen.
+- Homepage / privacy / terms: fill them if you have pages. For an Internal app
+  Google does not block on them.
+
 ### Step 2 — create a new OAuth client, and do not touch Vercel yet
 
 `acti-control-center-516623` → **APIs & Services → OAuth consent screen** →
