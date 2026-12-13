@@ -157,7 +157,7 @@ test("the page opens on the batch, with three tabs and the tools under Setup", a
   await settle();
   const html = t.root.innerHTML;
   /* Three tabs: the work of a batch, the templates, the setup. */
-  for (const label of ["Batch", "Email Templates", "Setup"]) {
+  for (const label of ["Phase 1–4", "Email Templates", "Setup"]) {
     assert.ok(html.includes("<span>" + label + "</span>"), label);
   }
   for (const gone of ["Update Details", "Passwords", "Update Dates", "Pictures (Drive)", "Pages", "Activity", "Drafts"]) {
@@ -174,7 +174,7 @@ test("the page opens on the batch, with three tabs and the tools under Setup", a
   assert.match(overview, /View page source/, "the page says that the password is readable in the source");
   /* The old per-tab screens are no longer tabs; Overview links to the batch. */
   assert.match(overview, /data-act="tab" data-tab="intake"/);
-  assert.match(overview, /they are all in the <strong>Batch<\/strong> tab/);
+  assert.match(overview, /they are all in the <strong>Phase 1–4<\/strong> tab/);
   assert.equal(t.calls.length, 0);
 });
 
@@ -316,7 +316,7 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
   await settle();
   const html = t.root.innerHTML;
   assert.match(html, /2 student\(s\) in FOR POSTER \(THIS WEEK\): 1 ready, 1 need fixing/);
-  assert.match(html, /<span>Batch<\/span><span class="badge badge-warning">1<\/span>/);
+  assert.match(html, /<span>Phase 1–4<\/span><span class="badge badge-warning">1<\/span>/);
   assert.match(html, /MABELLE PRINCESS CASTRO/);
   assert.match(html, /NO BODY/);
   assert.match(html, /No 2x2 picture/);
@@ -1170,7 +1170,9 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
   assert.doesNotMatch(html, /data-change="mail-failed"/);
   assert.doesNotMatch(html, /send the failures too/);
   assert.match(html, /data-change="fail-pick" data-row="3"/);
-  assert.match(html, /never sent by a press of/);
+  /* the long rule lives behind "Who is sent to"; the short line is on the card */
+  assert.match(html, /A <strong>FAILED<\/strong> result never goes on a press of/);
+  assert.match(html, /Who is sent to, and how a send is remembered/);
   assert.match(html, /From ACTI Board of Examination &lt;management@actinst.com&gt;, replies to examresults@acti\.ph/);
   assert.match(html, /Exam Result — NCB \(PASSED\)/);
   /* The failure is not "cannot be sent": it is held, with its own tick. */
@@ -1361,7 +1363,10 @@ test("New Batch step 2: a link can be checked and saved instead of a file, and t
   const t = await openIntake();
   await phase(t, 2);
   const html = t.root.innerHTML;
-  assert.match(html, /Or paste the link of a Google Sheet/);
+  /* the link is a labelled field now; the paragraph that explained it lives
+     behind "How the file is read", so the card is two boxes and a button */
+  assert.match(html, /Link of a Google Sheet/);
+  assert.match(html, /How the file is read/);
   assert.match(html, /data-input="results-link"/);
   assert.match(html, /data-act="results-link-check"/);
   assert.match(html, /data-act="results-link-save"/);
@@ -1528,7 +1533,10 @@ test("New Batch step 3: a folder link is required before the scan", async () => 
   t.click({ "data-act": "posters-scan" });
   await settle();
   assert.equal(t.calls.length, 0, "nothing is sent without a folder");
-  assert.match(t.root.innerHTML, /Paste the Google Drive link of the folder that holds the posters\./);
+  assert.match(t.root.innerHTML, /Paste the Google Drive link of the folder that holds the posters first/);
+  /* the field itself is marked, so the message and the box agree */
+  assert.match(t.root.innerHTML, /needed/);
+  assert.match(t.root.innerHTML, /bl-input-bad/);
 });
 
 test("New Batch step 3: each poster is approved or refused by the staff, one student at a time", async () => {

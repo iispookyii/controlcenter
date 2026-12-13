@@ -93,3 +93,70 @@
 .bl-mail-body { margin-top: 2px; min-width: 160px; }
 .bl-mail-body summary { cursor: pointer; color: var(--teal-dark); font-size: 0.68rem; font-weight: 600; }
 .bl-mail-body .bl-email { margin-top: 6px; max-height: 260px; }
+
+/* ---------- a form that is read, not a wall ---------- */
+
+/* The fields of a row: a label above, a control below, and enough room that
+   a program and a batch do not look like a paragraph. */
+.bl-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.bl-field { display: flex; flex-direction: column; gap: 4px; min-width: 140px; }
+.bl-field > span {
+  font-size: 0.64rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--ink-dim);
+}
+.bl-field .bl-input { min-width: 160px; }
+.bl-field-wide { flex: 1 1 260px; }
+.bl-field-wide .bl-input { width: 100%; }
+
+/* A long list of names: the first few are read, the rest are one press away. */
+.bl-say { margin: 6px 0 2px; }
+.bl-say-more { margin: 4px 0 10px; }
+.bl-say-more > summary {
+  cursor: pointer; font-size: 0.7rem; font-weight: 600; color: var(--teal-dark);
+}
+.bl-say-more > summary:hover { text-decoration: underline; }
+.bl-say-body {
+  margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: #fff; font-size: 0.7rem; line-height: 1.55; color: var(--ink-dim);
+  max-height: 200px; overflow-y: auto;
+}
+
+/* The number of the run, above the table, not inside a sentence. */
+.bl-subhead {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; margin: 14px 0 6px;
+}
+.bl-subhead h4 { margin: 0; font-size: 0.82rem; }
+
+@media (max-width: 640px) {
+  .bl-field, .bl-field-wide { flex: 1 1 100%; }
+  .bl-field .bl-input { min-width: 0; width: 100%; }
+}
+
+.bl-input-bad { border-color: #dc2626 !important; box-shadow: 0 0 0 3px rgba(220,38,38,0.12); }
+
+/* One press away: the long explanation, folded. */
+.bl-help { margin: 10px 0 0; border-top: 1px dashed var(--line); padding-top: 8px; }
+.bl-help > summary {
+  cursor: pointer; font-size: 0.7rem; font-weight: 600; color: var(--teal-dark);
+  list-style: none;
+}
+.bl-help > summary::-webkit-details-marker { display: none; }
+.bl-help > summary::before { content: "▸ "; }
+.bl-help[open] > summary::before { content: "▾ "; }
+.bl-help > summary:hover { text-decoration: underline; }
+.bl-help-body {
+  margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--bg-soft, #f8fafc);
+  border: 1px solid var(--line);
+}
+.bl-help-body p { margin: 0 0 6px; font-size: 0.7rem; line-height: 1.6; color: var(--ink-dim); }
+.bl-help-body p:last-child { margin-bottom: 0; }
+.bl-help-body code { font-size: 0.66rem; }
+
+/* "or" between two ways of doing the same thing. */
+.bl-or {
+  display: flex; align-items: center; gap: 8px; margin: 8px 0;
+  font-size: 0.62rem; font-weight: 700; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--ink-dim);
+}
+.bl-or::before, .bl-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }

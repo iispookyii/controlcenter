@@ -3606,14 +3606,49 @@ async function certificatesScopes() {
     if (!found) seen.set(key, { program, batch, total: 0, passed: 0, withNumber: 0 });
     const entry = seen.get(key);
     entry.total += 1;
-    if (String(row.result || "").toUpperCase() === "PASSED") {
+    /* "Passed" is read the same way everywhere: the RESULT, or the grade
+       against the passing mark. Reading the raw column left a group with 0
+       passed while its students had passed. */
+    if (intake.resultOf(row, intake.PASSING_GRADE) === "PASSED") {
       entry.passed += 1;
       if (lib.text(row.certNumber)) entry.withNumber += 1;
     }
   }
   const scopes = [...seen.values()].sort((a, b) =>
     String(a.program).localeCompare(String(b.program)) || String(a.batch).localeCompare(String(b.batch)));
-  return { scopes };
+  /* The same list as two plain lists, for a screen that offers a dropdown. */
+  let programs = [...new Set(scopes.map(s => s.program).filter(Boolean))];
+  const batches = [...new Set(scopes.map(s => s.batch).filter(Boolean))];
+  /* An empty tab is not an empty workbook. The list of students may not have
+     been saved yet, but the workbook still knows its programs: the EMAIL
+     PROGRAMS tab holds them, and the exam-list tabs are named after them
+     (CBLP-EXAMLIST). A dropdown that says only "none" makes the staff think
+     the screen is broken; it must offer what can be chosen. */
+  if (!programs.length) programs = await knownPrograms();
+  return { scopes, programs, batches, empty: scopes.length === 0 };
+}
+
+/* The programs the workbook itself names, for a dropdown that has no rows to
+   read them from. Nothing is guessed: every name comes from a tab. */
+async function knownPrograms() {
+  const found = [];
+  try {
+    const pending = await readEmailTab(email.TABS.programs, lib.colLetter(email.PROGRAM_HEADERS.length - 1));
+    const parsed = pending ? email.parsePrograms(pending) : null;
+    for (const row of (parsed ? parsed.rows : [])) {
+      const code = lib.text(row.program);
+      if (code) found.push(code);
+    }
+  } catch (e) { /* a workbook without the e-mail tabs still has its exam lists */ }
+  try {
+    const tabs = await via("sheets", "metaIn", lib.sheetId());
+    for (const t of (tabs || [])) {
+      const title = String((t.properties || t).title || "");
+      const m = /^([A-Z]{2,6})-EXAMLIST$/i.exec(title.trim());
+      if (m) found.push(m[1].toUpperCase());
+    }
+  } catch (e) { /* no tabs to read: the list above is still the answer */ }
+  return [...new Set(found)].sort();
 }
 
 /* ---------- phase 4: where the details come from ---------- */
