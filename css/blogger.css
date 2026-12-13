@@ -196,6 +196,10 @@
 }
 .bl-subtab:hover { color: var(--ink, #111827); }
 .bl-subtab.active { color: var(--ink, #111827); border-bottom-color: var(--teal, #0f766e); }
+.bl-phase1-tabs { flex-wrap: wrap; }
+@media (max-width: 540px) {
+  .bl-phase1-tabs .bl-subtab { flex: 1 1 calc(50% - 6px); justify-content: flex-start; }
+}
 
 /* Whether a field is left to write or already right on the page: the two must
    be told apart at a glance, because "what is left" is the question. */

@@ -4017,10 +4017,12 @@ async function bloggerPagesView(body) {
   const readOnly = body && body.peek === true;
   const settings = lib.parseSettings(await read(lib.TABS.settings, "A:B"));
   const rootId = qrRootId(settings);
-  const inScope = scopeRows(tab.rows, body)
-    .filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
+  /* Phase 1 creates draft pages before results exist, so this view covers the
+     whole chosen intake batch, not only the passers used by Phase 3. */
+  const inScope = scopeRows(tab.rows, body);
   const withPage = inScope.filter(r => lib.text(r.pageId));
   const without = inScope.filter(r => !lib.text(r.pageId));
+  const publicHold = inScope.filter(r => r.publicHold).length;
   /* The batches the tab holds, each with its own folder: a program and a batch
      are what a folder is named after, and what the staff pick a link for. */
   const batches = new Map();
@@ -4047,6 +4049,7 @@ async function bloggerPagesView(body) {
     total: inScope.length,
     withPage: withPage.length,
     withoutPage: without.length,
+    publicHold,
     batches: [...batches.values()].sort((a, b) =>
       String(a.program).localeCompare(String(b.program)) || String(a.batch).localeCompare(String(b.batch))),
     pages: inScope.map(row => ({
@@ -4060,7 +4063,10 @@ async function bloggerPagesView(body) {
       pageStatus: lib.text(row.pageStatus),
       url: lib.text(row.liveUrl),
       qrUrl: lib.text(row.qrUrl),
-      qrStatus: lib.text(row.qrStatus)
+      qrStatus: lib.text(row.qrStatus),
+      publicHold: Boolean(row.publicHold),
+      pictureFrom: row.posterUrl ? "poster" : (row.photo ? "2x2" : ""),
+      pictureUrl: lib.normalizePhoto(row.posterUrl || row.photo, 220).url
     }))
   };
 }

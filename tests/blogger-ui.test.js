@@ -382,6 +382,7 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
   await settle();
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
+  t.click({ "data-act": "phase1-pane", "data-pane": "list" });
   const html = t.root.innerHTML;
   t.click({ "data-act": "fold", "data-key": "p1-saved-history" });
   await settle();
@@ -1659,12 +1660,9 @@ test("New Batch step 2: after Save result the batch is shown as the tab holds it
   assert.deepEqual(t.calls.map(c => c.action), ["results_link_save"]);
 });
 
-test("New Batch step 2: the list that was just saved is not read back a second time", async () => {
-  /* The owner saves a batch from Phase 2 and the same list was also in Phase 3
-     and in Phase 4: three copies of the longest table on the screen, one of
-     them on the screen that had just written it. The copy stands where it is
-     read — the pages and the certificates — and this phase says what it wrote
-     without reading it again. */
+test("New Batch step 2: exam results and the saved batch view share one card and one scope", async () => {
+  /* Phase 2 keeps the result upload/save controls and the read-only saved
+     batch output together, without a second results card or duplicate scope. */
   const t = await load({
     reply: (p) => {
       if (p.action === "results_link_save") {
@@ -1682,12 +1680,13 @@ test("New Batch step 2: the list that was just saved is not read back a second t
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 2);
-  /* The save says what it wrote, and nothing on this screen prints the two
-     tables a second time. */
-  assert.match(t.root.innerHTML, /The poster links were saved|saved/i);
-  assert.doesNotMatch(t.root.innerHTML, /The batch as the tab now holds it/);
-  assert.doesNotMatch(t.root.innerHTML, /data-act="results-view"/);
-  assert.equal(t.calls.filter(c => c.action === "results_view").length, 0);
+  const html = t.root.innerHTML;
+  assert.match(html, /The poster links were saved|saved/i);
+  assert.doesNotMatch(html, /The batch as the tab now holds it/);
+  assert.match(html, /The results of this batch/);
+  assert.equal((html.match(/The results of this batch/g) || []).length, 1, "one integrated results panel, not a second card");
+  assert.match(html, /data-act="results-view"/);
+  assert.equal(t.calls.filter(c => c.action === "results_view").length, 0, "the merged panel reads only when View saved results is pressed");
 });
 
 test("New Batch step 3 and step 4: the results of the batch are on the screen, read-only", async () => {
@@ -2152,12 +2151,18 @@ test("New Batch step 2: a tab that cannot be read is said in the card, and the l
   assert.match(html, /Share the workbook/);
 });
 
-test("Phase 1 keeps saved history folded and moves poster work to Phase 3", async () => {
+test("Phase 1 keeps list, titles and QR, and batch pages in top tabs", async () => {
   const t = await openIntake();
+  assert.match(t.root.innerHTML, /data-act="phase1-pane" data-pane="intake"/);
+  assert.match(t.root.innerHTML, /data-act="phase1-pane" data-pane="titles"/);
+  assert.match(t.root.innerHTML, /data-act="phase1-pane" data-pane="pages"/);
+  assert.match(t.root.innerHTML, /data-act="phase1-pane" data-pane="list"/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="batch-pages"/, "the long page table is not at the bottom of the upload view");
+  assert.doesNotMatch(t.root.innerHTML, /data-act="gen-run"/, "title and QR actions live in their own tab");
+  t.click({ "data-act": "phase1-pane", "data-pane": "list" });
+  assert.match(t.root.innerHTML, /View list/);
   assert.match(t.root.innerHTML, /FOR POSTER list/);
-  assert.doesNotMatch(t.root.innerHTML, /data-act="batch-pages"/);
-  assert.doesNotMatch(t.root.innerHTML, /data-act="gen-run"/);
-  assert.doesNotMatch(t.root.innerHTML, /Poster links from a file/);
+
   await phase(t, 3);
   assert.match(t.root.innerHTML, /The posters/);
   assert.match(t.root.innerHTML, /Poster links from a file/);
@@ -2769,8 +2774,9 @@ test("Phase 2 does not print the list it just saved a second time", async () => 
   const html = t.root.innerHTML;
   assert.match(html, /Check the link/);
   assert.match(html, /Save result/);
-  assert.doesNotMatch(html, /The results of this batch/, "the list is read where it is used: Phase 3 and 4");
-  assert.doesNotMatch(html, /data-act="results-view"/);
+  assert.match(html, /The results of this batch/, "the read-only view is merged into the Phase 2 results card");
+  assert.equal((html.match(/The results of this batch/g) || []).length, 1);
+  assert.match(html, /data-act="results-view"/);
 });
 
 test("No poster: a link Drive will not open asks, and Save anyway writes it as CHECK LINK", async () => {

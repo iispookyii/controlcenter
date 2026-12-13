@@ -96,6 +96,7 @@ var ACTIBlogger = (function (global) {
     intakeDateSince: "",
     intakeDateUntil: "",
     phase: 1,               // the step of New Batch that is open
+    phaseOnePane: "intake", // the Phase 1 workspace: list, QR, pages, or saved list
     gen: null,              // the last batch_generate answer
     posterFile: null,       // { filename, base64 } of the file with the poster links
     posters: null,          // the last batch_posters answer
@@ -743,15 +744,20 @@ var ACTIBlogger = (function (global) {
 
   function intakeBatchScope() {
     var students = state.intake ? intakeResultRows(state.intake) : [];
-    var unique = function (key) {
-      return [...new Set(students.map(function (s) { return String(s[key] || "").trim(); }).filter(Boolean))];
-    };
-    var programs = unique("program");
-    var batches = unique("batch");
-    return {
-      program: programs.length === 1 ? programs[0] : (programs.length === 0 ? state.intakeProgram : ""),
-      batch: batches.length === 1 ? batches[0] : (batches.length === 0 ? state.intakeBatch : "")
-    };
+    if (!students.length) students = (state.intakeList && state.intakeList.rows) || [];
+    var pairs = {};
+    students.forEach(function (s) {
+      var program = String(s.program || "").trim();
+      var batch = String(s.batch || "").trim();
+      if (!program && !batch) return;
+      pairs[program + "|" + batch] = { program: program, batch: batch };
+    });
+    var keys = Object.keys(pairs);
+    if (keys.length === 1) return pairs[keys[0]];
+    if (state.intakeProgram && state.intakeBatch) {
+      return { program: String(state.intakeProgram).trim(), batch: String(state.intakeBatch).trim() };
+    }
+    return { program: "", batch: "" };
   }
 
   function intakeDateRow(scope) {
@@ -1107,18 +1113,19 @@ var ACTIBlogger = (function (global) {
       '" target="_blank" rel="noopener noreferrer">open QR UPLOADING in Drive</a></p>';
   }
 
-  function batchPagesCard() {
+  function batchPagesCard(scope) {
     var d = state.batchPages;
+    var ready = Boolean(scope && scope.program && scope.batch);
     var head = '<div class="card"><div class="card-header"><h3>The pages of this batch</h3>' +
       '<div class="card-actions">' +
-      '<button class="btn-sm" data-act="batch-pages"' + disabled() + ">" +
-      (state.batchPagesLoading ? "Reading…" : "Read the pages") + "</button>" +
+      '<button class="btn-sm" data-act="batch-pages"' + (state.busy || !ready ? " disabled" : "") + ">" +
+      (state.batchPagesLoading ? "Reading…" : "Refresh this batch") + "</button>" +
       "</div></div>";
     if (!d) {
-      return head + '<div class="card-body"><p class="hint">Every page that already exists for this program and batch, ' +
-        "with its address and its QR picture — and the Drive folder the QR pictures of the batch are kept in, " +
-        "so the link can be opened without looking for it. Nothing is written here.</p>" +
-        qrRootLine() + "</div></div>";
+      return head + '<div class="card-body"><p class="hint">' +
+        (ready ? "Reading " + esc(scope.program) + " · Batch " + esc(scope.batch) + ". This shows each student, their current picture and page status. Reading writes nothing." :
+          "Save a single-batch list in New batch first. Then the students, pictures, page status and QR links will appear here.") +
+        "</p>" + qrRootLine() + "</div></div>";
     }
     var batches = d.batches || [];
     var pages = d.pages || [];
@@ -1129,42 +1136,48 @@ var ACTIBlogger = (function (global) {
         "<td>" + (b.withQr || 0) + "</td>" +
         "<td>" + (b.folderUrl ? '<a class="bl-link" href="' + esc(b.folderUrl) + '" target="_blank" rel="noopener noreferrer">open the QR folder</a>' : '<span class="bl-muted">—</span>') + "</td></tr>";
     }).join("");
-    var made = pages.filter(function (p) { return p.pageId; });
-    var body = made.map(function (p) {
+    var body = pages.map(function (p) {
+      var pageStatus = p.publicHold
+        ? '<span class="badge badge-warning">not made: consent hold</span>'
+        : p.pageId
+          ? '<span class="badge badge-success">' + esc(p.pageStatus || "page exists") + "</span>"
+          : '<span class="badge badge-info">No Blogger page yet</span>';
       return '<tr><td><div class="bl-main">' + esc(p.fullName || ("row " + p.row)) + "</div>" +
         '<div class="bl-sub">' + esc(p.email) + " · row " + p.row + "</div></td>" +
-        "<td><div class=\"bl-sub\">" + esc(p.title || "—") + "</div></td>" +
-        "<td>" + (p.url ? link(p.url, "the page") : '<span class="bl-muted">—</span>') +
-        '<div class="bl-sub">' + esc(p.pageStatus || "") + "</div></td>" +
-        "<td>" + (p.qrUrl ? link(p.qrUrl, "the QR picture") : '<span class="bl-muted">—</span>') + "</td></tr>";
+        "<td>" + (p.pictureUrl ? zoomFace(p.pictureUrl, p.fullName || "Student picture") : '<span class="bl-muted">No picture</span>') +
+        '<div class="bl-sub">' + esc(p.pictureFrom || "") + "</div></td>" +
+        "<td><div class=\"bl-sub\">" + esc(p.title || "—") + "</div>" +
+        (p.url ? link(p.url, "View page") : pageStatus) + "</td>" +
+        "<td>" + (p.qrUrl ? link(p.qrUrl, "View QR") : '<span class="bl-muted">not made yet</span>') + "</td></tr>";
     }).join("");
     return head + '<div class="card-body">' +
       qrRootLine() +
       '<div class="bl-kv">' +
-      '<span class="badge badge-info">' + (d.total || 0) + " passer(s) of this batch</span>" +
+      '<span class="badge badge-info">' + (d.total || 0) + " student(s) in this batch</span>" +
       '<span class="badge badge-success">' + (d.withPage || 0) + " with a page</span>" +
-      (d.withoutPage ? '<span class="badge badge-warning">' + d.withoutPage + " with no page yet</span>" : "") +
+      (d.withoutPage ? '<span class="badge badge-warning">' + d.withoutPage + " without a page yet</span>" : "") +
+      (d.publicHold ? '<span class="badge badge-info">' + d.publicHold + " held for consent</span>" : "") +
       "</div>" +
-      '<p class="hint" style="margin:6px 0 10px;">One folder per program and batch: the QR pictures of the batch are kept together, ' +
-      "and the link opens the folder in Drive. The pictures themselves are in the list below.</p>" +
+      '<p class="hint" style="margin:6px 0 10px;">The students and pictures are shown even when their Blogger page is not made yet. Consent holds stay blocked.</p>' +
       (batches.length
         ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Batch</th><th>Pages made</th><th>QR pictures</th><th>Folder</th></tr></thead><tbody>' + folderRows + "</tbody></table></div>"
-        : '<p class="hint">No batch is in the tab yet.</p>') +
-      (made.length
-        ? '<div class="bl-subhead" style="margin-top:12px;"><h4>The pages that were made (' + made.length + ")</h4></div>" +
-          '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Title</th><th>Page</th><th>QR picture</th></tr></thead><tbody>' + body + "</tbody></table></div>"
         : "") +
+      (pages.length
+        ? '<div class="bl-subhead" style="margin-top:12px;"><h4>Students in this batch (' + pages.length + ")</h4></div>" +
+          '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Picture</th><th>Page</th><th>QR picture</th></tr></thead><tbody>' + body + "</tbody></table></div>"
+        : '<p class="hint">No students match this program and batch.</p>') +
       "</div></div>";
   }
 
-  function genCard() {
+  function genCard(scope) {
+    var ready = Boolean(scope && scope.program && scope.batch);
+    var label = ready ? esc(scope.program + " · Batch " + scope.batch) : "Choose one program and batch in New batch first.";
     return '<div class="card"><div class="card-header"><h3>Titles and QR pictures</h3>' +
       '<div class="card-actions">' +
-      '<button class="btn-sm teal" data-act="gen-run" data-force="0"' + disabled() + ">Make the titles and QR pictures</button>" +
-      '<button class="btn-sm" data-act="gen-run" data-force="1"' + disabled() + ">Make them again</button>" +
+      '<button class="btn-sm teal" data-act="gen-run" data-force="0"' + (state.busy || !ready ? " disabled" : "") + ">Make the titles and QR pictures</button>" +
+      '<button class="btn-sm" data-act="gen-run" data-force="1"' + (state.busy || !ready ? " disabled" : "") + ">Make them again</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">Every student gets the title of their page (FIRST M. LAST, PROGRAM) and the QR picture of its address, ' +
-      "saved in <code>QR UPLOADING / PROGRAM BATCH N / SURNAME.png</code>. Nothing is downloaded: the pictures go straight to Drive.</p>" +
+      '<div class="card-body"><p class="hint">Batch: <strong>' + label + "</strong>. Only this batch is affected. Each eligible student gets the title of their page and its QR picture, saved to Drive.</p>" +
       helpMore("What is written, and what is left alone", [
         "The name and the program go under the code.",
         "A student who already has both is left alone; <strong>Make them again</strong> writes over them.",
@@ -1383,6 +1396,15 @@ var ACTIBlogger = (function (global) {
       "</div></div>";
   }
 
+  function savedBatchResultsInline() {
+    var r = state.resultsView;
+    return '<div class="bl-subhead" style="margin-top:14px;"><h4>The results of this batch</h4></div>' +
+      (r
+        ? '<div class="bl-kv">' + countBadge(r.total, "student(s)", "badge-info") + countBadge(r.passed, "passed", "badge-success") + countBadge(r.failed, "failed", "badge-error") + "</div>" +
+          resultsProvenance(r) + resultTables(r)
+        : '<p class="hint">Choose or load the batch above, then press <strong>View saved results</strong>. The batch read and its results stay together in this one Phase 2 card.</p>');
+  }
+
   function resultsCard() {
     return '<div class="card"><div class="card-header"><h3>Step 1 · Exam results</h3>' +
       '<div class="card-actions">' +
@@ -1415,7 +1437,8 @@ var ACTIBlogger = (function (global) {
       resultsScopeSelect("results-program", state.resultsProgram, "program") + "</label>" +
       '<label class="bl-field"><span>Batch</span>' +
       resultsScopeSelect("results-batch", state.resultsBatch, "batch") + "</label>" +
-      '<button class="btn-sm" data-act="results-scopes"' + disabled() + ">Load</button>" +
+      '<button class="btn-sm" data-act="results-scopes"' + disabled() + ">Load batches</button>" +
+      '<button class="btn-sm teal" data-act="results-view"' + (state.busy || state.viewLoading ? " disabled" : "") + ">View saved results</button>" +
       "</div>" +
       '<p class="hint" style="margin:4px 0 0;">Check the link fills these two for you: the program of the link (or the one the workbook knows), ' +
       "and the batch number in the name of the file. Change them only when they are wrong.</p>" +
@@ -1425,11 +1448,7 @@ var ACTIBlogger = (function (global) {
       '<option value="passers"' + (state.resultsMode === "passers" ? " selected" : "") + ">save the passers and the failures (both get the e-mail)</option>" +
       '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">also mark the students who are not in the file as FAILED</option>" +
       "</select></label></div>" +
-      resultsView(state.results) +
-      /* The save already showed what it wrote, name by name. The two lists it
-         wrote are read in Phase 3, where the pages are made from them, and in
-         Phase 4, where the certificates are; printing them a third time here
-         doubled the longest table on the screen and taught nobody anything. */
+      resultsView(state.results) + savedBatchResultsInline() +
       "</div></div>";
   }
 
@@ -2265,7 +2284,7 @@ var ACTIBlogger = (function (global) {
       connectionView(state.connection) + bloggerView(state.blogger) + "</div></div>";
   }
 
-  function phaseOne() {
+  function phaseOneIntake() {
     var f = state.intakeFile;
     return '<div class="card"><div class="card-header"><h3>Upload the list of students</h3></div><div class="card-body">' +
       '<label class="bl-field bl-field-wide"><span>File of the students (CSV or Excel)</span>' +
@@ -2287,7 +2306,28 @@ var ACTIBlogger = (function (global) {
         "CONSENT=NO is displayed as information, not as a data error. It still keeps a public Blogger page from being made or updated."
       ]) + "</div></div>" +
       (state.intake ? intakeResult(state.intake) : "") +
-      intakeNextCard() + intakeListCard();
+      intakeNextCard();
+  }
+
+  function phaseOneTabs() {
+    var keys = [["intake", "New batch"], ["titles", "Titles + QR"], ["pages", "The pages of this batch"], ["list", "FOR POSTER list"]];
+    var saved = state.intakeList && Number(state.intakeList.total);
+    return '<div class="bl-subtabs bl-phase1-tabs" role="tablist" aria-label="Phase 1 work">' + keys.map(function (item) {
+      var badge = item[0] === "list" && saved ? '<span class="badge badge-info">' + saved + "</span>" : "";
+      return '<button class="bl-subtab' + (state.phaseOnePane === item[0] ? " active" : "") + '" data-act="phase1-pane" data-pane="' + item[0] +
+        '" role="tab" aria-selected="' + (state.phaseOnePane === item[0] ? "true" : "false") + '"><span>' + esc(item[1]) + "</span>" + badge + "</button>";
+    }).join("") + "</div>";
+  }
+
+  function phaseOne() {
+    var content = state.phaseOnePane === "titles"
+      ? genCard(intakeBatchScope())
+      : state.phaseOnePane === "pages"
+        ? batchPagesCard(intakeBatchScope())
+        : state.phaseOnePane === "list"
+          ? intakeListCard()
+          : phaseOneIntake();
+    return phaseOneTabs() + content;
   }
 
   /* Poster links belong with poster work in Phase 3, not among the list and
@@ -2662,12 +2702,25 @@ var ACTIBlogger = (function (global) {
       return moved;
     },
 
+    "phase1-pane": function (el) {
+      var pane = el.getAttribute("data-pane");
+      if (["intake", "titles", "pages", "list"].indexOf(pane) < 0) return null;
+      state.phaseOnePane = pane;
+      paint();
+      if (pane === "pages") return ACTIONS["batch-pages"]();
+      if (pane === "list" && state.intakeList === null) return intakeLoad();
+      return null;
+    },
     "gen-run": function (el) {
       var force = el.getAttribute("data-force") === "1";
-      if (!ask(force
-        ? "Make the titles and the QR pictures again for every student? The pictures are written over in place: the links to them stay."
-        : "Make the title and the QR picture of every student who has none yet?")) return null;
-      return runLoop("batch_generate", { force: force }, "gen", false, function (r) {
+      var scope = intakeBatchScope();
+      if (!scope.program || !scope.batch) {
+        toast("Choose or save one program and batch first. Nothing was changed.", "error");
+        return null;
+      }
+      if (!ask((force ? "Make the titles and QR pictures again for " : "Make missing titles and QR pictures for ") +
+        scope.program + " · Batch " + scope.batch + "? The QR images are saved in Drive.")) return null;
+      return runLoop("batch_generate", { force: force, program: scope.program, batch: scope.batch }, "gen", false, function (r) {
         var students = r.students || [];
         var saved = students.filter(function (x) { return x.status === "SAVED"; }).length;
         var failed = students.length - saved;
@@ -2742,9 +2795,15 @@ var ACTIBlogger = (function (global) {
     /* The pages a batch already has, and the QR folder of the batch: read
        only, so the staff can look without pressing anything that writes. */
     "batch-pages": function () {
+      var scope = intakeBatchScope();
+      if (!scope.program || !scope.batch) {
+        state.notice = { text: "Save or choose one program and batch first to read its pages.", error: true };
+        paint();
+        return null;
+      }
       state.batchPagesLoading = true;
       paint();
-      return call({ action: "blogger_pages_view", peek: true, program: state.intakeProgram, batch: state.intakeBatch },
+      return call({ action: "blogger_pages_view", peek: true, program: scope.program, batch: scope.batch },
         { into: "batchPages", quiet: true }).then(function (res) {
         state.batchPagesLoading = false;
         paint();
@@ -2990,6 +3049,8 @@ var ACTIBlogger = (function (global) {
       });
     },
     "results-view": function () {
+      state.viewProgram = state.resultsProgram || state.viewProgram;
+      state.viewBatch = state.resultsBatch || state.viewBatch;
       state.viewLoading = true;
       paint();
       return call({ action: "results_view", program: state.viewProgram, batch: state.viewBatch },

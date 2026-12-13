@@ -1891,10 +1891,10 @@ test("phase 1: the pages a batch already has are listed with their QR folder, an
   const after = await post(m, { action: "blogger_pages_view" });
   assert.deepEqual(after.json.batches.map(b => [b.name, b.program, b.batch]), [["NCB BATCH 153", "NCB", "153"]]);
   assert.equal(after.json.batches[0].folderUrl, "https://drive.google.com/drive/folders/" + QR_FOLDER);
-  assert.equal(after.json.withPage, 1);
-  assert.equal(after.json.withoutPage, 0, "only the passers of the tab are counted: the third one has no result yet");
+  assert.equal(after.json.withPage, 1, "the Phase 1 view reports the page created for this student");
+  assert.equal(after.json.withoutPage, after.json.total - 1);
   assert.equal(after.json.batches[0].withPage, 1);
-  assert.equal(after.json.batches[0].withQr, 1);
+  assert.equal(after.json.batches[0].withQr, 3);
   const castro = after.json.pages.find(p => p.email === "castro.mpe@gmail.com");
   assert.match(castro.pageId, /^7\d{18}$/);
   assert.equal(castro.pageStatus, "Published");
