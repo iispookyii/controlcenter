@@ -2513,29 +2513,50 @@ async function mailPlan(body) {
       subject: mail.subject, body: appendPassword(mail.body, password)
     });
   }
-  /* A FAILURE is never sent because a run was pressed. The failures are held
-     back, and only a run that says so — a human saying "yes, the failures
-     too" — sends them. The passers go as they always did. */
-  const held = body.sendFailed === true ? [] : ["FAILED"];
-  for (const s of students) {
-    if (s.state === "ready" && held.includes(String(s.result).toUpperCase())) {
-      s.state = "held";
-      s.reason = "a failure — held back until you choose to send the failures too";
+  /* A FAILURE is never sent because a run was pressed. Each failure is held
+     on its own, and it leaves only when a human ticks THAT STUDENT. The
+     passers go as they always did: nothing about a PASSED row changes.
+     "sendFailed" is kept for one honest reason — a run that says "all the
+     failures" — but the per-student list is what a screen sends. */
+  const chosen = new Set();
+  if (Array.isArray(body.sendFailedRows)) {
+    for (const row of body.sendFailedRows) {
+      const n = Number(row);
+      if (Number.isFinite(n) && n > 0) chosen.add(n);
     }
+  }
+  for (const s of students) {
+    if (s.state !== "ready") continue;
+    if (String(s.result).toUpperCase() !== "FAILED") continue;
+    if (body.sendFailed === true) continue;                 // the whole batch, asked for
+    if (chosen.has(Number(s.row))) continue;                // this student, ticked
+    s.state = "held";
+    s.reason = "a failure — held back until you tick this student";
   }
   const count = (state) => students.filter(s => s.state === state).length;
   const of = (result) => students.filter(s => String(s.result).toUpperCase() === result).length;
+  /* The failures of this batch, with the two facts a screen needs: the key to
+     tick, and whether that tick is allowed to send. */
+  const failures = students
+    .filter(s => String(s.result).toUpperCase() === "FAILED")
+    .map(s => ({
+      row: s.row, fullName: s.fullName, email: s.email, grade: s.grade,
+      state: s.state, reason: s.reason || "",
+      canSend: s.state === "ready" || s.state === "held",
+      chosen: s.state === "ready"
+    }));
   return {
     tab, from, total: students.length,
     ready: count("ready"), blocked: count("blocked"), sent: count("sent"), held: count("held"),
     passed: of("PASSED"), failed: of("FAILED"),
-    students, logRows
+    failures, students, logRows
   };
 }
 
 const mailAnswer = (plan) => ({
   total: plan.total, ready: plan.ready, blocked: plan.blocked, sent: plan.sent, held: plan.held,
-  passed: plan.passed, failed: plan.failed, from: plan.from, students: plan.students
+  passed: plan.passed, failed: plan.failed, failures: plan.failures || [],
+  from: plan.from, students: plan.students
 });
 
 /* Sending is the one step that cannot be taken back. When the tab holds more
