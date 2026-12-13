@@ -2859,7 +2859,10 @@ var ACTIBlogger = (function (global) {
            the pane says "3 still waiting" with the names, not only a count of
            errors that is gone by the next screen. */
         var b = r.blanks || {};
+        /* The list answers both questions at once: who it had to leave with the
+           2x2, and whose wait is over because the poster reached the page. */
         var tail = b.added ? " " + b.added + " passer(s) whose picture was not updated are on No poster." : "";
+        if (b.settled) tail += " " + b.settled + " line(s) left the No poster list: the poster is on the page.";
         /* The list is marked for a fresh read, not read here: the pane reads it
            the moment it is opened, so a run does not put a second request in
            the middle of its own answer. */

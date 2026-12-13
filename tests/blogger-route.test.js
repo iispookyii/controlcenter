@@ -4206,3 +4206,100 @@ test("step 3: a pasted link Drive cannot find, or that is not a Drive link, save
   const after = await post(m, { action: "posters_blanks" });
   assert.equal(after.json.waitingCount, 2, "nothing was settled by a bad link");
 });
+
+/* The question the owner asked: when a run puts the poster on the page, does
+   the line leave the waiting list? A link saved from Phase 1's Posters card
+   carries no settle of its own — the page is the only thing that can say the
+   wait is over, and it says it in the run. */
+test("step 3: a run that puts the poster on the page settles the No poster line", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  /* First run: pages made, the picture is the 2x2, two lines on NO POSTER. */
+  const first = await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  assert.equal(first.status, 200, JSON.stringify(first.json));
+  const before = await post(m, { action: "posters_blanks" });
+  assert.equal(before.json.waitingCount, 2, "both wait after the first run");
+
+  /* The posters are saved straight into the list (the Posters card of Phase 1),
+     which writes the link and settles nothing: the page does not show it yet. */
+  driveFiles.push(
+    { id: "1AboPoster000000000000", name: "ABO.jpg", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T10:00:00.000Z", permissions: [] },
+    { id: "1CastroPoster1111111111", name: "CASTRO.jpg", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T10:00:00.000Z", permissions: [] }
+  );
+  const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER, program: "NCB", batch: "153" });
+  const saved = await post(m, {
+    action: "posters_save",
+    picks: scan.json.matches.map(x => ({ row: x.row, fileId: x.fileId, posterUrl: x.posterUrl }))
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(saved.json.blanksSettled, 2, "saving the link settles the line, before the page moves");
+  const midway = await post(m, { action: "posters_blanks" });
+  assert.equal(midway.json.waitingCount, 0, "the list is clean once the link is saved");
+  assert.equal(midway.json.foundCount, 2);
+
+  /* And a run keeps it clean: the page now shows the poster. */
+  const second = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(second.status, 200, JSON.stringify(second.json));
+  const after = await post(m, { action: "posters_blanks" });
+  assert.equal(after.json.waitingCount, 0, "the run does not put them back on the list");
+});
+
+test("step 3: a page that gets its poster from a paste and a run is settled by the run", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  const made = await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  assert.equal(made.status, 200, JSON.stringify(made.json));
+  const list = await post(m, { action: "posters_blanks" });
+  const target = list.json.rows.find(r => /abo\.khatrisse/i.test(r.email));
+  assert.ok(target, JSON.stringify(list.json));
+
+  /* A wrong poster goes in on the student's line: written, settled, and the
+     page still shows the old picture. Then the page is rewritten with a poster
+     that is really there — the wait of that line is over for good. */
+  driveFiles.push({ id: "1PastedAbo0000000000000", name: "ABO.jpg", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T10:00:00.000Z", permissions: [] });
+  const pasted = await post(m, { action: "posters_link", line: target.line, posterUrl: "https://drive.google.com/file/d/1PastedAbo0000000000000/view" });
+  assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+
+  /* A second run with the poster on the page leaves the list as it was. */
+  const second = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(second.status, 200, JSON.stringify(second.json));
+  const after = await post(m, { action: "posters_blanks" });
+  const line = after.json.rows.find(r => /abo\.khatrisse/i.test(r.email));
+  assert.ok(line.foundAt, "the day it was found is kept, not written twice");
+  assert.equal(after.json.waitingCount, 1, "only the student with no poster still waits");
+});
+
+/* The hole the owner's question found: the poster is saved in the list (the
+   Posters card of Phase 1, batch_posters) and the page does not show it yet —
+   pageNeedsUpdate. The next run opens the poster, writes it on the page, and
+   the line that has been waiting since the earlier run has to be settled by
+   THAT run: it is the moment the picture reached the page. */
+test("step 3: a run that puts a saved poster on the page settles the old line", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  /* A run with no poster link yet: both pages get the 2x2, both lines wait. */
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const before = await post(m, { action: "posters_blanks" });
+  assert.equal(before.json.waitingCount, 2);
+
+  /* The posters are pasted into the list, as the Posters card does it. On a
+     later deploy that card may not settle anything — the settle of the run is
+     what has to hold, whoever wrote the link. */
+  const tab = sheet[TAB];
+  const headers = tab[0].map(h => String(h || "").trim().toUpperCase());
+  const abo = tab.findIndex(r => r && /abo\.khatrisse/i.test(String(r[0])));
+  assert.ok(abo > 0, "the row of Abo");
+  const col = (name) => headers.indexOf(name);
+  tab[abo][col("POSTER LINK")] = "https://drive.google.com/file/d/1PosterOnThePage0000/view";
+  driveFiles.push({ id: "1PosterOnThePage0000", name: "ABO.jpg", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T10:00:00.000Z", permissions: [] });
+
+  const run = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(run.status, 200, JSON.stringify(run.json));
+  const settledByName = (run.json.results || []).find(r => /abo\.khatrisse/i.test(r.email));
+  assert.equal(settledByName.pictureFrom, "poster", "the page was written with the poster");
+
+  const after = await post(m, { action: "posters_blanks" });
+  const line = after.json.rows.find(r => /abo\.khatrisse/i.test(r.email));
+  assert.ok(line.foundAt, "the line is settled by the run that put the poster on the page");
+  assert.equal(after.json.waitingCount, 1, "the other student still waits");
+});

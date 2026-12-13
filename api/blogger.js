@@ -3563,6 +3563,14 @@ async function bloggerRun(body, user) {
      the next week can see it — the pages were touched, the picture was not.
      The list is written before the run's own log line, so the last word of the
      LOG tab stays "Blogger", as the screen and the staff read it. */
+  /* The other half of the same question: who left this run WITH the poster on
+     the page. Their wait is over, whether the link was saved a moment ago or
+     last week, so the line is settled by the run that put the picture there —
+     not only by the save that wrote the link. Without this, a poster pasted
+     into the list before the page was written left a line waiting for a
+     poster that was already on the page. */
+  const reached = results.filter(r => r.action !== "delete" && r.pictureFrom === "poster");
+  const settledByPage = await settleBlanks(reached, user);
   const notUpdated = results.filter(r => r.action !== "delete" && r.pictureFrom !== "poster");
   for (const r of notUpdated) r.posterMissing = true;
   const blanks = await recordBlanks(notUpdated.map(r => ({
@@ -3592,8 +3600,9 @@ async function bloggerRun(body, user) {
   return {
     dryRun: false, counts: plan.counts, summary, processed: batch.length, remaining, done: remaining === 0,
     results, skipped: plan.items.filter(i => i.action === "skip").map(bloggerItem),
-    /* The tab that keeps the answer, and how many this run put on it. */
-    blanks: { ...blanks, tab: intake.BLANK_TAB, count: (blanks.added || 0) + (blanks.already || 0) }
+    /* The tab that keeps the answer, and how many this run put on it — and how
+       many waits it closed because the poster reached the page. */
+    blanks: { ...blanks, tab: intake.BLANK_TAB, count: (blanks.added || 0) + (blanks.already || 0), settled: settledByPage }
   };
 }
 
