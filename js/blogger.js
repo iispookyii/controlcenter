@@ -92,8 +92,13 @@ var ACTIBlogger = (function (global) {
     gen: null,              // the last batch_generate answer
     posterFile: null,       // { filename, base64 } of the file with the poster links
     posters: null,          // the last batch_posters answer
-    resultsFile: null,      // { filename, base64 } of the file with the results
     results: null,          // the last results_check / results_save answer
+    /* The result list of a batch, read-only: what Phase 2 wrote, shown in the
+       same two tables here and in Phase 3 and 4. Nothing is written by it. */
+    resultsView: null,      // the last results_view answer
+    viewProgram: "",
+    viewBatch: "",
+    viewLoading: false,
     certProgram: "",        // phase 4: the program and the batch of the lists
     certBatch: "",
     cert: null,             // the last certificates_check answer
@@ -451,12 +456,6 @@ var ACTIBlogger = (function (global) {
     };
   }
 
-  function resultsPayload(action) {
-    return {
-      action: action, file: state.resultsFile, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode
-    };
-  }
-
   function intakeCheck() {
     if (!state.intakeFile) {
       state.notice = { text: "Choose the CSV or Excel file of the students first.", error: true };
@@ -610,7 +609,6 @@ var ACTIBlogger = (function (global) {
   /* A file chosen in a step: { filename, base64 } kept in state[key]. */
   function fileChosen(el, key, hint) {
     var file = el && el.files && el.files[0];
-    if (key === "resultsFile") state.results = null;
     if (!file) { state[key] = null; paint(); return null; }
     return readFile(file).then(function (upload) {
       state[key] = upload;
@@ -828,58 +826,128 @@ var ACTIBlogger = (function (global) {
       }).join("") + "</div></details>";
   }
 
+  /* One student row of the view: the same columns the pass/fail sheet of a
+     workbook has, so the screen and the printed list agree. */
+  function resultRow(x) {
+    return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email || "") + "</div></td>" +
+      "<td>" + esc(x.program || "—") + '<div class="bl-sub">' + esc(x.batch ? "Batch " + x.batch : "") + "</div></td>" +
+      "<td>" + esc(x.grade || "—") + "</td><td>" + esc(x.certNumber || "—") + "</td></tr>";
+  }
+
+  /* The PASSED and the FAILED of the batch, side by side and apart. This is
+     what the staff could not see before: a count is not a name. */
+  function resultTables(r) {
+    if (!r) return "";
+    var passers = r.passers || [];
+    var failures = r.failures || [];
+    var head = '<thead><tr><th>Student</th><th>Program / batch</th><th>Grade</th><th>CERT. NO.</th></tr></thead>';
+    var says = function (kind, list, cls) {
+      return '<div class="bl-subhead"><h4>' + kind + " (" + list.length + ')</h4></div>' +
+        (list.length
+          ? '<div class="bl-wrap"><table class="bl-table">' + head + "<tbody>" + list.map(resultRow).join("") + "</tbody></table></div>"
+          : '<p class="hint">None.</p>');
+    };
+    return says("PASSED", passers, "success") + says("FAILED", failures, "error");
+  }
+
+  /* What the link holds, said in names and not only in numbers. Nothing has
+     been written yet at this point, and the line says so. */
   function linkCheckView(r) {
     if (!r) return "";
     return '<div class="bl-kv">' + countBadge(r.total, "row(s) behind the link", "badge-info") +
       countBadge(r.passed, "passed", "badge-success") +
       countBadge(r.failed, "failed", "badge-error") +
       countBadge(r.withNumber, "with a cert number", "badge-warning") +
-      countBadge((r.unmatched || []).length, "not in the tab", "badge-warning") +
+      countBadge((r.unmatched || []).length, "not in the tab yet", "badge-warning") +
       countBadge((r.ambiguous || []).length, "ambiguous", "badge-warning") +
       "</div>" +
       '<p class="hint">Read from ' + esc((r.source || {}).name || "the link") +
-      /* A workbook has tabs: say which one was read, so nobody is left
-         wondering why QUIZ 1's numbers are not the ones on the screen. */
       (r.source && r.source.sheet ? " · the <strong>" + esc(r.source.sheet) + "</strong> tab" : "") +
       ((r.source && r.source.sheets && r.source.sheets.length > 1)
         ? " of " + r.source.sheets.map(function (n) { return "<code>" + esc(n) + "</code>"; }).join(", ")
         : "") +
-      ". Nothing has been written yet. " +
-      "The same comparison as a check of an uploaded file: who is in the tab, who is not, and who matches more than one student.</p>" +
-      sayList(r.unmatched || [], "Not in the tab") +
+      ". Nothing has been written yet.</p>" +
+      resultTables(r) +
+      sayList(r.unmatched || [], "Not in the tab yet (they are saved with the results when the tab is empty)") +
       sayList(r.ambiguous || [], "More than one student matches") +
       sayList(r.noResult || [], "In the link, but without a result or a grade");
+  }
+
+  /* The two answers of a check that was pressed before a save: the names are
+     read from the link and nothing is written. */
+  function pendingView() {
+    var l = state.linkCheck || {};
+    var m = state.results || {};
+    var passers = (l.matched || []).filter(function (x) { return String(x.result || "").toUpperCase() === "PASSED"; });
+    var failures = (l.matched || []).filter(function (x) { return String(x.result || "").toUpperCase() === "FAILED"; });
+    return resultTables({ passers: passers, failures: failures });
+  }
+
+  /* The program and the batch of the saved results, and the link that made
+     them. Phase 3 and Phase 4 show this, so the staff never have to remember
+     which link a batch came from. */
+  function resultsProvenance(r) {
+    if (!r) return "";
+    return '<p class="hint" style="margin:6px 0 0;">Saved results: <strong>' + esc(r.program || "—") +
+      "</strong> · Batch <strong>" + esc(r.batch || "—") + "</strong>" +
+      (r.link ? " · " + link(r.link, "the link they came from") : "") +
+      (r.savedAt ? " · saved " + esc(r.savedAt) : "") +
+      (r.savedBy ? " by " + esc(r.savedBy) : "") + ".</p>";
+  }
+
+  /* The read-only list of a batch: Phase 2, 3 and 4 open the same card, and
+     none of them writes anything. */
+  function resultsViewCard(title, blurb) {
+    var r = state.resultsView;
+    return '<div class="card"><div class="card-header"><h3>' + esc(title) + "</h3>" +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="view-scopes"' + disabled() + ">Load the programs and batches</button>" +
+      '<button class="btn-sm" data-act="results-view"' + disabled() + ">View the results</button>" +
+      "</div></div>" +
+      '<div class="card-body"><p class="hint">' + blurb + "</p>" +
+      '<div class="bl-row">' +
+      '<label class="bl-field"><span>Program</span>' +
+      resultsScopeSelect("view-program", state.viewProgram, "program") + "</label>" +
+      '<label class="bl-field"><span>Batch</span>' +
+      resultsScopeSelect("view-batch", state.viewBatch, "batch") + "</label>" +
+      "</div>" +
+      (r
+        ? '<div class="bl-kv" style="margin-top:10px;">' +
+          countBadge(r.total, "student(s)", "badge-info") +
+          countBadge(r.passed, "passed", "badge-success") +
+          countBadge(r.failed, "failed", "badge-error") + "</div>" +
+          resultsProvenance(r) + resultTables(r)
+        : (state.viewLoading ? '<p class="hint">Reading the tab…</p>' : "")) +
+      "</div></div>";
   }
 
   function resultsCard() {
     return '<div class="card"><div class="card-header"><h3>Results</h3>' +
       '<div class="card-actions">' +
-      '<button class="btn-sm teal" data-act="results-check"' + disabled() + ">Check the results</button>" +
-      '<button class="btn-sm" data-act="results-save"' + disabled() + ">Save the results</button>" +
       '<button class="btn-sm" data-act="results-clear"' + disabled() + ">Clear the results</button>" +
       "</div></div>" +
       '<div class="card-body">' +
-      '<label class="bl-field bl-field-wide"><span>File of the results (CSV or Excel)</span>' +
-      '<input type="file" id="blResultsFile" data-change="results-file" accept="' + FILE_ACCEPT + '"></label>' +
-      (state.resultsFile ? fileBadge(state.resultsFile) : "") +
-      '<div class="bl-or">or</div>' +
-      '<label class="bl-field bl-field-wide"><span>Link of a Google Sheet (or a file in Drive)</span>' +
+      '<label class="bl-field bl-field-wide"><span>Link of the results (Google Sheet, or a file in Drive)</span>' +
       '<input class="bl-input" id="blResultsLink" data-input="results-link" ' +
       'value="' + esc(state.resultsLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…"></label>' +
       '<div class="bl-inline" style="margin-top:8px;">' +
-      '<button class="btn-sm" data-act="results-link-check"' + disabled() + ">Check the link</button>" +
-      '<button class="btn-sm" data-act="results-link-save"' + disabled() + ">Save from the link</button></div>" +
-      '<p class="bl-muted" style="margin:6px 0 0;">Nothing is written by “Check”. <strong>Save from the link</strong> is the press that writes ' +
-      "the results into the students already saved in the tab.</p>" +
-      helpMore("How the file is read, and what counts as PASSED", [
+      '<button class="btn-sm teal" data-act="results-link-check"' + disabled() + ">Check the link</button>" +
+      '<button class="btn-sm" data-act="results-link-save"' + disabled() + ">Save result</button></div>" +
+      '<p class="bl-muted" style="margin:6px 0 0;">No press here writes a file. <strong>Check the link</strong> shows the PASSED and the FAILED with their names and writes nothing; ' +
+      "<strong>Save result</strong> writes them into the batch and keeps the link for Phase 3 and Phase 4.</p>" +
+      helpMore("How the link is read, and what counts as PASSED", [
         "An e-mail column (EMAIL) and a GRADE or RESULT column are needed. FULL NAME, EXAM DATE, PROGRAM and BATCH are used when they are there.",
         "A grade of 75 or more is PASSED; a grade like <code>Grade/25.00</code> is scaled to a percentage first.",
-        "A student is found by e-mail first, then by name. “Check the results” writes nothing.",
-        "With a link, the file stays in Drive and is read as management@actinst.com — it does not have to be shared with anyone with the link."
+        "A student is found by e-mail first, then by name. “Check the link” writes nothing.",
+        "The file stays in Drive and is read as management@actinst.com — it does not have to be shared with anyone with the link.",
+        "A workbook is read from its PASSED and FAILED tabs, not from its first tab (that one is QUIZ 1)."
       ]) +
       /* One answer at a time: once the results are on the screen, the link
          check above them is the same thing said twice. */
       (state.results ? "" : linkCheckView(state.linkCheck)) +
+      /* Seen before anything is written: the names behind the link, the way
+         they will be saved. */
+      (state.results || !state.linkCheck ? "" : pendingView()) +
       /* The program and the batch are CHOSEN from the tab, not typed: a typed
          program that the tab spells differently matches nothing, and the
          screen then blames the file. "Load" reads what the tab really has. */
@@ -893,13 +961,18 @@ var ACTIBlogger = (function (global) {
       '<div class="bl-row" style="margin-top:8px;">' +
       '<label class="bl-field bl-field-wide"><span>What to save</span>' +
       '<select class="bl-input" data-change="results-mode">' +
-      /* The two tabs of the workbook: PASSED and FAILED. The passers and the
-         failures both get their e-mail, so the mode names the two, and the
-         third choice is only for a batch whose failures are not in the tab. */
       '<option value="passers"' + (state.resultsMode === "passers" ? " selected" : "") + ">save the passers and the failures (both get the e-mail)</option>" +
       '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">also mark the students who are not in the file as FAILED</option>" +
       "</select></label></div>" +
-      resultsView(state.results) + "</div></div>";
+      resultsView(state.results) +
+      /* What the tab holds now, read back after the save: the same two lists
+         Phase 3 and Phase 4 show, so the staff see the batch once and know it
+         is really written. */
+      (state.resultsView
+        ? '<div class="bl-subhead"><h4>The batch as the tab now holds it</h4></div>' +
+          resultsProvenance(state.resultsView) + resultTables(state.resultsView)
+        : "") +
+      "</div></div>";
   }
 
 
@@ -1000,6 +1073,13 @@ var ACTIBlogger = (function (global) {
     document.body.removeChild(link);
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     return res;
+  }
+
+  /* The list of the chosen batch, read from the tab. One function, so the
+     three places that show it cannot show three different lists. */
+  function loadResultsView() {
+    return call({ action: "results_view", program: state.viewProgram, batch: state.viewBatch },
+      { into: "resultsView", quiet: true }).catch(function () { return null; });
   }
 
   var mailState = function (s) {
@@ -1107,7 +1187,7 @@ var ACTIBlogger = (function (global) {
          been saved yet. A dropdown with nothing in it is useless there, so the
          box becomes a box to type in — still the same change handler, so the
          rest of the screen does not care which one it got. */
-      return '<input class="bl-input" data-input="' + (change === "results-program" ? "results-program" : "results-batch") + '" ' +
+      return '<input class="bl-input" data-input="' + change + '" ' +
         'value="' + esc(chosen || "") + '" placeholder="' +
         (kind === "program" ? "the program has no rows yet — type it" : "the tab is empty — type the batch") + '">';
     }
@@ -1471,11 +1551,15 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseThree() {
-    return posterFinderCard() + bloggerCard();
+    return resultsViewCard("The results of this batch",
+      "Read from the tab, the way Phase 2 saved them: who passed, who failed, and the link they came from. " +
+      "Nothing is written here — the pages below are what write.") + posterFinderCard() + bloggerCard();
   }
 
   function phaseFour() {
-    return certCard();
+    return resultsViewCard("The results of this batch",
+      "The same list the certificate is built from: the passers are the names of the list, and a failure is never on a certificate. " +
+      "Nothing is written here.") + certCard();
   }
 
   function intakeTab() {
@@ -1816,27 +1900,16 @@ var ACTIBlogger = (function (global) {
       }
       return call({ action: "batch_posters", rows: [{ row: row, posterUrl: posterUrl }] }, { into: "posters", toast: "The poster link was saved." }).then(afterIntake);
     },
-    "results-check": function () {
-      if (!state.resultsFile) {
-        state.notice = { text: "Choose the CSV or Excel file of the results first.", error: true };
-        paint();
-        return null;
-      }
-      return call(resultsPayload("results_check"), { into: "results", toast: "The results were checked. Nothing was written." });
-    },
-    "results-save": function () {
-      if (!state.resultsFile) {
-        state.notice = { text: "Choose the CSV or Excel file of the results first.", error: true };
-        paint();
-        return null;
-      }
-      var tab = (state.data && state.data.intakeTab) || "FOR POSTER (THIS WEEK)";
-      if (!ask("Save the results of " + state.resultsFile.filename + " to the " + tab + " tab of the workbook?")) return null;
-      return call(resultsPayload("results_save"), { into: "results", toast: "The results were saved." }).then(afterIntake);
-    },
+    /* Clearing takes back the batch that was just saved or shown. The scope is
+       never typed here: it is the one the save came back with. */
     "results-clear": function () {
-      if (!ask("Take the results of the chosen program and batch back, so that another file can be uploaded?")) return null;
-      return call({ action: "results_clear", program: state.resultsProgram, batch: state.resultsBatch, confirm: true }, { toast: "The results were cleared." })
+      var saved = (state.results && state.results.scope) || {};
+      var shown = state.resultsView || {};
+      var program = state.resultsProgram || state.viewProgram || saved.program || shown.program || "";
+      var batch = state.resultsBatch || state.viewBatch || saved.batch || shown.batch || "";
+      var what = (program || batch) ? " of " + (program || "—") + " · Batch " + (batch || "—") : " of the chosen program and batch";
+      if (!ask("Take the results" + what + " back, so that another link can be saved?")) return null;
+      return call({ action: "results_clear", program: program, batch: batch, confirm: true }, { toast: "The results were cleared." })
         .then(function (res) {
           state.results = null;
           state.mail = null;
@@ -1855,6 +1928,27 @@ var ACTIBlogger = (function (global) {
     "cert-check": function () {
       return call({ action: "certificates_check", program: state.certProgram, batch: state.certBatch },
         { into: "cert", toast: "The details were read from step 2. Nothing was written." });
+    },
+    /* The list of a batch, read from the tab: nothing is written, and the
+       link the results came from is shown with them. */
+    "view-scopes": function () {
+      return call({ action: "certificates_scopes" }, { quiet: true }).then(function (r) {
+        state.resultsScopes = { programs: r.programs || [], batches: r.batches || [] };
+        if (!state.viewProgram && r.programs && r.programs.length === 1) state.viewProgram = r.programs[0];
+        if (!state.viewBatch && r.batches && r.batches.length === 1) state.viewBatch = r.batches[0];
+        paint();
+        return r;
+      });
+    },
+    "results-view": function () {
+      state.viewLoading = true;
+      paint();
+      return call({ action: "results_view", program: state.viewProgram, batch: state.viewBatch },
+        { into: "resultsView", quiet: true }).then(function (r) {
+        state.viewLoading = false;
+        paint();
+        return r;
+      });
     },
     "results-link-check": function () {
       if (!state.resultsLink) {
@@ -1879,8 +1973,16 @@ var ACTIBlogger = (function (global) {
       return call({ action: "results_link_save", link: state.resultsLink, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode },
         { into: "results", toast: "The results were saved from the link." }).then(function (res) {
           state.linkCheck = null;
+          /* What was just written is read back from the tab, once: the screen
+             shows the batch as it is, not as the link said it would be. */
+          if (res && res.scope) {
+            state.viewProgram = res.scope.program || state.resultsProgram;
+            state.viewBatch = res.scope.batch || state.resultsBatch;
+            state.mailProgram = state.viewProgram;
+            state.mailBatch = state.viewBatch;
+          }
           paint();
-          return afterIntake(res);
+          return loadResultsView().then(function () { return afterIntake(res); });
         });
     },
     "cert-certificate": function () {
@@ -2321,6 +2423,8 @@ var ACTIBlogger = (function (global) {
     "cert-program": function (el) { state.certProgram = String(el.value || ""); state.cert = null; },
     "cert-batch": function (el) { state.certBatch = String(el.value || ""); state.cert = null; },
     "results-link": function (el) { state.resultsLink = String(el.value || ""); state.linkCheck = null; },
+    "view-program": function (el) { state.viewProgram = String(el.value || ""); state.resultsView = null; },
+    "view-batch": function (el) { state.viewBatch = String(el.value || ""); state.resultsView = null; },
     "email-name": function (el) { state.emailName = String(el.value || ""); },
     "email-grade": function (el) { state.emailGrade = String(el.value || ""); },
     "email-examdate": function (el) { state.emailExamDate = String(el.value || ""); },
@@ -2343,7 +2447,6 @@ var ACTIBlogger = (function (global) {
     "photos-pick": function (el) { state.picks[el.getAttribute("data-row")] = String(el.value || ""); },
     "intake-file": function (el) { return intakeFileChosen(el); },
     "poster-file": function (el) { return fileChosen(el, "posterFile", "Press “Save the poster links”."); },
-    "results-file": function (el) { return fileChosen(el, "resultsFile", "Press “Check the results”."); },
     "results-mode": function (el) { state.resultsMode = el.value === "all" ? "all" : "passers"; },
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },

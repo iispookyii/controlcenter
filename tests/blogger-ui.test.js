@@ -1036,8 +1036,13 @@ test("the batch: the four phases, and moving between them sends nothing", async 
 
   await phase(t, 2);
   assert.equal(t.calls.length, 0, "moving to phase 2 sends nothing");
-  assert.match(t.root.innerHTML, /Check the results/);
+  /* Phase 2 is the link and only the link: the list of a new batch is Phase 1
+     and is not named here. */
+  assert.match(t.root.innerHTML, /Check the link/);
+  assert.match(t.root.innerHTML, /Save result</);
   assert.match(t.root.innerHTML, /Preview the e-mails/);
+  assert.doesNotMatch(t.root.innerHTML, /Save from the link/);
+  assert.doesNotMatch(t.root.innerHTML, /type="file"/, "phase 2 has nothing to upload");
   assert.doesNotMatch(t.root.innerHTML, /Upload the list of students/);
   assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← 1\. Blogger and QR/);
   assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next 2 → 3\. Update Blogger/);
@@ -1111,57 +1116,29 @@ test("New Batch step 1: the titles and QR pictures are made after a confirmation
   assert.deepEqual(withRow.calls[0], { action: "batch_posters", rows: [{ row: 2, posterUrl: "https://drive.google.com/file/d/1Poster/view" }] });
 });
 
-test("New Batch step 2: the results are checked, saved after a confirmation, and the e-mails are previewed and sent", async () => {
+test("New Batch step 2: the e-mails are previewed and sent, and a failure never goes without its own tick", async () => {
   const t = await openIntake();
   await phase(t, 2);
-  t.click({ "data-act": "results-check" });
-  assert.match(t.root.innerHTML, /Choose the CSV or Excel file of the results first/);
-  assert.equal(t.calls.length, 0, "nothing is sent before a file is chosen");
-
-  t.api._test.CHANGES["results-file"]({ files: [{ name: "results.csv" }] });
-  await settle();
-  t.api._test.INPUTS["results-program"]({ value: "ncb" });
-  t.api._test.INPUTS["results-batch"]({ value: "153" });
-  t.api._test.CHANGES["results-mode"]({ value: "all" });
-  t.click({ "data-act": "results-check" });
-  await settle();
-  const checked = t.calls.filter(c => c.action === "results_check");
-  assert.deepEqual(checked[0], { action: "results_check", file: { filename: "results.csv", base64: "U09VUkNFIEVNQUlM" }, program: "ncb", batch: "153", mode: "all" });
-  let html = t.root.innerHTML;
-  assert.match(html, /checked: results\.csv/);
-  assert.match(html, /1 passed/);
-  assert.match(html, /1 failed/);
-  assert.match(html, /Nothing was written/);
-  assert.match(html, /no result and no grade/);
-  assert.match(html, /no student with this e-mail in the tab/);
-
-  t.click({ "data-act": "results-save" });
-  await settle();
-  assert.equal(t.confirms[0], "Save the results of results.csv to the FOR POSTER (THIS WEEK) tab of the workbook?");
-  assert.equal(t.calls[1].action, "results_save");
-  assert.equal(t.calls[1].mode, "all");
-  assert.match(t.root.innerHTML, /<strong>2<\/strong> result\(s\) written to the tab/);
 
   /* The e-mail card has its own program and batch, fed by the tab. Without
      them nothing is previewed and nothing is sent. */
   t.click({ "data-act": "mail-preview" });
   await settle();
   assert.match(t.root.innerHTML, /Choose the program and the batch these e-mails are for first/);
-  assert.equal(t.calls.length, 2);
+  assert.equal(t.calls.length, 0);
 
   t.click({ "data-act": "mail-scopes" });
   await settle();
-  assert.deepEqual(t.calls[2], { action: "certificates_scopes" });
+  assert.deepEqual(t.calls[0], { action: "certificates_scopes" });
   await settle();
   assert.match(t.root.innerHTML, /data-change="mail-program"/);
   t.api._test.CHANGES["mail-program"]({ value: "NCB" });
   t.api._test.CHANGES["mail-batch"]({ value: "153" });
   await settle();
-
   t.click({ "data-act": "mail-preview" });
   await settle();
-  assert.deepEqual(t.calls[3], { action: "results_email_preview", program: "NCB", batch: "153", resend: false, sendFailedRows: [] });
-  html = t.root.innerHTML;
+  assert.deepEqual(t.calls[1], { action: "results_email_preview", program: "NCB", batch: "153", resend: false, sendFailedRows: [] });
+  const html = t.root.innerHTML;
   assert.match(html, /2 with a result/);
   assert.match(html, /1 ready/);
   assert.match(html, /1 cannot be sent/);
@@ -1187,12 +1164,12 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
   assert.match(t.root.innerHTML, /Before sending &mdash; is this the right batch\?/);
   assert.match(t.root.innerHTML, /<strong>Program:<\/strong> NCB/);
   assert.match(t.root.innerHTML, /<strong>Batch:<\/strong> 153/);
-  assert.equal(t.calls.length, 4, "no e-mail is sent by the first question");
+  assert.equal(t.calls.length, 2, "no e-mail is sent by the first question");
 
   t.click({ "data-act": "mail-no" });
   await settle();
   assert.doesNotMatch(t.root.innerHTML, /Before sending &mdash; is this the right batch\?/);
-  assert.equal(t.calls.length, 4, "No sends nothing");
+  assert.equal(t.calls.length, 2, "No sends nothing");
 
   t.click({ "data-act": "mail-send" });
   await settle();
@@ -1201,19 +1178,22 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
   assert.match(t.root.innerHTML, /Before sending &mdash; is this the right account\?/);
   assert.match(t.root.innerHTML, /National Certified Bookkeepers Institute/);
   assert.match(t.root.innerHTML, /2000 5657 3398/, "the account number is read back before it is sent");
-  assert.equal(t.calls.length, 4, "no e-mail is sent by the second question either");
+  assert.equal(t.calls.length, 2, "no e-mail is sent by the second question either");
 
   t.click({ "data-act": "mail-yes-bank" });
   await idle(t);
-  assert.deepEqual(t.calls[4], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailedRows: [], confirm: true });
-  assert.deepEqual(t.calls[5], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailedRows: [], confirm: true }, "the sending goes on until nothing is left");
+  assert.deepEqual(t.calls[2], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailedRows: [], confirm: true });
+  assert.deepEqual(t.calls[3], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailedRows: [], confirm: true }, "the sending goes on until nothing is left");
+  /* The answer of the last round is on the card, and the two rounds are added
+     up in the run's own notice. */
   assert.match(t.root.innerHTML, /2 e-mail\(s\) sent, 1 could not be sent\./, "the two batches are added up");
+  assert.match(t.root.innerHTML, /<span class="badge badge-success">2 sent<\/span>/);
   assert.match(t.root.innerHTML, /Dec 8, 2026 4:15 PM/);
 
   t.click({ "data-act": "results-clear" });
   await settle();
-  assert.match(t.confirms[1], /Take the results of the chosen program and batch back/);
-  assert.deepEqual(t.calls[6], { action: "results_clear", program: "ncb", batch: "153", confirm: true });
+  assert.match(t.confirms[0], /^Take the results of the chosen program and batch back/);
+  assert.deepEqual(t.calls[4], { action: "results_clear", program: "", batch: "", confirm: true });
 });
 
 test("New Batch step 3: Update Blogger previews first, then asks before it changes the pages", async () => {
@@ -1365,8 +1345,8 @@ test("New Batch step 2: a link can be checked and saved instead of a file, and t
   const html = t.root.innerHTML;
   /* the link is a labelled field now; the paragraph that explained it lives
      behind "How the file is read", so the card is two boxes and a button */
-  assert.match(html, /Link of a Google Sheet/);
-  assert.match(html, /How the file is read/);
+  assert.match(html, /Link of the results \(Google Sheet, or a file in Drive\)/);
+  assert.match(html, /How the link is read/);
   assert.match(html, /data-input="results-link"/);
   assert.match(html, /data-act="results-link-check"/);
   assert.match(html, /data-act="results-link-save"/);
@@ -1375,6 +1355,114 @@ test("New Batch step 2: a link can be checked and saved instead of a file, and t
   await settle();
   assert.equal(t.calls.length, 0, "an empty link sends nothing and says so");
   assert.match(t.root.innerHTML, /Paste the Google Sheets or Drive link of the results first/);
+});
+
+test("New Batch step 2: a checked link shows the names of the PASSED and the FAILED, and writes nothing", async () => {
+  const t = await load({
+    reply: (p) => (p.action === "results_link_check"
+      ? {
+        ok: true, dryRun: true, source: { kind: "google-sheet", name: "EXAM RESULTS", sheet: "PASSED + FAILED", sheets: ["QUIZ 1", "PASSED", "FAILED"] },
+        total: 3, passed: 2, failed: 1, withNumber: 2,
+        matched: [
+          { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "CBLP", batch: "10", result: "PASSED", grade: "88.00%", certNumber: "26CP10D00300" },
+          { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", program: "CBLP", batch: "10", result: "PASSED", grade: "90.00%", certNumber: "26CP10D00301" },
+          { row: 4, fullName: "JOSHUA JOSEPH PUNO", email: "joshuajosephpuno@gmail.com", program: "CBLP", batch: "10", result: "FAILED", grade: "65.00%", certNumber: "" }
+        ],
+        unmatched: [], ambiguous: [], noResult: []
+      }
+      : { ok: true })
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  await phase(t, 2);
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.click({ "data-act": "results-link-check" });
+  await settle();
+  const html = t.root.innerHTML;
+  /* The count and the names, and the tab each half was read from. */
+  assert.match(html, /30|2 passed/);
+  assert.match(html, /PASSED \(2\)/);
+  assert.match(html, /FAILED \(1\)/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /JOSHUA JOSEPH PUNO/);
+  assert.match(html, /26CP10D00300/);
+  assert.match(html, /Nothing has been written yet/);
+  assert.match(html, /PASSED \+ FAILED/);
+  /* A check is a read: one call, and no write is asked of the tab. */
+  assert.deepEqual(t.calls.map(c => c.action), ["results_link_check"]);
+});
+
+test("New Batch step 2: after Save result the batch is shown as the tab holds it", async () => {
+  const t = await load({
+    reply: (p) => {
+      if (p.action === "results_link_save") {
+        return {
+          ok: true, dryRun: false, saved: 3, total: 3, passed: 2, failed: 1, mode: "passers",
+          file: { name: "PASSED + FAILED" }, scope: { program: "CBLP", batch: "10", total: 3, passed: 2, failed: 1 },
+          seeded: { saved: 3, skipped: 0 }, linkSaved: true, matched: [], unmatched: [], ambiguous: [], noResult: []
+        };
+      }
+      if (p.action === "results_view") {
+        return {
+          ok: true, program: "CBLP", batch: "10", total: 3, passed: 2, failed: 1,
+          link: "https://docs.google.com/spreadsheets/d/abc/edit", savedAt: "Dec 12, 2026 9:00 AM", savedBy: "management@actinst.com",
+          passers: [
+            { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "CBLP", batch: "10", result: "PASSED", grade: "88.00%", certNumber: "26CP10D00300" }
+          ],
+          failures: [
+            { row: 4, fullName: "JOSHUA JOSEPH PUNO", email: "joshuajosephpuno@gmail.com", program: "CBLP", batch: "10", result: "FAILED", grade: "65.00%", certNumber: "" }
+          ],
+          scopes: []
+        };
+      }
+      return { ok: true };
+    }
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  await phase(t, 2);
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.click({ "data-act": "results-link-save" });
+  await settle();
+  const html = t.root.innerHTML;
+  /* The press that writes, the list it wrote, and the link that made it. */
+  assert.match(html, /Save result/);
+  assert.match(html, /<strong>3<\/strong> student\(s\) were saved/);
+  assert.match(html, /The batch as the tab now holds it/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /JOSHUA JOSEPH PUNO/);
+  assert.match(html, /Dec 12, 2026 9:00 AM/);
+  assert.deepEqual(t.calls.map(c => c.action), ["results_link_save", "results_view"]);
+});
+
+test("New Batch step 3 and step 4: the results of the batch are on the screen, read-only", async () => {
+  const t = await openIntake({
+    reply: (p) => (p.action === "results_view"
+      ? { ok: true, program: "NCB", batch: "153", total: 3, passed: 2, failed: 1, link: "", savedAt: "", savedBy: "",
+        passers: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "NCB", batch: "153", result: "PASSED", grade: "88.00%", certNumber: "26CP10D00300" }],
+        failures: [{ row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", program: "NCB", batch: "153", result: "FAILED", grade: "60.00%", certNumber: "" }],
+        scopes: [] }
+      : null)
+  });
+  for (const step of [3, 4]) {
+    await phase(t, step);
+    assert.match(t.root.innerHTML, /The results of this batch/);
+    assert.match(t.root.innerHTML, /Nothing is written here/);
+    t.state.viewProgram = "NCB";
+    t.state.viewBatch = "153";
+    t.click({ "data-act": "results-view" });
+    await settle();
+    const html = t.root.innerHTML;
+    assert.match(html, /PASSED \(1\)/);
+    assert.match(html, /FAILED \(1\)/);
+    assert.match(html, /MABELLE PRINCESS CASTRO/);
+    assert.match(html, /KHATRISSE JOY U\. ABO/);
+  }
+  assert.deepEqual(t.calls.filter(c => c.action === "results_view").length, 2);
 });
 
 test("New Batch step 2: a checked link says how many rows, how many passed and how many have a number", async () => {
