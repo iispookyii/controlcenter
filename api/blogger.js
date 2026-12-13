@@ -1578,6 +1578,23 @@ async function emailPreview(body) {
 const QR_RUN = 12;
 const MAIL_RUN = 10;
 const BLOG_RUN = 12;
+/* Blogger makes a page in a call, but it does not like a burst of them: the
+   owner's own script waits two seconds between pages, because a batch of three
+   hundred made in a minute is a batch that starts failing halfway. The delay
+   is between the calls of one run, and the run is short enough that a serverless
+   function finishes it. */
+const PAGE_DELAY_MS = (() => {
+  const set = Number(process.env.BLOGGER_PAGE_DELAY_MS);
+  return process.env.BLOGGER_PAGE_DELAY_MS !== undefined && Number.isFinite(set) && set >= 0 ? set : 2000;
+})();
+const pause = (ms) => (ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve());
+/* The two words of a page that is being made, in the owner's own vocabulary.
+   "Creating" is written before the call; "Review" says the call went out and
+   its answer was lost, so the blog has to be looked at before anything else
+   touches that student. Neither is ever a page status: they are remarks about
+   a run. */
+const CREATE_MARK = "Creating - review if interrupted";
+const REVIEW_MARK = "Review - uncertain POST result; check Blogger";
 const RUN_LIMIT = (value, fallback) => Math.min(MAX_BATCH, Math.max(1, Math.floor(Number(value)) || fallback));
 
 const studentBase = (row) => ({
@@ -1816,8 +1833,17 @@ async function batchGenerate(body, user) {
     if (!row.posterUrl) noPoster.push(base);
     const stop = row.warnings.find(w => ["no_email", "bad_email", "no_name", "no_program", "no_consent", "dont_post"].includes(w.code));
     if (stop) { skipped.push({ ...base, reason: stop.text.toLowerCase() }); continue; }
-    if (!force && row.qrStatus === "SAVED" && row.qrUrl && row.qrPageUrl === url) {
-      skipped.push({ ...base, reason: "the QR picture is already saved" });
+    /* A QR already made for a page that exists is kept. A draft page has a
+       draft address, and the published one can differ; remaking the picture
+       on every run would leave the printed copies pointing nowhere. When the
+       page is published its real address is written over qrPageUrl, and only
+       then is the picture made again — once. */
+    const pageExists = Boolean(row.pageId);
+    const made = row.qrStatus === "SAVED" && row.qrUrl;
+    if (!force && made && (row.qrPageUrl === url || pageExists)) {
+      skipped.push({ ...base, reason: pageExists && row.qrPageUrl !== url
+        ? "the QR picture is kept: the page is not published yet, and a draft address is not the address of the page"
+        : "the QR picture is already saved" });
       continue;
     }
     todo.push({ row, base, title, url });
@@ -2420,6 +2446,12 @@ async function sendResultEmails(body, user) {
 
 /* ---------- phase 3: Blogger ---------- */
 
+/* What a page says before the results are known. It is not a placeholder to be
+   filled by hand: step 3 writes the certificate number here, and the password
+   the moment the membership number gives one. A page that says this is a page
+   that exists and is waiting, which is exactly the point of making it early. */
+const MEMBERSHIP_PLACEHOLDER = "FOR UPDATE";
+
 const pageStatusLabel = (status) => (/^LIVE$/i.test(String(status || "")) ? "Published" : "Draft");
 
 /* The dates of a batch: the BLOG DATES row, else what SETTINGS says. */
@@ -2473,7 +2505,15 @@ function updateContent(content, row, item, picture) {
   const fields = [];
   let out = String(content || "");
   const photo = picture || wantedPhoto(row);
-  const details = lib.replaceDetails(out, { photo: photo.url, finalGrade: lib.formatGrade(row.grade) }, { logoUrl: logoUrl() });
+  /* What step 3 fills in once the results are known: the certificate number,
+     the grade and the password. A row without a result still reports what it
+     holds; only a page whose result exists gets a number. */
+  const details = lib.replaceDetails(out, {
+    photo: photo.url,
+    finalGrade: lib.formatGrade(row.grade),
+    membershipNo: lib.text(row.certNumber),
+    password: lib.text(row.pagePassword)
+  }, { logoUrl: logoUrl() });
   out = details.content;
   fields.push(...details.fields);
   notes.push(...details.notes);
@@ -2504,7 +2544,13 @@ async function bloggerPlan(body) {
     const base = { ...studentBase(row), result, grade: row.grade };
     const item = { ...base, action: "skip", pageId: "", title: "", url: "", status: "", fields: [], notes: [], student: row };
     items.push(item);
-    if (!result) { item.notes.push("no result yet: upload the results first"); continue; }
+    /* "prepare" makes the page before the exam has a result: a draft, with
+       FOR UPDATE where the number and the grade will go. The rest of the
+       step, once the results are in, fills those in and publishes. It is the
+       only way a batch of 300 pages is made before the result is known,
+       because Blogger's creation quota is not something a deadline waits for. */
+    const preparing = body.prepare === true;
+    if (!result && !preparing) { item.notes.push("no result yet: upload the results first"); continue; }
     if (!row.program) { item.notes.push("no program"); continue; }
     if (!row.displayName) { item.notes.push("no name"); continue; }
     const title = row.titleName || intake.titleNameOf(row);
@@ -2527,6 +2573,25 @@ async function bloggerPlan(body) {
     if (found.ambiguous) { item.notes.push("more than one page has this e-mail and program"); continue; }
     item.pageId = found.pageId;
     item.foundFrom = found.from;
+    if (preparing) {
+      /* A row that says a page was being made, or that its making is in doubt,
+         is not made again by a machine. The owner's script stops on those too:
+         a second page of the same student is worse than a page that waits. */
+      if (/^CREATING\b/i.test(lib.text(row.pageStatus)) || /^REVIEW\b/i.test(lib.text(row.pageStatus))) {
+        item.notes.push("this row says a page may already exist: look at the blog, then clear the remark");
+        continue;
+      }
+      /* A page that is already there is left alone, whatever its status: the
+         next step of this phase brings it up to date. Only the ones that are
+         missing are made, so a run that stops halfway continues where it
+         stopped. */
+      if (found.pageId) { item.notes.push("the page is already there"); continue; }
+      if (result === "FAILED") { item.notes.push("failed; no page is made for a failed student"); continue; }
+      item.action = "create";
+      item.status = "Draft";
+      item.publish = false;
+      continue;
+    }
     if (result === "FAILED") {
       if (body.deleteFailed === true && found.pageId) item.action = "delete";
       else item.notes.push(found.pageId ? "failed; the page is kept (delete is off)" : "failed");
@@ -2534,6 +2599,10 @@ async function bloggerPlan(body) {
     }
     item.action = found.pageId ? "update" : "create";
     item.status = found.pageId ? "" : (publish ? "Published" : "Draft");
+    /* A page the phase prepared is a draft that only waits for its number, and
+       the run that brings the number is also the run that puts it live. A page
+       with a result and no number yet is not published over a guess. */
+    if (found.pageId) item.publish = publish;
   }
   /* The picture every page would get: the poster when it can be opened */
   await runPages(items, async (item) => {
@@ -2586,7 +2655,10 @@ async function nextRowOf(title) {
 
 async function bloggerRun(body, user) {
   if (body.confirm !== true) throw lib.fail("confirm_required", "Updating Blogger is confirmed with confirm: true.", 400);
-  const plan = await bloggerPlan(body);
+  /* Preparing never publishes: the pages wait for the results, and publishing
+     is a separate, confirmed step. A batch of 300 pages made a day early is
+     the point; a batch published before the exam is a mistake. */
+  const plan = await bloggerPlan(body.prepare === true ? { ...body, prepare: true, publish: false } : body);
   const { tab, wb, settings } = plan;
   const todo = plan.items.filter(i => i.action !== "skip");
   const batch = todo.slice(0, RUN_LIMIT(body.limit, BLOG_RUN));
@@ -2614,11 +2686,20 @@ async function bloggerRun(body, user) {
         cells.posterStatus = photo.facts.posterStatus;
       }
       if (item.action === "create") {
+        /* The cell says a page is being made before it is made. A run that is
+           cut off (a deploy, a timeout, a closed laptop) leaves a row that says
+           "Creating" instead of one that looks like a page which was never
+           asked for; nobody makes it again by hand without looking. */
+        if (PAGE_DELAY_MS > 0) await pause(PAGE_DELAY_MS);
+        await writeCells({ raw: intakeCells(tab.columns, row.row, { pageStatus: CREATE_MARK }), typed: [] });
         const made = lib.newPageContent({
           photo: photo.url,
           name: row.displayName,
           programName: item.programName,
-          membershipNo: "pending",
+          /* The number the row already carries, when a result brought one.
+             Otherwise the page says plainly that it waits: a number is never
+             guessed, because a wrong membership number is printed on a card. */
+          membershipNo: lib.text(row.certNumber) || MEMBERSHIP_PLACEHOLDER,
           finalGrade: lib.formatGrade(row.grade),
           password: settings.MEMBERSHIP_PASSWORD || "",
           since: item.since,
@@ -2626,11 +2707,44 @@ async function bloggerRun(body, user) {
         }, { logoUrl: logoUrl(), template: plan.template });
         result.notes.push(...made.notes);
         if (photo.note) result.notes.push(photo.note);
-        const page = await createPage({ title: item.title, content: made.content, status: plan.publish ? "LIVE" : "DRAFT" });
+        /* A prepared run never publishes, even when the tick of the card is
+           on: the draft is the whole point of it. Every other create follows
+           the tick, and a page that first waited as a draft goes live only
+           once its number is in the page. */
+        const wanted = body.prepare === true ? false : (item.publish !== undefined ? item.publish === true : plan.publish);
+        const waitsForNumber = /FOR UPDATE/i.test(String(made.content || ""));
+        const live = wanted && !waitsForNumber;
+        if (wanted && waitsForNumber) {
+          /* The tick says publish, and the page has no number to show. It is
+             made as a draft and the row says why, instead of going out with
+             "FOR UPDATE" printed where a membership number belongs. */
+          result.notes.push("not published: the page waits for its certificate number; the results of this batch carry none");
+        }
+        let page;
+        try {
+          page = await createPage({ title: item.title, content: made.content, status: live ? "LIVE" : "DRAFT" });
+        } catch (e) {
+          /* The page may exist. A retry would make a second one, and a second
+             page of the same student is worse than a page that waits for a
+             look: the row says so, and the next run of this phase sees the
+             remark and leaves it for a person. */
+          /* A refused request (a bad title, the quota) is a page that was not
+             made: that is an answer, not a mystery. Only a call whose answer
+             never arrived leaves a page that may exist. */
+          const uncertain = !(e && e.fatal) && ![400, 401, 403, 429].includes(e && e.status);
+          try {
+            /* A refusal is the end of it: the row goes back to saying nothing
+               about a page, so the next run tries it again. A doubt keeps the
+               word that sends a person to look. */
+            await writeCells({ raw: intakeCells(tab.columns, row.row, { pageStatus: uncertain ? REVIEW_MARK : "" }), typed: [] });
+          } catch (_) { /* the remark is a courtesy, not the record */ }
+          if (uncertain) e.needsReview = true;
+          throw e;
+        }
         const pageId = String((page && page.id) || "");
         if (!pageId) throw new Error("Blogger did not answer with a page id");
         const url = lib.text(page.url) || item.url;
-        const status = pageStatusLabel(page.status || (plan.publish ? "LIVE" : "DRAFT"));
+        const status = pageStatusLabel(page.status || (live ? "LIVE" : "DRAFT"));
         result.pageId = pageId;
         result.url = url;
         result.status = "CREATED";
@@ -2675,11 +2789,30 @@ async function bloggerRun(body, user) {
         result.fields = nextContent.fields;
         result.notes.push(...nextContent.notes);
         const title = full ? item.title : lib.text(page.title);
-        if (nextContent.changed || title !== lib.text(page.title)) {
+        /* Publishing is a separate decision, and it is the last thing a page
+           of a batch needs: it is asked for by the tick in the card, and the
+           confirm names it. A page is published only when its number is on it;
+           a draft with FOR UPDATE stays a draft. */
+        const goLive = item.publish === true && !/^LIVE$/i.test(String(page.status || ""));
+        const stillWaiting = /FOR UPDATE/i.test(String(nextContent.content || ""));
+        if ((nextContent.changed || title !== lib.text(page.title) || goLive) && !(goLive && stillWaiting)) {
           await savePageBackup(page, user.email, "blogger_run");   /* so this update can be put back */
-          await putPage(item.pageId, { title, content: nextContent.content });
-          result.status = "UPDATED";
-          summary.updated++;
+          const payload = { title, content: nextContent.content };
+          if (goLive) payload.status = "LIVE";
+          await putPage(item.pageId, payload);
+          if (goLive) {
+            result.published = true;
+            result.status = "PUBLISHED";
+            summary.published = (summary.published || 0) + 1;
+            result.notes.push("the page is live");
+          } else {
+            result.status = "UPDATED";
+            summary.updated++;
+          }
+        } else if (goLive && stillWaiting) {
+          result.status = "NO CHANGE";
+          summary.unchanged++;
+          result.notes.push("not published: the page still waits for its certificate number");
         } else {
           result.status = "NO CHANGE";
           summary.unchanged++;

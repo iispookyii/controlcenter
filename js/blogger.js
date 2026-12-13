@@ -1080,13 +1080,18 @@ var ACTIBlogger = (function (global) {
   function bloggerCard() {
     return '<div class="card"><div class="card-header"><h3>Update Blogger</h3>' +
       '<div class="card-actions">' +
+      '<button class="btn-sm" data-act="blogger-prepare"' + disabled() + ">Prepare the pages (draft)</button>" +
       '<button class="btn-sm teal" data-act="blogger-preview"' + disabled() + ">Preview</button>" +
       '<button class="btn-sm" data-act="blogger-run"' + disabled() + ">Update Blogger</button>" +
+      '<button class="btn-sm" data-act="blogger-publish"' + disabled() + ">Publish the drafts</button>" +
       '<button class="btn-sm" data-act="connection-check"' + disabled() + ">Check the Google connection</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">A page is made for every passer who has none, and the pages that are already there get the picture, the name, ' +
-      "the program, the grade and the dates of this batch. New pages are drafts unless you publish them. " +
-      "The membership number stays “pending” until the membership application is processed. " +
+      '<div class="card-body"><p class="hint"><strong>Prepare the pages</strong> is for before the exam: it makes a <em>draft</em> page for every ' +
+      "student of the batch, so the day the results come out the pages only need their grade, certificate number and password filled in " +
+      "&mdash; not 300 pages made. A prepared page says <strong>FOR UPDATE</strong> where the number and the grade will go, and never " +
+      "shows a grade it does not have. It is never published by this button.</p>" +
+      '<p class="hint"><strong>Update Blogger</strong> is for after the results: it fills those in, makes the page of a passer who has none, ' +
+      "and deletes the page of a student who failed if that is ticked. The membership number and the password travel with the result. " +
       "Preview first: a preview changes nothing.</p>" +
       '<div class="bl-inline">' +
       '<label class="bl-check"><input type="checkbox" data-change="blogger-delete"' + (state.bloggerDeleteFailed ? " checked" : "") + "> delete the page of a student who failed</label>" +
@@ -1534,19 +1539,45 @@ var ACTIBlogger = (function (global) {
         };
       });
     },
+    /* Before the exam: the drafts. A preview first, because 300 pages is a lot
+       of calls and the staff should see the names and the titles. */
+    "blogger-prepare": function () {
+      var c = state.blogger && state.blogger.counts;
+      var what = c ? c.create + " page(s) would be made" : "the pages that are not there yet would be made";
+      if (!ask("Prepare the pages as drafts: " + what + "? Nothing is published.")) return null;
+      return runLoop("blogger_run", { prepare: true, publish: false, confirm: true }, "blogger", true, function (r) {
+        var s = r.summary || {};
+        return { text: s.created + " draft page(s) made, " + s.updated + " updated" + (s.errors ? ", " + s.errors + " failed" : "") + ".", error: s.errors > 0 };
+      });
+    },
     "blogger-preview": function () {
       return call({ action: "blogger_preview", deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish }, { into: "blogger", toast: "Preview ready. Nothing was changed." });
     },
     "blogger-run": function () {
       var c = state.blogger && state.blogger.counts;
       var what = c ? c.create + " page(s) created, " + c.update + " updated" + (c.delete ? ", " + c.delete + " deleted" : "") : "the pages created and updated";
-      if (!ask("Update Blogger: " + what + "?" + (state.bloggerPublish ? " The new pages are published right away." : " The new pages are drafts."))) return null;
+      /* Publishing is asked about on its own, in its own words, because it is
+         the only part of the run that the public sees. */
+      var goesLive = state.bloggerPublish
+        ? " " + ((c && (c.create + c.update)) || "The") + " page(s) go live."
+        : " Nothing is published.";
+      if (!ask("Update Blogger: " + what + "?" + goesLive)) return null;
       return runLoop("blogger_run", { deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish, confirm: true }, "blogger", true, function (r) {
         var s = r.summary || {};
         return {
-          text: "Created " + (s.created || 0) + ", updated " + (s.updated || 0) + ", unchanged " + (s.unchanged || 0) + ", deleted " + (s.deleted || 0) + ", errors " + (s.errors || 0) + ".",
+          text: "Created " + (s.created || 0) + ", updated " + (s.updated || 0) + ", published " + (s.published || 0) + ", unchanged " + (s.unchanged || 0) + ", deleted " + (s.deleted || 0) + ", errors " + (s.errors || 0) + ".",
           error: (s.errors || 0) > 0
         };
+      });
+    },
+    /* Publishing the drafts that are already filled in: the last step of the
+       batch, and the only one whose whole point is the tick. */
+    "blogger-publish": function () {
+      var c = state.blogger && state.blogger.counts;
+      if (!ask("Publish the drafts of this batch: " + (c ? c.update + " page(s)" : "the pages that are waiting") + "? A page that still waits for its certificate number is not published.")) return null;
+      return runLoop("blogger_run", { publish: true, confirm: true }, "blogger", true, function (r) {
+        var s = r.summary || {};
+        return { text: (s.published || 0) + " page(s) published.", error: (s.errors || 0) > 0 };
       });
     },
     "connection-check": function () {

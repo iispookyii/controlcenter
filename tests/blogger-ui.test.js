@@ -1179,11 +1179,11 @@ test("New Batch step 3: Update Blogger previews first, then asks before it chang
   t.api._test.CHANGES["blogger-delete"]({ checked: true });
   t.click({ "data-act": "blogger-run" });
   await idle(t);
-  assert.equal(t.confirms[0], "Update Blogger: 1 page(s) created, 1 updated? The new pages are published right away.");
+  assert.equal(t.confirms[0], "Update Blogger: 1 page(s) created, 1 updated? 2 page(s) go live.");
   assert.deepEqual(t.calls[1], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true });
   assert.deepEqual(t.calls[2], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true }, "the run goes on until nothing is left");
   html = t.root.innerHTML;
-  assert.match(html, /Created 2, updated 0, unchanged 0, deleted 0, errors 0\./, "the two batches are added up");
+  assert.match(html, /Created 2, updated 0, published 0, unchanged 0, deleted 0, errors 0\./, "the two batches are added up");
   assert.match(html, /CREATED/);
   assert.match(html, /MABELLE PRINCESS CASTRO, NCB/);
 
@@ -1362,4 +1362,51 @@ test("New Batch step 4: the programs and the batches are lists, not free text, a
   assert.match(t.root.innerHTML, /— choose batch —/);
   assert.match(t.root.innerHTML, /Get the details from step 2/);
   assert.doesNotMatch(t.root.innerHTML, /placeholder="Program"/, "the program is chosen, not typed");
+});
+
+/* ---------- New Batch step 3, before the exam ---------- */
+
+test("New Batch step 3: the pages can be prepared as drafts before the results, and no result is asked for", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  /* The card says what the button is for, and what it will never do. */
+  const html = t.root.innerHTML;
+  assert.match(html, /Prepare the pages \(draft\)/);
+  assert.match(html, /makes a <em>draft<\/em> page for every student of the batch/);
+  assert.match(html, /never shows a grade it does not have/);
+  assert.match(html, /It is never published by this button/);
+
+  /* Without a preview the words cannot say how many, and they say so. */
+  t.click({ "data-act": "blogger-prepare" });
+  await idle(t);
+  assert.equal(t.calls[0].action, "blogger_run");
+  assert.equal(t.calls[0].prepare, true);
+  assert.equal(t.calls[0].publish, false, "preparing never publishes");
+  assert.equal(t.calls[0].confirm, true);
+  assert.equal(t.confirms[0], "Prepare the pages as drafts: the pages that are not there yet would be made? Nothing is published.");
+  assert.match(t.root.innerHTML, /2 draft page\(s\) made/, "the batches of the run are added up");
+});
+
+test("New Batch step 3: publishing the drafts is its own button, with its own question", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-preview" });
+  await settle();
+  t.click({ "data-act": "blogger-publish" });
+  await idle(t);
+  assert.match(t.confirms[0], /Publish the drafts of this batch: 1 page\(s\)\?/);
+  assert.match(t.confirms[0], /still waits for its certificate number is not published/);
+  assert.deepEqual(t.calls[1], { action: "blogger_run", publish: true, confirm: true });
+  assert.match(t.root.innerHTML, /\d+ page\(s\) published\./);
+});
+
+test("New Batch step 3: a prepared run says nothing about publishing", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  /* The tick is on, and the prepare still does not publish: the two buttons
+     answer different questions and the draft one never borrows the tick. */
+  t.api._test.CHANGES["blogger-publish"]({ checked: true });
+  t.click({ "data-act": "blogger-prepare" });
+  await idle(t);
+  assert.equal(t.calls[0].publish, false);
 });

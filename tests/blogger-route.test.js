@@ -50,7 +50,7 @@ const ENV_KEYS = [
   "BLOGGER_SHEET_ID", "BLOGGER_BLOG_ID", "BLOGGER_LOGO_URL", "BLOGGER_PHOTO_FOLDER_ID",
   "BLOGGER_PHOTO_WIDTH", "BLOGGER_ALLOW_OTHER_PHOTOS", "BLOGGER_ALLOW_SERVICE_ACCOUNT",
   "BLOGGER_REGISTRATION_SHEET_ID", "BLOGGER_QR_FOLDER_ID", "BLOGGER_QR_SIZE", "BLOGGER_TEMPLATE_PAGE_ID",
-  "BLOGGER_EMAIL_FROM_NAME", "BLOGGER_EMAIL_REPLY_TO", "BLOGGER_QR_REPLACE"
+  "BLOGGER_EMAIL_FROM_NAME", "BLOGGER_EMAIL_REPLY_TO", "BLOGGER_QR_REPLACE", "BLOGGER_PAGE_DELAY_MS"
 ];
 
 const SA_EMAIL = "control-center@automatic-vent-516723-r1.iam.gserviceaccount.com";
@@ -531,7 +531,10 @@ function load(env) {
     GOOGLE_API_BASE: base,
     GOOGLE_SHEETS_BASE: base,
     GOOGLE_SERVICE_ACCOUNT_JSON: SA_JSON,
-    GOOGLE_SENDER_EMAIL: "management@actinst.com"
+    GOOGLE_SENDER_EMAIL: "management@actinst.com",
+    /* The two seconds between pages are for Blogger, not for a test: they are
+       turned off here and proved once, on purpose, in their own test. */
+    BLOGGER_PAGE_DELAY_MS: "0"
   }, OAUTH, env || {});
   return {
     store: require(path.join(ROOT, "api/_store.js")),
@@ -1111,7 +1114,7 @@ test("a dry run changes nothing and says what would change", async () => {
   assert.equal(byRow.get(8).status, "ERROR: Page not found");
   assert.equal(puts.length, 0);
   assert.equal(cell("BLOG UPDATES", "K2"), "NO CHANGE", "the sheet is not touched either");
-  assert.equal(pageFields("1635083176937059449").membershipNo, "pending");
+  assert.equal(pageFields("1635083176937059449").membershipNo, "pending", "the old update_details path is unchanged");
 });
 
 test("updating the pending rows writes the pages, the status cells and the generated password", async () => {
@@ -1612,6 +1615,12 @@ const PHASE3 = batch.csv([
   { "SOURCE EMAIL": "donanrosemay@gmail.com", "FIRST NAME": "Rose May", "LAST NAME": "Donan", "2X2": "https://drive.google.com/file/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe/view", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" }
 ]);
 const POSTER = "https://drive.google.com/file/d/1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF/view";
+const REVIEW_WORD = "Review - uncertain POST result";
+/* The file of the passers, with the certificate numbers: the number travels
+   with the result, because the number is written on the certificate. */
+const RESULTS_WITH_NUMBERS = "EMAIL,FULL NAME,GRADE,CERT. NO.\r\n" +
+  "castro.mpe@gmail.com,Mabelle Princess Castro,88,26CP10D00300\r\n" +
+  "abo.khatrisse@gmail.com,Khatrisse Joy Abo,0.9,26CP10D00301\r\n";
 const RESULTS = "EMAIL,FULL NAME,GRADE,EXAM DATE\r\n" +
   "castro.mpe@gmail.com,Mabelle Princess Castro,88,\"November 29, 2026\"\r\n" +
   "abo.khatrisse@gmail.com,Khatrisse Joy Abo,0.9,\"November 29, 2026\"\r\n" +
@@ -2143,7 +2152,9 @@ test("phase 3: the preview says what would be done, and the run makes the pages,
   assert.equal(castro.photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400");
   assert.equal(castro.name, "MABELLE PRINCESS CASTRO");
   assert.equal(castro.program, "National Certified Bookkeeper");
-  assert.equal(castro.membershipNo, "pending");
+  /* A page made before the result waits for the number. The password is the
+     membership password of SETTINGS until the number gives a derived one. */
+  assert.equal(castro.membershipNo, "FOR UPDATE");
   assert.equal(castro.finalGrade, "88.00%");
   assert.equal(castro.password, "123123");
   assert.equal(castro.since, "December 15, 2026");
@@ -2288,7 +2299,9 @@ test("phase 3: the poster is the picture of the page, and it is opened to anyone
 
 test("phase 3: a student without a result is skipped, a page that is gone is made again, and publish makes the page live", async () => {
   const m = await withTab(undefined, PHASE1);
-  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\n") });
+  /* The file carries the numbers, because a page published without one would
+     print "FOR UPDATE" where a membership number belongs. */
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
   sheet[TAB][1][19] = "3333333333333333333";   // a page that is no longer on the blog
   const preview = await post(m, { action: "blogger_preview", publish: true });
   assert.equal(preview.status, 200);
@@ -2773,4 +2786,182 @@ test("phase 2: the bank details leave the preview when the institute has none, b
   assert.match(castro.reason, /missing: .*Bank Name/);
   assert.doesNotMatch(castro.body, /Bank Details:/, "the torn block is not shown");
   assert.doesNotMatch(castro.body, /Bank Name:/);
+});
+
+/* ---------- the pages before the exam ---------- */
+
+/* The day before the exam: the list of the batch is there, the pictures are
+   there, and there is no result anywhere. This is the run that makes the
+   pages, because a batch of three hundred pages made on the day the results
+   come out is a batch that misses its deadline. The pages are drafts, and
+   they say FOR UPDATE where the number and the grade will go. */
+const prepare = async (m, extra) => post(m, { action: "blogger_run", prepare: true, confirm: true, ...(extra || {}) });
+const preparedPages = () => [...blogPages.values()].filter(p => /FOR UPDATE/.test(p.content));
+
+test("phase 3: pages are prepared as drafts before a result exists", async () => {
+  const m = await withTab();
+  const preview = await post(m, { action: "blogger_preview", prepare: true });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.json.counts.create, 3, "each student of the batch gets a page");
+  assert.deepEqual(preview.json.items.map(i => [i.fullName, i.action]), [
+    ["MABELLE PRINCESS CASTRO", "create"],
+    ["KHATRISSE JOY U. ABO", "create"],
+    ["NO BODY", "create"]
+  ]);
+  assert.equal(preparedPages().length, 0, "a preview makes nothing");
+
+  const made = await prepare(m);
+  assert.equal(made.status, 200);
+  assert.equal(made.json.summary.created, 3);
+  /* Three pages, all drafts, and every one of them waits for its number. */
+  const drafts = preparedPages();
+  assert.equal(drafts.length, 3);
+  for (const page of drafts) {
+    assert.equal(page.status, "DRAFT", "a prepared page is never published");
+    const fields = lib.readPageFields(page.content);
+    assert.equal(fields.membershipNo, "FOR UPDATE");
+    /* No grade is invented: the page keeps the words the template prints
+       where a grade will go, until a result says what it is. */
+    assert.match(String(fields.finalGrade || ""), /Updating/, "a prepared page shows no grade");
+    assert.ok(fields.name, "the name is on the page");
+  }
+});
+
+test("phase 3: preparing a second time leaves the pages that are there alone", async () => {
+  const m = await withTab();
+  await prepare(m);
+  const before = Object.keys(blogPages).length;
+  const again = await post(m, { action: "blogger_preview", prepare: true });
+  assert.equal(again.json.counts.create, 0, "nothing is made twice");
+  const ran = await prepare(m);
+  assert.equal(ran.json.summary.created, 0);
+  assert.equal(Object.keys(blogPages).length, before, "the blog is not touched");
+});
+
+test("phase 3: the result fills a prepared page in and does not publish it", async () => {
+  const m = await withTab();
+  await prepare(m);
+  const castro = [...blogPages.entries()].find(([, p]) => /MABELLE PRINCESS CASTRO/.test(p.content));
+  assert.ok(castro, "the page is there");
+  const [id, page] = castro;
+  assert.equal(lib.readPageFields(page.content).membershipNo, "FOR UPDATE");
+
+  /* The results arrive, with the certificate numbers of the passers. */
+  const saved = await post(m, { action: "results_save", mode: "passers",
+    file: upload(RESULTS_WITH_NUMBERS) });
+  assert.equal(saved.status, 200);
+
+  const filled = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(filled.status, 200);
+  const one = filled.json.results.find(r => r.email === "castro.mpe@gmail.com");
+  assert.equal(one.action, "update");
+  assert.ok(one.fields.includes("membership number"), "the number goes into the page that waited for it");
+  assert.ok(one.fields.includes("final grade"));
+  const after = lib.readPageFields(blogPages.get(id).content);
+  assert.equal(after.membershipNo, "26CP10D00300");
+  assert.equal(after.finalGrade, "88.00%");
+  /* Filling in is not publishing. */
+  assert.equal(blogPages.get(id).status, "DRAFT");
+});
+
+/* ---------- the quota, and the page that may or may not exist ---------- */
+
+test("phase 3: a page that is being made says so before it is asked for", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* What the tab says at the moment Blogger is called, for the row of the
+     student whose page is being asked for. */
+  const marks = [];
+  const statusOf = (title) => {
+    const rows = sheet[TAB] || [];
+    const header = rows[0] || [];
+    const col = header.indexOf("PAGE STATUS");
+    const who = /ABO/.test(title) ? "ABO" : /CASTRO/.test(title) ? "CASTRO" : "BODY";
+    const row = rows.find((r, i) => i > 0 && r.join(" ").toUpperCase().includes(who));
+    if (!row || col < 0) return "";
+    return String(row[col] || "");
+  };
+  respond = (req, entry) => {
+    if (entry.method === "POST" && /\/blogger\/v3\/blogs\/.+\/pages$/.test(decodeURIComponent(req.url.split("?")[0]))) {
+      marks.push(statusOf(entry.json.title || ""));
+    }
+    return googleDefault(req, entry);
+  };
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  /* Every call found the tab already saying a page was being made: a run cut
+     off between the call and the answer is not a page that looks unasked for. */
+  assert.equal(marks.length, 3);
+  for (const m of marks) assert.match(m, /^Creating - review if interrupted$/);
+});
+
+test("phase 3: a call whose answer never came says Review, and is not tried again", async () => {
+  const m = await withTab(undefined, PHASE1);
+  let posts = 0;
+  respond = (req, entry) => {
+    if (entry.method === "POST" && /\/blogger\/v3\/blogs\/.+\/pages$/.test(decodeURIComponent(req.url.split("?")[0]))) {
+      posts++;
+      if (/ABO/.test(entry.json.title || "")) {
+        /* the page is made, and the answer is lost on the way back */
+        const made = googleDefault(req, entry);
+        made.status = 502;
+        made.body = { error: { code: 502, message: "Bad gateway" } };
+        return made;
+      }
+    }
+    return googleDefault(req, entry);
+  };
+  const ran = await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  assert.equal(ran.status, 200);
+  assert.equal(posts, 3, "three pages were asked for, once each");
+  const abo = ran.json.results.find(r => r.email === "abo.khatrisse@gmail.com");
+  assert.equal(abo.status, "ERROR: Bad gateway");
+  assert.match(abo.error, /Bad gateway/);
+  /* The row does not say "made" and it does not say "not made": it says a
+     person has to look, and the next run leaves that student alone. */
+  const rowsAfter = sheet[TAB] || [];
+  const statusCol = (rowsAfter[0] || []).indexOf("PAGE STATUS");
+  assert.ok(rowsAfter.some(r => String(r[statusCol] || "").includes(REVIEW_WORD)),
+    "the tab says Review: " + JSON.stringify(rowsAfter.map(r => r[statusCol])));
+
+  const again = await post(m, { action: "blogger_preview", prepare: true });
+  const left = again.json.items.find(i => i.email === "abo.khatrisse@gmail.com");
+  assert.equal(left.action, "skip");
+  assert.match(left.notes.join(" "), /look at the blog/);
+});
+
+test("phase 3: a refused page is an answer, not a mystery — it is tried again", async () => {
+  const m = await withTab(undefined, PHASE1);
+  let posts = 0;
+  respond = (req, entry) => {
+    if (entry.method === "POST" && /\/blogger\/v3\/blogs\/.+\/pages$/.test(decodeURIComponent(req.url.split("?")[0]))) {
+      posts++;
+      if (/ABO/.test(entry.json.title || "") && posts === 2) {
+        return { status: 400, body: { error: { code: 400, message: "Invalid value" } } };
+      }
+    }
+    return googleDefault(req, entry);
+  };
+  const first = await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  assert.equal(first.json.summary.created, 2);
+  assert.equal(first.json.summary.errors, 1);
+  assert.ok(!sheet[TAB].some(r => r.includes(REVIEW_WORD)), "a refusal is not a doubt");
+
+  const second = await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  assert.equal(second.json.summary.created, 1, "the refused page is made on the next run");
+});
+
+test("phase 3: a page with no certificate number is not published, and the row says why", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* The results arrive without the numbers: the page is made, and it says
+     FOR UPDATE where the number belongs. Publishing that page would print the
+     waiting on a certificate that is handed to a passer. */
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\n") });
+  const ran = await post(m, { action: "blogger_run", publish: true, confirm: true });
+  assert.equal(ran.status, 200);
+  const castro = ran.json.results.find(r => r.email === "castro.mpe@gmail.com");
+  assert.equal(castro.status, "CREATED");
+  assert.ok(castro.notes.some(n => /not published: the page waits for its certificate number/.test(n)), castro.notes.join(" | "));
+  assert.equal(blogPages.get(castro.pageId).status, "DRAFT");
+  assert.equal(cell(TAB, "U2"), "Draft", "the tab says Draft, not Published");
+  /* The QR is not pointed at the address of a page that is not live. */
+  assert.equal(cell(TAB, "AE2"), castro.url);
 });

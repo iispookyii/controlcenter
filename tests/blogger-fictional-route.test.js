@@ -469,7 +469,7 @@ test("one fictional student: page created, QR picture made for its address, resu
   const fields = lib.readPageFields(page.content);
   assert.equal(fields.name, STUDENT.display);
   assert.equal(fields.program, "National Certified Bookkeeper");
-  assert.equal(fields.membershipNo, "pending");
+  assert.equal(fields.membershipNo, "FOR UPDATE");
   assert.equal(fields.finalGrade, "88.00%");
   assert.equal(fields.password, "Fiction123", "the page password is the one of SETTINGS");
   assert.equal(fields.since, "October 31, 2026", "the dates of the BLOG DATES row of NCB BATCH 153");

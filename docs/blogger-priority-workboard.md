@@ -3,8 +3,8 @@
 Topic: **Blogger pages, QR, workbook sync, scheduler, and the existing result
 e-mail with member password — finished as one topic.**
 
-Branch: `arena/440821e7-controlcenter` · base `06de494962871d242fa25e15924ca828475063da`
-(= `origin/main`) · last updated: 2026-12-11.
+Branch: `arena/3d62e5e2-controlcenter` · base `76b1fc0` (= `origin/main` at
+the start of this session) · last updated: 2026-12-12.
 
 ## How to read the status
 
@@ -92,6 +92,45 @@ the `create table` in `supabase/schema.sql` / manifest **B7** /
 | **Claim → send → close, three writes per run** | **added** | a crash can no longer leave a row that looks unsent |
 | **Delivery log `EMAIL LOG` + reconciliation in the preview** | **added** | survives `Clear the results`; cleared rows stay "already sent (delivery log)" |
 | Sending in production | needs approval | every send is an e-mail to students → manifest first |
+
+## 6. The pages before the exam, and the clean-up after — added this session
+
+The owner's model, in his own order: **step 1** is the list, the titles and
+the **pages** (made early, because Blogger has a cool time and a ceiling of
+300 pages), **step 2** is the results and the e-mail, **step 3** is the
+clean-up of pages that already exist. A batch of 300 pages made on the day
+the results come out is a batch that misses its deadline.
+
+| Item | Status | Note |
+|---|---|---|
+| **`Prepare the pages (draft)`** — a draft page for every student of the batch, with no result needed | **added** | `blogger_run` with `prepare: true`; never publishes, whatever the tick says |
+| `MEMBERSHIP NUMBER: FOR UPDATE` on a prepared page | **added** | the number is never guessed; a prepared page shows no grade (it keeps the template's `Updating…(%)`) |
+| **Preparing is resumable** — a page that is already there is left alone | **added** | a run that stops halfway continues where it stopped |
+| **`Creating - review if interrupted`** written before each POST | **added** | the row says a page is being made before it is asked for |
+| **`Review - uncertain POST result; check Blogger`** when the answer is lost | **added** | 2 s between pages (`BLOGGER_PAGE_DELAY_MS`), never a blind retry; a refused POST (400/401/403/429) clears the mark and is tried again |
+| A row marked Creating/Review is not touched by a machine | **added** | the preview says "look at the blog, then clear the remark" |
+| **`Publish the drafts`** — its own button and its own question | **added** | a page that still waits for its certificate number is **not** published |
+| **Fill in a prepared page** when the result arrives | **added** | cert. no. + grade + password from `CERT. NO.` of the results file / `FOR BLOGGER`; the page stays a draft until the publish step |
+| **Delete the page of a failed student** | added (existing) | its own tick, counted separately in the preview and in the confirm |
+| **Update Dates** | added (existing) | Preview → Change, per row, with `STATUS` in the `BLOG DATES` tab |
+
+What the staff see, in order: **1** list and details → titles, QR, posters
+(**Prepare** is offered here) → **2** results and e-mail → **3** the pages
+filled in, the failed pages deleted, the dates fixed, **Publish**. Step 1
+makes the pages; step 3 never makes a page for a student who has one.
+
+### What is still not true
+
+- **`Prepare` has never been run against the real blog.** The tests prove the
+  shape of the run (drafts, `FOR UPDATE`, no publish, a second run leaves the
+  pages alone, a lost answer says Review) against a fake Google; the first
+  real run is a person watching a batch of 3, not 300.
+- The 300-page ceiling and the cool time of Blogger are the owner's
+  experience, not something this code measures. The run makes at most
+  `BLOG_RUN` (12) pages per call and the screen repeats the call; a batch of
+  300 is 25 presses, or `limit` raised when the pacing has been watched once.
+- A prepared page's QR keeps the draft address until the page is live; it is
+  remade once at that moment (the QR is never pointed at a draft on purpose).
 
 ## Member privacy review (redone this session — previous review was lost)
 
