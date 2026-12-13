@@ -2087,11 +2087,17 @@ test("phase 2: the result e-mails take their text from the EMAIL TEMPLATES tab o
   });
   const preview = await post(m, { action: "results_email_preview" });
   assert.equal(preview.status, 200);
+  /* A FAILED result is held back until a human ticks "send the failures too".
+     Its text is prepared all the same, so the preview can show it. */
   assert.deepEqual(preview.json.students.map(s => [s.email, s.state, s.subject]), [
     ["castro.mpe@gmail.com", "ready", "Exam Result — NCB (PASSED)"],
-    ["abo.khatrisse@gmail.com", "ready", "Exam Result — NCB (FAILED)"],
+    ["abo.khatrisse@gmail.com", "held", "Exam Result — NCB (FAILED)"],
     ["nobody@gmail.com", "blocked", "Exam Result — NCB (FAILED)"]
   ]);
+  assert.equal(preview.json.ready, 1, "only the passer is ready");
+  assert.equal(preview.json.held, 1, "the failure waits for a human");
+  assert.equal(preview.json.passed, 1);
+  assert.equal(preview.json.failed, 2, "the failure in the file and the one marked by absence");
   assert.equal(preview.json.students[2].reason, "the e-mail is missing: Grade, Exam Date");
   assert.equal(preview.json.students[0].body, "Dear Mabelle Princess Castro,\nYou passed with 88.00% on November 29, 2026.\nhttp://tinyurl.com/ywyxp6wm\nncbi.membership@acti.ph");
   assert.equal(preview.json.students[1].body, "Dear Khatrisse Joy U. Abo,\nYour grade is 70.00% on November 29, 2026.");
@@ -2103,7 +2109,7 @@ test("phase 2: the result e-mails take their text from the EMAIL TEMPLATES tab o
   const second = await post(m, { action: "results_email_preview" });
   assert.deepEqual(second.json.students.slice(0, 2).map(s => [s.email, s.state, s.subject]), [
     ["castro.mpe@gmail.com", "ready", "Our own subject"],
-    ["abo.khatrisse@gmail.com", "ready", "Exam Result — NCB (FAILED)"]
+    ["abo.khatrisse@gmail.com", "held", "Exam Result — NCB (FAILED)"]
   ]);
   assert.equal(second.json.students[0].body, "Dear Mabelle Princess, your grade is 88.00%.");
 });
@@ -3171,4 +3177,84 @@ test("phase 4: a result saved as a grade alone still makes the two lists", async
   assert.deepEqual(check.json.rows.map(r => r.certNumber).sort(), ["26CP10D00300", "26CP10D00301"],
     "both passers are in the list, though neither row says the word PASSED");
   assert.equal(check.json.withNumber, 2);
+});
+
+/* ---------- the failures are held until a human says so ---------- */
+
+test("a failure of the file is held back, and the passers go as they always did", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* Both templates: a failure without a FAILED template is blocked for that
+     reason, before "held" can mean anything. */
+  sheet["EMAIL TEMPLATE"] = [
+    ["RESULT", "SUBJECT", "BODY"],
+    ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed with [Grade]."],
+    ["FAILED", "Exam Result — FAILED", "Dear [Name], your grade is [Grade]."]
+  ];
+  await post(m, {
+    action: "results_save", mode: "passers",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\n")
+  });
+  const preview = await post(m, { action: "results_email_preview" });
+  assert.equal(preview.status, 200);
+  const byEmail = Object.fromEntries(preview.json.students.map(s => [s.email, s]));
+  /* 88 is a pass; 60 is a failure. The passer is ready, the failure is held. */
+  assert.equal(byEmail["castro.mpe@gmail.com"].state, "ready");
+  assert.equal(byEmail["abo.khatrisse@gmail.com"].state, "held");
+  assert.match(byEmail["abo.khatrisse@gmail.com"].reason, /held back until you choose/);
+  assert.equal(preview.json.held, 1);
+  assert.equal(preview.json.passed, 1);
+  assert.equal(preview.json.failed, 1);
+  /* Its text is still prepared: a held row is shown, not hidden. */
+  assert.ok(byEmail["abo.khatrisse@gmail.com"].subject);
+});
+
+test("a send with no choice sends the passers and leaves the failures where they are", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* Both templates: a failure without a FAILED template is blocked for that
+     reason, before "held" can mean anything. */
+  sheet["EMAIL TEMPLATE"] = [
+    ["RESULT", "SUBJECT", "BODY"],
+    ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed with [Grade]."],
+    ["FAILED", "Exam Result — FAILED", "Dear [Name], your grade is [Grade]."]
+  ];
+  await post(m, {
+    action: "results_save", mode: "passers",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\n")
+  });
+  const run = await post(m, { action: "results_email_send", confirm: true });
+  assert.equal(run.status, 200);
+  assert.equal(run.json.sent, 1, "the passer alone");
+  assert.deepEqual(run.json.results.map(r => r.email), ["castro.mpe@gmail.com"]);
+  /* The failure was not sent, and it was not marked either: it is still there
+     to be chosen next time. */
+  const again = await post(m, { action: "results_email_preview" });
+  const failure = again.json.students.find(s => s.email === "abo.khatrisse@gmail.com");
+  assert.equal(failure.state, "held");
+});
+
+test("a send that asks for the failures sends them, and only then", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* Both templates: a failure without a FAILED template is blocked for that
+     reason, before "held" can mean anything. */
+  sheet["EMAIL TEMPLATE"] = [
+    ["RESULT", "SUBJECT", "BODY"],
+    ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed with [Grade]."],
+    ["FAILED", "Exam Result — FAILED", "Dear [Name], your grade is [Grade]."]
+  ];
+  await post(m, {
+    action: "results_save", mode: "passers",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\n")
+  });
+  /* The preview says what the run would do; the run itself carries the same
+     choice. Nothing is guessed from the number of rows. */
+  const preview = await post(m, { action: "results_email_preview", sendFailed: true });
+  assert.equal(preview.json.held, 0, "nothing is held when the failures are chosen");
+  assert.equal(preview.json.ready, 2);
+  const run = await post(m, { action: "results_email_send", sendFailed: true, confirm: true });
+  assert.equal(run.status, 200);
+  assert.equal(run.json.sent, 2);
+  assert.deepEqual(run.json.results.map(r => [r.email, r.result]).sort(), [
+    ["abo.khatrisse@gmail.com", "FAILED"],
+    ["castro.mpe@gmail.com", "PASSED"]
+  ].sort());
 });

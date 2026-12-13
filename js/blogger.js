@@ -104,6 +104,7 @@ var ACTIBlogger = (function (global) {
     mail: null,             // the last results_email_preview answer
     mailSend: null,         // the last results_email_send answer
     mailResend: false,
+    sendFailed: false,      // the failures too: never without this, and never by default
     mailProgram: "",        // phase 2: the program and the batch the e-mails are for
     mailBatch: "",
     mailStep: 0,            // 0 nothing asked, 1 the batch, 2 the bank, 3 sending
@@ -942,6 +943,8 @@ var ACTIBlogger = (function (global) {
   var mailState = function (s) {
     if (s.state === "ready") return '<span class="badge badge-success">READY</span>';
     if (s.state === "sent") return '<span class="badge badge-info">SENT</span>';
+    /* A failure is not a broken row: it is a row a human has to choose. */
+    if (s.state === "held") return '<span class="badge badge-warning">HELD BACK</span>';
     return '<span class="badge badge-error">CANNOT BE SENT</span>';
   };
 
@@ -951,8 +954,17 @@ var ACTIBlogger = (function (global) {
     var from = r.from || {};
     return '<div class="bl-kv"><span class="badge badge-info">' + r.total + " with a result</span>" +
       '<span class="badge badge-success">' + r.ready + " ready</span>" +
+      countBadge(r.passed, "passer(s)", "badge-success") +
+      countBadge(r.failed, "failure(s)", "badge-warning") +
+      /* The failures held back: a number of its own, never hidden in "cannot
+         be sent" and never counted as ready. */
+      (r.held ? '<span class="badge badge-warning">' + r.held + " held back</span>" : "") +
       countBadge(r.blocked, "cannot be sent", "badge-error") +
       countBadge(r.sent, "already sent") + "</div>" +
+      (r.held
+        ? '<p class="hint"><strong>' + r.held + "</strong> failure(s) are <strong>held back</strong>. " +
+          "They are not sent by &ldquo;Send the e-mails&rdquo;. Tick &ldquo;send the failures too&rdquo; above, then preview again, if they are meant to go.</p>"
+        : "") +
       (from.email ? '<p class="hint">From ' + esc(from.name || "") + " &lt;" + esc(from.email) + "&gt;" + (from.replyTo ? ", replies to " + esc(from.replyTo) : "") + ".</p>" : "") +
       (students.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Result</th><th>State</th><th>Subject</th><th>Message</th></tr></thead><tbody>' +
         students.map(function (s) {
@@ -992,6 +1004,18 @@ var ACTIBlogger = (function (global) {
       "(the delivery log), which remembers a send even after the results are cleared.</p>" +
       mailScopeView() +
       '<label class="bl-check"><input type="checkbox" data-change="mail-resend"' + (state.mailResend ? " checked" : "") + "> send again to the students who already received it</label>" +
+      /* The failures are held back by the server. This is the only thing that
+         lets them go, and it is a human choice, made one at a time. */
+      '<label class="bl-check"><input type="checkbox" data-change="mail-failed"' + (state.sendFailed ? " checked" : "") + ">" +
+      " send the failures too" +
+      (function () {
+        var held = state.mail && state.mail.held;
+        return held ? ' <span class="badge badge-warning">' + held + " held back</span>" : "";
+      })() +
+      "</label>" +
+      '<p class="hint">A <strong>FAILED</strong> result is never sent by a press of &ldquo;Send the e-mails&rdquo;. ' +
+      "It is held back, and a failure leaves only when it is ticked here first &mdash; the passers go as they always did. " +
+      "The failures of a batch are the students whose result is really FAILED (the FAILED tab of the workbook), not the students who are simply not in the file.</p>" +
       mailConfirmView() +
       mailView(state.mail) + mailSendView(state.mailSend) + "</div></div>";
   }
@@ -1041,11 +1065,23 @@ var ACTIBlogger = (function (global) {
      back to the dropdowns, and nothing is sent. */
   function mailConfirmView() {
     if (state.mailStep === 1) {
-      var count = (state.mail && state.mail.ready) || 0;
+      var m1 = state.mail || {};
+      var count = m1.ready || 0;
+      /* The two results are counted apart, so nobody confirms a number that
+         hides a failure in it. */
+      var failRows = (m1.students || []).filter(function (x) { return String(x.result || "").toUpperCase() === "FAILED"; });
+      var failReady = failRows.filter(function (x) { return x.state === "ready"; }).length;
+      var failHeld = failRows.filter(function (x) { return x.state === "held"; }).length;
       return '<div class="card bl-confirm"><div class="card-header"><h3>Before sending &mdash; is this the right batch?</h3></div>' +
         '<div class="card-body"><p><strong>Program:</strong> ' + esc(state.mailProgram || "not chosen") +
         " &nbsp;&middot;&nbsp; <strong>Batch:</strong> " + esc(state.mailBatch || "not chosen") + "</p>" +
-        '<p><strong>' + count + "</strong> e-mail(s) are ready to go to this program and batch.</p>" +
+        '<p><strong>' + count + "</strong> e-mail(s) are ready to go to this program and batch: " +
+        "<strong>" + (m1.passed || 0) + "</strong> passer(s)" +
+        (failReady ? " and <strong>" + failReady + "</strong> failure(s)" : "") + ".</p>" +
+        (failHeld
+          ? '<p class="hint"><strong>' + failHeld + "</strong> failure(s) are <strong>held back</strong> and will not be sent: " +
+            "tick &ldquo;send the failures too&rdquo; first if they are meant to go.</p>"
+          : "") +
         '<p class="hint">If this is not right, press No: nothing is sent, and you can choose again.</p>' +
         '<div class="bl-inline"><button class="btn-sm teal" data-act="mail-yes-batch"' + disabled() + ">Yes, this is the batch</button>" +
         '<button class="btn-sm" data-act="mail-no"' + disabled() + ">No, choose again</button></div></div></div>";
@@ -1063,6 +1099,15 @@ var ACTIBlogger = (function (global) {
         }).join("") + "</tbody></table>" +
         (inst ? '<p class="hint">They come from the EMAIL INSTITUTES tab, through the institute of ' + esc(state.mailProgram || "this program") +
           ". They are not typed here.</p>" : '<p class="hint">Without them the e-mail is refused: a student who is told to pay must be told where.</p>') +
+        (function () {
+          var m2 = state.mail || {};
+          var failRows = (m2.students || []).filter(function (x) { return String(x.result || "").toUpperCase() === "FAILED"; });
+          var failReady = failRows.filter(function (x) { return x.state === "ready"; }).length;
+          var failHeld = failRows.filter(function (x) { return x.state === "held"; }).length;
+          return '<p class="hint"><strong>' + (m2.passed || 0) + "</strong> passer(s) and <strong>" +
+            failReady + "</strong> failure(s) will receive an e-mail" +
+            (failHeld ? ". <strong>" + failHeld + "</strong> failure(s) stay held back." : ".") + "</p>";
+        })() +
         '<div class="bl-inline"><button class="btn-sm teal" data-act="mail-yes-bank"' + disabled() + ">Yes, send the e-mails</button>" +
         '<button class="btn-sm" data-act="mail-no"' + disabled() + ">No, choose again</button></div></div></div>";
     }
@@ -1725,7 +1770,7 @@ var ACTIBlogger = (function (global) {
         paint();
         return null;
       }
-      return call({ action: "results_email_preview", program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend }, { into: "mail", quiet: true });
+      return call({ action: "results_email_preview", program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, sendFailed: state.sendFailed }, { into: "mail", quiet: true });
     },
     "mail-send": function () {
       if (!state.mailProgram && !state.mailBatch) {
@@ -1765,7 +1810,7 @@ var ACTIBlogger = (function (global) {
       state.mailStep = 3;
       state.mailConfirmed = (state.mailProgram || "") + "|" + (state.mailBatch || "");
       paint();
-      return runLoop("results_email_send", { program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, confirm: true }, "mailSend", false, function (r) {
+      return runLoop("results_email_send", { program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, sendFailed: state.sendFailed, confirm: true }, "mailSend", false, function (r) {
         return {
           text: r.sent + " e-mail(s) sent" + (r.failed ? ", " + r.failed + " failed" : "") + (r.blocked ? ", " + r.blocked + " could not be sent" : "") + ".",
           error: r.failed > 0
@@ -2113,6 +2158,12 @@ var ACTIBlogger = (function (global) {
     "poster-file": function (el) { return fileChosen(el, "posterFile", "Press “Save the poster links”."); },
     "results-file": function (el) { return fileChosen(el, "resultsFile", "Press “Check the results”."); },
     "results-mode": function (el) { state.resultsMode = el.value === "all" ? "all" : "passers"; },
+    /* The failures too: the only switch that lets a held FAILED row go. */
+    "mail-failed": function (el) {
+      state.sendFailed = el.checked === true;
+      /* The preview is read again, because the number of held rows changes. */
+      if (state.mail) state.mail = null;
+    },
     "mail-resend": function (el) { state.mailResend = !!el.checked; },
     /* A different program or batch is a different set of e-mails and a
        different bank: the preview is dropped, and so are the answers. */
