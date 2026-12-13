@@ -562,6 +562,44 @@ async function loadWorkbook() {
   };
 }
 
+/* A completed Blogger write is kept in the workbook as history, but hidden
+   from the active Phase 1 and Phase 2 previews. NEW PAGE is not complete: it
+   may still be waiting for results or other page details. */
+const PHASE3_DONE_STATUSES = new Set(["UPDATED", "PUBLISHED"]);
+async function phase3DoneUpdates() {
+  let values;
+  try { values = await read(lib.TABS.updates); }
+  catch (_) {
+    /* This is a display-only hint: if the status tab cannot be read, keep the
+       previews visible instead of hiding anything or blocking the page. */
+    return new Map();
+  }
+  return new Map(lib.parseUpdates(values).rows
+    .filter(row => PHASE3_DONE_STATUSES.has(lib.text(row.status).toUpperCase()) && lib.text(row.pageId))
+    .map(row => [String(row.pageId), row]));
+}
+
+function phase3Done(row, updates) {
+  const saved = updates && updates.get(String(lib.text(row && row.pageId)));
+  if (!saved || row.publicHold) return false;
+  /* A later results save or a changed photo means the successful write is
+     stale: keep the row visible until the current values reach the page. */
+  const resultAt = Date.parse(lib.text(row.resultAt));
+  const updatedAt = Date.parse(lib.text(saved.updatedAt));
+  if (Number.isFinite(resultAt) && Number.isFinite(updatedAt) && updatedAt < resultAt) return false;
+  const currentGrade = lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade);
+  const savedGrade = lib.formatGrade(saved.finalGrade) || lib.text(saved.finalGrade);
+  if (currentGrade && currentGrade !== savedGrade) return false;
+  const currentPhoto = lib.normalizePhoto(row.posterUrl || row.photo, photoWidth()).url;
+  const savedPhoto = lib.normalizePhoto(saved.photo, photoWidth()).url;
+  if (currentPhoto !== savedPhoto) return false;
+  return true;
+}
+
+function markPhase3DoneByPage(rows, updates) {
+  return (rows || []).map(row => ({ ...row, phase3Done: phase3Done(row, updates) }));
+}
+
 /* What the caller of a Drive upload gets when Google refuses: the message of
    Google, with the status. */
 function uploadError(e) {
@@ -1343,7 +1381,19 @@ async function intakeCheck(body) {
   const id = registrationSheetId(body);
   const index = await loadRegistration(id);
   const merged = intake.mergeList(upload.rows, index);
-  return { dryRun: true, ...intakeSummary(upload, id, index, merged) };
+  const summary = intakeSummary(upload, id, index, merged);
+  const doneUpdates = await phase3DoneUpdates();
+  let savedRows = [];
+  try { savedRows = (await readIntakeTab()).rows; }
+  catch (_) { /* the registration-file preview still works without the saved tab */ }
+  const doneKeys = new Set(savedRows
+    .filter(row => phase3Done(row, doneUpdates))
+    .map(intake.intakeKey));
+  summary.students = summary.students.map(student => ({
+    ...student,
+    phase3Done: doneKeys.has(intake.intakeKey(student))
+  }));
+  return { dryRun: true, ...summary };
 }
 
 const intakeRange = (range) => `'${intake.INTAKE_TAB}'!${range}`;
@@ -1467,7 +1517,8 @@ async function intakeView() {
     if (e && e.code === "missing_tab") return { exists: false, tab: intake.INTAKE_TAB, total: 0, ready: 0, blocked: 0, rows: [] };
     throw e;
   }
-  const rows = parsed.rows.slice(-INTAKE_VIEW_LIMIT).reverse();
+  const doneUpdates = await phase3DoneUpdates();
+  const rows = markPhase3DoneByPage(parsed.rows.slice(-INTAKE_VIEW_LIMIT).reverse(), doneUpdates);
   const batchMap = new Map();
   for (const row of parsed.rows) {
     const program = lib.text(row.program);
@@ -4883,8 +4934,24 @@ async function resultsLinkCheck(body) {
       tab: { rows: [], columns: {} }, inScope: [], sheet: null
     };
   }
+  const doneUpdates = await phase3DoneUpdates();
+  const doneRowNumbers = new Set((plan.inScope || [])
+    .filter(row => phase3Done(row, doneUpdates))
+    .map(row => Number(row.row)));
+  const phase3DoneForLinkLine = new Map((plan.matched || []).map(row => [Number(row.line), doneRowNumbers.has(Number(row.row))]));
+  const markRows = rows => (rows || []).map(row => ({ ...row, phase3Done: doneRowNumbers.has(Number(row.row)) }));
+  plan.matched = (plan.matched || []).map(row => ({ ...row, phase3Done: doneRowNumbers.has(Number(row.row)) }));
+  plan.failedByAbsence = markRows(plan.failedByAbsence);
+  const markLinkRows = rows => rows.map(row => ({
+    ...row,
+    phase3Done: Boolean(phase3DoneForLinkLine.get(Number(row.line)))
+  }));
+  const markedPassers = markLinkRows(passers);
+  const markedFailures = markLinkRows(failures);
+  const markedRows = source.rows.map(row => ({ ...rowOf(row), result: intake.resultOf(row, passing), phase3Done: Boolean(phase3DoneForLinkLine.get(Number(row.line))) }));
   return {
     ...resultsAnswer(plan, true, 0),
+    hiddenCompleted: doneRowNumbers.size,
     ...(tabError ? { tabError } : {}),
     /* The numbers are the link's, not the tab's: a chip that says "0 passed"
        beside "27 with a cert number" is the screen contradicting itself. */
@@ -4893,7 +4960,7 @@ async function resultsLinkCheck(body) {
     /* What the screen should put in its two boxes, and where it came from. */
     detected: { program: wanted.program, batch: wanted.batch, from: wanted.from },
     /* The students behind the link, split by their result as the link says. */
-    passers, failures,
+    passers: markedPassers, failures: markedFailures,
     ofLink: plan.tab.rows.length === 0,
     /* Which tab of a workbook was read, and every tab it has: the screen says
        "read from PASSED" instead of leaving the staff to guess. */
@@ -4906,10 +4973,7 @@ async function resultsLinkCheck(body) {
        comparison with the tab travels beside it: the same answer a check of an
        uploaded file gives, so "not in the tab" is known before any save. */
     withNumber: source.rows.filter(r => r.certNumber).length,
-    rows: source.rows.map(r => ({
-      ...rowOf(r),
-      result: intake.resultOf(r, passing)
-    }))
+    rows: markedRows
   };
 }
 
@@ -5132,6 +5196,7 @@ function linkScope(rows, body) {
    written here, and the link that made them is shown with them. */
 async function resultsView(body) {
   const tab = await readIntakeTab();
+  const doneUpdates = await phase3DoneUpdates();
   const links = await readResultLinks();
   const linkOf = (program, batch) => {
     const hit = links.find(l => linkKey(l.program, l.batch) === linkKey(program, batch));
@@ -5144,7 +5209,8 @@ async function resultsView(body) {
     program: lib.text(row.program), batch: lib.text(row.batch),
     result: intake.resultOf(row, intake.PASSING_GRADE),
     grade: lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade),
-    certNumber: lib.text(row.certNumber)
+    certNumber: lib.text(row.certNumber),
+    phase3Done: phase3Done(row, doneUpdates)
   }));
   /* The batches the tab can answer for: every program and batch that has a
      result, the recorded link beside it when there is one. */
@@ -5172,6 +5238,7 @@ async function resultsView(body) {
   return {
     program: wanted.program, batch: wanted.batch,
     total: inScope.length, passed: passers.length, failed: failures.length,
+    hiddenCompleted: inScope.filter(row => phase3Done(row, doneUpdates)).length,
     passers, failures, scopes,
     link: record ? record.link : "", savedAt: record ? record.savedAt : "", savedBy: record ? record.savedBy : ""
   };

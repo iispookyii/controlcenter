@@ -664,6 +664,20 @@ var ACTIBlogger = (function (global) {
     return rows;
   }
 
+  function activePreviewRows(rows) {
+    return (rows || []).filter(function (row) { return !row.phase3Done; });
+  }
+
+  function completedPreviewCount(rows) {
+    return (rows || []).filter(function (row) { return row.phase3Done; }).length;
+  }
+
+  function completedPreviewNote(count) {
+    return count
+      ? '<p class="hint">' + count + ' successfully updated in Phase 3 hidden from this preview. The saved records are kept.</p>'
+      : "";
+  }
+
   function intakeNeedsAttention(s) {
     var privacyCodes = ["no_consent", "dont_post"];
     return s.needsAttention !== undefined
@@ -683,10 +697,12 @@ var ACTIBlogger = (function (global) {
     var file = r.file || {};
     var missing = file.missingColumns || [];
     var rows = intakeResultRows(r);
-    var shown = state.intakeOnlyBlocked ? rows.filter(intakeNeedsAttention) : rows;
-    var needsAttention = rows.filter(intakeNeedsAttention).length;
-    var publicHold = rows.filter(intakePublicHold).length;
-    var ready = rows.length - needsAttention;
+    var activeRows = activePreviewRows(rows);
+    var shown = state.intakeOnlyBlocked ? activeRows.filter(intakeNeedsAttention) : activeRows;
+    var hiddenCompleted = completedPreviewCount(rows);
+    var needsAttention = activeRows.filter(intakeNeedsAttention).length;
+    var publicHold = activeRows.filter(intakePublicHold).length;
+    var ready = activeRows.length - needsAttention;
     return '<div class="card"><div class="card-header"><h3>' + (r.dryRun ? "Poster list ready: " : "Saved poster list: ") + esc(file.name || "the list") + "</h3>" +
       '<div class="card-actions">' +
       (!r.dryRun && rows.length ? '<button class="btn-sm" data-act="intake-download-preview">Preview before download</button>' : "") +
@@ -697,7 +713,7 @@ var ACTIBlogger = (function (global) {
       (needsAttention ? '<span class="badge badge-warning">' + needsAttention + " need attention</span>" : "") +
       (publicHold ? '<span class="badge badge-info">' + publicHold + " not for public posting</span>" : "") +
       (missing.length ? '<span class="badge badge-warning">not in the file: ' + esc(missing.join(", ")) + "</span>" : "") +
-      "</div>" +
+      "</div>" + completedPreviewNote(hiddenCompleted) +
       '<p class="hint">Registration sheet: ' + reg.rows + " student(s) in " + (reg.tabs || []).length + " tab(s)" +
       (reg.duplicates && reg.duplicates.length ? ", " + reg.duplicates.length + " e-mail(s) listed twice" : "") + ". " +
       (r.dryRun
@@ -710,7 +726,7 @@ var ACTIBlogger = (function (global) {
 
   function intakeDownloadPreview() {
     if (!state.intakeDownloadPreview || !state.intake || state.intake.dryRun) return "";
-    var rows = intakeResultRows(state.intake);
+    var rows = activePreviewRows(intakeResultRows(state.intake));
     if (!rows.length) return "";
     return '<div class="card bl-confirm"><div class="card-header"><h3>Preview the download · ' + rows.length + " saved row(s)</h3>" +
       '<div class="card-actions"><button class="btn-sm" data-act="intake-download-cancel">Close</button>' +
@@ -729,11 +745,14 @@ var ACTIBlogger = (function (global) {
     var holdCount = list && list.publicHold !== undefined ? list.publicHold : list && (list.rows || []).filter(function (s) {
       return (s.warnings || []).some(function (w) { return privacyCodes.indexOf(w.code) >= 0; });
     }).length;
+    var visibleRows = activePreviewRows((list && list.rows) || []);
+    var hiddenCompleted = completedPreviewCount((list && list.rows) || []);
     var body = list
       ? (list.exists
           ? '<p class="hint">' + list.total + " saved student(s) in " + esc(name) + ": " + (list.total - needCount) + " ready for the poster list, " +
           needCount + " need attention, " + holdCount + " not for public posting." +
-          (list.total > list.rows.length ? " The newest " + list.rows.length + " are shown here." : "") + "</p>" + intakeStudentsTable(list.rows, "history")
+          (list.total > list.rows.length ? " The newest " + list.rows.length + " are shown here." : "") + "</p>" +
+          completedPreviewNote(hiddenCompleted) + intakeStudentsTable(visibleRows, "history")
         : '<p class="hint">The workbook has no ' + esc(name) + " tab yet. It is created the first time a list is saved.</p>")
       : '<p class="hint">Press Refresh to list the students that were saved.</p>';
     var open = !!state.folds["p1-saved-history"];
@@ -1250,23 +1269,27 @@ var ACTIBlogger = (function (global) {
   function resultsView(r) {
     if (!r) return "";
     var f = r.file || {};
-    var matched = r.matched || [];
+    var allMatched = r.matched || [];
+    var matched = activePreviewRows(allMatched);
     var lists = [
-      ["Not in the file (saved as failed when everything is saved)", r.failedByAbsence || []],
-      ["In the file, but without a result or a grade", r.noResult || []],
-      ["Not in the tab", r.unmatched || []],
-      ["More than one student matches", r.ambiguous || []]
+      ["Not in the file (saved as failed when everything is saved)", activePreviewRows(r.failedByAbsence || [])],
+      ["In the file, but without a result or a grade", activePreviewRows(r.noResult || [])],
+      ["Not in the tab", activePreviewRows(r.unmatched || [])],
+      ["More than one student matches", activePreviewRows(r.ambiguous || [])]
     ];
+    var hiddenCompleted = completedPreviewCount(allMatched) +
+      (r.failedByAbsence || []).reduce(function (n, row) { return n + (row.phase3Done ? 1 : 0); }, 0) +
+      (r.noResult || []).reduce(function (n, row) { return n + (row.phase3Done ? 1 : 0); }, 0);
     return '<div class="bl-kv">' +
       '<span class="badge badge-info">' + (r.dryRun ? "checked: " : "saved: ") + esc(f.name || "the file") + "</span>" +
       '<span class="badge badge-info">' + r.total + " in the file</span>" +
       '<span class="badge badge-success">' + r.passed + " passed</span>" +
       countBadge(r.failed, "failed", "badge-error") +
       '<span class="badge badge-info">' + matched.length + " matched</span>" +
-      countBadge((r.failedByAbsence || []).length, "not in the file", "badge-warning") +
-      countBadge((r.noResult || []).length, "without a result", "badge-warning") +
-      countBadge((r.unmatched || []).length, "not in the tab", "badge-warning") +
-      countBadge((r.ambiguous || []).length, "ambiguous", "badge-warning") + "</div>" +
+      countBadge(lists[0][1].length, "not in the file", "badge-warning") +
+      countBadge(lists[1][1].length, "without a result", "badge-warning") +
+      countBadge(lists[2][1].length, "not in the tab", "badge-warning") +
+      countBadge(lists[3][1].length, "ambiguous", "badge-warning") + "</div>" + completedPreviewNote(hiddenCompleted) +
       (r.seeded && r.seeded.saved
         ? '<p class="hint" style="color:#065f46;"><strong>' + r.seeded.saved + "</strong> student(s) were saved to the tab from the same link first (it was empty), " +
           "then the results were written onto them.</p>"
@@ -1312,8 +1335,10 @@ var ACTIBlogger = (function (global) {
      what the staff could not see before: a count is not a name. */
   function resultTables(r) {
     if (!r) return "";
-    var passers = r.passers || [];
-    var failures = r.failures || [];
+    var allPassers = r.passers || [];
+    var allFailures = r.failures || [];
+    var passers = activePreviewRows(allPassers);
+    var failures = activePreviewRows(allFailures);
     var head = '<thead><tr><th>Student</th><th>Program / batch</th><th>Grade</th><th>CERT. NO.</th></tr></thead>';
     var says = function (kind, list, cls) {
       return '<div class="bl-subhead"><h4>' + kind + " (" + list.length + ')</h4></div>' +
@@ -1342,7 +1367,7 @@ var ACTIBlogger = (function (global) {
         ? '<p class="hint" style="color:#92400e;">The students of the link are below. The ' +
           '<code>FOR POSTER (THIS WEEK)</code> tab could not be read, so who is already in it is not known yet: ' +
           esc(r.tabError) + " Fix that before <strong>Save result</strong>; the list below is still the link's.</p>"
-        : "") +
+        : "") + completedPreviewNote(Number(r.hiddenCompleted) || 0) +
       '<p class="hint">Read from ' + esc((r.source || {}).name || "the link") +
       (r.source && r.source.sheet ? " · the <strong>" + esc(r.source.sheet) + "</strong> tab" : "") +
       ((r.source && r.source.sheets && r.source.sheets.length > 1)
@@ -1353,9 +1378,9 @@ var ACTIBlogger = (function (global) {
         : ". Nothing has been written yet.") +
       "</p>" +
       resultTables(r) +
-      (r.ofLink ? "" : sayList(r.unmatched || [], "Not in the tab yet (they are saved with the results when the tab is empty)")) +
-      sayList(r.ambiguous || [], "More than one student matches") +
-      sayList(r.noResult || [], "In the link, but without a result or a grade");
+      (r.ofLink ? "" : sayList(activePreviewRows(r.unmatched || []), "Not in the tab yet (they are saved with the results when the tab is empty)")) +
+      sayList(activePreviewRows(r.ambiguous || []), "More than one student matches") +
+      sayList(activePreviewRows(r.noResult || []), "In the link, but without a result or a grade");
   }
 
   /* The program and the batch of the saved results, and the link that made
@@ -1391,7 +1416,7 @@ var ACTIBlogger = (function (global) {
           countBadge(r.total, "student(s)", "badge-info") +
           countBadge(r.passed, "passed", "badge-success") +
           countBadge(r.failed, "failed", "badge-error") + "</div>" +
-          resultsProvenance(r) + resultTables(r)
+          resultsProvenance(r) + completedPreviewNote(Number(r.hiddenCompleted) || 0) + resultTables(r)
         : (state.viewLoading ? '<p class="hint">Reading the tab…</p>' : "")) +
       "</div></div>";
   }
@@ -1401,7 +1426,7 @@ var ACTIBlogger = (function (global) {
     return '<div class="bl-subhead" style="margin-top:14px;"><h4>The results of this batch</h4></div>' +
       (r
         ? '<div class="bl-kv">' + countBadge(r.total, "student(s)", "badge-info") + countBadge(r.passed, "passed", "badge-success") + countBadge(r.failed, "failed", "badge-error") + "</div>" +
-          resultsProvenance(r) + resultTables(r)
+          resultsProvenance(r) + completedPreviewNote(Number(r.hiddenCompleted) || 0) + resultTables(r)
         : '<p class="hint">Choose or load the batch above, then press <strong>View saved results</strong>. The batch read and its results stay together in this one Phase 2 card.</p>');
   }
 
@@ -3300,6 +3325,15 @@ var ACTIBlogger = (function (global) {
            again, because this run was the last thing that read them. */
         state.bloggerDetails = null;
         state.bloggerPreviewStale = true;
+        /* Clear stale Phase 1 and Phase 2 previews, then re-read the retained
+           source rows when those phases reopen. Phase 3 keeps the run result;
+           nothing is deleted from the workbook. */
+        state.intake = null;
+        state.intakeDownloadPreview = false;
+        state.intakeList = null;
+        state.linkCheck = null;
+        state.results = null;
+        state.resultsView = null;
         return {
           text: "Created " + (s.created || 0) + ", updated " + (s.updated || 0) + ", published " + (s.published || 0) + ", unchanged " + (s.unchanged || 0) + ", deleted " + (s.deleted || 0) + ", errors " + (s.errors || 0) + "." + tail,
           error: (s.errors || 0) > 0

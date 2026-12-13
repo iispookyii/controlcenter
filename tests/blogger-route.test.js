@@ -3800,6 +3800,45 @@ test("phase 3 and 4: the results of a batch are shown without writing anything",
     "reading the list writes nothing");
 });
 
+test("completed Phase 3 page writes are marked in Phase 1 and Phase 2 views without deleting source rows", async () => {
+  const m = await withTab();
+  const headers = sheet[TAB][0];
+  const email = "castro.mpe@gmail.com";
+  const pageId = "8888888888888888888";
+  const source = sheet[TAB].find(row => row[headers.indexOf("SOURCE EMAIL")] === email);
+  assert.ok(source, "the source record is still in FOR POSTER (THIS WEEK)");
+  source[headers.indexOf("PAGE ID")] = pageId;
+  const savedPhoto = lib.normalizePhoto(source[headers.indexOf("2X2")], Number(process.env.BLOGGER_PHOTO_WIDTH) || lib.DEFAULT_PHOTO_WIDTH).url;
+  sheet["BLOG UPDATES"].push([
+    email, "NCB", "MABELLE PRINCESS CASTRO", "CASTRO", savedPhoto, "26CP10D00300", "88.00%", "",
+    pageId, "Published", "UPDATED", "Dec 13, 2026 9:00 AM"
+  ]);
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE,CERT. NO.\r\ncastro.mpe@gmail.com,88,26CP10D00300\r\n")
+  });
+  source[headers.indexOf("RESULT AT")] = "Dec 12, 2026 9:00 AM";
+  const before = sheet[TAB].length;
+
+  const phaseOnePreview = await post(m, { action: "intake_check", file: upload(PHASE1) });
+  assert.equal(phaseOnePreview.status, 200, JSON.stringify(phaseOnePreview.json));
+  assert.equal(phaseOnePreview.json.students.find(row => row.sourceEmail === email).phase3Done, true,
+    "the Phase 1 file preview recognizes the completed page too");
+
+  const phaseOne = await get(m, "?view=intake");
+  assert.equal(phaseOne.status, 200, JSON.stringify(phaseOne.json));
+  assert.equal(phaseOne.json.rows.find(row => row.sourceEmail === email).phase3Done, true);
+  assert.equal(phaseOne.json.rows.find(row => row.sourceEmail !== email).phase3Done, false);
+
+  const phaseTwo = await post(m, { action: "results_view", program: "NCB", batch: "153" });
+  assert.equal(phaseTwo.status, 200, JSON.stringify(phaseTwo.json));
+  const result = [...phaseTwo.json.passers, ...phaseTwo.json.failures].find(row => row.email === email);
+  assert.ok(result, "the Phase 2 saved results still retain the student");
+  assert.equal(result.phase3Done, true);
+  assert.equal(phaseTwo.json.hiddenCompleted, 1);
+  assert.equal(sheet[TAB].length, before, "hiding a completed row never deletes the source record");
+});
+
 test("phase 2: a link does not duplicate a list that is already saved", async () => {
   const m = await withTab();
   const before = (sheet[TAB] || []).length;
