@@ -4034,14 +4034,21 @@ function pageFieldsOf(row, item, page, settings) {
     validUntil: onPage ? onPage.validUntil : "",
     dateOfMembership: onPage ? onPage.dateOfMembership : ""
   };
-  /* A picture is the same when it is the same file, not when it is the same
-     words: the width parameter of a Drive picture is not a change of face. */
+  /* A picture is the same file, whatever its =w — a poster does not change
+     its face because the link asks for another size. The width is a separate
+     question, and it is asked the same way: a page written when the picture
+     was asked for at 400 is a page whose picture is blurry on a phone, so the
+     width alone is enough to send it back through the run. */
   const same = (key) => {
     if (!page) return false;
     if (key === "picture") {
       const a = lib.normalizePhoto(now.picture, photoWidth()).url;
       const b = lib.normalizePhoto(wanted.picture, photoWidth()).url;
-      return Boolean(a) && a === b;
+      if (!a || a !== b) return false;
+      /* The same file at the size the run writes now: nothing to do. At the
+         old size: the page has to be written again, even though the face is
+         the same. */
+      return lib.photoWidthOf(now.picture) === photoWidth();
     }
     if (!String(wanted[key] || "").trim()) return true; /* nothing to write */
     return String(now[key] || "").trim() === String(wanted[key] || "").trim();

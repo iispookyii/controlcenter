@@ -1164,11 +1164,11 @@ test("updating the pending rows writes the pages, the status cells and the gener
   assert.deepEqual(json.summary, { updated: 2, unchanged: 1, errors: 1 });
   assert.deepEqual(puts.sort(), ["1635083176937059449", "3876164650486634502"]);
   const abo = pageFields("3876164650486634502");
-  assert.equal(abo.photo, "https://lh3.googleusercontent.com/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm=w400");
+  assert.equal(abo.photo, "https://lh3.googleusercontent.com/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm=w1200", "the picture is written at the width a phone shows sharp");
   assert.equal(abo.membershipNo, "pending", "an empty cell of the sheet leaves the page alone");
   assert.equal(abo.logo, "https://i.imgur.com/kcPdz7E.png");
   const aguila = pageFields("1635083176937059449");
-  assert.equal(aguila.photo, "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w400");
+  assert.equal(aguila.photo, "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w1200");
   assert.equal(aguila.membershipNo, "NCB-001234");
   assert.equal(aguila.finalGrade, "85.00%");
   assert.equal(aguila.password, "Agu234");
@@ -1194,7 +1194,7 @@ test("a chosen row runs even when it is marked UPDATED, and a picture that is no
   assert.deepEqual(result.fields, ["membership number", "final grade", "password"]);
   assert.deepEqual(result.notes, ["the picture is not a Google Drive link, so it was left out"]);
   const ali = pageFields("8147294305584073810");
-  assert.equal(ali.photo, "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w400", "the page keeps its own picture");
+  assert.equal(ali.photo, "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w400", "a page whose picture was not written keeps what it had");
   assert.equal(ali.membershipNo, "NCB-009876");
   assert.equal(ali.finalGrade, "90%");
   assert.equal(ali.password, "Ali876");
@@ -1218,7 +1218,7 @@ test("inspecting a row shows the page as it is and what would change", async () 
   assert.equal(json.now.membershipNo, "pending");
   assert.equal(json.now.password, "123123");
   assert.deepEqual(json.wanted, {
-    photo: "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w400",
+    photo: "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w1200",
     membershipNo: "NCB-001234", finalGrade: "85.00%", password: "Agu234"
   });
   assert.deepEqual(json.changes, ["picture", "membership number", "final grade", "password"]);
@@ -1515,7 +1515,7 @@ test("the chosen pictures are written as Drive links, and a picture can be made 
   const m = await signedIn();
   const applied = await post(m, { action: "apply_photos", picks: [{ row: 5, fileId: "1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe" }] });
   assert.equal(applied.json.applied.length, 1);
-  assert.equal(cell("BLOG UPDATES", "E5"), "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w400");
+  assert.equal(cell("BLOG UPDATES", "E5"), "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w1200");
   assert.equal(lastLog()[2], "SET PICTURES");
   const bad = await post(m, { action: "apply_photos", picks: [{ row: 5, fileId: "../etc/passwd" }] });
   assert.equal(bad.status, 400);
@@ -2339,7 +2339,7 @@ test("phase 3: the preview says what would be done, and the run makes the pages,
 
   /* the two new pages */
   const castro = pageFields("7000000000000000001");
-  assert.equal(castro.photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400");
+  assert.equal(castro.photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w1200");
   assert.equal(castro.name, "MABELLE PRINCESS CASTRO");
   assert.equal(castro.program, "National Certified Bookkeeper");
   /* A page made before the result waits for the number. The password is the
@@ -2366,7 +2366,7 @@ test("phase 3: the preview says what would be done, and the run makes the pages,
   const added = sheet["BLOG UPDATES"].find(r => r[0] === "castro.mpe@gmail.com");
   assert.deepEqual(added.slice(0, 10), [
     "castro.mpe@gmail.com", "NCB", "MABELLE PRINCESS CASTRO", "Castro",
-    "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400", "", "88.00%", "", "7000000000000000001", "Draft"
+    "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w1200", "", "88.00%", "", "7000000000000000001", "Draft"
   ]);
   assert.equal(added[10], "NEW PAGE");
   assert.match(added[11], ADDED_AT);
@@ -2376,7 +2376,7 @@ test("phase 3: the preview says what would be done, and the run makes the pages,
   assert.equal(donan.finalGrade, "85.00%");
   assert.equal(donan.since, "December 15, 2026");
   assert.equal(donan.validUntil, "December 15, 2028");
-  assert.equal(donan.photo, "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w400", "the picture of the list is the picture of the page");
+  assert.equal(donan.photo, "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w1200", "the picture of the list is the picture of the page");
   assert.equal(donan.name, "ROSE MAY DONAN");
   assert.equal(donan.membershipNo, "pending");
   assert.equal(cell(TAB, "T5"), "2222222222222222222");
@@ -2393,7 +2393,7 @@ test("phase 3: the preview says what would be done, and the run makes the pages,
   assert.equal(sheet["FOR BLOGGER"][7][4], "https://www.acti-passers.com/p/old-address.html");
   assert.equal(sheet["FOR BLOGGER"][7][2], "Draft");
   const donanRow = sheet["BLOG UPDATES"].find(r => r[0] === "donanrosemay@gmail.com");
-  assert.deepEqual(donanRow.slice(0, 5), ["donanrosemay@gmail.com", "NCB", "ROSE MAY DONAN", "Donan", "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w400"]);
+  assert.deepEqual(donanRow.slice(0, 5), ["donanrosemay@gmail.com", "NCB", "ROSE MAY DONAN", "Donan", "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w1200"]);
   assert.equal(donanRow[6], "85.00%");
   assert.equal(donanRow[8], "2222222222222222222");
   assert.equal(donanRow[10], "UPDATED");
@@ -2433,7 +2433,7 @@ test("phase 3: the poster is the picture of the page, and it is opened to anyone
     file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
   });
   const poster = driveFiles.find(f => f.id === "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF");
-  const PICTURE = "https://lh3.googleusercontent.com/d/1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF=w400";
+  const PICTURE = "https://lh3.googleusercontent.com/d/1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF=w1200";
 
   const preview = await post(m, { action: "blogger_preview" });
   assert.deepEqual(preview.json.items.map(i => [i.email, i.action, i.pictureFrom]), [
@@ -2446,7 +2446,7 @@ test("phase 3: the poster is the picture of the page, and it is opened to anyone
   /* The picture the page would show is on the preview, at a size that fits a
      row: the image on the screen names whose face the run is about to use,
      without anybody opening Drive. */
-  assert.equal(preview.json.items.find(i => i.email === "castro.mpe@gmail.com").pictureUrl, PICTURE.replace("=w400", "=w220"));
+  assert.equal(preview.json.items.find(i => i.email === "castro.mpe@gmail.com").pictureUrl, PICTURE.replace("=w1200", "=w220"), "the row of the preview shows a small copy");
   assert.equal(preview.json.items.find(i => i.email === "castro.mpe@gmail.com").pictureKind, "poster");
   assert.equal(preview.json.items.find(i => i.email === "nobody@gmail.com").pictureUrl, "", "a skipped student has no picture to show");
 
@@ -2454,7 +2454,7 @@ test("phase 3: the poster is the picture of the page, and it is opened to anyone
   assert.equal(res.status, 200);
   /* The answer of the run shows the picture each page ended with: "the picture
      was not updated" is seen, not read. */
-  assert.equal(res.json.results.find(r => r.email === "castro.mpe@gmail.com").pictureUrl, PICTURE.replace("=w400", "=w220"));
+  assert.equal(res.json.results.find(r => r.email === "castro.mpe@gmail.com").pictureUrl, PICTURE.replace("=w1200", "=w220"));
   assert.equal(res.json.results.find(r => r.email === "abo.khatrisse@gmail.com").pictureUrl.length > 0, true, "the 2x2 is shown too, as what the page got");
   assert.deepEqual(res.json.results.map(r => [r.email, r.status, r.pictureFrom]), [
     ["castro.mpe@gmail.com", "CREATED", "poster"],
@@ -2464,11 +2464,11 @@ test("phase 3: the poster is the picture of the page, and it is opened to anyone
   assert.deepEqual(res.json.skipped.map(r => [r.email, r.action, r.pictureFrom]), [["nobody@gmail.com", "skip", ""]]);
   assert.equal(pageFields("7000000000000000001").photo, PICTURE, "the new page shows the poster");
   assert.equal(pageFields("2222222222222222222").photo, PICTURE, "the page that was there shows the poster");
-  assert.equal(pageFields("7000000000000000002").photo, "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w400", "without a poster the 2x2 picture is used");
+  assert.equal(pageFields("7000000000000000002").photo, "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w1200", "without a poster the 2x2 picture is used");
   assert.deepEqual(poster.permissions, [{ type: "anyone", role: "reader" }], "the poster was opened once");
   assert.equal(sheet["BLOG UPDATES"].find(r => r[0] === "castro.mpe@gmail.com")[4], PICTURE);
   assert.equal(sheet["BLOG UPDATES"].find(r => r[0] === "donanrosemay@gmail.com")[4], PICTURE);
-  assert.equal(sheet["BLOG UPDATES"].find(r => r[0] === "abo.khatrisse@gmail.com")[4], "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w400");
+  assert.equal(sheet["BLOG UPDATES"].find(r => r[0] === "abo.khatrisse@gmail.com")[4], "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w1200");
 
   /* a poster that cannot be opened: the 2x2 picture is used, and the tab says so */
   poster.trashed = true;
@@ -2480,7 +2480,7 @@ test("phase 3: the poster is the picture of the page, and it is opened to anyone
   ]);
   assert.deepEqual(again.json.skipped.map(r => r.email), ["nobody@gmail.com"]);
   assert.ok(again.json.results[0].notes.includes("the poster could not be opened; the 2x2 picture is used"));
-  assert.equal(pageFields("7000000000000000001").photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400");
+  assert.equal(pageFields("7000000000000000001").photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w1200");
   assert.equal(cell(TAB, "AA2"), "CHECK LINK");
   assert.equal(cell(TAB, "W2"), POSTER, "the link is kept, so that it can be fixed");
 
@@ -3342,7 +3342,7 @@ test("step 3: saving a poster does not write the page — the Blogger run does, 
   /* Every student of the batch gets a draft, the one without a result too. */
   assert.equal(made.json.summary.created, 3);
   const pageId = made.json.results.find(r => r.email === "castro.mpe@gmail.com").pageId;
-  assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400", "the 2x2 is on the page");
+  assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w1200", "the 2x2 is on the page");
 
   driveFiles.push({ id: "1CastroPoster00000000000", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T15:30:00.000Z", permissions: [] });
   const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER });
@@ -3351,13 +3351,13 @@ test("step 3: saving a poster does not write the page — the Blogger run does, 
   assert.equal(saved.json.saved, 1);
   /* The workbook has the poster. The page still has the 2x2: that is the
      promise, and the save says which pages are behind. */
-  assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400", "saving a link does not touch the blog");
+  assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w1200", "saving a link does not touch the blog");
   assert.deepEqual(saved.json.pageNeedsUpdate.map(x => x.fullName), ["MABELLE PRINCESS CASTRO"]);
 
   /* The run the staff presses next puts it there. */
   const ran = await post(m, { action: "blogger_run", confirm: true });
   assert.equal(ran.status, 200);
-  assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1CastroPoster00000000000=w400");
+  assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1CastroPoster00000000000=w1200");
 });
 
 /* ---------- phase 4: the two lists ---------- */
@@ -4344,4 +4344,58 @@ test("step 3: a pasted link is cleaned, and a file Drive will not open is a ques
   assert.match(anyway.json.warning, /CHECK LINK/);
   const after = await post(m, { action: "posters_blanks" });
   assert.equal(after.json.waitingCount, 1, "the line that was already settled by the clean save stays settled");
+});
+
+/* ---------- the picture a phone can show sharp ---------- */
+
+/* A page as an older run left it: the same poster, asked for at 400. On a
+   phone the tab is 440px and a retina screen asks for 880 device pixels, so
+   that picture is stretched 2.2× — a sharp file, a blurry page. */
+const asOldWidth = (pageId, width) => {
+  blogPages.set(pageId, { ...blogPages.get(pageId), content: blogPages.get(pageId).content.replace(/=w\d+/, "=w" + width) });
+};
+
+test("a page written when the picture was 400 wide is written again, once, at the width of the run", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
+  });
+  const made = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(made.status, 200, JSON.stringify(made.json));
+  const pageId = made.json.results.find(r => r.email === "castro.mpe@gmail.com").pageId;
+  assert.match(pageFields(pageId).photo, /=w1200$/, "a page written now asks for the wide picture");
+
+  /* The same page, as an older run left it. */
+  asOldWidth(pageId, 400);
+  assert.match(pageFields(pageId).photo, /=w400$/, "the page really starts at the old width");
+
+  const details = await post(m, { action: "blogger_details" });
+  const castro = details.json.rows.find(r => r.email === "castro.mpe@gmail.com");
+  assert.ok(castro, "the page is in the answer: " + JSON.stringify(details.json.rows.map(r => [r.row, r.email, r.pageId])));
+  assert.ok(castro.changes.includes("PICTURE"), "the width is a change, even though the face is the same");
+
+  const ran = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(ran.status, 200, JSON.stringify(ran.json));
+  assert.match(pageFields(pageId).photo, /=w1200$/, "the page asks for the picture at the width a phone shows sharp");
+
+  /* and the run that follows has nothing left to do about it */
+  const again = await post(m, { action: "blogger_run", confirm: true });
+  const repeat = again.json.results.find(r => r.pageId === pageId);
+  assert.equal(repeat.status, "NO CHANGE", "the width is not written again and again");
+});
+
+test("a page whose picture is already wide enough is left alone", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
+  });
+  const made = await post(m, { action: "blogger_run", confirm: true });
+  const pageId = made.json.results.find(r => r.email === "castro.mpe@gmail.com").pageId;
+  asOldWidth(pageId, 1200);
+  const details = await post(m, { action: "blogger_details" });
+  const castro = details.json.rows.find(r => r.email === "castro.mpe@gmail.com");
+  assert.ok(castro, "the page is in the answer");
+  assert.ok(!castro.changes.includes("PICTURE"), "nothing to write: the page already asks for the wide picture");
 });

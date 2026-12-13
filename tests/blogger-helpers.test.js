@@ -141,9 +141,13 @@ test("details: picture, number, grade and password change; everything else stays
   assert.equal(fields.since, "December 15, 2026");
   const pictureTag = first.content.match(/<img class="student-image"[^>]*>/)[0];
   assert.match(pictureTag, /style="[^"]*max-width: 100% !important/);
-  assert.match(pictureTag, /object-fit: contain !important/);
-  assert.match(pictureTag, /aspect-ratio: 1200 \/ 630 !important/);
-  assert.match(pictureTag, /width="1200" height="630"/, "the box keeps the size of the old script");
+  /* The picture follows the shape of its own file: a poster is 1080×1350, a
+     2×2 is square. The 1200×630 box that used to be forced on every picture
+     put a portrait poster 185px wide on a phone with white on both sides. */
+  assert.doesNotMatch(pictureTag, /aspect-ratio/, "no shape is forced on the file");
+  assert.doesNotMatch(pictureTag, /object-fit/, "nothing is letterboxed into a box");
+  assert.doesNotMatch(pictureTag, /\sheight=/, "the height follows the file");
+  assert.match(pictureTag, /width="1200"/, "the width is only a hint while the file loads");
   assert.equal((first.content.match(/student-image/g) || []).length, 1);
 
   const again = lib.replaceDetails(first.content, wanted);
