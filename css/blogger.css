@@ -195,3 +195,71 @@
 .bl-field-note.bl-field-same { opacity: 0.62; }
 .bl-field-note.bl-field-same strong { color: #065f46; }
 .bl-field-note.bl-field-skip { opacity: 0.4; }
+
+/* ---------- Phase 3: the banner that says what is left ---------- */
+
+.bl-banner { display: flex; flex-direction: column; gap: 10px; }
+.bl-steps { display: flex; flex-wrap: wrap; gap: 8px; }
+.bl-step {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 11px; border-radius: 8px; font-size: 0.76rem;
+  background: #fffbeb; border: 1px solid #fcd34d; color: #78350f;
+}
+.bl-step b { font-size: 0.86rem; }
+.bl-step.ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+.bl-step.warn { background: #fff7ed; border-color: #fed7aa; color: #9a3412; }
+.bl-banner-next {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 0.74rem; color: var(--ink-dim);
+}
+.bl-banner-next span {
+  font-size: 0.56rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--ink-dim);
+}
+.bl-banner-next strong { font-size: 0.76rem; font-weight: 600; color: var(--ink); }
+.bl-banner-done {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding-top: 8px; border-top: 1px dashed var(--line, #e5e7eb);
+}
+
+/* ---------- the fields of a page, one short line each ---------- */
+
+.bl-what td { vertical-align: top; }
+.bl-what .bl-who { min-width: 190px; }
+.bl-what th { padding-top: 6px; padding-bottom: 6px; }
+.bl-what tbody tr:last-child td { border-bottom: 0; }
+.bl-fline {
+  display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+  padding: 4px 0; font-size: 0.74rem; line-height: 1.35;
+}
+.bl-fline + .bl-fline { border-top: 1px solid #f1f5f9; }
+.bl-fname {
+  flex: 0 0 148px; font-size: 0.64rem; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--ink-dim);
+}
+.bl-fval { font-weight: 500; color: var(--ink); word-break: break-word; }
+.bl-fline-todo .bl-fval { color: #0f172a; }
+.bl-fline-todo .bl-fname { color: #9a3412; }
+.bl-fline-same .bl-fval { color: #64748b; }
+.bl-fline-off { opacity: 0.45; }
+.bl-fnow, .bl-fsame {
+  font-size: 0.64rem; padding: 0 6px; border-radius: 999px;
+  background: #f8fafc; color: var(--ink-dim); border: 1px solid #e2e8f0;
+}
+.bl-fnow { background: #fff7ed; border-color: #fed7aa; color: #9a3412; }
+.bl-fsame { background: #f0fdf4; border-color: #dcfce7; color: #15803d; }
+
+/* ---------- the buttons pressed once a batch, kept out of the way ---------- */
+
+.bl-btnrow {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid #f3f4f6;
+}
+.bl-btnrow-label {
+  font-size: 0.55rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--ink-dim); margin-right: 2px;
+}
+.btn-sm.quiet {
+  background: transparent; border-color: #e5e7eb; color: var(--ink-dim); font-weight: 400;
+}
+.btn-sm.quiet:hover { background: #f9fafb; color: var(--ink); border-color: #d1d5db; }
