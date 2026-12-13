@@ -3375,6 +3375,62 @@ test("phase 2: a link saves the list and its results in one press, on an empty t
   assert.equal(res.json.failed, 1);
 });
 
+test("phase 2: the link that saved a batch is kept, and the list is read back from the tab", async () => {
+  /* The list of a batch is saved once and read three times: here, on the pages
+     of step 3, on the lists of step 4. The link travels with the batch, so the
+     later steps never ask for it again. Nothing is shared: the record is a tab
+     of the workbook management@actinst.com owns. */
+  const m = await signedIn();
+  sheet[TAB] = [["SOURCE EMAIL", "FIRST NAME", "LAST NAME", "FULL NAME", "PROGRAM", "BATCH"]];
+  linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
+    ["1", "Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "26CP10D00300", "0.88", "PASSED"],
+    ["2", "Abo, Khatrisse Joy U.", "Abo", "Khatrisse Joy U.", "abo.khatrisse@gmail.com", "26CP10D00301", "0.90", "PASSED"]];
+  linkedBook["FAILED"] = [["No.", "Name", "Last name", "First name", "Email address", "GRADE", "REMARKS"],
+    ["1", "Puno, Joshua Joseph", "Puno", "Joshua Joseph", "joshuajosephpuno@gmail.com", "0.65", "FAILED"]];
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const saved = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10" });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(saved.json.linkSaved, true, "the link is kept with the batch");
+  assert.deepEqual(saved.json.scope, { program: "CBLP", batch: "10", total: 3, passed: 2, failed: 1 });
+
+  /* The record: one row, the newest, in the workbook. */
+  const links = sheet["RESULT LINKS"];
+  assert.ok(links && links.length === 2, JSON.stringify(links));
+  assert.deepEqual(links[1].slice(0, 2), ["CBLP", "10"]);
+  assert.equal(links[1][2], link);
+  assert.equal(links[1][5], "3");
+
+  /* Saving the same batch again does not stack a second row. */
+  const again = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10" });
+  assert.equal(again.status, 200, JSON.stringify(again.json));
+  assert.equal(sheet["RESULT LINKS"].length, 2, "one record per program and batch");
+
+  /* The same list, read-only, for the steps that come after: the names, the
+     two results apart, and the link they came from. */
+  const view = await post(m, { action: "results_view", program: "CBLP", batch: "10" });
+  assert.equal(view.status, 200, JSON.stringify(view.json));
+  assert.equal(view.json.total, 3);
+  assert.equal(view.json.passed, 2);
+  assert.equal(view.json.failed, 1);
+  assert.deepEqual(view.json.passers.map(x => x.email), ["castro.mpe@gmail.com", "abo.khatrisse@gmail.com"]);
+  assert.deepEqual(view.json.failures.map(x => x.email), ["joshuajosephpuno@gmail.com"]);
+  assert.equal(view.json.failures[0].grade, "65.00%");
+  assert.equal(view.json.passers[0].certNumber, "26CP10D00300");
+  assert.equal(view.json.link, link, "the link the results came from");
+  assert.ok(view.json.savedAt, "and when they were saved");
+});
+
+test("phase 3 and 4: the results of a batch are shown without writing anything", async () => {
+  const m = await withTab();
+  const before = JSON.stringify({ tab: sheet[TAB], links: sheet["RESULT LINKS"] || null });
+  const view = await post(m, { action: "results_view", program: "NCB", batch: "153" });
+  assert.equal(view.status, 200, JSON.stringify(view.json));
+  assert.equal(view.json.total, 3, "the three students of the batch");
+  assert.deepEqual(view.json.scopes.map(s => [s.program, s.batch]), [["NCB", "153"]], "the batches the tab can answer for");
+  assert.equal(JSON.stringify({ tab: sheet[TAB], links: sheet["RESULT LINKS"] || null }), before,
+    "reading the list writes nothing");
+});
+
 test("phase 2: a link does not duplicate a list that is already saved", async () => {
   const m = await withTab();
   const before = (sheet[TAB] || []).length;

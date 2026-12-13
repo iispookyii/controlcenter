@@ -21,8 +21,11 @@
         { action: "intake_save",  file: { filename, base64 }, program?, batch? }
         { action: "batch_generate", rows?, force?, limit? }     phase 1: titles and QR pictures
         { action: "batch_posters", file? | rows: [{ row, posterUrl }] }
-        { action: "results_check", file, mode?: "passers" | "all", program?, batch?, passing? }
-        { action: "results_save",  file, mode?: "passers" | "all", program?, batch?, passing? }
+        { action: "results_check", file, mode?: "passers" | "all", program?, batch?, passing? }   (API only: the screen uses the link)
+        { action: "results_save",  file, mode?: "passers" | "all", program?, batch?, passing? }   (API only: the screen uses the link)
+        { action: "results_link_check", link, program?, batch?, passing? }   reads the link, writes nothing
+        { action: "results_link_save",  link, mode?, program?, batch?, passing? }   writes, and keeps the link in RESULT LINKS
+        { action: "results_view", program?, batch? }   the list of a batch, read-only, for steps 3 and 4
         { action: "results_clear", rows?, program?, batch?, confirm: true }
         { action: "results_email_preview", rows?, program?, batch?, resend? }
         { action: "results_email_send", rows?, program?, batch?, resend?, limit?, confirm: true }
@@ -2303,6 +2306,7 @@ async function resultsCheck(body) {
 
 async function resultsSave(body, user, source) {
   const plan = await resultsPlan(body, true, source);
+  const scope = linkScope(plan.inScope, body);
   const at = nowText();
   const raw = [];
   for (const m of plan.toSave) {
@@ -2334,7 +2338,15 @@ async function resultsSave(body, user, source) {
     await writeCells({ raw, typed: [] }, intake.INTAKE_TAB);
     await appendLog(user, "RESULTS", `${saved} result(s) saved (${plan.mode}) from ${plan.file.name || "a file"}`);
   }
-  return resultsAnswer(plan, false, saved);
+  /* What the tab holds now, and where: the screen of Phase 3 and the lists of
+     Phase 4 read the same answer, and the link that made it is kept with it. */
+  return {
+    ...resultsAnswer(plan, false, saved),
+    scope: {
+      program: scope.program, batch: scope.batch,
+      total: plan.inScope.length, passed: plan.passed, failed: plan.failed
+    }
+  };
 }
 
 /* Takes the results of the chosen students back, so that another file can be
@@ -3814,10 +3826,17 @@ async function resultsLinkSave(body, user) {
   const seeded = await seedListFromSource(source, body, user);
   /* One save, after the list is in the tab: resultsPlan reads the tab it is
      about to write to, so seeding first is what makes the match see them. */
-  const answer = await resultsSave(body, user, source);
+  /* One plan for the save and for the record: the link is read once, and the
+     scope written down is the one the tab really holds, not the one guessed on
+     the screen — a student saved without a batch is a student no scope finds. */
+  const { scope, ...answer } = await resultsSave(body, user, source);
+  const record = await recordResultLink({
+    program: scope.program, batch: scope.batch, link: body.link,
+    students: (scope && scope.total) || 0, passed: (scope && scope.passed) || 0, failed: (scope && scope.failed) || 0
+  }, user);
   /* `seeded: null` says out loud that nothing was written before the results:
      the tab already had its students. */
-  return { ...answer, seeded: seeded || null };
+  return { ...answer, seeded: seeded || null, linkSaved: Boolean(record), scope };
 }
 
 /* The names of the link, written to the tab when the tab has nobody in it and
@@ -3861,6 +3880,142 @@ async function seedListFromSource(source, body, user) {
   return { saved: padded.length, skipped: merged.students.length - padded.length };
 }
 
+/* ---------- the record of a saved link, and the view of the results ---------- */
+
+/* A sheet of results is saved once and read many times: by the e-mails of
+   Phase 2, by the pages of Phase 3, and by the certificates of Phase 4. The
+   link the staff pasted is kept here, one row per program and batch, so the
+   later phases do not ask for the same link again. The tab lives in the
+   workbook management@actinst.com owns: nothing is shared with a link, and no
+   second file is made. */
+const RESULT_LINKS = "RESULT LINKS";
+const RESULT_LINKS_HEADERS = ["PROGRAM", "BATCH", "LINK", "SAVED AT", "SAVED BY", "STUDENTS", "PASSED", "FAILED"];
+
+async function ensureResultLinksTab() {
+  const last = lib.colLetter(RESULT_LINKS_HEADERS.length - 1);
+  const sheets = await via("sheets", "meta");
+  const found = sheets.map(s => s.properties || s).find(p => String(p.title) === RESULT_LINKS);
+  if (!found) {
+    try { await via("sheets", "add", RESULT_LINKS, 200, RESULT_LINKS_HEADERS.length); }
+    catch (e) {
+      if (!/already exists/i.test(String(e.googleMessage || ""))) throw sheetsError(e, `Creating the ${RESULT_LINKS} tab failed`);
+    }
+    await writeCells({ raw: [{ range: emailRange(RESULT_LINKS, `A1:${last}1`), values: [RESULT_LINKS_HEADERS] }], typed: [] }, RESULT_LINKS);
+    return { created: true };
+  }
+  return { created: false };
+}
+
+/* The records, newest last. A workbook without the tab has none. */
+async function readResultLinks() {
+  let rows;
+  try { rows = await via("sheets", "read", RESULT_LINKS, `A2:${lib.colLetter(RESULT_LINKS_HEADERS.length - 1)}`); }
+  catch (e) {
+    /* A workbook that has no record yet is a workbook of the first batch: the
+       tab is made by the first save, so there is nothing to read. */
+    if (e && (e.code === "missing_tab" || e.status === 400 && /Unable to parse range/i.test(String(e.googleMessage || "")))) return [];
+    throw sheetsError(e, `Reading the ${RESULT_LINKS} tab failed`, RESULT_LINKS);
+  }
+  return (rows || []).filter(r => r && r.some(Boolean)).map((r, i) => ({
+    sheetRow: i + 2,
+    program: lib.text(r[0]), batch: lib.text(r[1]), link: lib.text(r[2]),
+    savedAt: lib.text(r[3]), savedBy: lib.text(r[4]),
+    students: Number(r[5]) || 0, passed: Number(r[6]) || 0, failed: Number(r[7]) || 0
+  }));
+}
+
+const linkKey = (program, batch) => `${lib.normProgram(program)}|${lib.normBatch(batch)}`;
+
+/* One row per program and batch: a batch whose results are saved again keeps
+   one record, the newest, not a stack of links nobody can tell apart. */
+async function recordResultLink(info, user) {
+  const program = lib.text(info.program);
+  const batch = lib.text(info.batch);
+  if (!program && !batch) return null;
+  try {
+    await ensureResultLinksTab();
+    const rows = await readResultLinks();
+    const at = nowText();
+    const values = [[program, batch, lib.text(info.link), at, lib.text(user && user.email),
+      String(Number(info.students) || 0), String(Number(info.passed) || 0), String(Number(info.failed) || 0)]];
+    const last = lib.colLetter(RESULT_LINKS_HEADERS.length - 1);
+    const found = rows.find(r => linkKey(r.program, r.batch) === linkKey(program, batch));
+    if (found) {
+      await writeCells({ raw: [{ range: emailRange(RESULT_LINKS, `A${found.sheetRow}:${last}${found.sheetRow}`), values }], typed: [] }, RESULT_LINKS);
+    } else {
+      const row = await nextRowOf(RESULT_LINKS);
+      await growGrid(RESULT_LINKS, row);
+      await writeCells({ raw: [{ range: emailRange(RESULT_LINKS, `A${row}:${last}${row}`), values }], typed: [] }, RESULT_LINKS);
+    }
+    return { program, batch, link: lib.text(info.link), savedAt: at };
+  } catch (_) {
+    /* The results themselves are what matter: a record that could not be
+       written is reported, never thrown in front of a save that worked. */
+    return null;
+  }
+}
+
+/* The program and the batch the saved results really landed in. The screen
+   may know them, but a link that names its own batch is the truth. */
+function linkScope(rows, body) {
+  const programs = [...new Set((rows || []).map(r => lib.text(r.program)).filter(Boolean))];
+  const batches = [...new Set((rows || []).map(r => lib.text(r.batch)).filter(Boolean))];
+  return {
+    program: programs.length === 1 ? programs[0] : lib.text(body && body.program),
+    batch: batches.length === 1 ? batches[0] : lib.text(body && body.batch)
+  };
+}
+
+/* The result list of a batch, read-only: the same two answers as the screen
+   of Phase 2, for the pages of Phase 3 and the lists of Phase 4. Nothing is
+   written here, and the link that made them is shown with them. */
+async function resultsView(body) {
+  const tab = await readIntakeTab();
+  const links = await readResultLinks();
+  const linkOf = (program, batch) => {
+    const hit = links.find(l => linkKey(l.program, l.batch) === linkKey(program, batch));
+    return hit ? { link: hit.link, savedAt: hit.savedAt, savedBy: hit.savedBy } : null;
+  };
+  const rowsOf = (list) => list.map(row => ({
+    row: row.row,
+    fullName: row.displayName || row.fullName || "",
+    email: row.sourceEmail || "",
+    program: lib.text(row.program), batch: lib.text(row.batch),
+    result: intake.resultOf(row, intake.PASSING_GRADE),
+    grade: lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade),
+    certNumber: lib.text(row.certNumber)
+  }));
+  /* The batches the tab can answer for: every program and batch that has a
+     result, the recorded link beside it when there is one. */
+  const seen = new Map();
+  for (const row of tab.rows) {
+    const program = lib.text(row.program);
+    const batch = lib.text(row.batch);
+    if (!program && !batch) continue;
+    const key = linkKey(program, batch);
+    if (!seen.has(key)) seen.set(key, { program, batch, total: 0, passed: 0, failed: 0, unresulted: 0 });
+    const entry = seen.get(key);
+    entry.total += 1;
+    const result = intake.resultOf(row, intake.PASSING_GRADE);
+    if (result === "PASSED") entry.passed += 1;
+    else if (result === "FAILED") entry.failed += 1;
+    else entry.unresulted += 1;
+  }
+  const scopes = [...seen.values()].map(s => ({ ...s, ...(linkOf(s.program, s.batch) || {}) }))
+    .sort((a, b) => String(a.program).localeCompare(String(b.program)) || String(a.batch).localeCompare(String(b.batch)));
+  const inScope = scopeRows(tab.rows, body);
+  const passers = rowsOf(inScope.filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED"));
+  const failures = rowsOf(inScope.filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "FAILED"));
+  const wanted = linkScope(inScope, body);
+  const record = linkOf(wanted.program, wanted.batch);
+  return {
+    program: wanted.program, batch: wanted.batch,
+    total: inScope.length, passed: passers.length, failed: failures.length,
+    passers, failures, scopes,
+    link: record ? record.link : "", savedAt: record ? record.savedAt : "", savedBy: record ? record.savedBy : ""
+  };
+}
+
 const ACTIONS = {
   update_details: updateDetails,
   inspect_row: inspectRow,
@@ -3888,6 +4043,7 @@ const ACTIONS = {
   certificates_export: certificatesExport,
   results_link_check: resultsLinkCheck,
   results_link_save: resultsLinkSave,
+  results_view: resultsView,
   results_clear: resultsClear,
   results_email_preview: resultsEmailPreview,
   results_email_send: resultsEmailSend,
