@@ -2112,7 +2112,7 @@ async function recordBlanks(rows, note, user) {
        the note says why, and the day is today. */
     for (const a of again) {
       if (a.line.foundAt) {
-        raw.push({ range: blankRange(`A${a.line.row}:${lib.colLetter(intake.BLANK_HEADERS.length - 1)}${a.line.row}`), values: [a.values] });
+        raw.push({ range: blankRange(`A${a.line.line}:${lib.colLetter(intake.BLANK_HEADERS.length - 1)}${a.line.line}`), values: [a.values] });
       }
     }
     if (raw.length) {
@@ -2193,6 +2193,59 @@ async function postersSave(body, user) {
   return { saved: changed, rows, pageNeedsUpdate: shows, blanksSettled: settled };
 }
 
+/* A poster pasted straight from the NO POSTER tab: the person is found by the
+   line of THAT tab, never by a row number typed here — the ROW column of the
+   tab is the student's row in FOR POSTER, and it is a different number as soon
+   as the tab has a blank line in it. The link is written to the student's row
+   in the list, with the same four facts a scan would write (file id, name,
+   folder, status), and the wait of that person on the tab is settled.
+   The page is NOT written here: that is Update Blogger, which previews first. */
+async function postersLink(body, user) {
+  const line = Number(body.line);
+  if (!Number.isInteger(line) || line < 2) throw lib.fail("invalid_line", "Choose the student on the No poster list first.", 400);
+  const posterUrl = lib.text(body.posterUrl);
+  if (!posterUrl) throw lib.fail("no_link", "Paste the Google Drive link of the poster first.", 400);
+  if (!intake.driveFileId(posterUrl)) {
+    throw lib.fail("bad_link", "That is not a Google Drive link. Open the poster in Drive and copy the address; it looks like https://drive.google.com/file/d/…/view", 400);
+  }
+  const blanks = await ensureBlankTab();
+  const blank = blanks.rows.find(r => r.line === line);
+  if (!blank) throw lib.fail("invalid_line", "That line is no longer on the No poster tab. Press Read the list and try again.", 409);
+  const tab = await ensureIntakeTab(0);
+  /* One e-mail may sit on two rows of the list (two programs); the program of
+     the line decides which one, and a doubt is a question, never a guess. */
+  const same = tab.rows.filter(r => lib.normEmail(r.sourceEmail) === blank.email);
+  const found = same.filter(r => lib.normProgram(r.program) === lib.normProgram(blank.program));
+  if (!found.length) {
+    throw lib.fail("not_in_tab", `No row of the list has ${blank.emailText || blank.email} under ${blank.program}. Save the list again, or fix the e-mail on that line of the No poster tab.`, 409);
+  }
+  if (found.length > 1) throw lib.fail("ambiguous", `More than one row of the list has ${blank.emailText || blank.email} under ${blank.program}: set the poster from the list instead.`, 409);
+  const row = found[0];
+  const facts = await posterFacts(posterUrl);
+  if (facts.posterStatus !== "READY") {
+    throw lib.fail("link_not_found", "Drive did not accept that link: the file is not there, or it is in the trash. Open the poster in Drive and copy the address again.", 409);
+  }
+  await writeCells({ raw: intakeCells(tab.columns, row.row, { posterUrl, ...facts }), typed: [] }, intake.INTAKE_TAB);
+  await appendLog(user, "POSTERS", `poster link pasted on No poster line ${line} (${blank.fullName || blank.email})`);
+  const settled = await settleBlanks([{ email: blank.email, program: blank.program }], user);
+  /* What the page shows now: said plainly, because a saved link is not a
+     written page. A page that cannot be read is the run's problem, not this. */
+  let pageNeedsUpdate = false;
+  try {
+    const wb = await loadWorkbook();
+    const onPage = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(blank.email) && lib.normProgram(u.program) === lib.normProgram(blank.program));
+    if (onPage && lib.text(onPage.pageId)) {
+      const page = await getPage(lib.text(onPage.pageId));
+      pageNeedsUpdate = lib.readPageFields(page.content).photo !== lib.normalizePhoto(posterUrl, photoWidth()).url;
+    }
+  } catch (_) { /* the run says what it could not do */ }
+  return {
+    line, row: row.row, fullName: row.displayName || blank.student || "", email: row.sourceEmail,
+    posterUrl, posterFileName: facts.posterFileName, posterStatus: facts.posterStatus,
+    blanksSettled: settled, pageNeedsUpdate
+  };
+}
+
 /* FOUND AT on the standing list, for the people whose poster was just saved.
    Only a line that was waiting is touched: a line of another program with the
    same e-mail is a different wait, and its key says so. */
@@ -2209,7 +2262,7 @@ async function settleBlanks(rows, user) {
       const hit = want.get(blankKey(line));
       if (!hit) continue;
       raw.push({
-        range: blankRange(`H${line.row}:J${line.row}`),
+        range: blankRange(`H${line.line}:J${line.line}`),
         values: [[when, when, `poster saved${user && user.email ? ` by ${user.email}` : ""}`]]
       });
     }
@@ -2263,20 +2316,26 @@ async function ensureBlankTab() {
   }
   const rows = [];
   for (let i = 1; i < values.length; i++) {
-    const line = values[i] || [];
+    /* A sheet answers a blank line with an empty list, or not at all. */
+    const line = Array.isArray(values[i]) ? values[i] : [];
     const get = (header) => {
       const at = heads.indexOf(lib.normHeader(header));
       return at >= 0 ? lib.text(line[at]) : "";
     };
     const email = lib.normEmail(get("EMAIL"));
     if (!email) continue;
-    const row = { row: i + 1 };
+    /* line is the row of THIS tab, and the only number a write may use. It is
+       kept apart from `row`, which is the ROW column — the student's row in
+       FOR POSTER — because the two are different the moment the tab has a
+       blank line in it, and writing FOUND AT to the student's row would mark
+       somebody else's wait as over. */
+    const row = { line: i + 1, row: get("ROW") };
     for (const header of intake.BLANK_HEADERS) row[headerKeyOf(header)] = get(header);
     row.email = email;
     row.emailText = get("EMAIL");
     rows.push(row);
   }
-  return { rows, heads, created: false, nextRow: rows.length ? rows[rows.length - 1].row + 1 : 2 };
+  return { rows, heads, created: false, nextRow: rows.length ? rows[rows.length - 1].line + 1 : 2 };
 }
 
 /* "WHAT IS WRITTEN" → whatIsWritten, for the answers the screen reads. */
@@ -2321,7 +2380,11 @@ async function writeBlanks(tab, found, note, when) {
 async function posterBlanks() {
   const tab = await ensureBlankTab();
   const rows = tab.rows.map(r => ({
-    row: r.row,
+    /* line: where the person sits on THIS tab (what a write uses).
+       row: the student's row in FOR POSTER, from the ROW column — the intake
+       row a saved poster is written to. Never the other way round. */
+    line: r.line,
+    row: Number(r.row || 0) || null,
     email: r.email,
     fullName: r.student,
     program: r.program,
@@ -3062,6 +3125,14 @@ function findExistingPage(row, title, wb) {
   if (inUpdates.length === 1) return { pageId: String(inUpdates[0].pageId), from: "BLOG UPDATES (e-mail)", page: null };
   const byTitle = pages.filter(p => lib.normName(p.title) === lib.normName(title));
   if (byTitle.length === 1) return { pageId: String(byTitle[0].pageId), from: "FOR BLOGGER (title)", page: byTitle[0] };
+  /* A page made before the middle initial was printed once carries it twice
+     ("KHATRISSE JOY U. U. ABO, CBLP"). Its student is this one, and only one
+     page may exist: a second page for the same certificate is worse than an
+     old name, which the run corrects on the page itself. */
+  const sameButInitial = (value) => lib.normName(lib.text(value).replace(/(\b\p{L})\.\s+\1\./gu, "$1."));
+  const wanted = lib.normName(title);
+  const twin = pages.filter(p => sameButInitial(p.title) === wanted);
+  if (twin.length === 1) return { pageId: String(twin[0].pageId), from: "FOR BLOGGER (title, made before the fix)", page: twin[0] };
   return { pageId: "", from: "", page: null };
 }
 
@@ -4943,6 +5014,7 @@ const ACTIONS = {
   posters_scan: postersScan,
   posters_blanks: posterBlanks,
   posters_save: postersSave,
+  posters_link: postersLink,
   poster_decide: posterDecide,
   results_check: resultsCheck,
   results_save: resultsSave,

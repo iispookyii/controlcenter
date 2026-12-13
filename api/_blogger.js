@@ -431,6 +431,26 @@ function fileBase(name) {
 const NO_POST = /(?:^|\s)(?:(?:DONT|DON T|DO NOT|NEVER)\s+POST(?:ING)?|NOT\s+FOR\s+POST(?:ING)?|HINDI\s+(?:I)?POST)(?:\s|$)/;
 const noPostFile = (name) => NO_POST.test(fileBase(name));
 
+/* Two files that write one student's name differently only by a middle
+   initial: "ABO KHATRISSE JOY U" and "ABO KHATRISSE JOY". The posters of a
+   batch are exported by hand, so one export carries the initial and the next
+   one does not; that is one student re-uploaded, not two people. A name that
+   really differs (a second given name, another surname) is not this, and
+   stays a question for the staff. */
+function initialOnly(one, other) {
+  const a = normName(String(one || "")).split(" ").filter(Boolean);
+  const b = normName(String(other || "")).split(" ").filter(Boolean);
+  /* A surname alone ("ABO") is never folded onto "ABO U": a single word is
+     not enough to say whose picture it is. */
+  if (a.length < 2 || a.length >= b.length) return false;
+  if (a.some((token, i) => token !== b[i])) return false;
+  return b.slice(a.length).every(token => /^[A-Z]{1,2}$/.test(token));
+}
+
+/* One student written with an initial missing ("ABO KHATRISSE JOY U" and
+   "ABO KHATRISSE JOY"): the same file name, one export later. */
+const sameNameButInitial = (x, y) => initialOnly(x, y) || initialOnly(y, x);
+
 /* Pairs the pictures of a Drive folder with the rows of BLOG UPDATES.
    A file matches a row when its name is one of the row's candidate names
    (how: "exact") or when one name contains the other and the shorter one is
@@ -453,6 +473,31 @@ function matchPhotos(rows, files) {
   }));
   const skippedFiles = all.filter(f => f.id && f.flat && noPostFile(f.name));
   const list = all.filter(f => f.id && f.flat && !noPostFile(f.name));
+  /* The copies of one student, by name: the same name twice, or the same name
+     with an initial that one export kept and the other dropped. The newest
+     copy is the picture that counts, whatever folder it sits in — a batch
+     folder inside the program folder is normal, and the older batch must not
+     win because it happens to be listed first. */
+  const groups = [];
+  for (const file of list.slice().sort((a, b) => b.at - a.at || String(b.id).localeCompare(String(a.id)))) {
+    let group = groups.find(g => g.flat === file.flat || sameNameButInitial(g.key, file.key));
+    if (!group) { group = { flat: file.flat, key: file.key, files: [] }; groups.push(group); }
+    group.files.push(file);
+  }
+  const newestByFile = new Map();
+  const replaced = [];
+  for (const group of groups) {
+    if (group.files.length < 2) continue;
+    /* Within a group the files are already newest first. */
+    for (const older of group.files.slice(1)) {
+      replaced.push({ ...older, replacedBy: group.files[0] });
+      newestByFile.set(older.id, group.files[0]);
+    }
+  }
+  /* An older copy answers as its newest copy: the file that reaches the row is
+     the one that will be published, and how it was found — by the exact name
+     or by a name inside the file name — is still the answer of that copy. */
+  const newestOf = (file) => newestByFile.get(file.id) || file;
   const exact = new Map();      // candidate key -> files
   for (const file of list) {
     if (!exact.has(file.flat)) exact.set(file.flat, []);
@@ -462,8 +507,15 @@ function matchPhotos(rows, files) {
   for (const row of rows || []) {
     const candidates = photoCandidates(row);
     const found = new Map();
+    const add = (file, how) => {
+      const newest = newestOf(file);
+      const seen = found.get(newest.id);
+      /* An exact name is worth more than a name inside a file name, whichever
+         copy carried it. */
+      if (!seen || (how === "exact" && seen.how !== "exact")) found.set(newest.id, { file: newest, how });
+    };
     for (const key of candidates) {
-      for (const file of exact.get(key) || []) found.set(file.id, { file, how: "exact" });
+      for (const file of exact.get(key) || []) add(file, "exact");
     }
     if (!found.size) {
       /* Only a name long enough to mean one person may pair by containment:
@@ -471,9 +523,9 @@ function matchPhotos(rows, files) {
       for (const file of list) {
         for (const key of candidates) {
           if (file.flat.includes(key)) {
-            if (key.length >= 8) { found.set(file.id, { file, how: "contains" }); break; }
+            if (key.length >= 8) { add(file, "contains"); break; }
           } else if (file.flat.length >= 8 && key.includes(file.flat)) {
-            found.set(file.id, { file, how: "contains" }); break;
+            add(file, "contains"); break;
           }
         }
       }
@@ -487,19 +539,6 @@ function matchPhotos(rows, files) {
       fileRows.get(hit.file.id).push(row);
     }
   }
-  /* The same name twice is one person uploaded twice, not two people: the
-     newest copy stands for the others and the rest are listed as replaced. */
-  const byFlat = new Map();
-  for (const file of list) {
-    if (!byFlat.has(file.flat)) byFlat.set(file.flat, []);
-    byFlat.get(file.flat).push(file);
-  }
-  const replaced = [];
-  for (const group of byFlat.values()) {
-    if (group.length < 2) continue;
-    const sorted = group.slice().sort((a, b) => b.at - a.at || String(b.id).localeCompare(String(a.id)));
-    for (const older of sorted.slice(1)) replaced.push({ ...older, replacedBy: sorted[0] });
-  }
   const matches = [];
   const ambiguous = [];
   const claimed = new Set();
@@ -508,21 +547,16 @@ function matchPhotos(rows, files) {
     const hits = claims.get(row) || [];
     if (!hits.length) { rowsWithoutFile.push(row); continue; }
     for (const hit of hits) claimed.add(hit.file.id);
-    /* Only one of the files must be left once the same name has been folded
-       into its newest copy; a name that still fits two students stays a
-       question for the staff. */
-    const live = hits.filter(h => !replaced.some(r => r.id === h.file.id));
+    /* Two different names that both fit one student stay a question for the
+       staff; a name that was only written with an initial less has already
+       been folded into its newest copy above. */
     const seen = new Map();
-    for (const hit of live) if (!seen.has(hit.file.flat)) seen.set(hit.file.flat, hit);
+    for (const hit of hits) if (!seen.has(hit.file.flat)) seen.set(hit.file.flat, hit);
     const one = Array.from(seen.values());
     if (one.length === 1 && fileRows.get(one[0].file.id).length === 1) {
       matches.push({ row, file: one[0].file, how: one[0].how });
-    } else if (one.length) {
-      ambiguous.push({ row, files: one.map(h => h.file) });
     } else {
-      /* only the copies of a replaced name, and they are all the same person */
-      const older = hits.find(h => replaced.some(r => r.id === h.file.id));
-      matches.push({ row, file: older.file, how: older.how });
+      ambiguous.push({ row, files: one.map(h => h.file) });
     }
   }
   // files that fit nobody: the ones in a doubtful pair are listed with it
@@ -1248,6 +1282,7 @@ module.exports = {
   fileBase,
   noPostFile,
   matchPhotos,
+  sameNameButInitial,
   missingKeys,
   previewFields,
   toDate,

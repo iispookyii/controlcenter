@@ -214,6 +214,37 @@ test("the name of a poster: FIRST NAME M. LAST NAME, without a middle name that 
   assert.equal(intake.fullNameOf({ firstName: "Liny", middleName: "none", lastName: "Ysita" }), "Liny Ysita");
 });
 
+test("the name of a poster: a middle initial already in the first name is not printed twice", () => {
+  /* The CBLP 10 roster writes "Khatrisse Joy U." in FIRST NAME and "Untalan"
+     in MIDDLE NAME: the poster of the batch reads "KHATRISSE JOY U. ABO", and
+     so must the page. It printed "U. U." on 19 pages of that batch. */
+  assert.equal(intake.displayName({ firstName: "Khatrisse Joy U.", middleName: "Untalan", lastName: "Abo" }),
+    "KHATRISSE JOY U. ABO");
+  assert.equal(intake.displayName({ firstName: "Joana Marie O.", middleName: "Ocampo", lastName: "Mirabueno" }),
+    "JOANA MARIE O. MIRABUENO");
+  assert.equal(intake.displayName({ firstName: "Aldrich\tA.", middleName: "Agrisola", lastName: "Acabado" }),
+    "ALDRICH A. ACABADO");
+  assert.equal(intake.displayName({ firstName: "Renz Marco \tR.", middleName: "Ramos", lastName: "Vister" }),
+    "RENZ MARCO R. VISTER", "the spaces around the initial are not printed");
+  /* A different middle name is still printed, and its own initial is used. */
+  assert.equal(intake.displayName({ firstName: "Khatrisse Joy U.", middleName: "Oclarit", lastName: "Abo" }),
+    "KHATRISSE JOY U. O. ABO");
+});
+
+test("the name of a poster: a surname typed into the first name is printed once", () => {
+  /* The live page of this passer reads "MA. SANTINA M. ABRAHAM"; the roster
+     carries the surname in the first-name box as well ("Ma. Santina Malayas"),
+     and the poster of the batch leaves the middle initial out altogether. */
+  assert.equal(intake.displayName({ firstName: "Ma. Santina Malayas", middleName: "Malayas", lastName: "Abraham" }),
+    "MA. SANTINA M. ABRAHAM");
+  assert.equal(intake.displayName({ firstName: "Ma. Santina Abraham", middleName: "Malayas", lastName: "Abraham" }),
+    "MA. SANTINA M. ABRAHAM");
+  /* A first name that really is two words keeps both: only a repeated word of
+     a name long enough to spare it is dropped. */
+  assert.equal(intake.displayName({ firstName: "Anna Marie", middleName: "Marie", lastName: "Smith" }),
+    "ANNA MARIE M. SMITH");
+});
+
 test("a Drive link or a Sheets link gives its id", () => {
   assert.equal(intake.driveFileId("https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP"), "1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
   assert.equal(intake.driveFileId("https://drive.google.com/file/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm/view?usp=sharing"), "1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm");

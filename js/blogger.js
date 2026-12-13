@@ -912,6 +912,24 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm" data-act="poster-row" data-row="' + s.row + '"' + disabled() + ">Save</button></div></td>";
   }
 
+  /* The box on a waiting line of the No poster tab: the poster is found in
+     Drive, its link is pasted here, and Save writes it to that student's row of
+     the list. The line of the tab is what is sent — never the ROW column, which
+     is the student's row in FOR POSTER and is a different number as soon as the
+     tab has a blank line in it. Saving a link does not change the page. */
+  function blankLinkCell(r) {
+    var saved = state.blankSaved && state.blankSaved[r.line];
+    if (saved) {
+      return "<td>" + (saved.posterUrl ? link(saved.posterUrl, saved.posterFileName || "poster") : "") +
+        ' <span class="badge badge-success">saved</span>' +
+        '<div class="bl-sub">press <strong>Update Blogger</strong> (Preview first) to put it on the page</div></td>';
+    }
+    return "<td>" +
+      '<div class="bl-inline"><input class="bl-input bl-wide" id="blBlank' + r.line + '" value="" placeholder="Paste the Drive link of the poster">' +
+      '<button class="btn-sm" data-act="blank-link" data-line="' + r.line + '"' + disabled() + ">Save</button></div>" +
+      '<div class="bl-sub">the page changes only after <strong>Update Blogger</strong></div></td>';
+  }
+
   /* ----- step 2: results and e-mail ----- */
 
   function resultsView(r) {
@@ -1717,7 +1735,7 @@ var ACTIBlogger = (function (global) {
       "<strong>No poster</strong> above.</p>" +
       helpMore("How a poster is found, and who is named when it is not", [
         "<code>CASTRO.png</code>, <code>MABELLE.png</code> and <code>CASTRO MABELLE.png</code> all find Mabelle Princess Castro.",
-        "A poster uploaded again is the newer file of that name.",
+        "A poster uploaded again is the newer file of that name — even one batch folder down, and even when the newer export leaves a middle initial out.",
         "The 2x2 picture is used for a passer without a poster, and the scan names who they are."
       ]) +
       '<div class="bl-row">' +
@@ -1762,14 +1780,14 @@ var ACTIBlogger = (function (global) {
       '<span class="bl-muted">in the <code>' + esc(list.tab || "NO POSTER") + "</code> tab</span></div>";
     var table = function (list_, withFound) {
       return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program / batch</th>' +
-        "<th>What is written</th><th>Name the file</th>" + (withFound ? "<th>Found</th>" : "") + "</tr></thead><tbody>" +
+        "<th>What is written</th><th>Name the file</th>" + (withFound ? "<th>Found</th>" : "<th>Poster</th>") + "</tr></thead><tbody>" +
         list_.map(function (r) {
           return "<tr><td><div class=\"bl-main\">" + esc(r.fullName) + '</div><div class="bl-sub">' + esc(r.email) + "</div></td>" +
             "<td>" + esc(r.program || "—") + '<div class="bl-sub">' + esc(r.batch ? "Batch " + r.batch : "") + "</div></td>" +
             "<td>" + esc(r.whatIsWritten || "—") +
             (r.note ? '<div class="bl-sub">' + esc(r.note) + "</div>" : "") + "</td>" +
             '<td><div class="bl-inline">' + (r.lookedFor || []).map(function (k) { return "<code>" + esc(k) + "</code>"; }).join(" · ") + "</div></td>" +
-            (withFound ? "<td>" + esc(r.foundOn || "") + "</td>" : "") + "</tr>";
+            (withFound ? "<td>" + esc(r.foundOn || "") + "</td>" : blankLinkCell(r)) + "</tr>";
         }).join("") + "</tbody></table></div>";
     };
     var scopes = (list.scopes || []).map(function (sc) {
@@ -1778,7 +1796,8 @@ var ACTIBlogger = (function (global) {
     }).join("");
     return head + '<p class="hint">Every passer whose picture was not updated: the ones a <strong>Scan the folder</strong> did not find a file for, ' +
       "and the ones <strong>Update Blogger</strong> had to give the 2x2 picture. It is the <code>" + esc(list.tab || "NO POSTER") +
-      "</code> tab of the workbook, written by the work itself — nothing is typed here.</p>" +
+      "</code> tab of the workbook, written by the work itself. When a poster turns up in Drive, paste its link on its line and press " +
+      "<strong>Save</strong> — then run <strong>Update Blogger</strong> (Preview first), because saving a link does not change a page.</p>" +
       summary +
       (waiting.length
         ? '<div class="bl-subhead"><h4>Still waiting (' + waiting.length + ")</h4></div>" + table(waiting, false)
@@ -1832,8 +1851,8 @@ var ACTIBlogger = (function (global) {
         }).join("") + "</tbody></table></div>";
     }
     if ((r.replaced || []).length) {
-      out += '<p class="hint" style="margin-top:10px;">Uploaded again: the newer file of the same name is the poster that will be used.</p>' +
-        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>The older file</th><th>Used instead</th><th>When</th></tr></thead><tbody>' +
+      out += '<p class="hint" style="margin-top:10px;">Uploaded again: the newer file of that name is the poster that will be used — even when the newer export spells one middle initial less, and even when it sits in another batch folder.</p>' +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Not used</th><th>Used instead</th><th>When</th></tr></thead><tbody>' +
         r.replaced.map(function (f) {
           return "<tr><td>" + esc(f.fileName) + "</td><td>" + esc(f.replacedBy.fileName) + "</td><td>" + esc(shortTime(f.replacedBy.modifiedTime)) + "</td></tr>";
         }).join("") + "</tbody></table></div>";
@@ -2503,6 +2522,35 @@ var ACTIBlogger = (function (global) {
         return null;
       }
       return call({ action: "batch_posters", rows: [{ row: row, posterUrl: posterUrl }] }, { into: "posters", toast: "The poster link was saved." }).then(afterIntake);
+    },
+    /* Save on a waiting line of the No poster tab. The line of the tab is sent,
+       so the answer names the student that line holds — a link can never land
+       on a neighbor because a line was blank. The list is read again, because
+       the line has just stopped waiting. */
+    "blank-link": function (el) {
+      var line = Number(el.getAttribute("data-line"));
+      var posterUrl = val("blBlank" + line).trim();
+      if (!posterUrl) {
+        state.notice = { text: "Paste the Google Drive link of the poster first.", error: true };
+        paint();
+        return null;
+      }
+      return call({ action: "posters_link", line: line, posterUrl: posterUrl }, { toast: "The poster was saved." })
+        .then(function (res) {
+          /* A failed call answers null and has already put the reason on the
+             screen; nothing was written, so nothing is claimed here. */
+          if (!res) return null;
+          state.blankSaved = state.blankSaved || {};
+          state.blankSaved[line] = { posterUrl: (res && res.posterUrl) || posterUrl, posterFileName: (res && res.posterFileName) || "" };
+          var savedText = (res.fullName ? res.fullName : "That student") + ": the poster is saved. " +
+            "The page still shows the old picture — press Update Blogger (Preview first) to put this one on it.";
+          return call({ action: "posters_blanks" }, { into: "posterBlanks", quiet: true }).then(function () {
+            /* The notice survives the re-read; the quiet call clears it. */
+            state.notice = { text: savedText };
+            paint();
+            return res;
+          });
+        });
     },
     /* Clearing takes back the batch that was just saved or shown. The scope is
        never typed here: it is the one the save came back with. */

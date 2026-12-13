@@ -1722,7 +1722,8 @@ test("New Batch step 3: the posters are found in a Drive folder by the names of 
   assert.match(html, /Their page uses the 2x2 picture/);
   assert.match(html, /NO BODY/);
   /* The re-upload is explained, not silently chosen. */
-  assert.match(html, /Uploaded again: the newer file of the same name/);
+  assert.match(html, /Uploaded again: the newer file of that name/);
+  assert.match(html, /even when the newer export spells one middle initial less/);
   assert.match(html, /replaced by a newer upload/);
   /* A doubtful pair is a question, never a guess. */
   assert.match(html, /These files fit more than one student/);
@@ -2443,4 +2444,105 @@ test("New Batch step 3: every field the run would write is on the screen, not on
 
   /* Reading the values never runs an update. */
   assert.ok(!t.calls.some(c => c.action === "blogger_run"));
+});
+
+
+test("No poster: the link of a missing poster is pasted on its line and saved from there", async () => {
+  /* The point of the screen: the staff has just found the poster in Drive, and
+     should not have to leave the list to type it somewhere else. Save sends the
+     LINE of this tab, so a blank line above can never move the link to another
+     student, and the notice says the page is not written yet. */
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "posters_blanks") {
+      return {
+        ok: true, tab: "NO POSTER", waitingCount: 2, foundCount: 0, programs: 1,
+        rows: [
+          { line: 3, row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+            whatIsWritten: "the 2x2 picture", note: "", lookedFor: ["CASTRO, MABELLE PRINCESS"], waiting: true },
+          { line: 6, row: 3, email: "donanrosemay@gmail.com", fullName: "ROSE MAY DONAN", program: "NCB", batch: "153",
+            whatIsWritten: "no page yet", note: "", lookedFor: ["DONAN, ROSE MAY"], waiting: true }
+        ],
+        waiting: [
+          { line: 3, row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+            whatIsWritten: "the 2x2 picture", note: "", lookedFor: ["CASTRO, MABELLE PRINCESS"], waiting: true },
+          { line: 6, row: 3, email: "donanrosemay@gmail.com", fullName: "ROSE MAY DONAN", program: "NCB", batch: "153",
+            whatIsWritten: "no page yet", note: "", lookedFor: ["DONAN, ROSE MAY"], waiting: true }
+        ],
+        scopes: [{ program: "CBLP", batch: "10", waiting: 1, found: 0 }]
+      };
+    }
+    if (p.action === "posters_link") {
+      return { ok: true, line: p.line, row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com",
+        posterUrl: p.posterUrl, posterFileName: "CASTRO, MABELLE PRINCESS.jpg", posterStatus: "READY",
+        blanksSettled: 1, pageNeedsUpdate: true };
+    }
+    return null;
+  } });
+  await phase(t, 3);
+  t.click({ "data-act": "phase3-pane", "data-pane": "missing" });
+  await settle();
+
+  /* Every waiting line has a box and a Save, and the box says plainly that the
+     page is not this. */
+  let html = t.root.innerHTML;
+  assert.match(html, /id="blBlank3"/);
+  assert.match(html, /id="blBlank6"/);
+  assert.match(html, /data-act="blank-link" data-line="3"/);
+  assert.match(html, /data-act="blank-link" data-line="6"/);
+  assert.match(html, /the page changes only after <strong>Update Blogger<\/strong>/);
+
+  /* Nothing typed: the press asks for the link and sends nothing. */
+  t.node("blBlank3").value = "";
+  t.click({ "data-act": "blank-link", "data-line": "3" });
+  await settle();
+  assert.equal(t.calls.filter(c => c.action === "posters_link").length, 0, "nothing is sent without a link");
+  assert.match(t.root.innerHTML, /Paste the Google Drive link of the poster first/);
+
+  /* A link on the second line: the LINE is sent, not the ROW column. */
+  const url = "https://drive.google.com/file/d/1CastroPoster00000000000/view";
+  t.node("blBlank6").value = url;
+  t.click({ "data-act": "blank-link", "data-line": "6" });
+  await idle(t);
+  const sent = t.calls.filter(c => c.action === "posters_link");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].line, 6, "the line of the tab is what is sent");
+  assert.equal(sent[0].posterUrl, url);
+  assert.equal(sent[0].row, undefined, "the student's row is never typed by the screen");
+
+  /* The notice names the student and says the page waits for Update Blogger. */
+  html = t.root.innerHTML;
+  assert.match(html, /MABELLE PRINCESS CASTRO: the poster is saved/);
+  assert.match(html, /press Update Blogger \(Preview first\) to put this one on it/);
+  /* The list was read again, so the line that was just saved is not waiting. */
+  assert.ok(t.calls.filter(c => c.action === "posters_blanks").length >= 2);
+  /* And the saved line shows what was saved instead of an empty box. */
+  assert.match(html, /CASTRO, MABELLE PRINCESS\.jpg/);
+  assert.match(html, /press <strong>Update Blogger<\/strong> \(Preview first\) to put it on the page/);
+});
+
+test("No poster: a link Drive refuses leaves the box as it was and says why", async () => {
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "posters_blanks") {
+      return {
+        ok: true, tab: "NO POSTER", waitingCount: 1, foundCount: 0, programs: 1,
+        rows: [{ line: 6, row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+          whatIsWritten: "the 2x2 picture", note: "", lookedFor: ["CASTRO"], waiting: true }],
+        waiting: [{ line: 6, row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+          whatIsWritten: "the 2x2 picture", note: "", lookedFor: ["CASTRO"], waiting: true }],
+        scopes: []
+      };
+    }
+    if (p.action === "posters_link") return new Error("Drive did not accept that link: the file is not there, or it is in the trash.");
+    return null;
+  } });
+  await phase(t, 3);
+  t.click({ "data-act": "phase3-pane", "data-pane": "missing" });
+  await settle();
+  t.node("blBlank6").value = "https://drive.google.com/file/d/1NoSuchFileAtAll0000000/view";
+  t.click({ "data-act": "blank-link", "data-line": "6" });
+  await idle(t);
+  const html = t.root.innerHTML;
+  assert.match(html, /Drive did not accept that link/);
+  assert.doesNotMatch(html, /the poster is saved/, "a refused link is never called saved");
+  assert.doesNotMatch(html, /badge badge-success">saved/, "the line is not marked saved");
 });

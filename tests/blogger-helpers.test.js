@@ -568,3 +568,78 @@ test("photos: a re-upload is one option, two different names are still a questio
   assert.deepEqual(m.ambiguous[0].files.map(f => f.id).sort(), ["a2", "a3"], "the older copy of the same name is not offered twice");
   assert.deepEqual(m.replaced.map(f => [f.id, f.replacedBy.id]), [["a1", "a2"]]);
 });
+
+/* ---------- the incident of 2026-12-13: one folder, two batches ----------
+
+   The scan of a program folder walks the batch folders inside it. The copy of
+   a poster that an older batch kept must not answer for the student when the
+   newer export sits one folder down: the newest upload is the picture, and
+   its name may have kept one initial more than the next export did. */
+
+test("photos: an older batch copy never wins over the newer export, initial or not", () => {
+  const rows = [
+    { row: 2, fullName: "KHATRISSE JOY U. ABO", lastName: "ABO" },
+    { row: 20, fullName: "JOANA MARIE O. MIRABUENO", lastName: "MIRABUENO" }
+  ];
+  /* Exactly the files of Drive: CBLP BATCH 09 (Oct 22) spells the middle
+     initial the way the roster does; BATCH 10 (Dec 4) leaves it out. */
+  const files = [
+    { id: "b09abo", name: "ABO, KHATRISSE JOY U..jpg", folder: "CBLP BATCH 09", modifiedTime: "2026-10-22T11:56:12.199Z" },
+    { id: "b10abo", name: "ABO, KHATRISSE JOY.jpg", folder: "BATCH 10", modifiedTime: "2026-12-04T08:36:44.985Z" },
+    { id: "b09mira", name: "MIRABUENO, JOANA MARIE O..jpg", folder: "CBLP BATCH 09", modifiedTime: "2026-10-22T11:58:57.822Z" },
+    { id: "b10mira", name: "MIRABUENO, JOANA MARIE.jpg", folder: "BATCH 10", modifiedTime: "2026-12-04T08:36:45.778Z" }
+  ];
+  const m = lib.matchPhotos(rows, files);
+  assert.deepEqual(m.matches.map(x => [x.row.row, x.file.id]), [[2, "b10abo"], [20, "b10mira"]]);
+  assert.deepEqual(m.ambiguous, [], "one student, one poster: no question to answer");
+  /* Both older copies are reported, with the file that stands for them. */
+  assert.deepEqual(m.replaced.map(f => [f.id, f.replacedBy.id]).sort(),
+    [["b09abo", "b10abo"], ["b09mira", "b10mira"]]);
+  /* Nothing is left over: the newer file answered for its student. */
+  assert.deepEqual(m.unmatchedFiles.map(f => f.id).sort(), ["b09abo", "b09mira"]);
+});
+
+test("photos: the newest export is the answer even when the older file is listed first", () => {
+  const rows = [{ row: 2, fullName: "KHATRISSE JOY U. ABO", lastName: "ABO" }];
+  const files = [
+    { id: "old", name: "ABO, KHATRISSE JOY U..jpg", modifiedTime: "2026-10-22T11:56:12.199Z" },
+    { id: "new", name: "ABO KHATRISSE JOY.jpg", modifiedTime: "2026-12-04T08:36:44.985Z" }
+  ];
+  const m = lib.matchPhotos(rows, files);
+  assert.deepEqual(m.matches.map(x => [x.row.row, x.file.id]), [[2, "new"]]);
+  assert.deepEqual(m.replaced.map(f => [f.id, f.replacedBy.id]), [["old", "new"]]);
+});
+
+test("photos: a name that differs by a whole given name is not folded away", () => {
+  /* "ABO KHATRISSE" and "ABO KHATRISSE JOY" are not one export of the other:
+     a whole word was added, so nothing is called a re-upload of it. */
+  const rows = [{ row: 2, fullName: "KHATRISSE JOY U. ABO", lastName: "ABO" }];
+  const files = [
+    { id: "short", name: "ABO, KHATRISSE.jpg", modifiedTime: "2026-12-01T09:00:00.000Z" },
+    { id: "long", name: "ABO, KHATRISSE JOY.jpg", modifiedTime: "2026-12-04T09:00:00.000Z" }
+  ];
+  const m = lib.matchPhotos(rows, files);
+  assert.deepEqual(m.replaced, [], "one is not called the older copy of the other");
+  assert.equal(m.unmatchedFiles.map(f => f.id).includes("long"), true, "the other file is listed apart");
+});
+
+test("photos: a re-upload without an initial is one person, not two", () => {
+  const rows = [{ row: 2, fullName: "JOANA MARIE O. MIRABUENO", lastName: "MIRABUENO" }];
+  const files = [
+    { id: "with", name: "MIRABUENO, JOANA MARIE O..jpg", modifiedTime: "2026-10-22T11:58:57.822Z" },
+    { id: "without", name: "MIRABUENO, JOANA MARIE.jpg", modifiedTime: "2026-12-04T08:36:45.778Z" }
+  ];
+  const m = lib.matchPhotos(rows, files);
+  assert.deepEqual(m.matches.map(x => [x.row.row, x.file.id]), [[2, "without"]]);
+  assert.deepEqual(m.replaced.map(f => [f.id, f.replacedBy.id]), [["with", "without"]]);
+});
+
+test("photos: a surname on its own is never folded onto a name with initials", () => {
+  /* "ABO" could be anyone called Abo; it is not the same student as "ABO U"
+     and must not be the file that answers for her. */
+  assert.equal(lib.sameNameButInitial("ABO", "ABO U"), false);
+  assert.equal(lib.sameNameButInitial("ABO KHATRISSE JOY", "ABO KHATRISSE JOY U"), true);
+  assert.equal(lib.sameNameButInitial("ABO KHATRISSE JOY U", "ABO KHATRISSE JOY"), true);
+  assert.equal(lib.sameNameButInitial("ABO KHATRISSE", "ABO KHATRISSE JOY"), false);
+  assert.equal(lib.sameNameButInitial("ABO KHATRISSE JOY", "ABO KHATRISSE JOY M"), true, "a trailing middle initial is the same person");
+});
