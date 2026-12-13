@@ -160,6 +160,7 @@ var ACTIBlogger = (function (global) {
     phaseThreePane: "work",
     bloggerDeleteFailed: false,
     bloggerPublish: false,
+    bloggerSavedPhotoOverride: false,
     connection: null,       // the last connection_check answer
     emails: null,           // the e-mail template, the programs and the institutes
     emailsLoading: false,
@@ -2266,6 +2267,9 @@ var ACTIBlogger = (function (global) {
      been read, so nothing on the screen looks like an update that is already
      waiting to happen. Ticking either one asks for the preview again. */
   function afterPreviewRow() {
+    if (state.bloggerSavedPhotoOverride) {
+      return '<p class="hint">This saved-photo override is update-only: publishing and deleting are disabled for this CBLP Batch 10 run.</p>';
+    }
     return '<div class="bl-btnrow">' +
       '<span class="bl-btnrow-label">Publishing</span>' +
       '<button class="btn-sm quiet" data-act="blogger-publish"' + disabled() + ">Publish the drafts</button>" +
@@ -2277,6 +2281,12 @@ var ACTIBlogger = (function (global) {
       '<label class="bl-check"><input type="checkbox" data-change="blogger-delete"' + (state.bloggerDeleteFailed ? " checked" : "") + "> delete the page of a student who failed</label>" +
       '<label class="bl-check"><input type="checkbox" data-change="blogger-publish"' + (state.bloggerPublish ? " checked" : "") + "> publish the new pages right away</label>" +
       "</div>";
+  }
+
+  function bloggerSavedPhotoPayload() {
+    return state.bloggerSavedPhotoOverride
+      ? { program: "CBLP", batch: "10", savedPhotoOverride: true, deleteFailed: false, publish: false }
+      : { deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish };
   }
 
   function bloggerCard() {
@@ -2298,6 +2308,9 @@ var ACTIBlogger = (function (global) {
       '<div class="card-body"><p class="hint"><strong>Preview</strong> first: it reads the pages, says what would change and how many, and changes nothing. ' +
       "<strong>Update Blogger</strong> then writes the grade, the number, the password, the picture and the dates. " +
       (state.bloggerPreviewStale ? "<strong>Update Blogger is waiting for a Preview.</strong>" : "The Preview above is the list this run writes.") + "</p>" +
+      '<label class="bl-check bl-photo-override"><input type="checkbox" data-change="blogger-saved-photo-override"' +
+      (state.bloggerSavedPhotoOverride ? " checked" : "") + '> CBLP Batch 10 only: override existing page pictures with the saved workbook 2×2 photo, even when a poster is saved. This will not create, publish or delete pages.</label>' +
+      (state.bloggerSavedPhotoOverride ? '<p class="hint bl-photo-override-note">The preview and update are limited to existing CBLP Batch 10 pages. Rows without a saved Drive photo are left unchanged. Check the picture list in Preview before confirming.</p>' : "") +
       /* The screen opens on what the preview says, not on a row of controls
          that belong to the run: a tick above a disabled button is a question
          that looks answerable before the list it belongs to has been read. */
@@ -3279,7 +3292,7 @@ var ACTIBlogger = (function (global) {
     },
     "blogger-preview": function () {
       state.bloggerPreviewStale = false;
-      return call({ action: "blogger_preview", deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish }, { into: "blogger", toast: "Preview ready. Nothing was changed." }).then(function (res) {
+      return call({ action: "blogger_preview", ...bloggerSavedPhotoPayload() }, { into: "blogger", toast: "Preview ready. Nothing was changed." }).then(function (res) {
         if (res) state.bloggerPreviewStale = false;
         return res;
       });
@@ -3291,14 +3304,17 @@ var ACTIBlogger = (function (global) {
         return null;
       }
       var c = state.blogger && state.blogger.counts;
-      var what = c.create + " page(s) created, " + c.update + " updated" + (c.delete ? ", " + c.delete + " deleted" : "");
+      var what = state.bloggerSavedPhotoOverride
+        ? "override saved photos on " + (c.update || 0) + " existing CBLP Batch 10 page(s)"
+        : c.create + " page(s) created, " + c.update + " updated" + (c.delete ? ", " + c.delete + " deleted" : "");
       /* Publishing is asked about on its own, in its own words, because it is
-         the only part of the run that the public sees. */
-      var goesLive = state.bloggerPublish
+         the only part of the run that the public sees. Saved-photo override is
+         explicitly a scoped content refresh: it cannot publish or delete. */
+      var goesLive = !state.bloggerSavedPhotoOverride && state.bloggerPublish
         ? " " + ((c && (c.create + c.update)) || "The") + " page(s) go live."
         : " Nothing is published.";
       if (!ask("Update Blogger: " + what + "?" + goesLive)) return null;
-      return runLoop("blogger_run", { deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish, confirm: true }, "blogger", true, function (r) {
+      return runLoop("blogger_run", { ...bloggerSavedPhotoPayload(), confirm: true }, "blogger", true, function (r) {
         var s = r.summary || {};
         /* The run has just said who it could not give a poster to. That is the
            list of this phase, so it is read again before the message is shown:
@@ -3765,6 +3781,15 @@ var ACTIBlogger = (function (global) {
     "blogger-publish": function (el) {
       state.bloggerPublish = !!el.checked;
       state.bloggerPreviewStale = true;
+      paint();
+    },
+    "blogger-saved-photo-override": function (el) {
+      state.bloggerSavedPhotoOverride = !!el.checked;
+      state.bloggerPreviewStale = true;
+      if (state.bloggerSavedPhotoOverride) {
+        state.bloggerDeleteFailed = false;
+        state.bloggerPublish = false;
+      }
       paint();
     },
     "email-program": function (el) {

@@ -734,8 +734,17 @@ function wantedPhoto(row) {
    state.posters remembers the files that were checked in this run and
    state.shared the files that were opened to anyone with the link, so that
    the page shows the picture to every visitor of the blog. */
-async function pagePicture(row, state) {
+async function pagePicture(row, state, options) {
+  const opts = options || {};
   const photo = wantedPhoto(row);
+  if (opts.savedPhotoOverride) {
+    return {
+      url: photo.url,
+      note: photo.note || (photo.url ? "the saved workbook 2x2 photo overrides the existing page picture" : "no saved Drive photo is available to override the page picture"),
+      from: photo.url ? "saved workbook photo" : "",
+      facts: null
+    };
+  }
   const id = intake.driveFileId(row.posterUrl);
   if (!id) {
     const note = row.posterUrl && photo.url ? "the 2x2 picture is used: the poster link is not a Google Drive link" : "";
@@ -3373,6 +3382,10 @@ async function bloggerPlan(body) {
   const settings = wb.settings;
   const template = await templateContent();
   const publish = body.publish === true;
+  const savedPhotoOverride = body.savedPhotoOverride === true;
+  if (savedPhotoOverride && (lib.normProgram(body.program) !== "CBLP" || lib.batchNumber(body.batch) !== "10")) {
+    throw lib.fail("invalid_photo_override_scope", "Saved-photo override is reserved for CBLP Batch 10.", 400);
+  }
   const items = [];
   for (const row of scopeRows(tab.rows, body)) {
     const result = lib.text(row.result).toUpperCase();
@@ -3417,6 +3430,10 @@ async function bloggerPlan(body) {
     if (found.ambiguous) { item.notes.push("more than one page has this e-mail and program"); continue; }
     item.pageId = found.pageId;
     item.foundFrom = found.from;
+    if (savedPhotoOverride && !found.pageId) {
+      item.notes.push("saved-photo override only updates existing CBLP Batch 10 pages; no new page is made");
+      continue;
+    }
     if (preparing) {
       /* A row that says a page was being made, or that its making is in doubt,
          is not made again by a machine. The owner's script stops on those too:
@@ -3450,8 +3467,13 @@ async function bloggerPlan(body) {
   }
   /* The picture every page would get: the poster when it can be opened */
   await runPages(items, async (item) => {
-    item.picture = await pagePicture(item.student, null);
+    item.picture = await pagePicture(item.student, null, { savedPhotoOverride });
     item.pictureFrom = item.picture.from;
+    if (savedPhotoOverride && item.action !== "skip") {
+      item.notes.push(item.picture.url
+        ? "will override the current page picture with the saved workbook 2x2 photo"
+        : "no saved Drive 2x2 photo is available; the current page picture will be left as-is");
+    }
   });
   /* What would change on the pages that are already there */
   const updates = items.filter(i => i.action === "update");
@@ -3463,7 +3485,11 @@ async function bloggerPlan(body) {
     const page = pages[index];
     if (!page || page.error) {
       const status = page && page.error && page.error.status;
-      if (status === 404) {
+      if (status === 404 && savedPhotoOverride) {
+        item.action = "skip";
+        item.pageId = "";
+        item.notes.push("the existing page could not be found; saved-photo override never creates a page");
+      } else if (status === 404) {
         item.action = "create";
         item.pageId = "";
         item.status = publish ? "Published" : "Draft";
@@ -3480,7 +3506,7 @@ async function bloggerPlan(body) {
   });
   const counts = { create: 0, update: 0, delete: 0, skip: 0 };
   for (const item of items) counts[item.action]++;
-  return { tab, wb, settings, template: template.content, publish, items, counts };
+  return { tab, wb, settings, template: template.content, publish, savedPhotoOverride, items, counts };
 }
 
 const bloggerItem = (item) => {
@@ -3529,7 +3555,7 @@ async function bloggerRun(body, user) {
     const raw = [];
     try {
       /* the picture is checked again, and opened to anyone with the link */
-      const photo = item.action === "delete" ? null : await pagePicture(row, state);
+      const photo = item.action === "delete" ? null : await pagePicture(row, state, { savedPhotoOverride: plan.savedPhotoOverride });
       /* Which picture the page ends up with is the question this phase is
          really asked, so it is answered per student and kept: "poster" is the
          poster itself, "2x2" is the stand-in that says the poster is missing. */
@@ -4190,6 +4216,8 @@ function pageFieldsOf(row, item, page, settings) {
   const grade = lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade);
   const number = lib.text(item.student && item.student.certNumber) || lib.text(row.certNumber);
   const password = pagePassword(row, item.update, settings);
+  const titleSizeReady = Boolean(page && lib.hasPageDisplayStyle(page.content));
+  const pictureSizeReady = Boolean(page && lib.hasCompactStudentImage(page.content));
   const wanted = {
     name: row.displayName || "",
     program: heading,
@@ -4197,6 +4225,8 @@ function pageFieldsOf(row, item, page, settings) {
     finalGrade: grade,
     password,
     picture: item.picture ? item.picture.url : "",
+    pageTitleSize: "20–24 px",
+    pictureDisplaySize: "max 240 px",
     since: item.since || "",
     validUntil: item.until || "",
     dateOfMembership: item.since || ""
@@ -4210,6 +4240,8 @@ function pageFieldsOf(row, item, page, settings) {
     finalGrade: onPage ? onPage.finalGrade : "",
     password: onPage ? onPage.password : "",
     picture: onPage ? onPage.photo : "",
+    pageTitleSize: titleSizeReady ? "20–24 px" : "current theme size",
+    pictureDisplaySize: pictureSizeReady ? "max 240 px" : "current display size",
     since: onPage ? onPage.since : "",
     validUntil: onPage ? onPage.validUntil : "",
     dateOfMembership: onPage ? onPage.dateOfMembership : ""
@@ -4240,6 +4272,8 @@ function pageFieldsOf(row, item, page, settings) {
     { key: "finalGrade", label: "FINAL GRADE", value: wanted.finalGrade, now: now.finalGrade, changed: !same("finalGrade") },
     { key: "password", label: "PASSWORD", value: wanted.password, now: now.password, changed: !same("password") },
     { key: "picture", label: "PICTURE", value: wanted.picture, now: now.picture, changed: !same("picture") },
+    { key: "pageTitleSize", label: "PAGE TITLE SIZE", value: wanted.pageTitleSize, now: now.pageTitleSize, changed: !titleSizeReady },
+    { key: "pictureDisplaySize", label: "PICTURE DISPLAY SIZE", value: wanted.pictureDisplaySize, now: now.pictureDisplaySize, changed: !pictureSizeReady },
     { key: "since", label: "SINCE", value: wanted.since, now: now.since, changed: !same("since") },
     { key: "validUntil", label: "VALID UNTIL", value: wanted.validUntil, now: now.validUntil, changed: !same("validUntil") },
     { key: "dateOfMembership", label: "DATE OF MEMBERSHIP", value: wanted.dateOfMembership, now: now.dateOfMembership, changed: !same("dateOfMembership") }
@@ -4299,7 +4333,7 @@ async function bloggerDetails(body) {
     ready: rows.length - dirty.length,
     fields: [
       "NAME", "CERTIFICATION PROGRAM", "MEMBERSHIP NUMBER", "FINAL GRADE",
-      "PASSWORD", "PICTURE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"
+      "PASSWORD", "PICTURE", "PAGE TITLE SIZE", "PICTURE DISPLAY SIZE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"
     ],
     note: "every field the run would write, with what the page says now; nothing is written here"
   };

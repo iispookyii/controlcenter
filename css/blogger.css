@@ -98,7 +98,19 @@
    open phase is for. */
 .bl-phases-label { margin-right: 2px; letter-spacing: 0.06em; text-transform: uppercase; font-size: 0.62rem; font-weight: 700; }
 .bl-phase-hint { margin: -6px 0 14px; }
-.bl-phase-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; }
+.bl-phase-foot {
+  position: sticky; bottom: 0; z-index: 29; display: flex; justify-content: space-between; align-items: center;
+  gap: 8px; margin: 14px -8px -8px; padding: 8px; border-top: 1px solid var(--line, #dbe3ec);
+  background: rgba(255, 255, 255, 0.97); backdrop-filter: blur(10px);
+  box-shadow: 0 -5px 12px rgba(15, 23, 42, 0.06);
+}
+.bl-phase-foot .btn-sm { min-height: 36px; }
+@media (max-width: 480px) {
+  .bl-phases { gap: 4px; }
+  .bl-phase { flex: 1 1 calc(50% - 6px); justify-content: flex-start; font-size: 0.68rem; }
+  .bl-phase-arrow { display: none; }
+  .bl-phase-foot { margin-left: -4px; margin-right: -4px; }
+}
 .bl-mail-body { margin-top: 2px; min-width: 160px; }
 .bl-mail-body summary { cursor: pointer; color: var(--teal-dark); font-size: 0.68rem; font-weight: 600; }
 .bl-mail-body .bl-email { margin-top: 6px; max-height: 260px; }
@@ -197,13 +209,23 @@
 .bl-subtab:hover { color: var(--ink, #111827); }
 .bl-subtab.active { color: var(--ink, #111827); border-bottom-color: var(--teal, #0f766e); }
 .bl-phase1-tabs { flex-wrap: wrap; }
-/* Keep the batch workflow legible at every phase: section titles use the same
-   teal-and-white treatment as the main navigation, while their card bodies
-   stay white and calm for reading. */
-.bl-batch-work .card-header { background: var(--teal, #0e90a2); border-bottom-color: var(--teal-dark, #087184); }
+/* Calm teal section headers: a soft tint like the reference screenshot keeps
+   headings distinct without the high-saturation band competing with the text. */
+.bl-batch-work .card-header {
+  background: #edf6f6; border-bottom-color: #dceaea; border-left: 3px solid #b9d9da;
+}
 .bl-batch-work .card-header h3,
 .bl-batch-work .card-header h4,
-.bl-batch-work .card-header > span:not(.badge) { color: #fff; }
+.bl-batch-work .card-header > span:not(.badge) { color: #31484b; }
+.bl-batch-work .card-header h3 { font-size: 0.78rem; font-weight: 600; }
+.bl-batch-work .card-header h4 { font-size: 0.74rem; font-weight: 600; }
+.bl-batch-work .bl-phases {
+  position: sticky; top: 0; z-index: 30; padding: 7px 0; margin-top: -4px;
+  background: rgba(241, 245, 249, 0.96); backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line, #dbe3ec); box-shadow: 0 4px 10px rgba(15, 23, 42, 0.05);
+}
+.bl-photo-override { display: flex; margin: 10px 0 4px; padding: 9px 11px; border: 1px solid #f2c56d; border-radius: 8px; background: #fffbeb; color: #78350f; }
+.bl-photo-override-note { margin: 5px 0 10px; }
 .bl-batch-work .bl-phase1-tabs { gap: 6px; border-bottom: 0; }
 .bl-batch-work .bl-phase1-tabs .bl-subtab {
   background: var(--teal, #0e90a2); color: #fff; border: 1px solid var(--teal, #0e90a2);

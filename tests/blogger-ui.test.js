@@ -1454,6 +1454,27 @@ test("New Batch step 3: after a run writes the pages, the screen no longer says 
   assert.equal(details, before, "the card is not read again inside the run's own answer");
 });
 
+test("CBLP Batch 10 saved-photo override is explicitly scoped, previewed, and update-only", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  assert.match(t.root.innerHTML, /CBLP Batch 10 only: override existing page pictures with the saved workbook 2×2 photo/);
+  t.api._test.CHANGES["blogger-saved-photo-override"]({ checked: true });
+  assert.match(t.root.innerHTML, /limited to existing CBLP Batch 10 pages/);
+  t.click({ "data-act": "blogger-preview" });
+  await settle();
+  assert.deepEqual(t.calls.find(c => c.action === "blogger_preview"), {
+    action: "blogger_preview", program: "CBLP", batch: "10", savedPhotoOverride: true, deleteFailed: false, publish: false
+  });
+  assert.match(t.root.innerHTML, /Preview ready/);
+  t.click({ "data-act": "blogger-run" });
+  await idle(t);
+  assert.match(t.confirms[t.confirms.length - 1], /override saved photos on 1 existing CBLP Batch 10 page\(s\)/);
+  const runs = t.calls.filter(c => c.action === "blogger_run");
+  assert.ok(runs.length >= 1);
+  assert.ok(runs.every(c => c.program === "CBLP" && c.batch === "10" && c.savedPhotoOverride === true && c.publish === false && c.deleteFailed === false));
+  assert.match(t.root.innerHTML, /publishing and deleting are disabled/);
+});
+
 test("New Batch: a run that fails leaves the page usable and says what went wrong", async () => {
   const answer = phaseReply();
   const t = load({ reply: (payload) => (payload.action === "blogger_run" ? new Error("The connected Google account cannot edit this blog.") : answer(payload)) });

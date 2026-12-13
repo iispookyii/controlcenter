@@ -3903,6 +3903,41 @@ test("step 3: the scan says which names it looked for, so a poster can be named 
   assert.deepEqual(castro.lookedFor, ["CASTRO, MABELLE PRINCESS", "MABELLE PRINCESS", "MABELLE PRINCESS CASTRO", "CASTRO"]);
 });
 
+test("CBLP Batch 10 saved-photo override previews and writes the saved 2x2 photo without publishing or making pages", async () => {
+  const m = await withTab(undefined, batch.csv([
+    { "SOURCE EMAIL": "abo.khatrisse@gmail.com", "2X2": "https://drive.google.com/file/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm/view", CONSENT: "YES", PROGRAM: "CBLP", BATCH: "10" }
+  ]));
+  await post(m, { action: "results_save", mode: "all", file: upload("EMAIL,GRADE,CERT. NO.\r\nabo.khatrisse@gmail.com,90,26CP10D00301\r\n") });
+  const header = sheet[TAB][0].map(String);
+  const row = sheet[TAB][1];
+  const pageIdColumn = header.findIndex(name => /PAGE ID/i.test(name));
+  row[pageIdColumn] = "3876164650486634502";
+
+  const invalid = await post(m, { action: "blogger_preview", program: "NCB", batch: "153", savedPhotoOverride: true });
+  assert.equal(invalid.status, 400, "the override cannot escape its CBLP Batch 10 scope");
+
+  const preview = await post(m, { action: "blogger_preview", program: "CBLP", batch: "10", savedPhotoOverride: true });
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  assert.equal(preview.json.counts.update, 1);
+  assert.equal(preview.json.counts.create, 0, "override never creates missing pages");
+  assert.equal(preview.json.counts.delete, 0, "override never deletes pages");
+  assert.equal(preview.json.items[0].pictureKind, "saved workbook photo");
+  assert.equal(preview.json.items[0].pictureUrl, "https://lh3.googleusercontent.com/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm=w220");
+  assert.equal(puts.length, 0, "preview writes nothing");
+
+  const run = await post(m, { action: "blogger_run", program: "CBLP", batch: "10", savedPhotoOverride: true, confirm: true });
+  assert.equal(run.status, 200, JSON.stringify(run.json));
+  assert.equal(run.json.summary.updated, 1);
+  assert.equal(run.json.summary.created, 0);
+  assert.equal(run.json.summary.published || 0, 0);
+  assert.deepEqual(puts, ["3876164650486634502"]);
+  const updated = blogPages.get("3876164650486634502");
+  assert.equal(lib.readPageFields(updated.content).photo, "https://lh3.googleusercontent.com/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm=w1200");
+  assert.equal(lib.hasCompactStudentImage(updated.content), true);
+  assert.equal(lib.hasPageDisplayStyle(updated.content), true);
+  assert.equal(row[pageIdColumn], "3876164650486634502");
+});
+
 test("step 3: the preview says what would be written on each page, not only how many", async () => {
   const m = await withTab();
   /* A result with a certificate number and a grade: both travel to the page. */
@@ -4029,7 +4064,7 @@ test("step 3: every field the run would write is read for every passer, not only
 
   /* The nine fields the run touches, named once, in the order of the page. */
   assert.deepEqual(res.json.fields, ["NAME", "CERTIFICATION PROGRAM", "MEMBERSHIP NUMBER", "FINAL GRADE",
-    "PASSWORD", "PICTURE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
+    "PASSWORD", "PICTURE", "PAGE TITLE SIZE", "PICTURE DISPLAY SIZE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
   const castro = res.json.rows.find(r => r.email === "castro.mpe@gmail.com");
   assert.deepEqual(castro.fields.map(f => f.label), res.json.fields, "every row carries every field");
   const byKey = {};
