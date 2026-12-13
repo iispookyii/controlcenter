@@ -259,6 +259,35 @@ dashboard for a few minutes.
 - **No new code is deployed for this** — but see the correction below. The same
   `dd1801b` build picks up the new values from the environment.
 
+### CORRECTION 2 (2026-12-13): do NOT edit GOOGLE_OAUTH_* — Blogger gets its own
+
+The instruction to replace `GOOGLE_OAUTH_CLIENT_ID`, `_SECRET` and
+`_REFRESH_TOKEN` in Production is **withdrawn**. Student Concerns sends through
+those three values; changing them moves Concerns to the new project, and
+`invalid_grant` is the one failure that does not fall back to the service
+account. Mail would stop, and the retry is the next night.
+
+Instead, **add** three new variables and leave the shared ones untouched:
+
+| New variable | Value |
+|---|---|
+| `BLOGGER_OAUTH_CLIENT_ID` | `461208025219-…apps.googleusercontent.com` |
+| `BLOGGER_OAUTH_CLIENT_SECRET` | `GOCSPX-…` |
+| `BLOGGER_OAUTH_REFRESH_TOKEN` | the token from step 3 |
+
+Then redeploy once. Result:
+
+| | OAuth client | Env vars |
+|---|---|---|
+| Student Concerns | the old one, unchanged | `GOOGLE_OAUTH_*` |
+| Blogger Automation | the new one | `BLOGGER_OAUTH_*` |
+
+Rollback is deleting those three variables — Concerns was never touched.
+
+The consent link must then be run with the BLOGGER_* client in place, because
+`/api/google/connect` uses `BLOGGER_OAUTH_CLIENT_ID` when it exists; a token
+minted by the old client cannot be used by the new one.
+
 ### CORRECTION (2026-12-13): dd1801b cannot show four green rows
 
 Redeploying `dd1801b` with the new four-scope token produces **three green rows
