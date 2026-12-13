@@ -1164,8 +1164,8 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(three, /Step 1 · The pages/);
   assert.match(three, /Step 2 · The posters/);
   assert.match(three, /Step 3 · Update Blogger/);
-  assert.match(three, /Review results and read the page list/);
-  assert.match(three, /Check poster links and save anything missing/);
+  assert.match(three, /Load batch results and review the page list/);
+  assert.match(three, /Open No poster and save missing poster links/);
   assert.match(three, /Preview, then update Blogger/);
   /* The two ticks change what a run writes, so they are shown once a preview
      has named what it writes — not above a button that is still disabled. */
