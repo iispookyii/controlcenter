@@ -187,3 +187,11 @@
 }
 .bl-subtab:hover { color: var(--ink, #111827); }
 .bl-subtab.active { color: var(--ink, #111827); border-bottom-color: var(--teal, #0f766e); }
+
+/* Whether a field is left to write or already right on the page: the two must
+   be told apart at a glance, because "what is left" is the question. */
+.bl-field-note.bl-field-todo { background: #fffbeb; border-color: #fcd34d; }
+.bl-field-note.bl-field-todo strong { color: #92400e; }
+.bl-field-note.bl-field-same { opacity: 0.62; }
+.bl-field-note.bl-field-same strong { color: #065f46; }
+.bl-field-note.bl-field-skip { opacity: 0.4; }

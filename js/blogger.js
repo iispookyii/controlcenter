@@ -1439,73 +1439,81 @@ var ACTIBlogger = (function (global) {
       '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Would be written</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
   }
 
-  /* Every passer of the batch with the three values the staff must read with
-     their own eyes before an update: the final grade, the password, and the
-     poster link — with what the page says now beside each one, so a change is
-     seen instead of hoped for. Read-only: this card writes nothing. */
+  /* Every passer of the batch with every field the run would write, beside
+     what the page says now: the name, the program, the membership number, the
+     grade, the password, the picture, SINCE, VALID UNTIL and DATE OF
+     MEMBERSHIP. A page that has the picture but not the grade is not done, and
+     this card is where that is seen. Read-only. */
+  var PAGE_FIELDS = [
+    ["name", "NAME"], ["program", "PROGRAM"], ["membershipNo", "MEMBERSHIP NO."],
+    ["finalGrade", "FINAL GRADE"], ["password", "PASSWORD"], ["picture", "PICTURE"],
+    ["since", "SINCE"], ["validUntil", "VALID UNTIL"], ["dateOfMembership", "DATE OF MEMBERSHIP"]
+  ];
+
+  function shortValue(key, value) {
+    if (key === "picture") {
+      if (!value) return "";
+      var m = /\/d\/([A-Za-z0-9_-]+)/.exec(value);
+      return m ? "the file " + m[1].slice(0, 8) + "…" : "a picture";
+    }
+    return value;
+  }
+
   function bloggerDetailsCard() {
     var d = state.bloggerDetails;
-    var head = '<div class="card"><div class="card-header"><h3>Grade, password and poster</h3>' +
+    var head = '<div class="card"><div class="card-header"><h3>What will change on the pages</h3>' +
       '<div class="card-actions">' +
       '<button class="btn-sm teal" data-act="blogger-details"' + disabled() + ">" +
       (state.bloggerDetailsLoading ? "Reading…" : "Read the values") + "</button>" +
       "</div></div>";
     if (!d) {
-      return head + '<div class="card-body"><p class="hint">Who passes this batch, with the <strong>final grade</strong>, the ' +
-        "<strong>password</strong> and the <strong>poster link</strong> that would go on each page — and what the page says now. " +
-        "Press <strong>Read the values</strong>: nothing is written here.</p></div></div>";
+      return head + '<div class="card-body"><p class="hint">Every passer of the batch, with <strong>all</strong> the fields the run would write — ' +
+        "name, program, membership number, final grade, password, picture, SINCE, VALID UNTIL and DATE OF MEMBERSHIP — and what " +
+        "the page says now beside each one. Press <strong>Read the values</strong>: nothing is written here.</p></div></div>";
     }
     var rows = d.rows || [];
-    var same = function (a, b) {
-      return String(a || "").trim() !== "" && String(a || "").trim() === String(b || "").trim();
-    };
-    var cell = function (now, wanted) {
-      if (!wanted && !now) return '<span class="bl-muted">—</span>';
-      var out = '<div class="bl-main">' + esc(wanted || "—") + "</div>";
-      if (now !== undefined && now !== null && now !== "") {
-        out += '<div class="bl-sub">' + (same(now, wanted) ? "same on the page" : "page now: " + esc(now)) + "</div>";
-      }
-      return out;
-    };
     var body = rows.map(function (r) {
-      var op = r.onPage || {};
-      var poster = r.posterUrl
-        ? '<a class="bl-link" href="' + esc(r.posterUrl) + '" target="_blank" rel="noopener noreferrer">open the poster</a>' +
-          '<div class="bl-sub">' + (r.pictureFrom === "poster" ? "goes on the page" : "not opened: the 2x2 is used") + "</div>"
-        : '<span class="badge badge-warning">no poster link</span><div class="bl-sub">the 2x2 picture is used</div>';
-      return "<tr><td><div class=\"bl-main\">" + esc(r.fullName || ("row " + r.row)) + '</div><div class="bl-sub">' + esc(r.email) +
-        " · row " + r.row + "</div></td>" +
+      /* One chip per field: what is left to write is said in dark, what is
+         already right is said in grey with the word "same". */
+      var chips = (r.fields || []).map(function (f) {
+        var show = shortValue(f.key, f.value);
+        if (!show) {
+          return '<span class="bl-field-note bl-field-skip"><span>' + esc(f.label) + '</span><strong>—</strong></span>';
+        }
+        var mark = f.changed
+          ? '<span class="bl-field-note bl-field-todo"><span>' + esc(f.label) + '</span><strong>' + esc(show) + "</strong></span>"
+          : '<span class="bl-field-note bl-field-same"><span>' + esc(f.label) + '</span><strong>' + esc(show) + "</strong>" +
+            (f.now ? "" : "") + "</span>";
+        var now = f.changed && f.now ? '<div class="bl-sub">now: ' + esc(shortValue(f.key, f.now)) + "</div>" : "";
+        return mark + now;
+      }).join("");
+      var status = !r.pageId
+        ? '<span class="badge badge-info">no page yet — all fields are new</span>'
+        : (r.changeCount ? '<span class="badge badge-warning">' + r.changeCount + " to write</span>"
+          : '<span class="badge badge-success">up to date</span>');
+      var picture = r.fields && r.fields.filter ? r.fields.filter(function (f) { return f.key === "picture"; })[0] : null;
+      var poster = picture && picture.now
+        ? '<div class="bl-sub"><a class="bl-link" href="' + esc(picture.value || picture.now) + '" target="_blank" rel="noopener noreferrer">open the poster</a></div>'
+        : "";
+      return '<tr><td><div class="bl-main">' + esc(r.fullName || ("row " + r.row)) + '</div><div class="bl-sub">' + esc(r.email) +
+        " · row " + r.row + "</div>" + poster + "</td>" +
         "<td>" + esc(r.program || "—") + '<div class="bl-sub">' + esc(r.batch ? "Batch " + r.batch : "") + "</div></td>" +
-        "<td>" + cell(op.finalGrade, r.finalGrade) + "</td>" +
-        "<td>" + cell(op.membershipNo, r.membershipNo) + "</td>" +
-        "<td>" + cell(op.password, r.password) + '<div class="bl-sub">' + esc(r.passwordFrom || "") + "</div></td>" +
-        "<td>" + poster + "</td>" +
-        "<td>" + (r.pageId
-          ? (r.url ? '<a class="bl-link" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">the page</a>' : "the page")
-          : '<span class="badge badge-info">no page yet</span>') + "</td></tr>";
+        "<td>" + status + "</td><td><div class=\"bl-inline\">" + chips + "</div></td></tr>";
     }).join("");
     return head + '<div class="card-body">' +
-      '<p class="hint">The <strong>final grade</strong>, the <strong>password</strong> and the <strong>poster link</strong> of every passer of this batch, ' +
-      "with what the page says now under each one. Nothing here is written: the page changes only when <strong>Update Blogger</strong> is pressed.</p>" +
+      '<p class="hint">Every field the run would write, with what the page says now beside it. ' +
+      "Nothing here is written: the page changes only when <strong>Update Blogger</strong> is pressed.</p>" +
       '<div class="bl-kv">' +
       countBadge(d.total, "passer(s)", "badge-info") +
-      countBadge(d.withPoster, "with a poster", "badge-success") +
-      countBadge(d.withoutPoster, "with the 2x2", d.withoutPoster ? "badge-warning" : "badge-success") +
-      (d.badLinks && d.badLinks.length ? countBadge(d.badLinks.length, "poster link cannot be opened", "badge-warning") : "") +
+      countBadge(d.toUpdate, "with something to write", d.toUpdate ? "badge-warning" : "badge-success") +
+      countBadge(d.ready, "already up to date", "badge-success") +
       "</div>" +
       (rows.length
-        ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Final grade</th>' +
-          "<th>Membership no.</th><th>Password</th><th>Poster</th><th>Page</th></tr></thead><tbody>" + body + "</tbody></table></div>"
+        ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program / batch</th><th>State</th>' +
+          "<th>Every field the page gets</th></tr></thead><tbody>" + body + "</tbody></table></div>"
         : '<p class="hint">No passer is in this program and batch yet. Save the results in Phase 2 first.</p>') +
-      (d.badLinks && d.badLinks.length
-        ? '<div class="concerns-notice error" style="margin-top:10px;">These poster links cannot be opened, so the page would use the 2x2 picture. ' +
-          "Put the file in the folder again and scan, or paste a link that anyone with it can open.</div>" +
-          '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Link</th></tr></thead><tbody>' +
-          d.badLinks.map(function (b) {
-            return "<tr><td>" + esc(b.fullName) + '</td><td><a class="bl-link" href="' + esc(b.posterUrl) +
-              '" target="_blank" rel="noopener noreferrer">' + esc(b.posterUrl) + "</a></td></tr>";
-          }).join("") + "</tbody></table></div>"
-        : "") +
+      '<p class="hint" style="margin-top:8px;">A field in <strong>dark</strong> is what is left to write; a field marked ' +
+      "<em>same</em> is already right on the page. A field with no value is not on this batch yet.</p>" +
       "</div></div>";
   }
 
