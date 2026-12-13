@@ -901,6 +901,9 @@ const phaseReply = () => {
       unmatched: [{ line: 5, email: "stranger@gmail.com", reason: "no student with this e-mail in the tab" }], ambiguous: []
     };
   }
+  if (payload.action === "certificates_scopes") {
+    return { ok: true, scopes: [{ program: "NCB", batch: "153", total: 3, passed: 2, withNumber: 2 }] };
+  }
   if (payload.action === "results_clear") return { ok: true, cleared: 2, rows: [] };
   if (payload.action === "results_email_preview") {
     return {
@@ -952,7 +955,9 @@ const phaseReply = () => {
 };
 
 const openIntake = async (options) => {
-  const t = load({ reply: phaseReply(), ...(options || {}) });
+  const shared = phaseReply();
+  const own = (options || {}).reply;
+  const t = load({ ...(options || {}), reply: own ? (p, n) => own(p, n) || shared(p, n) : shared });
   await t.api.mount(t.root, t.deps);
   await settle();
   t.click({ "data-act": "tab", "data-tab": "intake" });
@@ -1063,7 +1068,7 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
   await phase(t, 2);
   t.click({ "data-act": "results-check" });
   assert.match(t.root.innerHTML, /Choose the CSV or Excel file of the results first/);
-  assert.equal(t.calls.length, 0);
+  assert.equal(t.calls.length, 0, "nothing is sent before a file is chosen");
 
   t.api._test.CHANGES["results-file"]({ files: [{ name: "results.csv" }] });
   await settle();
@@ -1072,7 +1077,8 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
   t.api._test.CHANGES["results-mode"]({ value: "all" });
   t.click({ "data-act": "results-check" });
   await settle();
-  assert.deepEqual(t.calls[0], { action: "results_check", file: { filename: "results.csv", base64: "U09VUkNFIEVNQUlM" }, program: "ncb", batch: "153", mode: "all" });
+  const checked = t.calls.filter(c => c.action === "results_check");
+  assert.deepEqual(checked[0], { action: "results_check", file: { filename: "results.csv", base64: "U09VUkNFIEVNQUlM" }, program: "ncb", batch: "153", mode: "all" });
   let html = t.root.innerHTML;
   assert.match(html, /checked: results\.csv/);
   assert.match(html, /1 passed/);
@@ -1088,9 +1094,25 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
   assert.equal(t.calls[1].mode, "all");
   assert.match(t.root.innerHTML, /<strong>2<\/strong> result\(s\) written to the tab/);
 
+  /* The e-mail card has its own program and batch, fed by the tab. Without
+     them nothing is previewed and nothing is sent. */
   t.click({ "data-act": "mail-preview" });
   await settle();
-  assert.deepEqual(t.calls[2], { action: "results_email_preview", program: "ncb", batch: "153", resend: false });
+  assert.match(t.root.innerHTML, /Choose the program and the batch these e-mails are for first/);
+  assert.equal(t.calls.length, 2);
+
+  t.click({ "data-act": "mail-scopes" });
+  await settle();
+  assert.deepEqual(t.calls[2], { action: "certificates_scopes" });
+  await settle();
+  assert.match(t.root.innerHTML, /data-change="mail-program"/);
+  t.api._test.CHANGES["mail-program"]({ value: "NCB" });
+  t.api._test.CHANGES["mail-batch"]({ value: "153" });
+  await settle();
+
+  t.click({ "data-act": "mail-preview" });
+  await settle();
+  assert.deepEqual(t.calls[3], { action: "results_email_preview", program: "NCB", batch: "153", resend: false });
   html = t.root.innerHTML;
   assert.match(html, /2 with a result/);
   assert.match(html, /1 ready/);
@@ -1100,18 +1122,39 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
   assert.match(html, /the e-mail is missing: Grade/);
   assert.match(html, /Dear Mabelle Princess Castro,/);
 
+  /* Sending asks twice, and nothing leaves before both answers. */
   t.click({ "data-act": "mail-send" });
+  await settle();
+  assert.match(t.root.innerHTML, /Before sending &mdash; is this the right batch\?/);
+  assert.match(t.root.innerHTML, /<strong>Program:<\/strong> NCB/);
+  assert.match(t.root.innerHTML, /<strong>Batch:<\/strong> 153/);
+  assert.equal(t.calls.length, 4, "no e-mail is sent by the first question");
+
+  t.click({ "data-act": "mail-no" });
+  await settle();
+  assert.doesNotMatch(t.root.innerHTML, /Before sending &mdash; is this the right batch\?/);
+  assert.equal(t.calls.length, 4, "No sends nothing");
+
+  t.click({ "data-act": "mail-send" });
+  await settle();
+  t.click({ "data-act": "mail-yes-batch" });
+  await settle();
+  assert.match(t.root.innerHTML, /Before sending &mdash; is this the right account\?/);
+  assert.match(t.root.innerHTML, /National Certified Bookkeepers Institute/);
+  assert.match(t.root.innerHTML, /2000 5657 3398/, "the account number is read back before it is sent");
+  assert.equal(t.calls.length, 4, "no e-mail is sent by the second question either");
+
+  t.click({ "data-act": "mail-yes-bank" });
   await idle(t);
-  assert.equal(t.confirms[1], "Send the result e-mail to 1 student(s)? This cannot be undone.");
-  assert.deepEqual(t.calls[3], { action: "results_email_send", program: "ncb", batch: "153", resend: false, confirm: true });
-  assert.deepEqual(t.calls[4], { action: "results_email_send", program: "ncb", batch: "153", resend: false, confirm: true }, "the sending goes on until nothing is left");
+  assert.deepEqual(t.calls[4], { action: "results_email_send", program: "NCB", batch: "153", resend: false, confirm: true });
+  assert.deepEqual(t.calls[5], { action: "results_email_send", program: "NCB", batch: "153", resend: false, confirm: true }, "the sending goes on until nothing is left");
   assert.match(t.root.innerHTML, /2 e-mail\(s\) sent, 1 could not be sent\./, "the two batches are added up");
   assert.match(t.root.innerHTML, /Dec 8, 2026 4:15 PM/);
 
   t.click({ "data-act": "results-clear" });
   await settle();
-  assert.match(t.confirms[2], /Take the results of the chosen program and batch back/);
-  assert.deepEqual(t.calls[5], { action: "results_clear", program: "ncb", batch: "153", confirm: true });
+  assert.match(t.confirms[1], /Take the results of the chosen program and batch back/);
+  assert.deepEqual(t.calls[6], { action: "results_clear", program: "ncb", batch: "153", confirm: true });
 });
 
 test("New Batch step 3: Update Blogger previews first, then asks before it changes the pages", async () => {

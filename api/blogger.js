@@ -1939,19 +1939,37 @@ async function batchPosters(body, user) {
 
 /* ---------- phase 2: the results ---------- */
 
-function readResults(body) {
-  const parsed = uploadRows(body, "the results");
-  const list = intake.resultsFromRows(parsed.rows);
+/* The rows of the results, wherever they came from: an uploaded file or the
+   file behind a link. One shape, so the check and the save behave the same. */
+function resultsFromRows(table, name, kind) {
+  const list = intake.resultsFromRows(table);
   if (!list.rows.length) {
     throw lib.fail("no_students",
-      "No student was found in the file. The first row must be the header, with an e-mail column (EMAIL) and a RESULT or GRADE column.", 400);
+      `No student was found in ${name ? `"${name}"` : "the file"}. The first row must be the header, with an e-mail column (EMAIL) and a CERT. NO., RESULT or GRADE column.`, 400);
   }
-  return { name: parsed.name, kind: parsed.kind, rows: list.rows };
+  return list.rows;
+}
+
+/* An uploaded file: the rows are parsed from the bytes. */
+function readResults(body) {
+  const parsed = uploadRows(body, "the results");
+  return { name: parsed.name, kind: parsed.kind, rows: resultsFromRows(parsed.rows) };
+}
+
+/* The file behind a link: the rows are the cells of the sheet or of the
+   workbook, read once, and then treated exactly like an uploaded file. */
+function resultsFromLink(body) {
+  return readLinkedSheet(body.link).then((linked) => ({
+    name: linked.name || "the link",
+    kind: linked.kind,
+    rows: resultsFromRows(linked.rows, linked.name, linked.kind),
+    linked
+  }));
 }
 
 /* The file against the tab: who passed, who failed, and who is not in the file. */
-async function resultsPlan(body, forWrite) {
-  const upload = readResults(body);
+async function resultsPlan(body, forWrite, source) {
+  const upload = source || readResults(body);
   const tab = forWrite ? await ensureIntakeTab(0) : await readIntakeTab();
   const program = lib.normProgram(body.program);
   const batch = lib.normBatch(body.batch);
@@ -2014,8 +2032,8 @@ async function resultsCheck(body) {
   return resultsAnswer(await resultsPlan(body, false), true, 0);
 }
 
-async function resultsSave(body, user) {
-  const plan = await resultsPlan(body, true);
+async function resultsSave(body, user, source) {
+  const plan = await resultsPlan(body, true, source);
   const at = nowText();
   const raw = [];
   for (const m of plan.toSave) {
@@ -2234,7 +2252,23 @@ const mailAnswer = (plan) => ({
   total: plan.total, ready: plan.ready, blocked: plan.blocked, sent: plan.sent, from: plan.from, students: plan.students
 });
 
+/* Sending is the one step that cannot be taken back. When the tab holds more
+   than one program and batch and neither was chosen, nothing is guessed: the
+   preview and the send both refuse until the staff say which batch this is.
+   An empty tab is not refused here — the preview says "nothing to send". */
+async function requireMailScope(body) {
+  const asking = (Array.isArray(body.rows) && body.rows.length) || lib.normProgram(body.program) || lib.normBatch(body.batch);
+  if (asking) return;
+  const tab = await readIntakeTab();
+  const keys = new Set(tab.rows.filter(r => lib.text(r.result)).map(r => `${intake.norm(r.program)}|${intake.norm(r.batch)}`));
+  if (keys.size > 1) {
+    throw lib.fail("scope_required",
+      `The ${intake.INTAKE_TAB} tab has results in ${keys.size} different program and batch combinations. Choose the program and the batch these e-mails are for.`, 400);
+  }
+}
+
 async function resultsEmailPreview(body) {
+  await requireMailScope(body);
   return mailAnswer(await mailPlan(body));
 }
 
@@ -2291,6 +2325,7 @@ function mailFatal(e) {
    same time. Three writes per run also keep the Sheets write quota in view. */
 async function resultsEmailSend(body, user) {
   if (body.confirm !== true) throw lib.fail("confirm_required", "Sending the results is confirmed with confirm: true.", 400);
+  await requireMailScope(body);
   let held;
   try {
     held = await lease.acquire("blogger_result_emails", 300000);
@@ -3186,47 +3221,33 @@ async function readLinkedSheet(link) {
 
 /* The plan of the passers of a scope, straight from the linked workbook, so the
    screen can show what would be saved before anything is written. */
-async function resultsFromLink(body) {
-  const linked = await readLinkedSheet(body.link);
-  const parsed = intake.resultsFromRows(linked.rows);
-  if (!parsed.rows.length) {
-    throw lib.fail("no_students",
-      "No student was found behind that link. The first row must be the header, with an e-mail column (EMAIL) and a CERT. NO., RESULT or GRADE column.", 400);
-  }
-  const passing = Number(body.passing) > 0 ? Number(body.passing) : intake.PASSING_GRADE;
-  const rows = parsed.rows.map(r => ({
-    line: r.line, email: r.sourceEmail, fullName: r.fullName,
-    result: intake.resultOf(r, passing), grade: r.grade, certNumber: r.certNumber
-  }));
-  return {
-    source: { kind: linked.kind, name: linked.name, sheetId: linked.sheetId },
-    headers: parsed.headers,
-    total: rows.length,
-    passed: rows.filter(r => r.result === "PASSED").length,
-    failed: rows.filter(r => r.result === "FAILED").length,
-    withNumber: rows.filter(r => r.certNumber).length,
-    rows
-  };
-}
-
-/* The link is a source as good as an uploaded file: it is read into the same
-   shape and the same results_save runs, so a batch saved from a link and a
-   batch saved from a file end up identical in the tab. */
+/* What is behind the link, in the same words as an uploaded file: the same
+   plan, so "not in the tab" is answered here and not only after a save. */
 async function resultsLinkCheck(body) {
-  return { ...(await resultsFromLink(body)), dryRun: true };
+  const source = await resultsFromLink(body);
+  const plan = await resultsPlan(body, false, source);
+  const passing = Number(body.passing) > 0 ? Number(body.passing) : intake.PASSING_GRADE;
+  return {
+    ...resultsAnswer(plan, true, 0),
+    source: { kind: source.kind, name: source.name, sheetId: source.linked.sheetId },
+    /* What the link holds, in the words the screen has always used. The
+       comparison with the tab travels beside it: the same answer a check of an
+       uploaded file gives, so "not in the tab" is known before any save. */
+    withNumber: source.rows.filter(r => r.certNumber).length,
+    rows: source.rows.map(r => ({
+      line: r.line, email: r.sourceEmail, fullName: r.fullName,
+      result: intake.resultOf(r, passing), grade: r.grade, certNumber: r.certNumber
+    }))
+  };
 }
 
+/* The link is a source as good as an uploaded file: the sheet is read once,
+   parsed once, and the same plan and the same save run from there. A batch
+   saved from a link and a batch saved from a file end up identical in the tab,
+   and the check a moment before says exactly what the save will do. */
 async function resultsLinkSave(body, user) {
-  const linked = await readLinkedSheet(body.link);
-  /* The link is turned into the CSV an uploaded file would have been, and the
-     same results_save runs from there: one code path, one behaviour. The rows
-     are the cells of the sheet, not parsed students, so the e-mail, the name
-     and the number arrive in the shape results_save expects. */
-  const file = {
-    filename: `${linked.name || "linked"} (link).csv`,
-    base64: Buffer.from(intake.toCsv([], linked.rows)).toString("base64")
-  };
-  return resultsSave({ program: body.program, batch: body.batch, mode: body.mode, passing: body.passing, file }, user);
+  const source = await resultsFromLink(body);
+  return resultsSave(body, user, source);
 }
 
 const ACTIONS = {

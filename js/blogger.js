@@ -93,6 +93,11 @@ var ACTIBlogger = (function (global) {
     mail: null,             // the last results_email_preview answer
     mailSend: null,         // the last results_email_send answer
     mailResend: false,
+    mailProgram: "",        // phase 2: the program and the batch the e-mails are for
+    mailBatch: "",
+    mailStep: 0,            // 0 nothing asked, 1 the batch, 2 the bank, 3 sending
+    mailScopes: null,       // the program and batch combinations with a result
+    mailConfirmed: "",      // the scope that passed both questions
     blogger: null,          // the last blogger_preview / blogger_run answer
     bloggerDeleteFailed: false,
     bloggerPublish: false,
@@ -741,8 +746,14 @@ var ACTIBlogger = (function (global) {
       countBadge(r.passed, "passed", "badge-success") +
       countBadge(r.failed, "failed", "badge-error") +
       countBadge(r.withNumber, "with a cert number", "badge-warning") +
+      countBadge((r.unmatched || []).length, "not in the tab", "badge-warning") +
+      countBadge((r.ambiguous || []).length, "ambiguous", "badge-warning") +
       "</div>" +
-      '<p class="hint">Read from ' + esc((r.source || {}).name || "the link") + ". Nothing has been written yet.</p>";
+      '<p class="hint">Read from ' + esc((r.source || {}).name || "the link") + ". Nothing has been written yet. " +
+      "The same comparison as a check of an uploaded file: who is in the tab, who is not, and who matches more than one student.</p>" +
+      sayList(r.unmatched || [], "Not in the tab") +
+      sayList(r.ambiguous || [], "More than one student matches") +
+      sayList(r.noResult || [], "In the link, but without a result or a grade");
   }
 
   function resultsCard() {
@@ -759,7 +770,7 @@ var ACTIBlogger = (function (global) {
       fileBadge(state.resultsFile) + "</div>" +
       '<p class="hint" style="margin-top:10px;">Or paste the link of a Google Sheet (or of a file in Drive), instead of uploading: ' +
       "the file stays where it is and the results are read from it. The sheet needs an e-mail column and a RESULT, GRADE or CERT. NO. column. " +
-      "Make the link viewable by anyone the workbook can reach.</p>" +
+      "It does not have to be shared with anyone with the link: the file is read as management@actinst.com, so that account only needs to be able to open it.</p>" +
       '<div class="bl-inline"><input class="bl-input" id="blResultsLink" data-input="results-link" style="min-width:340px;" ' +
       'value="' + esc(state.resultsLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…">' +
       '<button class="btn-sm" data-act="results-link-check"' + disabled() + ">Check the link</button>" +
@@ -910,15 +921,96 @@ var ACTIBlogger = (function (global) {
   function mailCard() {
     return '<div class="card"><div class="card-header"><h3>Result e-mails</h3>' +
       '<div class="card-actions">' +
+      '<button class="btn-sm" data-act="mail-scopes"' + disabled() + ">Load the programs and batches</button>" +
       '<button class="btn-sm teal" data-act="mail-preview"' + disabled() + ">Preview the e-mails</button>" +
       '<button class="btn-sm" data-act="mail-send"' + disabled() + ">Send the e-mails</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">Every student with a result gets the e-mail of their program (Email Templates tab). ' +
-      "The preview shows what would be sent; nothing is sent until you press “Send the e-mails” and confirm. " +
+      '<div class="card-body"><p class="hint"><strong>Choose the program and the batch first.</strong> ' +
+      "They decide who is sent to and which institute&rsquo;s bank account the e-mail carries; the system never guesses them. " +
+      "Every student with a result in that program and batch gets the e-mail of their program (Email Templates tab). " +
+      "The preview shows what would be sent; nothing is sent until you press &ldquo;Send the e-mails&rdquo; and answer the two questions. " +
       "A student who already received it is not sent it again. Every attempt is also written to the EMAIL LOG tab of the workbook " +
       "(the delivery log), which remembers a send even after the results are cleared.</p>" +
+      mailScopeView() +
       '<label class="bl-check"><input type="checkbox" data-change="mail-resend"' + (state.mailResend ? " checked" : "") + "> send again to the students who already received it</label>" +
+      mailConfirmView() +
       mailView(state.mail) + mailSendView(state.mailSend) + "</div></div>";
+  }
+
+  /* ---------- the scope of the e-mails, and the two questions ---------- */
+
+  /* The dropdowns are fed by the tab itself (certificates_scopes), so what can
+     be chosen is what has a result, never a program typed from memory. */
+  function mailScopeView() {
+    var list = state.mailScopes || [];
+    if (!list.length) {
+      return '<p class="hint">Press <strong>Load the programs and batches</strong> to see what this batch has. ' +
+        "The dropdowns stay empty until the tab is read.</p>";
+    }
+    var programs = [];
+    var batches = [];
+    list.forEach(function (s) {
+      if (s.program && programs.indexOf(s.program) < 0) programs.push(s.program);
+      if (s.batch && batches.indexOf(s.batch) < 0) batches.push(s.batch);
+    });
+    var chosen = list.filter(function (s) {
+      return (!state.mailProgram || s.program === state.mailProgram) && (!state.mailBatch || s.batch === state.mailBatch);
+    });
+    return '<div class="bl-inline">' +
+      '<select class="bl-input" data-change="mail-program">' + scopeOptions(programs.map(function (p) { return { program: p }; }), state.mailProgram, "program") + "</select>" +
+      '<select class="bl-input" data-change="mail-batch">' + scopeOptions(batches.map(function (b) { return { batch: b }; }), state.mailBatch, "batch") + "</select>" +
+      "</div>" +
+      '<p class="hint">' + chosen.map(function (s) {
+        return esc(s.program || "&mdash;") + " &middot; " + esc(s.batch || "&mdash;") + ": " + s.total + " student(s), " + s.passed + " passed.";
+      }).join("<br>") + "</p>";
+  }
+
+  /* The bank that goes with the chosen program: the institute of the program,
+     and the account of that institute. Never typed on this screen. */
+  function mailBank() {
+    var emails = state.emails || {};
+    var program = (emails.programs || []).filter(function (p) {
+      return String(p.program || "").toUpperCase() === String(state.mailProgram || "").toUpperCase();
+    })[0];
+    if (!program) return null;
+    var institute = (emails.institutes || []).filter(function (i) { return i.institute === program.institute; })[0];
+    return { program: program, institute: institute || null };
+  }
+
+  /* The two questions. The first names the batch; the second names the bank
+     account that will be printed in every e-mail. "No" at either one goes
+     back to the dropdowns, and nothing is sent. */
+  function mailConfirmView() {
+    if (state.mailStep === 1) {
+      var count = (state.mail && state.mail.ready) || 0;
+      return '<div class="card bl-confirm"><div class="card-header"><h3>Before sending &mdash; is this the right batch?</h3></div>' +
+        '<div class="card-body"><p><strong>Program:</strong> ' + esc(state.mailProgram || "not chosen") +
+        " &nbsp;&middot;&nbsp; <strong>Batch:</strong> " + esc(state.mailBatch || "not chosen") + "</p>" +
+        '<p><strong>' + count + "</strong> e-mail(s) are ready to go to this program and batch.</p>" +
+        '<p class="hint">If this is not right, press No: nothing is sent, and you can choose again.</p>' +
+        '<div class="bl-inline"><button class="btn-sm teal" data-act="mail-yes-batch"' + disabled() + ">Yes, this is the batch</button>" +
+        '<button class="btn-sm" data-act="mail-no"' + disabled() + ">No, choose again</button></div></div></div>";
+    }
+    if (state.mailStep === 2) {
+      var bank = mailBank();
+      var inst = (bank && bank.institute) || null;
+      var rows = inst
+        ? [["Bank", inst.bankName], ["Account name", inst.accountName], ["Account number", inst.accountNumber]]
+        : [["Bank", "not found for " + (state.mailProgram || "this program")]];
+      return '<div class="card bl-confirm"><div class="card-header"><h3>Before sending &mdash; is this the right account?</h3></div>' +
+        '<div class="card-body"><p>Under <strong>' + esc(state.mailProgram || "this program") + "</strong>, every e-mail carries these payment details:</p>" +
+        '<table class="bl-table"><tbody>' + rows.map(function (r) {
+          return "<tr><th>" + esc(r[0]) + "</th><td>" + esc(r[1] || "&mdash;") + "</td></tr>";
+        }).join("") + "</tbody></table>" +
+        (inst ? '<p class="hint">They come from the EMAIL INSTITUTES tab, through the institute of ' + esc(state.mailProgram || "this program") +
+          ". They are not typed here.</p>" : '<p class="hint">Without them the e-mail is refused: a student who is told to pay must be told where.</p>') +
+        '<div class="bl-inline"><button class="btn-sm teal" data-act="mail-yes-bank"' + disabled() + ">Yes, send the e-mails</button>" +
+        '<button class="btn-sm" data-act="mail-no"' + disabled() + ">No, choose again</button></div></div></div>";
+    }
+    if (state.mailStep === 3) {
+      return '<div class="bl-kv"><span class="badge badge-info">sending ' + esc(state.mailProgram || "") + " &middot; " + esc(state.mailBatch || "") + "</span></div>";
+    }
+    return "";
   }
 
   /* ----- step 3: Blogger ----- */
@@ -1376,13 +1468,66 @@ var ACTIBlogger = (function (global) {
       return call({ action: "certificates_export", kind: "membership", program: state.certProgram, batch: state.certBatch },
         { quiet: true }).then(function (res) { saveWorkbook(res); state.cert = res; toast("The membership ID list was downloaded.", "success"); paint(); return res; });
     },
+    "mail-scopes": function () {
+      /* Two reads: who has a result, and the institute of each program (the
+         bank account the second question reads back). Both are read-only. */
+      var tabs = state.emails ? Promise.resolve(state.emails) : emailsLoad(true);
+      return Promise.all([
+        call({ action: "certificates_scopes" }, { into: "mailScopes", quiet: true }),
+        tabs
+      ]).then(function (all) {
+        state.mailScopes = (all[0] && all[0].scopes) || [];
+        paint();
+        return all[0];
+      });
+    },
     "mail-preview": function () {
-      return call({ action: "results_email_preview", program: state.resultsProgram, batch: state.resultsBatch, resend: state.mailResend }, { into: "mail", quiet: true });
+      if (!state.mailProgram && !state.mailBatch) {
+        state.notice = { text: "Choose the program and the batch these e-mails are for first.", error: true };
+        paint();
+        return null;
+      }
+      return call({ action: "results_email_preview", program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend }, { into: "mail", quiet: true });
     },
     "mail-send": function () {
+      if (!state.mailProgram && !state.mailBatch) {
+        state.notice = { text: "Choose the program and the batch these e-mails are for first.", error: true };
+        paint();
+        return null;
+      }
+      if (!state.mail || !state.mail.ready) {
+        state.notice = { text: "Preview the e-mails first: nothing is sent that has not been read.", error: true };
+        paint();
+        return null;
+      }
+      /* The first of the two questions. Nothing leaves this page until both
+         are answered Yes; the batch and the bank are read back to the staff. */
+      state.mailStep = 1;
+      state.mailConfirmed = "";
+      paint();
+      return null;
+    },
+    "mail-no": function () {
+      /* Nothing has been sent: the questions close and the dropdowns are
+         still there to choose again. */
+      state.mailStep = 0;
+      state.mailConfirmed = "";
+      paint();
+      return null;
+    },
+    "mail-yes-batch": function () {
+      if (state.mailStep !== 1) return null;
+      state.mailStep = 2;
+      paint();
+      return null;
+    },
+    "mail-yes-bank": function () {
+      if (state.mailStep !== 2) return null;
       var ready = state.mail ? state.mail.ready : 0;
-      if (!ask("Send the result e-mail" + (ready ? " to " + ready + " student(s)" : "") + "? This cannot be undone.")) return null;
-      return runLoop("results_email_send", { program: state.resultsProgram, batch: state.resultsBatch, resend: state.mailResend, confirm: true }, "mailSend", false, function (r) {
+      state.mailStep = 3;
+      state.mailConfirmed = (state.mailProgram || "") + "|" + (state.mailBatch || "");
+      paint();
+      return runLoop("results_email_send", { program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, confirm: true }, "mailSend", false, function (r) {
         return {
           text: r.sent + " e-mail(s) sent" + (r.failed ? ", " + r.failed + " failed" : "") + (r.blocked ? ", " + r.blocked + " could not be sent" : "") + ".",
           error: r.failed > 0
@@ -1702,6 +1847,20 @@ var ACTIBlogger = (function (global) {
     "results-file": function (el) { return fileChosen(el, "resultsFile", "Press “Check the results”."); },
     "results-mode": function (el) { state.resultsMode = el.value === "all" ? "all" : "passers"; },
     "mail-resend": function (el) { state.mailResend = !!el.checked; },
+    /* A different program or batch is a different set of e-mails and a
+       different bank: the preview is dropped, and so are the answers. */
+    "mail-program": function (el) {
+      state.mailProgram = String(el.value || "");
+      state.mail = null;
+      state.mailStep = 0;
+      state.mailConfirmed = "";
+    },
+    "mail-batch": function (el) {
+      state.mailBatch = String(el.value || "");
+      state.mail = null;
+      state.mailStep = 0;
+      state.mailConfirmed = "";
+    },
     "blogger-delete": function (el) { state.bloggerDeleteFailed = !!el.checked; },
     "blogger-publish": function (el) { state.bloggerPublish = !!el.checked; },
     "email-program": function (el) {

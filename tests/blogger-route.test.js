@@ -2684,3 +2684,93 @@ test("phase 4: a file nobody shared is refused with what to do, not read with an
   assert.match(res.json.error, /management@actinst\.com/);
   assert.match(res.json.error, /Share/);
 });
+
+test("phase 2: checking a link says who is not in the tab, before anything is saved", async () => {
+  const m = await withTab();
+  /* The linked sheet has a passer the tab has never heard of, and one who is
+     in the tab twice under the same e-mail (two program and batch rows). The
+     check must name both; a check that only counted rows would promise a save
+     that would quietly drop them. */
+  linkedBook["EXAM RESULTS"] = [["CERT. NO.", "EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "RESULT"],
+    ["26CP10D00300", "castro.mpe@gmail.com", "Mabelle Princess", "", "Castro", "PASSED"],
+    ["26CP10D00399", "stranger@gmail.com", "Zzyzx", "", "Quillon", "PASSED"]];
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const res = await post(m, { action: "results_link_check", link, program: "NCB", batch: "153" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.dryRun, true);
+  assert.equal(res.json.total, 2, "two rows behind the link");
+  assert.equal(res.json.passed, 1, "the passer the tab knows");
+  assert.equal(res.json.matched.length, 1, "only the student of the tab is matched");
+  assert.equal(res.json.matched[0].email, "castro.mpe@gmail.com");
+  assert.equal(res.json.rows.filter(r => r.result === "PASSED").length, 2, "both rows of the link passed");
+  assert.deepEqual(res.json.unmatched.map(u => u.email), ["stranger@gmail.com"]);
+  assert.match(res.json.unmatched[0].reason, /no student with this e-mail in the tab/);
+  assert.equal(((sheet[TAB] || [])[1] || [])[31] || "", "", "the check writes nothing");
+});
+
+test("phase 2: a link check of an uploaded file's shape is the same answer as the file check", async () => {
+  const m = await withTab();
+  linkedBook["EXAM RESULTS"] = [["EMAIL", "GRADE"],
+    ["castro.mpe@gmail.com", "88"],
+    ["abo.khatrisse@gmail.com", "70"]];
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const fromLink = await post(m, { action: "results_link_check", link, program: "NCB", batch: "153" });
+  const fromFile = await post(m, { action: "results_check", program: "NCB", batch: "153",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,70\r\n") });
+  assert.equal(fromLink.status, 200);
+  assert.equal(fromFile.status, 200);
+  for (const key of ["total", "passed", "failed"]) {
+    assert.equal(fromLink.json[key], fromFile.json[key], key);
+  }
+  assert.deepEqual(fromLink.json.matched.map(x => [x.email, x.result]), fromFile.json.matched.map(x => [x.email, x.result]));
+  /* The whole point: the one thing the old link check could not say. */
+  assert.deepEqual(fromLink.json.unmatched, fromFile.json.unmatched);
+});
+
+test("phase 2: sending refuses to guess which batch when the tab has more than one", async () => {
+  const m = await withTab();
+  /* A second program and batch in the same tab, with a result of its own: the
+     list goes in first, then its results, both through the real actions. */
+  const second = await post(m, { action: "intake_save",
+    file: upload(batch.csv([{ "SOURCE EMAIL": "other.student@gmail.com", "FIRST NAME": "Other", "LAST NAME": "Student", CONSENT: "YES", PROGRAM: "CBLP", BATCH: "155" }])) });
+  assert.equal(second.status, 200);
+  const theirResults = await post(m, { action: "results_save", mode: "passers", program: "CBLP", batch: "155",
+    file: upload("EMAIL,GRADE\r\nother.student@gmail.com,90\r\n") });
+  assert.equal(theirResults.status, 200);
+  assert.equal(theirResults.json.saved, 1);
+  /* The first batch needs results of its own: without them it would be the
+     only scope and there would be nothing to choose between. */
+  const firstResults = await post(m, { action: "results_save", mode: "passers", program: "NCB", batch: "153",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\n") });
+  assert.equal(firstResults.json.saved, 1);
+  const refused = await post(m, { action: "results_email_preview" });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.json.code, "scope_required");
+  assert.match(refused.json.error, /Choose the program and the batch/);
+
+  /* With a scope it goes through, and only the rows of that scope are counted. */
+  const keys = await post(m, { action: "certificates_scopes" });
+  assert.deepEqual(keys.json.scopes.map(x => [x.program, x.batch]), [["CBLP", "155"], ["NCB", "153"]], "the tab holds both scopes");
+  const ncb = await post(m, { action: "results_email_preview", program: "NCB", batch: "153" });
+  assert.equal(ncb.status, 200);
+  /* Only the rows of the chosen scope are looked at: the other batch is not
+     sent to by accident. */
+  assert.equal(ncb.json.total, 1);
+  assert.equal(ncb.json.students[0].email, "castro.mpe@gmail.com");
+});
+
+test("phase 2: the bank details leave the preview when the institute has none, but the send is still refused", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", mode: "passers",
+    file: upload("EMAIL,GRADE,EXAM DATE\r\ncastro.mpe@gmail.com,88,\"November 29, 2026\"\r\n") });
+  /* The program names an institute the EMAIL INSTITUTES tab does not have. */
+  await post(m, { action: "email_setup" });
+  sheet["EMAIL PROGRAMS"][1][4] = "NOT THERE";
+  const preview = await post(m, { action: "results_email_preview", program: "NCB", batch: "153" });
+  assert.equal(preview.status, 200);
+  const castro = preview.json.students.find(s => s.email === "castro.mpe@gmail.com");
+  assert.equal(castro.state, "blocked", "a student told to pay is not sent a letter with nobody to pay");
+  assert.match(castro.reason, /missing: .*Bank Name/);
+  assert.doesNotMatch(castro.body, /Bank Details:/, "the torn block is not shown");
+  assert.doesNotMatch(castro.body, /Bank Name:/);
+});
