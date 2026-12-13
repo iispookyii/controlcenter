@@ -32,7 +32,9 @@ var ACTIBlogger = (function (global) {
      Everything else is still there, under Setup → Tools — not deleted, not
      forgotten, just out of the way of the everyday work. */
   var TABS = [
-    { key: "intake", label: "Batch" },
+    /* The tab holds the four phases, and it says so: "Batch" alone made the
+       staff look for a "batch" that was really the whole of Phase 1-4. */
+    { key: "intake", label: "Phase 1–4" },
     { key: "emails", label: "Email Templates" },
     { key: "setup", label: "Setup" }
   ];
@@ -101,6 +103,8 @@ var ACTIBlogger = (function (global) {
     resultsProgram: "",
     resultsBatch: "",
     resultsMode: "passers",
+    resultsScopes: null,    // { programs, batches } as the tab really spells them
+    posterFolderMissing: false,  // the scan was pressed with no folder link
     mail: null,             // the last results_email_preview answer
     mailSend: null,         // the last results_email_send answer
     mailResend: false,
@@ -587,11 +591,20 @@ var ACTIBlogger = (function (global) {
     return n ? '<span class="badge ' + (kind || "badge-info") + '">' + n + " " + esc(label) + "</span>" : "";
   };
 
+  /* A list of students, closed by default once it is long: thirty names in a
+     paragraph is a wall, not information. The first few are always shown, the
+     rest wait behind "show all". */
   var sayList = function (list, what) {
     if (!list || !list.length) return "";
-    return '<p class="hint">' + esc(what) + ": " + list.map(function (x) {
+    var many = list.length > 4;
+    var say = function (x) {
       return esc((x.fullName || x.email || "a student") + (x.reason ? " (" + x.reason + ")" : ""));
-    }).join("; ") + ".</p>";
+    };
+    var shown = many ? list.slice(0, 3).map(say).join("; ") : list.map(say).join("; ");
+    if (!many) return '<p class="hint bl-say">' + esc(what) + " (" + list.length + "): " + shown + ".</p>";
+    return '<p class="hint bl-say">' + esc(what) + " (" + list.length + "): " + shown + "&hellip;</p>" +
+      '<details class="bl-say-more"><summary>Show all ' + list.length + "</summary>" +
+      '<div class="bl-say-body">' + list.map(say).join("<br>") + "</div></details>";
   };
 
   /* A file chosen in a step: { filename, base64 } kept in state[key]. */
@@ -725,10 +738,13 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm" data-act="gen-run" data-force="1"' + disabled() + ">Make them again</button>" +
       "</div></div>" +
       '<div class="card-body"><p class="hint">Every student gets the title of their page (FIRST M. LAST, PROGRAM) and the QR picture of its address, ' +
-      "with the name and the program under the code, saved in <code>QR UPLOADING / PROGRAM BATCH N / SURNAME.png</code>. " +
-      "Nothing is downloaded: the pictures go straight to the Drive folder. A student who already has both is left alone. " +
-      "A picture that is already in the folder under the student's name is written over, so the links to it stay. " +
-      "The 2x2 picture of the list goes into the poster; the poster is what the page shows later.</p>" +
+      "saved in <code>QR UPLOADING / PROGRAM BATCH N / SURNAME.png</code>. Nothing is downloaded: the pictures go straight to Drive.</p>" +
+      helpMore("What is written, and what is left alone", [
+        "The name and the program go under the code.",
+        "A student who already has both is left alone; <strong>Make them again</strong> writes over them.",
+        "A picture already in the folder under the student's name is written over, so the links to it stay.",
+        "The 2x2 picture of the list goes into the poster; the poster is what the page shows later."
+      ]) +
       genView(state.gen) + "</div></div>";
   }
 
@@ -744,8 +760,7 @@ var ACTIBlogger = (function (global) {
     return '<div class="card"><div class="card-header"><h3>Posters</h3>' +
       '<div class="card-actions"><button class="btn-sm teal" data-act="poster-save"' + disabled() + ">Save the poster links</button></div></div>" +
       '<div class="card-body"><p class="hint">A CSV or Excel file with an e-mail column (EMAIL or SOURCE EMAIL) and a POSTER LINK column: ' +
-      "the Google Drive link of the finished poster of each student. A student is found by e-mail. " +
-      "You can also paste one link next to a student in the list below and press Save.</p>" +
+      "the Drive link of each finished poster. A student is found by e-mail. A single link can also be pasted next to a student below.</p>" +
       '<div class="bl-inline"><input type="file" id="blPosterFile" data-change="poster-file" accept="' + FILE_ACCEPT + '">' +
       fileBadge(state.posterFile) + "</div>" +
       posterView(state.posters) + "</div></div>";
@@ -793,6 +808,15 @@ var ACTIBlogger = (function (global) {
       lists.map(function (pair) { return sayList(pair[1], pair[0]); }).join("");
   }
 
+  /* A paragraph of instructions is worth reading once, not before every
+     press. It sits behind one press, and the card shows the short line. */
+  function helpMore(summary, lines) {
+    return '<details class="bl-help"><summary>' + esc(summary) + "</summary>" +
+      '<div class="bl-help-body">' + (Array.isArray(lines) ? lines : [lines]).map(function (l) {
+        return "<p>" + l + "</p>";
+      }).join("") + "</div></details>";
+  }
+
   function linkCheckView(r) {
     if (!r) return "";
     return '<div class="bl-kv">' + countBadge(r.total, "row(s) behind the link", "badge-info") +
@@ -823,29 +847,46 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm" data-act="results-save"' + disabled() + ">Save the results</button>" +
       '<button class="btn-sm" data-act="results-clear"' + disabled() + ">Clear the results</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">A CSV or Excel file with an e-mail column (EMAIL) and a GRADE or RESULT column; ' +
-      "FULL NAME, EXAM DATE, PROGRAM and BATCH are used when they are there. A grade of 75 or more is PASSED. " +
-      "A student is found by e-mail first, then by name. “Check” writes nothing.</p>" +
-      '<div class="bl-inline"><input type="file" id="blResultsFile" data-change="results-file" accept="' + FILE_ACCEPT + '">' +
-      fileBadge(state.resultsFile) + "</div>" +
-      '<p class="hint" style="margin-top:10px;">Or paste the link of a Google Sheet (or of a file in Drive), instead of uploading: ' +
-      "the file stays where it is and the results are read from it. The sheet needs an e-mail column and a RESULT, GRADE or CERT. NO. column. " +
-      "It does not have to be shared with anyone with the link: the file is read as management@actinst.com, so that account only needs to be able to open it.</p>" +
-      '<div class="bl-inline"><input class="bl-input" id="blResultsLink" data-input="results-link" style="min-width:340px;" ' +
-      'value="' + esc(state.resultsLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…">' +
+      '<div class="card-body">' +
+      '<label class="bl-field bl-field-wide"><span>File of the results (CSV or Excel)</span>' +
+      '<input type="file" id="blResultsFile" data-change="results-file" accept="' + FILE_ACCEPT + '"></label>' +
+      (state.resultsFile ? fileBadge(state.resultsFile) : "") +
+      '<div class="bl-or">or</div>' +
+      '<label class="bl-field bl-field-wide"><span>Link of a Google Sheet (or a file in Drive)</span>' +
+      '<input class="bl-input" id="blResultsLink" data-input="results-link" ' +
+      'value="' + esc(state.resultsLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…"></label>' +
+      '<div class="bl-inline" style="margin-top:8px;">' +
       '<button class="btn-sm" data-act="results-link-check"' + disabled() + ">Check the link</button>" +
       '<button class="btn-sm" data-act="results-link-save"' + disabled() + ">Save from the link</button></div>" +
-      linkCheckView(state.linkCheck) +
-      '<div class="bl-inline" style="margin-top:8px;">' +
-      '<input class="bl-input" id="blResultsProgram" data-input="results-program" value="' + esc(state.resultsProgram) + '" placeholder="Program (when the tab has several)">' +
-      '<input class="bl-input" id="blResultsBatch" data-input="results-batch" value="' + esc(state.resultsBatch) + '" placeholder="Batch">' +
+      '<p class="bl-muted" style="margin:6px 0 0;">Nothing is written by “Check”. The save is the only press that writes.</p>' +
+      helpMore("How the file is read, and what counts as PASSED", [
+        "An e-mail column (EMAIL) and a GRADE or RESULT column are needed. FULL NAME, EXAM DATE, PROGRAM and BATCH are used when they are there.",
+        "A grade of 75 or more is PASSED; a grade like <code>Grade/25.00</code> is scaled to a percentage first.",
+        "A student is found by e-mail first, then by name. “Check the results” writes nothing.",
+        "With a link, the file stays in Drive and is read as management@actinst.com — it does not have to be shared with anyone with the link."
+      ]) +
+      /* One answer at a time: once the results are on the screen, the link
+         check above them is the same thing said twice. */
+      (state.results ? "" : linkCheckView(state.linkCheck)) +
+      /* The program and the batch are CHOSEN from the tab, not typed: a typed
+         program that the tab spells differently matches nothing, and the
+         screen then blames the file. "Load" reads what the tab really has. */
+      '<div class="bl-row">' +
+      '<label class="bl-field"><span>Program</span>' +
+      resultsScopeSelect("results-program", state.resultsProgram, "program") + "</label>" +
+      '<label class="bl-field"><span>Batch</span>' +
+      resultsScopeSelect("results-batch", state.resultsBatch, "batch") + "</label>" +
+      '<button class="btn-sm" data-act="results-scopes"' + disabled() + ">Load</button>" +
+      "</div>" +
+      '<div class="bl-row" style="margin-top:8px;">' +
+      '<label class="bl-field bl-field-wide"><span>What to save</span>' +
       '<select class="bl-input" data-change="results-mode">' +
       /* The two tabs of the workbook: PASSED and FAILED. The passers and the
          failures both get their e-mail, so the mode names the two, and the
          third choice is only for a batch whose failures are not in the tab. */
       '<option value="passers"' + (state.resultsMode === "passers" ? " selected" : "") + ">save the passers and the failures (both get the e-mail)</option>" +
       '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">also mark the students who are not in the file as FAILED</option>" +
-      "</select></div>" +
+      "</select></label></div>" +
       resultsView(state.results) + "</div></div>";
   }
 
@@ -900,12 +941,14 @@ var ACTIBlogger = (function (global) {
     var chosen = list.filter(function (s) {
       return (!state.certProgram || s.program === state.certProgram) && (!state.certBatch || s.batch === state.certBatch);
     });
-    return '<div class="bl-inline">' +
-      '<select class="bl-input" data-change="cert-program">' + scopeOptions(programs.map(function (p) { return { program: p }; }), state.certProgram, "program") + "</select>" +
-      '<select class="bl-input" data-change="cert-batch">' + scopeOptions(batches.map(function (b) { return { batch: b }; }), state.certBatch, "batch") + "</select>" +
+    return '<div class="bl-row">' +
+      '<label class="bl-field"><span>Program</span>' +
+      '<select class="bl-input" data-change="cert-program">' + scopeOptions(programs.map(function (p) { return { program: p }; }), state.certProgram, "program") + "</select></label>" +
+      '<label class="bl-field"><span>Batch</span>' +
+      '<select class="bl-input" data-change="cert-batch">' + scopeOptions(batches.map(function (b) { return { batch: b }; }), state.certBatch, "batch") + "</select></label>" +
       "</div>" +
-      '<p class="hint">' + chosen.map(function (s) {
-        return esc(s.program || "—") + " · " + esc(s.batch || "—") + ": " + s.total + " student(s), " + s.passed + " passed, " + s.withNumber + " with a number.";
+      '<p class="hint" style="margin-top:8px;">' + chosen.map(function (s) {
+        return esc(s.program || "—") + " · Batch " + esc(s.batch || "—") + ": " + s.total + " student(s), " + s.passed + " passed, " + s.withNumber + " with a number.";
       }).join("<br>") + "</p>";
   }
 
@@ -918,10 +961,14 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm" data-act="cert-membership"' + disabled() + ">Download the membership ID list</button>" +
       "</div></div>" +
       '<div class="card-body"><p class="hint">Choose the program and the batch, then press <strong>Get the details from step 2</strong>. ' +
-      "That reads the results saved in step 2 (the CERT. NO. travels with them) and compares the name in the file with the name in the registration sheet. " +
-      "A difference is shown, never corrected. The certificate list is the name in proper case with the middle initial and the number; " +
-      "the membership ID list is four columns in capitals with the whole middle name.</p>" +
+      "It reads the results saved there, and compares each name with the registration sheet.</p>" +
       certScopeView() +
+      helpMore("What comes out of the two downloads", [
+        "The results saved in step 2 carry the CERT. NO. with them; nothing is typed again here.",
+        "A name that differs from the registration sheet is <strong>shown, never corrected</strong>.",
+        "The certificate list: proper case, with the middle initial and the number.",
+        "The membership ID list: four columns, in capitals, with the whole middle name."
+      ]) +
       certView(state.cert) + "</div></div>";
   }
 
@@ -1034,6 +1081,31 @@ var ACTIBlogger = (function (global) {
         }).join("") + "</tbody></table></div>" : "");
   }
 
+  /* A dropdown of the programs or the batches the tab really holds. Until the
+     tab is read it says so, and offers nothing to pick by mistake. */
+  function resultsScopeSelect(change, chosen, kind) {
+    var scopes = state.resultsScopes || null;
+    var values = scopes ? ((kind === "program" ? scopes.programs : scopes.batches) || []) : [];
+    if (!scopes) {
+      return '<select class="bl-input" data-change="' + change + '" disabled>' +
+        "<option>" + (kind === "program" ? "Program" : "Batch") + " — press Load</option></select>";
+    }
+    if (!values.length) {
+      /* An empty tab is not a broken screen: it is a batch whose list has not
+         been saved yet. A dropdown with nothing in it is useless there, so the
+         box becomes a box to type in — still the same change handler, so the
+         rest of the screen does not care which one it got. */
+      return '<input class="bl-input" data-input="' + (change === "results-program" ? "results-program" : "results-batch") + '" ' +
+        'value="' + esc(chosen || "") + '" placeholder="' +
+        (kind === "program" ? "the program has no rows yet — type it" : "the tab is empty — type the batch") + '">';
+    }
+    return '<select class="bl-input" data-change="' + change + '">' +
+      '<option value="">— all —</option>' +
+      values.map(function (v) {
+        return '<option value="' + esc(v) + '"' + (String(v) === String(chosen || "") ? " selected" : "") + ">" + esc(v) + "</option>";
+      }).join("") + "</select>";
+  }
+
   function mailCard() {
     return '<div class="card"><div class="card-header"><h3>Result e-mails</h3>' +
       '<div class="card-actions">' +
@@ -1041,17 +1113,19 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm teal" data-act="mail-preview"' + disabled() + ">Preview the e-mails</button>" +
       '<button class="btn-sm" data-act="mail-send"' + disabled() + ">Send the e-mails</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint"><strong>Choose the program and the batch first.</strong> ' +
-      "They decide who is sent to and which institute&rsquo;s bank account the e-mail carries; the system never guesses them. " +
-      "Every student with a result in that program and batch gets the e-mail of their program (Email Templates tab). " +
-      "The preview shows what would be sent; nothing is sent until you press &ldquo;Send the e-mails&rdquo; and answer the two questions. " +
-      "A student who already received it is not sent it again. Every attempt is also written to the EMAIL LOG tab of the workbook " +
-      "(the delivery log), which remembers a send even after the results are cleared.</p>" +
+      '<div class="card-body">' +
+      '<p class="hint">Choose the <strong>program</strong> and the <strong>batch</strong> below: they decide who is sent to, ' +
+      "and which bank account the e-mail carries.</p>" +
       mailScopeView() +
       '<label class="bl-check"><input type="checkbox" data-change="mail-resend"' + (state.mailResend ? " checked" : "") + "> send again to the students who already received it</label>" +
-      '<p class="hint">A <strong>FAILED</strong> result is never sent by a press of &ldquo;Send the e-mails&rdquo;. ' +
-      "Every failure is held back, and it leaves only when its own tick is set below &mdash; the passers go as they always did. " +
-      "The failures of a batch are the students whose result is really FAILED (the FAILED tab of the workbook), not the students who are simply not in the file.</p>" +
+      '<p class="hint">A <strong>FAILED</strong> result never goes on a press of “Send the e-mails”: it is held back until its own tick is set below.</p>' +
+      helpMore("Who is sent to, and how a send is remembered", [
+        "Every student with a result in that program and batch gets the e-mail of their program (Email Templates tab).",
+        "The preview shows what would be sent; nothing is sent until you press “Send the e-mails” and answer the two questions.",
+        "A student who already received it is not sent it again, unless the box above is ticked.",
+        "Every attempt is written to the EMAIL LOG tab of the workbook, which remembers a send even after the results are cleared.",
+        "The failures of a batch are the students whose result is really FAILED (the FAILED tab), not the students who are simply not in the file."
+      ]) +
       mailConfirmView() +
       failPickView(state.mail) +
       mailView(state.mail) + mailSendView(state.mailSend) + "</div></div>";
@@ -1239,16 +1313,22 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm teal" data-act="posters-scan"' + disabled() + ">Scan the folder</button>" +
       (r && (r.matches || []).length ? '<button class="btn-sm" data-act="posters-save"' + disabled() + ">Save the poster links</button>" : "") +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">Choose the program and the batch, then paste the <strong>link of the Drive folder</strong> that holds the posters. ' +
-      "Every passer of that batch is looked for by the name on the file: <code>CASTRO.png</code>, <code>MABELLE.png</code> or <code>CASTRO MABELLE.png</code> all find Mabelle Princess Castro. " +
-      "A poster uploaded again is the newer file of that name. " +
-      "The 2x2 picture is used for a passer without a poster, and the scan says who they are.</p>" +
-      '<div class="bl-inline">' +
-      '<input class="bl-input" id="blPosterProgram" data-input="poster-program" value="' + esc(state.posterProgram) + '" placeholder="Program (NCB)">' +
-      '<input class="bl-input" id="blPosterBatch" data-input="poster-batch" value="' + esc(state.posterBatch) + '" placeholder="Batch (153)">' +
-      "</div>" +
-      '<div class="bl-inline" style="margin-top:8px;">' +
-      '<input class="bl-input bl-wide" id="blPosterFolder" data-input="poster-folder" style="min-width:380px;" value="' + esc(state.posterFolder) + '" placeholder="https://drive.google.com/drive/folders/…">' +
+      '<div class="card-body"><p class="hint">Choose the program and the batch, then paste the <strong>link of the Drive folder</strong> ' +
+      "that holds the posters. Every passer is looked for by the name on the file.</p>" +
+      helpMore("How a poster is found, and who is named when it is not", [
+        "<code>CASTRO.png</code>, <code>MABELLE.png</code> and <code>CASTRO MABELLE.png</code> all find Mabelle Princess Castro.",
+        "A poster uploaded again is the newer file of that name.",
+        "The 2x2 picture is used for a passer without a poster, and the scan names who they are."
+      ]) +
+      '<div class="bl-row">' +
+      '<label class="bl-field"><span>Program</span>' +
+      '<input class="bl-input" id="blPosterProgram" data-input="poster-program" value="' + esc(state.posterProgram) + '" placeholder="NCB"></label>' +
+      '<label class="bl-field"><span>Batch</span>' +
+      '<input class="bl-input" id="blPosterBatch" data-input="poster-batch" value="' + esc(state.posterBatch) + '" placeholder="153"></label>' +
+      '<label class="bl-field bl-field-wide"><span>Drive folder' +
+      (state.posterFolderMissing ? ' <b style="color:#b91c1c;">— needed</b>' : "") + "</span>" +
+      '<input class="bl-input' + (state.posterFolderMissing ? " bl-input-bad" : "") + '" id="blPosterFolder" data-input="poster-folder" ' +
+      'value="' + esc(state.posterFolder) + '" placeholder="https://drive.google.com/drive/folders/…"></label>' +
       "</div>" +
       scanView(r) + "</div></div>";
   }
@@ -1334,13 +1414,14 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm" data-act="blogger-publish"' + disabled() + ">Publish the drafts</button>" +
       '<button class="btn-sm" data-act="connection-check"' + disabled() + ">Check the Google connection</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint"><strong>Prepare the pages</strong> is for before the exam: it makes a <em>draft</em> page for every ' +
-      "student of the batch, so the day the results come out the pages only need their grade, certificate number and password filled in " +
-      "&mdash; not 300 pages made. A prepared page says <strong>FOR UPDATE</strong> where the number and the grade will go, and never " +
-      "shows a grade it does not have. It is never published by this button.</p>" +
-      '<p class="hint"><strong>Update Blogger</strong> is for after the results: it fills those in, makes the page of a passer who has none, ' +
-      "and deletes the page of a student who failed if that is ticked. The membership number and the password travel with the result. " +
-      "Preview first: a preview changes nothing.</p>" +
+      '<div class="card-body"><p class="hint"><strong>Prepare the pages</strong> makes a draft page per student before the exam; ' +
+      "<strong>Update Blogger</strong> fills in the grade, the number and the password after the results. Preview first: it changes nothing.</p>" +
+      helpMore("What each press does", [
+        "<strong>Prepare the pages</strong> makes a <em>draft</em> page for every student of the batch, so the day the results come out only the grade, the certificate number and the password are filled in — not 300 pages made.",
+        "A prepared page says <strong>FOR UPDATE</strong> where the number and the grade will go, and never shows a grade it does not have. It is never published by this button.",
+        "<strong>Update Blogger</strong> fills those in, makes the page of a passer who has none, and deletes the page of a student who failed if that is ticked.",
+        "The membership number and the password travel with the result."
+      ]) +
       '<div class="bl-inline">' +
       '<label class="bl-check"><input type="checkbox" data-change="blogger-delete"' + (state.bloggerDeleteFailed ? " checked" : "") + "> delete the page of a student who failed</label>" +
       '<label class="bl-check"><input type="checkbox" data-change="blogger-publish"' + (state.bloggerPublish ? " checked" : "") + "> publish the new pages right away</label>" +
@@ -1351,22 +1432,24 @@ var ACTIBlogger = (function (global) {
   function phaseOne() {
     var f = state.intakeFile;
     return '<div class="card"><div class="card-header"><h3>Upload the list of students</h3></div><div class="card-body">' +
-      '<p class="hint">A CSV or Excel (.xlsx) file with one student per row and these columns: <code>SOURCE EMAIL, FIRST NAME, MIDDLE NAME, LAST NAME, FULL NAME, ELIGIBILITY, COURSE, SCHOOL, ADDRESS, 2X2, CONSENT, REMARKS, PROGRAM, BATCH</code>. ' +
-      "Only the e-mail is required: every student is looked up in the registration sheet by e-mail address, and what the list leaves blank is taken from there. " +
-      "Put the Google Drive link of the student's 2x2 picture in <code>2X2</code>; when it is blank, the 2x2 the student uploaded in the registration form is used. " +
-      "The 2x2 goes into the student's poster, and the poster is the picture of the student's page. " +
-      "The rows are saved in the <code>FOR POSTER (THIS WEEK)</code> tab of the workbook, the list the posters of the passers are made from after the exam. " +
-      "Nothing is written to the workbook until you press “Save the list”.</p>" +
-      '<div class="bl-inline">' +
-      '<input type="file" id="blIntakeFile" data-change="intake-file" accept="' + FILE_ACCEPT + '">' +
-      (f ? '<span class="badge badge-info">' + esc(f.filename) + "</span>" : '<span class="bl-muted">no file chosen</span>') +
+      '<label class="bl-field bl-field-wide"><span>File of the students (CSV or Excel)</span>' +
+      '<input type="file" id="blIntakeFile" data-change="intake-file" accept="' + FILE_ACCEPT + '"></label>' +
+      (f ? fileBadge(f) : '<span class="bl-muted">no file chosen</span>') +
+      '<div class="bl-row" style="margin-top:10px;">' +
+      '<label class="bl-field"><span>Program <i>(if the list has none)</i></span>' +
+      '<input class="bl-input" id="blIntakeProgram" data-input="intake-program" value="' + esc(state.intakeProgram) + '" placeholder="NCB"></label>' +
+      '<label class="bl-field"><span>Batch <i>(if the list has none)</i></span>' +
+      '<input class="bl-input" id="blIntakeBatch" data-input="intake-batch" value="' + esc(state.intakeBatch) + '" placeholder="10"></label>' +
+      '<button class="btn-sm teal" data-act="intake-check"' + disabled() + '">Check list</button>' +
+      '<button class="btn-sm" data-act="intake-clear"' + disabled() + '">Clear</button>' +
       "</div>" +
-      '<div class="bl-inline" style="margin-top:8px;">' +
-      '<input class="bl-input" id="blIntakeProgram" data-input="intake-program" value="' + esc(state.intakeProgram) + '" placeholder="Program (when the list has none)">' +
-      '<input class="bl-input" id="blIntakeBatch" data-input="intake-batch" value="' + esc(state.intakeBatch) + '" placeholder="Batch (when the list has none)">' +
-      '<button class="btn-sm teal" data-act="intake-check"' + disabled() + ">Check list</button>" +
-      '<button class="btn-sm" data-act="intake-clear"' + disabled() + ">Clear</button>" +
-      "</div></div></div>" +
+      '<p class="bl-muted" style="margin:8px 0 0;">The rows are written to <code>FOR POSTER (THIS WEEK)</code> only when you press “Save the list”.</p>' +
+      helpMore("The columns the list needs", [
+        "One student per row: <code>SOURCE EMAIL, FIRST NAME, MIDDLE NAME, LAST NAME, FULL NAME, ELIGIBILITY, COURSE, SCHOOL, ADDRESS, 2X2, CONSENT, REMARKS, PROGRAM, BATCH</code>.",
+        "Only the e-mail is required: every student is looked up in the registration sheet by e-mail, and what the list leaves blank is taken from there.",
+        "Put the Google Drive link of the student's 2x2 picture in <code>2X2</code>. When it is blank, the 2x2 from the registration form is used.",
+        "The 2x2 goes into the student's poster, and the poster is the picture of the student's page."
+      ]) + "</div></div>" +
       (state.intake ? intakeResult(state.intake) : "") +
       intakeListCard() + genCard() + posterCard();
   }
@@ -1639,10 +1722,14 @@ var ACTIBlogger = (function (global) {
     /* Step 3: the posters of a batch, found by name in the folder of Drive. */
     "posters-scan": function () {
       if (!state.posterFolder.trim()) {
-        state.notice = { text: "Paste the Google Drive link of the folder that holds the posters.", error: true };
+        /* The message points at the field it is about, and the field is
+           marked. A red banner with no field next to it is a riddle. */
+        state.posterFolderMissing = true;
+        state.notice = { text: "Paste the Google Drive link of the folder that holds the posters first — the box under “Find the posters in Drive”.", error: true };
         paint();
         return null;
       }
+      state.posterFolderMissing = false;
       return call({
         action: "posters_scan", folderId: state.posterFolder.trim(),
         program: state.posterProgram.trim(), batch: state.posterBatch.trim()
@@ -1778,7 +1865,11 @@ var ACTIBlogger = (function (global) {
          its own answer. */
       if (!ask("Save the results behind that link to the rows of the students in the workbook?")) return null;
       return call({ action: "results_link_save", link: state.resultsLink, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode },
-        { into: "results", toast: "The results were saved from the link." }).then(afterIntake);
+        { into: "results", toast: "The results were saved from the link." }).then(function (res) {
+          state.linkCheck = null;
+          paint();
+          return afterIntake(res);
+        });
     },
     "cert-certificate": function () {
       return call({ action: "certificates_export", kind: "certificate", program: state.certProgram, batch: state.certBatch },
@@ -1819,6 +1910,16 @@ var ACTIBlogger = (function (global) {
       state.failPicks = {};
       paint();
       return null;
+    },
+    /* Load: what the tab really holds. A dropdown of nothing is worse than a
+       text box, so the lists come from the workbook, not from the code. */
+    "results-scopes": function () {
+      return call({ action: "certificates_scopes" }, { quiet: true }).then(function (r) {
+        state.resultsScopes = { programs: r.programs || [], batches: r.batches || [] };
+        toast("The programs and batches of the tab are loaded.", "success");
+        paint();
+        return r;
+      });
     },
     "mail-preview": function () {
       if (!state.mailProgram && !state.mailBatch) {
@@ -2221,6 +2322,8 @@ var ACTIBlogger = (function (global) {
     "poster-file": function (el) { return fileChosen(el, "posterFile", "Press “Save the poster links”."); },
     "results-file": function (el) { return fileChosen(el, "resultsFile", "Press “Check the results”."); },
     "results-mode": function (el) { state.resultsMode = el.value === "all" ? "all" : "passers"; },
+    "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
+    "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     /* One failure, chosen by a human: the row number travels, never the
        e-mail, so a typo cannot send to somebody else. */
     "fail-pick": function (el) {
@@ -2390,7 +2493,7 @@ var ACTIBlogger = (function (global) {
        unless it says so here. */
     var go = '<div class="card"><div class="card-header"><h3>Where the work is</h3>' +
       '<div class="card-actions"><button class="btn-sm teal" data-act="tab" data-tab="intake"' + disabled() + ">Open the batch</button></div></div>" +
-      '<div class="card-body"><p class="hint">A batch is made of four phases, and they are all in the <strong>Batch</strong> tab:</p>' +
+      '<div class="card-body"><p class="hint">A batch is made of four phases, and they are all in the <strong>Phase 1–4</strong> tab:</p>' +
       '<ol class="bl-steps">' +
       "<li><strong>Phase 1 · Blogger and QR</strong> — the list, the titles, the QR pictures and the posters. The pages are made here, early, because Blogger has a cool time.</li>" +
       "<li><strong>Phase 2 · Results</strong> — the results of the exam, from a file or a link.</li>" +

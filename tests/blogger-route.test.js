@@ -3326,3 +3326,31 @@ test("a failure that cannot be sent is not offered a tick", async () => {
   assert.equal(failure.state, "blocked");
   assert.match(failure.reason, /no FAILED template/);
 });
+
+test("phase 2: an empty tab still names its programs, from the workbook's own tabs", async () => {
+  /* The list of a batch is not saved yet: FOR POSTER (THIS WEEK) has a header
+     and nothing else. A dropdown that says only "none" makes the staff think
+     the screen is broken, so the programs come from the EMAIL PROGRAMS tab and
+     from the exam-list tabs (CBLP-EXAMLIST). Nothing is guessed. */
+  const m = await signedIn();
+  /* The header of the tab, and no student row under it. */
+  sheet[TAB] = [["SOURCE EMAIL", "FIRST NAME", "LAST NAME", "FULL NAME", "PROGRAM", "BATCH"]];
+  await post(m, { action: "email_setup" });
+  sheet["CBLP-EXAMLIST"] = [["NAME", "EMAIL"], ["Castro, Mabelle", "castro.mpe@gmail.com"]];
+  const res = await post(m, { action: "certificates_scopes" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.scopes, [], "no rows, so no scope");
+  assert.equal(res.json.empty, true, "and the screen is told why it is empty");
+  assert.ok(res.json.programs.includes("NCB"), "the program of EMAIL PROGRAMS is offered");
+  assert.ok(res.json.programs.includes("CBLP"), "the program of the exam-list tab is offered");
+});
+
+test("phase 2: a tab with rows offers exactly those, and nothing from the exam-list tabs", async () => {
+  const m = await withTab();
+  await post(m, { action: "email_setup" });
+  sheet["CBLP-EXAMLIST"] = [["NAME", "EMAIL"], ["Castro, Mabelle", "castro.mpe@gmail.com"]];
+  await post(m, { action: "results_save", mode: "passers", file: upload(CERT_RESULTS) });
+  const res = await post(m, { action: "certificates_scopes" });
+  assert.deepEqual(res.json.programs, ["NCB"], "the tab decides when it has rows");
+  assert.equal(res.json.empty, false);
+});
