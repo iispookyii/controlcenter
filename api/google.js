@@ -285,9 +285,20 @@ async function callback(req, res, url) {
          while signed in as ${esc(sender)}.</p>`
     : "";
 
+  /* Which variables hold this token? When Blogger runs on its own client the
+     token belongs to BLOGGER_OAUTH_*, and writing it to GOOGLE_OAUTH_* would
+     break Student Concerns — the two are not interchangeable. */
+  /* `ownClient` was scoped to connect(); decide it again from the same env. */
+  const ownClient = Boolean(String(process.env.BLOGGER_OAUTH_CLIENT_ID || "").trim()
+    && String(process.env.BLOGGER_OAUTH_CLIENT_SECRET || "").trim());
+  const tokenVariable = ownClient ? "BLOGGER_OAUTH_REFRESH_TOKEN" : "GOOGLE_OAUTH_REFRESH_TOKEN";
+  const tokenNote = ownClient
+    ? "Do not touch GOOGLE_OAUTH_REFRESH_TOKEN: that one belongs to Student Concerns."
+    : "";
   return page(res, 200, "Refresh token",
     `<p>Copy this value into Vercel → Project → Settings → Environment Variables as
-        <code>GOOGLE_OAUTH_REFRESH_TOKEN</code> (Production, Preview and Development), then redeploy.</p>
+        <code>${esc(tokenVariable)}</code> (Production), then redeploy.</p>
+     ${tokenNote ? `<p class="warn">${esc(tokenNote)}</p>` : ""}
      <textarea id="refreshToken" rows="4" readonly spellcheck="false">${esc(refreshToken)}</textarea>
      <button type="button" onclick="var t=document.getElementById('refreshToken');t.select();t.setSelectionRange(0,t.value.length);
        if(navigator.clipboard){navigator.clipboard.writeText(t.value);}else{document.execCommand('copy');}
