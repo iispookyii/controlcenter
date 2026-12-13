@@ -294,3 +294,21 @@
 .bl-zoom-box { margin: 0; background: #fff; border-radius: 12px; padding: 10px; max-width: min(90vw, 720px); }
 .bl-zoom-box img { display: block; max-width: 100%; max-height: 76vh; width: auto; height: auto; margin: 0 auto; border-radius: 8px; }
 .bl-zoom-box figcaption { margin-top: 8px; font-size: 0.8rem; color: var(--ink); text-align: center; }
+
+/* A long card that slides: its head is the whole of it when folded, and the
+   press opens it where it stands. The arrow turns, the count stays visible, so
+   a folded card still answers "how much is in here". */
+.bl-slide .card-header { align-items: center; }
+.bl-fold-btn {
+  display: flex; align-items: baseline; gap: 7px; width: 100%;
+  padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; color: inherit; text-align: left;
+}
+.bl-fold-btn:hover { color: var(--teal-dark); }
+.bl-fold-btn:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; border-radius: 4px; }
+.bl-fold-arrow { color: var(--teal-dark); font-size: 0.66rem; width: 10px; flex: none; }
+.bl-fold-sum {
+  font-size: 0.64rem; font-weight: 500; color: var(--ink-dim);
+  background: #f1f5f9; border-radius: 10px; padding: 1px 8px; white-space: nowrap;
+}
+.bl-slide.is-open .bl-fold-sum { display: none; }

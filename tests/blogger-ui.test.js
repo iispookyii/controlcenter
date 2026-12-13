@@ -1526,20 +1526,23 @@ test("New Batch step 2: after Save result the batch is shown as the tab holds it
   t.click({ "data-act": "results-link-save" });
   await settle();
   const html = t.root.innerHTML;
-  /* The press that writes, the list it wrote, and the link that made it. */
+  /* The press that writes, and what it wrote, in its own words. */
   assert.match(html, /Save result/);
   assert.match(html, /<strong>3<\/strong> student\(s\) were saved/);
-  assert.match(html, /The batch as the tab now holds it/);
-  assert.match(html, /MABELLE PRINCESS CASTRO/);
-  assert.match(html, /JOSHUA JOSEPH PUNO/);
-  assert.match(html, /Dec 12, 2026 9:00 AM/);
-  assert.deepEqual(t.calls.map(c => c.action), ["results_link_save", "results_view"]);
+  /* The two tables are not printed here a second time: they are read where
+     they are used, in Phase 3 and Phase 4. */
+  assert.doesNotMatch(html, /The batch as the tab now holds it/);
+  /* The save, and nothing else on this screen. (Phase 3 is not open here, so
+     its own read of the list has not happened either.) */
+  assert.deepEqual(t.calls.map(c => c.action), ["results_link_save"]);
 });
 
-test("New Batch step 2: what was saved can be opened and read in Phase 2 itself", async () => {
-  /* The owner saved a batch from Phase 2 and then had to leave the phase to
-     see it: the read-only card lived in Phase 3 and 4 alone. It is here now,
-     so the person who saved the batch can look at it without moving. */
+test("New Batch step 2: the list that was just saved is not read back a second time", async () => {
+  /* The owner saves a batch from Phase 2 and the same list was also in Phase 3
+     and in Phase 4: three copies of the longest table on the screen, one of
+     them on the screen that had just written it. The copy stands where it is
+     read — the pages and the certificates — and this phase says what it wrote
+     without reading it again. */
   const t = await load({
     reply: (p) => {
       if (p.action === "results_link_save") {
@@ -1547,15 +1550,6 @@ test("New Batch step 2: what was saved can be opened and read in Phase 2 itself"
           ok: true, dryRun: false, saved: 2, total: 2, passed: 1, failed: 1, mode: "passers",
           file: { name: "PASSED + FAILED" }, scope: { program: "CBLP", batch: "10", total: 2, passed: 1, failed: 1 },
           seeded: { saved: 2, skipped: 0 }, linkSaved: true, matched: [], unmatched: [], ambiguous: [], noResult: []
-        };
-      }
-      if (p.action === "results_view") {
-        return {
-          ok: true, program: "CBLP", batch: "10", total: 2, passed: 1, failed: 1,
-          link: "https://docs.google.com/spreadsheets/d/abc/edit", savedAt: "Dec 12, 2026 9:05 AM", savedBy: "management@actinst.com",
-          passers: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "CBLP", batch: "10", result: "PASSED", grade: "88.00%", certNumber: "26CP10D00300" }],
-          failures: [{ row: 4, fullName: "JOSHUA JOSEPH PUNO", email: "joshuajosephpuno@gmail.com", program: "CBLP", batch: "10", result: "FAILED", grade: "65.00%", certNumber: "" }],
-          scopes: []
         };
       }
       return { ok: true };
@@ -1566,22 +1560,12 @@ test("New Batch step 2: what was saved can be opened and read in Phase 2 itself"
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 2);
-  /* The door is on the Phase 2 screen before anything is pressed. */
-  assert.match(t.root.innerHTML, /data-act="results-view"/);
-  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
-  t.click({ "data-act": "results-link-save" });
-  await settle();
-  const before = t.calls.length;
-  t.click({ "data-act": "results-view" });
-  await settle();
-  const after = t.calls.slice(before).map(c => c.action);
-  /* One read, and nothing else: opening the list never writes. */
-  assert.deepEqual(after, ["results_view"]);
-  const html = t.root.innerHTML;
-  assert.match(html, /The results of this batch/);
-  assert.match(html, /MABELLE PRINCESS CASTRO/);
-  assert.match(html, /JOSHUA JOSEPH PUNO/);
-  assert.match(html, /the link they came from/);
+  /* The save says what it wrote, and nothing on this screen prints the two
+     tables a second time. */
+  assert.match(t.root.innerHTML, /The poster links were saved|saved/i);
+  assert.doesNotMatch(t.root.innerHTML, /The batch as the tab now holds it/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="results-view"/);
+  assert.equal(t.calls.filter(c => c.action === "results_view").length, 0);
 });
 
 test("New Batch step 3 and step 4: the results of the batch are on the screen, read-only", async () => {
@@ -1980,9 +1964,11 @@ test("tick all and untick all are buttons in the list of failures, not a switch"
   assert.deepEqual(Object.keys(t.state.failPicks), [], "untick all empties the list");
 });
 
-test("New Batch step 2: opening the phase reads the batch the tab holds, without a press", async () => {
-  /* The person who saved a batch comes back to look at it. The card used to
-     open empty with a button to press; now it opens on the list. */
+test("New Batch step 3: opening the phase reads the batch the tab holds, without a press", async () => {
+  /* The person who saved a batch comes back to look at it while the pages are
+     made. The list is read once, when the phase opens, and it is the same read
+     the values of the pages come from — one read for the slide, not one button
+     per card. */
   const t = await load({
     reply: (p) => {
       if (p.action === "results_view") {
@@ -2006,14 +1992,9 @@ test("New Batch step 2: opening the phase reads the batch the tab holds, without
     { row: 2, program: "CBLP", batch: "10", fullName: "MABELLE PRINCESS CASTRO" },
     { row: 4, program: "CBLP", batch: "10", fullName: "JOSHUA JOSEPH PUNO" }
   ] };
-  const before = t.calls.length;
-  t.click({ "data-act": "phase", "data-phase": "2" });
-  await settle();
-  const actions = t.calls.slice(before).map(c => c.action);
-  /* One read, on opening: the list is there before anything is pressed. */
-  assert.deepEqual(actions, ["results_view"]);
-  assert.equal(t.calls[t.calls.length - 1].program, "CBLP");
-  assert.equal(t.calls[t.calls.length - 1].batch, "10");
+  t.state.viewProgram = "CBLP";
+  t.state.viewBatch = "10";
+  await phase(t, 3);
   const html = t.root.innerHTML;
   assert.match(html, /The results of this batch/);
   assert.match(html, /MABELLE PRINCESS CASTRO/);
@@ -2663,4 +2644,107 @@ test("No poster: a saved line says Saved and its button cannot be pressed twice"
   /* Putting the same link back shuts it again. */
   t.api._test.INPUTS["blank-link"]({ value: url, getAttribute: (k) => (k === "data-saved" ? url : k === "data-line" ? "3" : null) });
   assert.equal(btn.textContent, "Saved");
+});
+
+
+test("Phase 3 is three slides and one bar, not six cards each with its own read", async () => {
+  /* The owner's words: "ang daming redundant". The phase read the same answers
+     twice, printed the list of the batch a third time, and had a read button on
+     every card. Now: the values, the posters and the press are three slides
+     whose heads say how much is in them, and the list of the batch is printed
+     where it is used. */
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "posters_blanks") {
+      return { ok: true, tab: "NO POSTER", waitingCount: 2, foundCount: 0, programs: 1,
+        rows: [], waiting: [], scopes: [] };
+    }
+    return null;
+  } });
+  await phase(t, 3);
+
+  const html = t.root.innerHTML;
+  /* Three slides, and each head says what is in it. */
+  assert.match(html, /data-act="fold" data-key="p3-pages"/);
+  assert.match(html, /data-act="fold" data-key="p3-posters"/);
+  assert.match(html, /data-act="fold" data-key="p3-update"/);
+  assert.match(html, /2 still without a poster/);
+  /* The list of the batch is inside "The pages", where it is used — not a card
+     of its own above the work. */
+  assert.match(html, /The results of this batch/);
+  assert.equal((html.match(/The results of this batch/g) || []).length, 1, "one copy of the list, not two");
+
+  /* A press folds a slide, and it stays folded: the screen somebody arranged is
+     the screen that comes back. */
+  assert.match(html, /class="card bl-slide is-open"/);
+  t.click({ "data-act": "fold", "data-key": "p3-posters", "aria-expanded": "true" });
+  await settle();
+  assert.match(t.root.innerHTML, /data-key="p3-posters" aria-expanded="false"/);
+  assert.equal(t.state.folds["p3-posters"], false);
+  /* Folding writes nothing and reads nothing. */
+  assert.equal(t.calls.filter(c => /_save$|_run$/.test(c.action)).length, 0);
+});
+
+test("Phase 2 does not print the list it just saved a second time", async () => {
+  const t = await openIntake();
+  await phase(t, 2);
+  const html = t.root.innerHTML;
+  assert.match(html, /Check the link/);
+  assert.match(html, /Save result/);
+  assert.doesNotMatch(html, /The results of this batch/, "the list is read where it is used: Phase 3 and 4");
+  assert.doesNotMatch(html, /data-act="results-view"/);
+});
+
+test("No poster: a link Drive will not open asks, and Save anyway writes it as CHECK LINK", async () => {
+  /* The owner's report: the box was pasted and the press did not save. Now the
+     press answers, the button names what it will do, and the wait on the list
+     is not closed by a file Drive has never seen. */
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "posters_blanks") {
+      return { ok: true, tab: "NO POSTER", waitingCount: 1, foundCount: 0, programs: 1,
+        rows: [{ line: 3, row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+          whatIsWritten: "the 2x2 picture", note: "", lookedFor: ["CASTRO"], waiting: true }],
+        waiting: [{ line: 3, row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+          whatIsWritten: "the 2x2 picture", note: "", lookedFor: ["CASTRO"], waiting: true }],
+        scopes: [] };
+    }
+    if (p.action === "posters_link" && p.acceptUnreadable !== true) {
+      return new Error("Drive did not open that file: it may be in the trash. Open the poster in Drive and copy its address, or say yes to save it anyway, marked CHECK LINK.");
+    }
+    if (p.action === "posters_link") {
+      return { ok: true, line: p.line, row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com",
+        posterUrl: p.posterUrl, posterFileName: "", posterStatus: "CHECK LINK", blanksSettled: 0,
+        pageNeedsUpdate: true, warning: "Drive did not open that file, so it is saved as CHECK LINK. The wait on the list is not closed until a file Drive can open is saved." };
+    }
+    return null;
+  } });
+  await phase(t, 3);
+  t.click({ "data-act": "phase3-pane", "data-pane": "missing" });
+  await settle();
+
+  const url = "https://drive.google.com/file/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy/view";
+  t.node("blBlank3").value = url;
+  t.click({ "data-act": "blank-link", "data-line": "3" });
+  await idle(t);
+
+  /* The first press wrote nothing, said why, and the same button now says what
+     it will do instead of pretending the save worked. */
+  let html = t.root.innerHTML;
+  assert.match(html, /Drive did not open that file/);
+  assert.match(html, /Save anyway/);
+  assert.match(html, /the wait stays open/);
+  assert.equal(t.calls.filter(c => c.action === "posters_link" && c.acceptUnreadable).length, 0);
+  assert.doesNotMatch(html, /badge-success">saved/, "nothing was marked saved");
+
+  /* Said yes: the very address that was refused is sent, marked, and the line
+     says what a CHECK LINK means. */
+  t.click({ "data-act": "blank-link", "data-line": "3" });
+  await idle(t);
+  const sent = t.calls.filter(c => c.action === "posters_link");
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].posterUrl, url, "the address that was refused is the one saved");
+  assert.equal(sent[1].acceptUnreadable, true);
+  html = t.root.innerHTML;
+  assert.match(html, /CHECK LINK/);
+  assert.match(html, /Drive has not opened this file yet/);
+  assert.match(html, /Saved/);
 });

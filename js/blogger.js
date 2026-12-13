@@ -126,6 +126,8 @@ var ACTIBlogger = (function (global) {
     bloggerPreviewStale: true,   // true until a Preview has been read for this run
     /* the poster on the screen, big, while it is pressed open */
     posterZoom: null,
+    /* the long cards: which are slid open (a folded card is only its head) */
+    folds: {},
     /* step 3, before the pages: the posters of a batch, found in Drive by name */
     posterFolder: "",        // the link of the folder the posters are in
     posterProgram: "",
@@ -211,6 +213,25 @@ var ACTIBlogger = (function (global) {
     return url
       ? '<a class="bl-link" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(text) + "</a>"
       : esc(text);
+  };
+
+  /* A long card that slides: the head is the whole of it when it is folded,
+     and the press opens it where it stands. A folded card is not hidden — its
+     first line stays on the screen, so the page still says what is there.
+     `open` is kept in the state by key, so a repaint does not close a card
+     somebody just opened. */
+  var slide = function (key, title, summary, body, actions, openByDefault) {
+    var open = state.folds[key] !== undefined ? state.folds[key] : !!openByDefault;
+    return '<div class="card bl-slide' + (open ? " is-open" : "") + '">' +
+      '<div class="card-header"><h3>' +
+      '<button type="button" class="bl-fold-btn" data-act="fold" data-key="' + esc(key) + '" aria-expanded="' + (open ? "true" : "false") + '">' +
+      '<span class="bl-fold-arrow" aria-hidden="true">' + (open ? "\u25be" : "\u25b8") + "</span>" + esc(title) +
+      (summary ? '<span class="bl-fold-sum">' + esc(summary) + "</span>" : "") +
+      "</button></h3>" +
+      (actions && open ? '<div class="card-actions">' + actions + "</div>" : "") +
+      "</div>" +
+      (open ? '<div class="card-body">' + body + "</div>" : "") +
+      "</div>";
   };
 
   var chips = function (list) {
@@ -632,14 +653,9 @@ var ACTIBlogger = (function (global) {
     state.notice = null;
     paint();
     if (state.intakeList === null) return intakeLoad();
-    /* Phase 2 opens on the batch that was saved, not on an empty card with a
-       button: the person who saved it comes back to look at it, and until now
-       had to press "View the results" before the screen said anything. It
-       reads; it never writes. */
-    if (wanted === 2) {
-      var scope = phaseTwoScope();
-      if (scope) return loadResultsView();
-    }
+    /* Phase 2 no longer reads the list back: what it saves is named in its own
+       answer, and the two tables are read in Phase 3 and Phase 4, where they
+       are used. One copy of the longest table on the screen, not three. */
     /* Phase 1 opens with the pages of the batch already read: the QR folder of
        the batch is the thing the staff look for there, and a link behind a
        press is a link nobody opens. Reading writes nothing. */
@@ -917,14 +933,16 @@ var ACTIBlogger = (function (global) {
       sayList(r.unmatched, "Not in the tab") + sayList(r.ambiguous, "More than one student matches");
   }
 
+  /* The inside of the Posters slide: a file of e-mail and poster link, and
+     what the last save did with it. No card of its own — the slide is the card. */
   function posterCard() {
-    return '<div class="card"><div class="card-header"><h3>Posters</h3>' +
-      '<div class="card-actions"><button class="btn-sm teal" data-act="poster-save"' + disabled() + ">Save the poster links</button></div></div>" +
-      '<div class="card-body"><p class="hint">A CSV or Excel file with an e-mail column (EMAIL or SOURCE EMAIL) and a POSTER LINK column: ' +
-      "the Drive link of each finished poster. A student is found by e-mail. A single link can also be pasted next to a student below.</p>" +
-      '<div class="bl-inline"><input type="file" id="blPosterFile" data-change="poster-file" accept="' + FILE_ACCEPT + '">' +
+    return '<div class="bl-inline"><input type="file" id="blPosterFile" data-change="poster-file" accept="' + FILE_ACCEPT + '">' +
+      '<button class="btn-sm teal" data-act="poster-save"' + disabled() + ">Save the poster links</button>" +
       fileBadge(state.posterFile) + "</div>" +
-      posterView(state.posters) + "</div></div>";
+      '<p class="hint">A CSV or Excel file with an e-mail column (EMAIL or SOURCE EMAIL) and a POSTER LINK column: ' +
+      "the Drive link of each finished poster. A student is found by e-mail. A single poster is better set from " +
+      "<strong>Phase 3 → No poster</strong>, where the student is on the screen.</p>" +
+      posterView(state.posters);
   }
 
   function posterCell(s) {
@@ -946,17 +964,22 @@ var ACTIBlogger = (function (global) {
        one that was written, so pasting a different poster over it is a new
        save — which is the only way to correct a wrong one. */
     var saved = state.blankSaved && state.blankSaved[r.line];
+    var refused = (state.blankUnreadable || {})[r.line];
     return "<td>" +
       '<div class="bl-inline"><input class="bl-input bl-wide" id="blBlank' + r.line + '" data-input="blank-link" ' +
       'data-saved="' + esc(saved ? saved.posterUrl || "" : "") + '" data-line="' + r.line + '" ' +
       'value="' + esc(saved ? saved.posterUrl || "" : "") + '" placeholder="Paste the Drive link of the poster">' +
-      '<button class="btn-sm" id="blBlankBtn' + r.line + '" data-act="blank-link" data-line="' + r.line + '"' +
-      (saved ? " disabled>Saved</button>" : disabled() + ">Save</button>") +
+      '<button class="btn-sm' + (refused ? " teal" : "") + '" id="blBlankBtn' + r.line + '" data-act="blank-link" data-line="' + r.line + '"' +
+      (saved ? " disabled>Saved</button>" : disabled() + ">" + (refused ? "Save anyway" : "Save") + "</button>") +
       "</div>" +
       (saved
-        ? '<div class="bl-sub">' + (saved.posterFileName ? esc(saved.posterFileName) + " · " : "") +
-          "press <strong>Update Blogger</strong> (Preview first) to put it on the page</div>"
-        : '<div class="bl-sub">the page changes only after <strong>Update Blogger</strong></div>') +
+        ? '<div class="bl-sub">' + (saved.posterFileName || saved.posterStatus === "CHECK LINK" ? esc(saved.posterFileName || "CHECK LINK") + " · " : "") +
+          (saved.posterStatus === "CHECK LINK"
+            ? "Drive has not opened this file yet — check the link"
+            : "press <strong>Update Blogger</strong> (Preview first) to put it on the page") + "</div>"
+        : refused
+          ? '<div class="bl-sub">Drive has not opened this file — <strong>Save anyway</strong> writes it marked CHECK LINK, and the wait stays open</div>'
+          : '<div class="bl-sub">the page changes only after <strong>Update Blogger</strong></div>') +
       "</td>";
   }
 
@@ -1154,13 +1177,10 @@ var ACTIBlogger = (function (global) {
       '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">also mark the students who are not in the file as FAILED</option>" +
       "</select></label></div>" +
       resultsView(state.results) +
-      /* What the tab holds now, read back after the save: the same two lists
-         Phase 3 and Phase 4 show, so the staff see the batch once and know it
-         is really written. */
-      (state.resultsView
-        ? '<div class="bl-subhead"><h4>The batch as the tab now holds it</h4></div>' +
-          resultsProvenance(state.resultsView) + resultTables(state.resultsView)
-        : "") +
+      /* The save already showed what it wrote, name by name. The two lists it
+         wrote are read in Phase 3, where the pages are made from them, and in
+         Phase 4, where the certificates are; printing them a third time here
+         doubled the longest table on the screen and taught nobody anything. */
       "</div></div>";
   }
 
@@ -2020,13 +2040,23 @@ var ACTIBlogger = (function (global) {
         "The 2x2 goes into the student's poster, and the poster is the picture of the student's page."
       ]) + "</div></div>" +
       (state.intake ? intakeResult(state.intake) : "") +
-      intakeListCard() + genCard() + batchPagesCard() + posterCard();
+      intakeListCard() + genCard() + batchPagesCard() + posterCardHolder();
+  }
+
+  /* The file of poster links still lives here — it is a file of e-mails and
+     links, not a folder to scan — but folded: the head says what the card
+     does, and the table of what was saved is a press away. */
+  function posterCardHolder() {
+    var r = state.posters;
+    var summary = r ? (r.saved || 0) + " link(s) saved" : "a file of e-mail and poster link";
+    return slide("p1-posters", "Posters", summary, posterCard(), "", true);
   }
 
   function phaseTwo() {
-    return resultsCard() + mailCard() + resultsViewCard("The results of this batch",
-      "The same list Phase 3 and Phase 4 show, read from the tab. Nothing is written here: " +
-      "“View the results” only reads what “Save result” already wrote.");
+    /* The list is written on this screen, so reading it back here is not a
+       step: the copy stands in Phase 3 and Phase 4, where it is read to make
+       the pages and the certificates. One copy fewer, one press fewer. */
+    return resultsCard() + mailCard();
   }
 
   /* Phase 3 has two panes: the work of the pages, and the standing list of
@@ -2087,15 +2117,52 @@ var ACTIBlogger = (function (global) {
       "</div></div></div>";
   }
 
+  /* Phase 3, in three slides and one bar. Before this it was six cards, each
+     with its own read, its own list and its own button: the same answers twice
+     and three presses that all led to the pages. The order of the slides is
+     the order of the work — who is left to write, the posters, the pages —
+     and the bar under them says which press comes next.
+     "The results of this batch" is not here at all: Phase 2 shows it, and a
+     third copy on the screen of the pages was the first thing nobody read. */
+  var PHASE3_SLIDES = [
+    ["p3-pages", "The pages", "what is left to write, and who has no page yet"],
+    ["p3-posters", "The posters", "the Drive folder, and who is still without one"],
+    ["p3-update", "Update Blogger", "the preview, then the pages themselves"]
+  ];
+
   function phaseThree() {
     return phaseThreeTabs() + phaseThreeBanner() +
       (state.phaseThreePane === "missing" ? posterBlanksView() : phaseThreeWork());
   }
 
   function phaseThreeWork() {
-    return resultsViewCard("The results of this batch",
-      "Read from the tab, the way Phase 2 saved them: who passed, who failed, and the link they came from. " +
-      "Nothing is written here — the pages below are what write.") + noPagesCard() + bloggerDetailsCard() + posterFinderCard() + bloggerCard();
+    var d = state.bloggerDetails;
+    var nb = state.posterBlanks;
+    var noPage = state.noPages ? (state.noPages.noPage || 0) : 0;
+    var pagesSummary = d
+      ? (d.toUpdate || 0) + " left to write · " + (noPage ? noPage + " with no page" : "every page made")
+      : "";
+    var postersSummary = nb
+      ? (nb.waitingCount || 0) + " still without a poster"
+      : "";
+    /* Every slide is open when the phase has not been folded by hand: a card
+       that starts shut hides the press somebody came for, and a press they
+       cannot see is a press they will not make. The fold is remembered once
+       they use it, so the screen they arranged is the screen that comes back. */
+    return slide("p3-pages", "The pages", pagesSummary,
+        resultsViewCard("The results of this batch",
+          "Read from the tab, the way Phase 2 saved them: who passed, who failed, and the link they came from. " +
+          "Nothing is written here — the presses below are what write.") +
+        noPagesCard() + bloggerDetailsCard(), "", true) +
+      slide("p3-posters", "The posters", postersSummary,
+        posterFinderCard() +
+        '<p class="hint">Anyone the scan does not find is on <strong>No poster</strong>, the tab above: ' +
+        "paste the Drive link of their poster there and press Save.</p>", "", true) +
+      slide("p3-update", "Update Blogger",
+        (state.blogger && state.blogger.counts)
+          ? (state.blogger.counts.create + state.blogger.counts.update) + " page(s) to write"
+          : "the preview, then the pages",
+        bloggerCard(), "", true);
   }
 
   function phaseFour() {
@@ -2383,6 +2450,14 @@ var ACTIBlogger = (function (global) {
         return !state.posterBlanksLoaded ? ACTIONS["posters-blanks"]() : null;
       }).then(function () {
         return !state.noPages ? ACTIONS["blogger-no-pages"]() : null;
+      }).then(function () {
+        /* The list of the batch, read where it is used: it is the same read the
+           values of the pages come from, and the slide shows it without a
+           button of its own. Nothing is pressed, nothing is written. */
+        var scope = phaseTwoScope();
+        if (state.resultsView || !scope) return null;
+        return call({ action: "results_view", program: scope.program, batch: scope.batch },
+          { into: "resultsView", quiet: true }).then(function () { paint(); return null; });
       });
     },
     /* The batch is finished: this is the press that says so. It writes no page
@@ -2553,6 +2628,18 @@ var ACTIBlogger = (function (global) {
       }
       return call({ action: "batch_posters", rows: [{ row: row, posterUrl: posterUrl }] }, { into: "posters", toast: "The poster link was saved." }).then(afterIntake);
     },
+    /* Sliding a long card open or shut. It reads nothing and writes nothing;
+       what the card shows is what the phase already read. */
+    "fold": function (el) {
+      var key = el.getAttribute("data-key") || "";
+      if (!key) return;
+      /* The arrow on the button says what the card is doing right now, so the
+         press is always the other way — no second source of truth. */
+      var open = el.getAttribute("aria-expanded") === "true";
+      state.folds[key] = !open;
+      paint();
+    },
+
     /* A poster, big. Nothing is written by looking. */
     "poster-zoom": function (el) {
       state.posterZoom = { url: el.getAttribute("data-url") || "", name: el.getAttribute("data-name") || "" };
@@ -2566,31 +2653,55 @@ var ACTIBlogger = (function (global) {
     /* Save on a waiting line of the No poster tab. The line of the tab is sent,
        so the answer names the student that line holds — a link can never land
        on a neighbor because a line was blank. The list is read again, because
-       the line has just stopped waiting. */
+       the line has just stopped waiting.
+       A link Drive will not open is a question, not a save: the same press
+       sends acceptUnreadable and the link is written marked CHECK LINK. */
     "blank-link": function (el) {
       var line = Number(el.getAttribute("data-line"));
-      var posterUrl = val("blBlank" + line).trim();
+      var typed = val("blBlank" + line).trim();
+      var refused = (state.blankUnreadable || {})[line] || "";
+      /* The button says "Save anyway" only while the box still holds the very
+         address that was refused: a different link pasted over it is a fresh
+         question, not a yes to the old one. */
+      var anyway = Boolean(refused) && typed === refused;
+      var posterUrl = typed || refused;
       if (!posterUrl) {
         state.notice = { text: "Paste the Google Drive link of the poster first.", error: true };
         paint();
         return null;
       }
-      return call({ action: "posters_link", line: line, posterUrl: posterUrl }, { toast: "The poster was saved." })
-        .then(function (res) {
-          /* A failed call answers null and has already put the reason on the
-             screen; nothing was written, so nothing is claimed here. */
-          if (!res) return null;
-          state.blankSaved = state.blankSaved || {};
-          state.blankSaved[line] = { posterUrl: (res && res.posterUrl) || posterUrl, posterFileName: (res && res.posterFileName) || "" };
-          var savedText = (res.fullName ? res.fullName : "That student") + ": the poster is saved. " +
-            "The page still shows the old picture — press Update Blogger (Preview first) to put this one on it.";
-          return call({ action: "posters_blanks" }, { into: "posterBlanks", quiet: true }).then(function () {
-            /* The notice survives the re-read; the quiet call clears it. */
-            state.notice = { text: savedText };
+      var payload = { action: "posters_link", line: line, posterUrl: posterUrl };
+      if (anyway) payload.acceptUnreadable = true;
+      return call(payload, { toast: anyway ? "Saved, marked CHECK LINK." : "The poster was saved." }).then(function (res) {
+        /* call() answers null after a failure and has already put the reason on
+           the screen. A link Drive will not open is that same answer, kept so
+           that "Save anyway" sends the very address that was refused. */
+        if (!res) {
+          if (/Drive did not open that file/.test(String(state.notice && state.notice.text || ""))) {
+            state.blankUnreadable = state.blankUnreadable || {};
+            state.blankUnreadable[line] = posterUrl;
             paint();
-            return res;
-          });
+          }
+          return null;
+        }
+        delete (state.blankUnreadable || {})[line];
+        state.blankSaved = state.blankSaved || {};
+        state.blankSaved[line] = {
+          posterUrl: res.posterUrl || posterUrl,
+          posterFileName: res.posterFileName || "",
+          posterStatus: res.posterStatus || ""
+        };
+        var savedText = res.warning
+          ? res.warning
+          : (res.fullName ? res.fullName : "That student") + ": the poster is saved. " +
+            "The page still shows the old picture — press Update Blogger (Preview first) to put this one on it.";
+        return call({ action: "posters_blanks" }, { into: "posterBlanks", quiet: true }).then(function () {
+          /* The notice survives the re-read; the quiet call clears it. */
+          state.notice = { text: savedText, error: !!res.warning };
+          paint();
+          return res;
         });
+      });
     },
     /* Clearing takes back the batch that was just saved or shown. The scope is
        never typed here: it is the one the save came back with. */
@@ -2696,7 +2807,11 @@ var ACTIBlogger = (function (global) {
             }
           }
           paint();
-          return loadResultsView().then(function () { return afterIntake(res); });
+          /* The save answers with what it wrote, name by name. The two tables
+             are read in Phase 3 and Phase 4, where they are used — not here,
+             where the table of the same batch would be printed a second time
+             under the press that had just made it. */
+          return afterIntake(res);
         });
     },
     "cert-certificate": function () {

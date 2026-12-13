@@ -2193,6 +2193,17 @@ async function postersSave(body, user) {
   return { saved: changed, rows, pageNeedsUpdate: shows, blanksSettled: settled };
 }
 
+/* What a paste really holds: the address, wherever it sits in what was copied
+   — an <a href="…"> around it, a chat message, a line of the sheet. The first
+   Drive address is the link; a paste with none is not one. */
+function cleanPosterUrl(value) {
+  const raw = lib.text(value).replace(/&amp;/g, "&").trim();
+  const found = /https?:\/\/[^\s"'<>]+/.exec(raw);
+  if (found) return found[0];
+  /* No address: the text itself, for the message that says it is not a link. */
+  return raw.replace(/^[<"']+|[>"']+$/g, "").trim();
+}
+
 /* A poster pasted straight from the NO POSTER tab: the person is found by the
    line of THAT tab, never by a row number typed here — the ROW column of the
    tab is the student's row in FOR POSTER, and it is a different number as soon
@@ -2203,7 +2214,10 @@ async function postersSave(body, user) {
 async function postersLink(body, user) {
   const line = Number(body.line);
   if (!Number.isInteger(line) || line < 2) throw lib.fail("invalid_line", "Choose the student on the No poster list first.", 400);
-  const posterUrl = lib.text(body.posterUrl);
+  /* The address is read the way Drive copies it: a trailing space, the share
+     parameter, an <a> around it. What is written to the list is the clean
+     address, not the paste. */
+  const posterUrl = cleanPosterUrl(body.posterUrl);
   if (!posterUrl) throw lib.fail("no_link", "Paste the Google Drive link of the poster first.", 400);
   if (!intake.driveFileId(posterUrl)) {
     throw lib.fail("bad_link", "That is not a Google Drive link. Open the poster in Drive and copy the address; it looks like https://drive.google.com/file/d/…/view", 400);
@@ -2222,12 +2236,22 @@ async function postersLink(body, user) {
   if (found.length > 1) throw lib.fail("ambiguous", `More than one row of the list has ${blank.emailText || blank.email} under ${blank.program}: set the poster from the list instead.`, 409);
   const row = found[0];
   const facts = await posterFacts(posterUrl);
-  if (facts.posterStatus !== "READY") {
-    throw lib.fail("link_not_found", "Drive did not accept that link: the file is not there, or it is in the trash. Open the poster in Drive and copy the address again.", 409);
+  /* A file that Drive will not open is not refused outright: the staff may be
+     pasting from a folder the account has not been shared, and the address is
+     still the one somebody will fix. It is written, marked CHECK LINK — which
+     the list shows as a warning — and the answer says so. Only a trash or a
+     wrong id is a question here. */
+  const unsure = facts.posterStatus !== "READY";
+  if (unsure && body.acceptUnreadable !== true) {
+    throw lib.fail("link_not_found",
+      "Drive did not open that file: it may be in the trash, the link may be for a folder, or this account has not been given the file. " +
+      "Open the poster in Drive and copy its address, or say yes to save it anyway, marked CHECK LINK.", 409);
   }
   await writeCells({ raw: intakeCells(tab.columns, row.row, { posterUrl, ...facts }), typed: [] }, intake.INTAKE_TAB);
   await appendLog(user, "POSTERS", `poster link pasted on No poster line ${line} (${blank.fullName || blank.email})`);
-  const settled = await settleBlanks([{ email: blank.email, program: blank.program }], user);
+  /* A link saved as CHECK LINK does not close the wait: the picture is not on
+     the page and Drive has not confirmed it is anywhere. */
+  const settled = unsure ? 0 : await settleBlanks([{ email: blank.email, program: blank.program }], user);
   /* What the page shows now: said plainly, because a saved link is not a
      written page. A page that cannot be read is the run's problem, not this. */
   let pageNeedsUpdate = false;
@@ -2242,7 +2266,8 @@ async function postersLink(body, user) {
   return {
     line, row: row.row, fullName: row.displayName || blank.student || "", email: row.sourceEmail,
     posterUrl, posterFileName: facts.posterFileName, posterStatus: facts.posterStatus,
-    blanksSettled: settled, pageNeedsUpdate
+    blanksSettled: settled, pageNeedsUpdate: unsure ? true : pageNeedsUpdate,
+    warning: unsure ? "Drive did not open that file, so it is saved as CHECK LINK. The wait on the list is not closed until a file Drive can open is saved." : ""
   };
 }
 

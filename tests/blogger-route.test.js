@@ -4303,3 +4303,45 @@ test("step 3: a run that puts a saved poster on the page settles the old line", 
   assert.ok(line.foundAt, "the line is settled by the run that put the poster on the page");
   assert.equal(after.json.waitingCount, 1, "the other student still waits");
 });
+
+/* Pasting the address the way Drive copies it, and what happens when Drive
+   will not open the file. */
+test("step 3: a pasted link is cleaned, and a file Drive will not open is a question", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const list = await post(m, { action: "posters_blanks" });
+  const target = list.json.rows.find(r => /castro\.mpe/i.test(r.email));
+
+  /* The address wrapped in an anchor and with a trailing space, as a copy from
+     a chat message arrives. What is written is the clean address. */
+  driveFiles.push({ id: "1CleanLink000000000000", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T15:30:00.000Z", permissions: [] });
+  const clean = await post(m, {
+    action: "posters_link", line: target.line,
+    posterUrl: ' <a href="https://drive.google.com/file/d/1CleanLink000000000000/view?usp=sharing">the poster</a> '
+  });
+  assert.equal(clean.status, 200, JSON.stringify(clean.json));
+  assert.equal(clean.json.posterUrl, "https://drive.google.com/file/d/1CleanLink000000000000/view?usp=sharing");
+
+  /* The bare id is not a link: the box says so instead of writing a number
+     that no page can open. */
+  const bare = await post(m, { action: "posters_link", line: target.line, posterUrl: "1CleanLink000000000000" });
+  assert.equal(bare.status, 400);
+  assert.equal(bare.json.code, "bad_link");
+
+  /* A Drive address of a file this account cannot open: asked, never written
+     behind their back. */
+  const unsure = await post(m, { action: "posters_link", line: target.line, posterUrl: "https://drive.google.com/file/d/1NoSuchFileAtAll0000000/view" });
+  assert.equal(unsure.status, 409);
+  assert.match(unsure.json.error, /Save anyway|CHECK LINK/);
+
+  /* Said yes: written, marked CHECK LINK, and the wait is NOT closed — the
+     picture is not on the page and Drive has not seen the file. */
+  const anyway = await post(m, { action: "posters_link", line: target.line,
+    posterUrl: "https://drive.google.com/file/d/1NoSuchFileAtAll0000000/view", acceptUnreadable: true });
+  assert.equal(anyway.status, 200, JSON.stringify(anyway.json));
+  assert.equal(anyway.json.posterStatus, "CHECK LINK");
+  assert.match(anyway.json.warning, /CHECK LINK/);
+  const after = await post(m, { action: "posters_blanks" });
+  assert.equal(after.json.waitingCount, 1, "the line that was already settled by the clean save stays settled");
+});
