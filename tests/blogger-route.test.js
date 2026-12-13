@@ -1746,6 +1746,149 @@ test("phase 1: the title and the QR picture of every student are made and writte
   assert.equal(view.json.rows[2].titleName, "MABELLE PRINCESS CASTRO, NCB");
 });
 
+test("phase 3: the passers with no page are listed first, and one press makes the page and its QR picture", async () => {
+  const m = await withTab();
+  /* the titles and the pictures of Phase 1, then the results of Phase 2 */
+  const made = await post(m, { action: "batch_generate" });
+  assert.equal(made.json.processed, 3);
+  /* the file of passers carries the number of the certificate: a page made now
+     is complete, and a complete page goes live */
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE,CERT. NO.\r\ncastro.mpe@gmail.com,88,26CP10D00300\r\nabo.khatrisse@gmail.com,90,26CP10D00301\r\n")
+  });
+  const before = uploads.length;
+
+  /* Nothing is made by reading: the list is read, and that is all. */
+  const read = await post(m, { action: "blogger_no_pages" });
+  assert.equal(read.status, 200);
+  assert.equal(uploads.length, before, "reading the list makes no page and no picture");
+  assert.equal(puts.length, 0, "and writes nothing");
+  assert.equal(read.json.total, 2);
+  assert.equal(read.json.noPage, 2, "both passers have no page yet");
+  assert.equal(read.json.havePage, 0);
+  assert.deepEqual(read.json.rows.map(r => [r.fullName, r.program, r.batch]), [
+    ["MABELLE PRINCESS CASTRO", "NCB", "153"],
+    ["KHATRISSE JOY U. ABO", "NCB", "153"]
+  ]);
+  assert.equal(read.json.rows[0].title, "MABELLE PRINCESS CASTRO, NCB");
+  /* the poster of neither can be opened: the page takes the 2x2, and the card
+     says so before the press */
+  assert.deepEqual(read.json.rows.map(r => r.poster), ["none", "none"]);
+  assert.equal(read.json.rows[1].posterUrl, "", "a poster link that is not Drive is not a poster");
+  assert.equal(read.json.withoutPoster, 2);
+  assert.deepEqual(read.json.qrFolder.map(f => [f.name, f.program, f.batch]), [["NCB BATCH 153", "NCB", "153"]]);
+  assert.equal(read.json.qrFolder[0].url, "https://drive.google.com/drive/folders/" + QR_FOLDER);
+
+  /* A press is confirmed: without the answer it is refused, and nothing is made. */
+  const refused = await post(m, { action: "blogger_make_pages" });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.json.code, "confirm_required");
+  assert.equal(uploads.length, before);
+  assert.equal(blogPages.size, 7, "no page was made: the blog has the seven pages it had before");
+
+  /* The press itself: a page and its QR picture per passer, live. */
+  const press = await post(m, { action: "blogger_make_pages", confirm: true });
+  assert.equal(press.status, 200);
+  assert.deepEqual(press.json.summary, { created: 2, published: 2, qr: 2, errors: 0 });
+  assert.equal(press.json.done, true);
+  assert.deepEqual(press.json.results.map(r => [r.fullName, r.status, r.published]), [
+    ["MABELLE PRINCESS CASTRO", "CREATED", true],
+    ["KHATRISSE JOY U. ABO", "CREATED", true]
+  ]);
+  /* every page is live, and its QR picture is the address of that page */
+  for (const r of press.json.results) {
+    assert.match(r.pageId, /^7\d{18}$/);
+    assert.equal(blogPages.get(r.pageId).status, "LIVE");
+    assert.equal(r.url, "https://www.acti-passers.com/p/" + r.fullName.toLowerCase().replace(/[.]/g, "").replace(/\s+/g, "-") + "-ncb.html");
+    assert.match(r.qrUrl, /^https:\/\/drive\.google\.com\/file\/d\/1Qr/);
+  }
+  const castro = press.json.results[0];
+  assert.equal(readQr(driveFiles.find(f => f.id === String(cell(TAB, "AC2"))).png), castro.url,
+    "the QR code is the address of the page that was just made");
+  assert.equal(cell(TAB, "T2"), castro.pageId);
+  assert.equal(cell(TAB, "U2"), "Published");
+  assert.equal(cell(TAB, "V2"), castro.url);
+  assert.match(cell(TAB, "AB2"), /^https:\/\/drive\.google\.com\/file\/d\/1Qr/);
+  assert.equal(cell(TAB, "AD2"), "SAVED");
+  /* a page made with the 2x2 picture is a passer on the standing list */
+  assert.equal(press.json.blanks.added, 2);
+  assert.deepEqual(sheet["FOR BLOGGER"].slice(-2).map(r => [r[0], r[2], r[3]]), [
+    ["MABELLE PRINCESS CASTRO, NCB", "Published", castro.pageId],
+    ["KHATRISSE JOY U. ABO, NCB", "Published", press.json.results[1].pageId]
+  ]);
+
+  /* The same press again makes nothing: the pages are there now. */
+  const again = await post(m, { action: "blogger_make_pages", confirm: true });
+  assert.equal(again.json.processed, 0);
+  assert.deepEqual(again.json.summary, { created: 0, published: 0, qr: 0, errors: 0 });
+  const listed = await post(m, { action: "blogger_no_pages" });
+  assert.equal(listed.json.noPage, 0);
+  assert.equal(listed.json.havePage, 2);
+});
+
+test("phase 1: the pages a batch already has are listed with their QR folder, and nothing is written", async () => {
+  const m = await withTab();
+  const read = await post(m, { action: "blogger_pages_view" });
+  assert.equal(read.status, 200);
+  assert.equal(puts.length, 0);
+  assert.equal(uploads.length, 0);
+  assert.equal(read.json.tab, TAB);
+  assert.equal(read.json.qrRootUrl, "https://drive.google.com/drive/folders/" + QR_FOLDER);
+  /* the folder of the batch is linked before any page exists */
+  assert.equal(read.json.qrRootUrl, "https://drive.google.com/drive/folders/" + QR_FOLDER);
+
+  /* once a page is made, it is in the list with its address and its code */
+  await post(m, { action: "batch_generate" });
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE,CERT. NO.\r\ncastro.mpe@gmail.com,88,26CP10D00300\r\n")
+  });
+  await post(m, { action: "blogger_make_pages", confirm: true });
+  const after = await post(m, { action: "blogger_pages_view" });
+  assert.deepEqual(after.json.batches.map(b => [b.name, b.program, b.batch]), [["NCB BATCH 153", "NCB", "153"]]);
+  assert.equal(after.json.batches[0].folderUrl, "https://drive.google.com/drive/folders/" + QR_FOLDER);
+  assert.equal(after.json.withPage, 1);
+  assert.equal(after.json.withoutPage, 0, "only the passers of the tab are counted: the third one has no result yet");
+  assert.equal(after.json.batches[0].withPage, 1);
+  assert.equal(after.json.batches[0].withQr, 1);
+  const castro = after.json.pages.find(p => p.email === "castro.mpe@gmail.com");
+  assert.match(castro.pageId, /^7\d{18}$/);
+  assert.equal(castro.pageStatus, "Published");
+  assert.match(castro.url, /^https:\/\/www\.acti-passers\.com\/p\//);
+  assert.match(castro.qrUrl, /^https:\/\/drive\.google\.com\/file\/d\/1Qr/);
+});
+
+test("phase 3: a page with no certificate number is made as a draft, and the card says it waits", async () => {
+  const m = await withTab();
+  await post(m, { action: "batch_generate" });
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\n")
+  });
+  /* This batch has no membership number: the page says FOR UPDATE where it
+     belongs, and a page published over a guess is worse than one that waits. */
+  const press = await post(m, { action: "blogger_make_pages", confirm: true });
+  assert.equal(press.status, 200);
+  assert.deepEqual(press.json.summary, { created: 1, published: 0, qr: 1, errors: 0 });
+  const one = press.json.results[0];
+  assert.equal(one.published, false);
+  assert.equal(blogPages.get(one.pageId).status, "DRAFT");
+  assert.ok(one.notes.includes("kept as a draft: the page still says FOR UPDATE, so it waits for its certificate number"));
+  assert.equal(cell(TAB, "U2"), "Draft");
+  /* the page is made without a poster, so the passer is on the standing list:
+     the picture on the page is the 2x2, whether the page is live or a draft */
+  assert.equal(press.json.blanks.added, 1);
+
+  /* and once the number is in, Update Blogger is what puts it live */
+  const wb = sheet;
+  const row = wb[TAB][1];
+  const numberCol = 27;
+  wb[TAB][1][numberCol] = "26CP10D00300";
+  const run = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(run.status, 200);
+});
+
 test("phase 1: SETTINGS names the QR folder instead of giving its id, and the folder that is configured is used", async () => {
   const named = await withTab();
   sheet.SETTINGS = sheet.SETTINGS.map(r => (r[0] === "QR_FOLDER_ID" ? [r[0], "QR UPLOADING"] : r));

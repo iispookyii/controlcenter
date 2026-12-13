@@ -263,3 +263,9 @@
   background: transparent; border-color: #e5e7eb; color: var(--ink-dim); font-weight: 400;
 }
 .btn-sm.quiet:hover { background: #f9fafb; color: var(--ink); border-color: #d1d5db; }
+
+/* ---------- the pages a batch still needs, and the press that makes them ---------- */
+
+.bl-made { margin-top: 14px; padding-top: 12px; border-top: 1px solid #f1f5f9; }
+.bl-made-head { font-weight: 600; font-size: 0.8rem; color: var(--ink); }
+.bl-notice-line { font-size: 0.72rem; color: var(--ink-dim); margin-top: 2px; }
