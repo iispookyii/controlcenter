@@ -2269,7 +2269,19 @@ async function resultsPlan(body, forWrite, source) {
     file: { name: upload.name, kind: upload.kind, students: upload.rows.length },
     total: upload.rows.length, passed: passed.length, failed: failed.length,
     matched, failedByAbsence, noResult, unmatched: found.unmatched, ambiguous: found.ambiguous,
-    toSave: mode === "all" ? [...passed, ...failed] : passed,
+    /* What is written to the tab. A FAILURE is written too, and it has to be:
+       the failures are in the FAILED tab of the workbook, and a failure that
+       is not written is a failure that never gets its e-mail. The mode decides
+       only the students the file does NOT name:
+         "passers" — nothing more is written; a student not in the file keeps
+                     what the tab already says;
+         "all"     — a student not in the file is marked FAILED (which can
+                     empty the page of somebody whose result never arrived).
+       Phase 4's two lists read `resultOf` on the tab, and only a passer has a
+       cert number, so a failure is never on a certificate. */
+    passers: passed,
+    failures: failed,
+    toSave: [...passed, ...failed],
     absence: mode === "all" ? failedByAbsence : []
   };
 }

@@ -836,8 +836,11 @@ var ACTIBlogger = (function (global) {
       '<input class="bl-input" id="blResultsProgram" data-input="results-program" value="' + esc(state.resultsProgram) + '" placeholder="Program (when the tab has several)">' +
       '<input class="bl-input" id="blResultsBatch" data-input="results-batch" value="' + esc(state.resultsBatch) + '" placeholder="Batch">' +
       '<select class="bl-input" data-change="results-mode">' +
-      '<option value="passers"' + (state.resultsMode === "passers" ? " selected" : "") + ">save the passers only</option>" +
-      '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">save the passers, the failures and those not in the file</option>" +
+      /* The two tabs of the workbook: PASSED and FAILED. The passers and the
+         failures both get their e-mail, so the mode names the two, and the
+         third choice is only for a batch whose failures are not in the tab. */
+      '<option value="passers"' + (state.resultsMode === "passers" ? " selected" : "") + ">save the passers and the failures (both get the e-mail)</option>" +
+      '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">also mark the students who are not in the file as FAILED</option>" +
       "</select></div>" +
       resultsView(state.results) + "</div></div>";
   }

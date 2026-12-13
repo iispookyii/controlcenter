@@ -186,7 +186,15 @@ function readList(input) {
    the result of each student is the one called PASSED (or RANK, or RESULTS).
    Reading the first tab — QUIZ 1 — is what put every student in the screen as
    "no result and no grade". */
-const RESULT_TAB_NAMES = ["PASSED", "PASSERS", "PASSER", "PASSEDLIST", "RESULT", "RESULTS", "RANK", "RANKING", "FINALRESULT", "FINALRESULTS", "RESULTOFEXAM", "EXAMRESULT", "EXAMRESULTS", "MASTERLIST"];
+/* The tabs that hold a RESULT, in the order they are read. PASSED and FAILED
+   are two tabs of the same answer: both are read, and the two are put together.
+   RANK is NOT one of them: it is an order, not a result, and a student whose
+   grade sits in RANK and nowhere else has no PASSED or FAILED to send. */
+const RESULT_TAB_NAMES = ["PASSED", "PASSERS", "PASSER", "PASSEDLIST", "FAILED", "FAIL", "FAILURES", "FAILEDLIST", "RESULT", "RESULTS", "FINALRESULT", "FINALRESULTS", "RESULTOFEXAM", "EXAMRESULT", "EXAMRESULTS", "MASTERLIST"];
+/* The tabs that are read TOGETHER: a passer and a failure are both an answer. */
+const RESULT_TAB_PAIR = ["PASSED", "FAILED", "PASSERS", "FAIL", "FAILURES", "PASSER", "PASSEDLIST", "FAILEDLIST"];
+/* Never read as a result, even when nothing else is there. */
+const NOT_RESULT_TAB = ["RANK", "RANKING", "RANKS", "ORDER", "ORDERING", "CLASSRANK"];
 
 /* { filename, base64 } -> { name, kind, sheetName, rows, sheets }. An .xlsx
    with a tab called PASSED (or RANK, or RESULTS) is read from that tab; a file
@@ -204,10 +212,50 @@ function readResults(input) {
     return { name, kind: "csv", sheetName: "", rows: parseCsv(buffer.toString("utf8")), sheets: [] };
   }
   const sheets = readSheets(buffer);
-  const wanted = sheets.find(s => RESULT_TAB_NAMES.includes(norm(s.sheetName)));
-  /* A tab of its own, or a sheet whose FIRST row already reads like a results
-     header, before giving up and taking the first tab. */
-  const chosen = wanted || sheets.find(s => resultsHeaderAt(s.rows) >= 0) || sheets[0];
+  /* PASSED and FAILED are two halves of the same answer: every student in
+     either tab is a student with a result, and both get the e-mail. */
+  const pair = sheets.filter(s => RESULT_TAB_PAIR.includes(norm(s.sheetName)));
+  if (pair.length) {
+    const rows = [];
+    /* The two tabs do not have their columns in the same place: PASSED has
+       CERT. NO. before GRADE, and FAILED has GRADE before REMARKS. Copying the
+       rows of one into the columns of the other put "FAILED" where the grade
+       belongs and left the real grade (15.67%) in an unnamed column. The
+       columns of the FIRST tab are the ones kept, and every later tab is
+       mapped to them BY ITS HEADER. */
+    let master = null;
+    for (const sheet of pair) {
+      const header = resultsHeaderAt(sheet.rows);
+      if (header < 0) continue;
+      const names = (sheet.rows[header] || []).map(c => norm(c));
+      if (!master) {
+        master = names;
+        rows.push(...sheet.rows.slice(header));
+        continue;
+      }
+      for (const raw of sheet.rows.slice(header + 1)) {
+        const row = [];
+        names.forEach((name, at) => {
+          if (!name) return;
+          const to = master.indexOf(name);
+          if (to >= 0) row[to] = raw[at];
+        });
+        if (row.some(cell => text(cell))) rows.push(row);
+      }
+    }
+    return {
+      name, kind: "xlsx",
+      sheetName: pair.map(s => s.sheetName).join(" + "),
+      rows, sheets: sheets.map(s => s.sheetName),
+      picked: pair.map(s => s.sheetName).join(" + ")
+    };
+  }
+  /* One tab of its own, or a sheet whose FIRST row already reads like a results
+     header, before giving up and taking the first tab. A RANK tab is never
+     read: it is an order, not a result. */
+  const candidates = sheets.filter(s => !NOT_RESULT_TAB.includes(norm(s.sheetName)));
+  const wanted = candidates.find(s => RESULT_TAB_NAMES.includes(norm(s.sheetName)));
+  const chosen = wanted || candidates.find(s => resultsHeaderAt(s.rows) >= 0) || candidates[0] || sheets[0];
   return {
     name, kind: "xlsx", sheetName: chosen ? chosen.sheetName : "", rows: chosen ? chosen.rows : [],
     sheets: sheets.map(s => s.sheetName), picked: wanted ? wanted.sheetName : ""
@@ -568,7 +616,7 @@ const RESULT_FIELDS = [
      form: the grade is out of its own scale, not out of 100. Both are read as
      a grade, and the number after the slash is the scale. */
   { key: "grade", header: "GRADE", match: ["GRADE", "FINALGRADE", "SCORE", "PERCENTAGE", "RATING", "OVERALLGRADE", "AVERAGE", "TOTALSCORE", "RAWSCORE"] },
-  { key: "result", header: "RESULT", match: ["RESULT", "STATUS", "PASSED", "PASSFAIL", "OUTCOME"] },
+  { key: "result", header: "RESULT", match: ["RESULT", "STATUS", "PASSED", "PASSFAIL", "OUTCOME", "REMARKS", "REMARK", "VERDICT", "ASSESSMENT", "RESULTOFEXAM"] },
   { key: "examDate", header: "EXAM DATE", match: ["EXAMDATE", "DATEOFEXAM", "EXAMINATIONDATE", "DATE"] },
   { key: "program", header: "PROGRAM", match: ["PROGRAM", "PROGRAMS", "CERTIFICATIONPROGRAM", "CERTIFICATIONPROGRAMS"] },
   { key: "batch", header: "BATCH", match: ["BATCH", "BATCHNO", "BATCHNUMBER"] },
