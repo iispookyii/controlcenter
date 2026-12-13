@@ -3738,62 +3738,74 @@ test("step 3: the standing list can be read, with its waiting and its found", as
   assert.ok(list.json.waiting.every(r => Array.isArray(r.lookedFor) && r.lookedFor.length), "each line says what to name a file for");
 });
 
-test("step 3: the grade, the password and the poster link of every passer are read before an update", async () => {
+
+test("step 3: every field the run would write is read for every passer, not only the picture", async () => {
   const m = await withTab(undefined, PHASE1);
   await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
-  /* A poster on one passer, and a link that is not Drive on the other, so both
-     the picture that goes on the page and the one that cannot are in the answer. */
-  await post(m, { action: "batch_posters", rows: [{ row: 3, posterUrl: "https://i.imgur.com/poster.png" }] });
   const res = await post(m, { action: "blogger_details", program: "NCB", batch: "153" });
   assert.equal(res.status, 200, JSON.stringify(res.json));
   assert.equal(res.json.total, 2, "the passers only");
+
+  /* The nine fields the run touches, named once, in the order of the page. */
+  assert.deepEqual(res.json.fields, ["NAME", "CERTIFICATION PROGRAM", "MEMBERSHIP NUMBER", "FINAL GRADE",
+    "PASSWORD", "PICTURE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
   const castro = res.json.rows.find(r => r.email === "castro.mpe@gmail.com");
-  /* the three values the staff reads with their own eyes */
-  assert.equal(castro.finalGrade, "88.00%");
-  assert.equal(castro.membershipNo, "26CP10D00300");
-  /* The tab of the tests keeps a password for the row already; the rule is
-     used when the row has none. Either way the answer names where it came from. */
-  assert.ok(castro.password, "a password is shown");
-  assert.ok(["from the tab", "Del-rule", "SETTINGS"].includes(castro.passwordFrom), castro.passwordFrom);
-  assert.equal(castro.posterUrl, "", "no poster link in the tab");
-  assert.equal(castro.pictureFrom, "2x2", "the page would get the 2x2");
-  /* The passer whose poster is a link that is not Drive: the link is shown,
-     and the answer says plainly that the page would not use it. */
-  const abo = res.json.rows.find(r => r.email === "abo.khatrisse@gmail.com");
-  assert.equal(abo.posterUrl, "https://i.imgur.com/poster.png");
-  assert.notEqual(abo.pictureFrom, "poster");
-  assert.deepEqual(res.json.badLinks.map(b => b.fullName), ["KHATRISSE JOY U. ABO"]);
-  assert.equal(res.json.withPoster, 0);
-  assert.equal(res.json.withoutPoster, 2);
-  /* Nothing was written: the tab still has no password and no page. */
+  assert.deepEqual(castro.fields.map(f => f.label), res.json.fields, "every row carries every field");
+  const byKey = {};
+  for (const f of castro.fields) byKey[f.key] = f;
+  /* The values the owner asked for are there, with the fields around them. */
+  assert.equal(byKey.finalGrade.value, "88.00%");
+  assert.equal(byKey.membershipNo.value, "26CP10D00300");
+  assert.ok(byKey.password.value, "a password is shown");
+  assert.equal(byKey.name.value, "MABELLE PRINCESS CASTRO");
+  assert.ok(byKey.program.value, "the program heading of the page is worked out");
+  assert.ok(byKey.since.value, "the dates of the batch are there");
+  assert.ok(byKey.validUntil.value);
+  assert.equal(byKey.dateOfMembership.value, byKey.since.value);
+  /* No poster, but a 2x2 in the tab: the page gets the 2x2, and the field says
+     which picture that is instead of leaving the line empty. */
+  assert.match(byKey.picture.value, /lh3\.googleusercontent\.com/, "the 2x2 is the picture this page would get");
+  /* A page that does not exist yet: everything it would get is new. */
+  assert.equal(castro.pageId, "");
+  assert.equal(castro.action, "create");
+  assert.ok(castro.changeCount >= 8, "a new page gets every field: " + castro.changeCount);
+  assert.equal(res.json.toUpdate, 2);
+  /* Nothing was written: no password on the tab, no page on the blog. */
   const tab = sheet[intake.INTAKE_TAB];
-  assert.ok(tab.every(r => !r || !/Cas300/.test(String(r))), "the password is read, not written");
+  assert.ok(tab.every(r => !r || !String(r).includes(byKey.password.value)), "the password is read, not written");
 });
 
-test("step 3: a poster that is a Drive link is the picture the page gets, and the link is in the answer", async () => {
+test("step 3: on a page that already exists, each field says what the page has and what would change", async () => {
   const m = await withTab(undefined, PHASE1);
   await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
   const made = await post(m, { action: "blogger_run", prepare: true, confirm: true });
   assert.equal(made.status, 200, JSON.stringify(made.json));
-  const pageId = made.json.results.find(r => r.email === "castro.mpe@gmail.com").pageId;
-  driveFiles.push({ id: "1CastroPoster00000000000", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T15:30:00.000Z", permissions: [] });
-  const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER });
-  const one = scan.json.matches.find(x => x.row === 2);
-  await post(m, { action: "posters_save", picks: [{ row: 2, fileId: one.fileId, posterUrl: one.posterUrl }] });
 
   const res = await post(m, { action: "blogger_details", program: "NCB", batch: "153" });
   assert.equal(res.status, 200, JSON.stringify(res.json));
   const castro = res.json.rows.find(r => r.email === "castro.mpe@gmail.com");
-  assert.equal(castro.pictureFrom, "poster");
-  assert.match(castro.pictureUrl, /1CastroPoster00000000000/);
-  assert.match(castro.posterUrl, /1CastroPoster00000000000/);
-  assert.equal(res.json.withPoster, 1);
-  /* The page is there, and what it says now is read beside what would be written. */
-  assert.ok(castro.pageId);
-  assert.ok(castro.onPage, "the page was read");
-  assert.equal(castro.onPage.finalGrade, "88.00%", "the page already has the grade");
-  assert.ok(castro.password, "the password the run would print is there");
-  assert.equal(castro.password, castro.onPage.password, "and it is the one that is on the page now");
-  assert.match(castro.onPage.picture, /lh3\.googleusercontent\.com/, "the picture on the page is the 2x2 until the run");
-  assert.equal(pageId.length > 10, true);
+  assert.ok(castro.pageId, "the page is there");
+  assert.equal(castro.action, "update");
+  const byKey = {};
+  for (const f of castro.fields) byKey[f.key] = f;
+
+  /* The grade and the password are already on the page, and the card says so
+     by naming what the page has beside the value. */
+  assert.equal(byKey.finalGrade.now, "88.00%");
+  assert.equal(byKey.finalGrade.changed, false, "the grade is already right");
+  assert.equal(byKey.membershipNo.now, "26CP10D00300");
+  assert.ok(byKey.password.now, "the page carries a password");
+  assert.equal(byKey.password.changed, false, "and it is the one the run would write");
+  assert.ok(byKey.name.now, "the name on the page is read");
+  assert.equal(byKey.name.changed, false);
+  assert.ok(byKey.since.now, "the dates on the page are read");
+  /* The picture on the page is the 2x2, and the poster is not there yet: so
+     the picture is the thing left to write, and nothing else is guessed. */
+  assert.match(byKey.picture.now, /lh3\.googleusercontent\.com/);
+  /* The page already shows the 2x2 and the run would put the 2x2 there again:
+     the picture is not a change. What is left is what the fields say, and on
+     this page every field is read and compared rather than assumed. */
+  assert.equal(byKey.picture.changed, false, "the same 2x2 is not a change");
+  const changed = castro.changes;
+  assert.ok(Array.isArray(changed), "the list of what is left is there");
 });

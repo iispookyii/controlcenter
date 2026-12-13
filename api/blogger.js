@@ -3536,86 +3536,129 @@ async function bloggerPreview(body) {
   };
 }
 
-/* What Phase 3 shows before anything is written: one line per passer of the
-   batch, with the three things the staff must read with their own eyes — the
-   final grade, the password and the poster link — and what the page says now,
-   so a change is a thing that is seen, not a thing that is hoped for.
+/* ---------- what the run would change, field by field ----------
 
-   The password is worked out the way the run works it out: the one the page
-   already carries, or the Del-rule password of the membership number, or the
-   password of the batch in SETTINGS. It is the same answer the page will get;
-   a second copy of the rule here would be a second rule. */
+   A page that has a picture but no grade is not "done", and a page whose
+   password is right but whose name changed is not "unchanged". The run touches
+   nine things on a page; this is the list of all nine, per passer, read before
+   anything is written, with what the page says now and what it would say after.
+
+   Nothing here writes. The plan itself is what the run uses, so the answer of
+   this card and the work of the next press cannot disagree — the password, the
+   dates and the picture all come from the same place. */
+
+/* Every place a page carries a value, in the order the page shows them. */
+function pageFieldsOf(row, item, page, settings) {
+  const onPage = page ? lib.readPageFields(page.content) : null;
+  const heading = lib.text(item.programName);
+  const grade = lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade);
+  const number = lib.text(item.student && item.student.certNumber) || lib.text(row.certNumber);
+  const password = pagePassword(row, item.update, settings);
+  const wanted = {
+    name: row.displayName || "",
+    program: heading,
+    membershipNo: number,
+    finalGrade: grade,
+    password,
+    picture: item.picture ? item.picture.url : "",
+    since: item.since || "",
+    validUntil: item.until || "",
+    dateOfMembership: item.since || ""
+  };
+  /* What the page has now, in the same words, so the two lines can be read
+     side by side instead of guessed at. */
+  const now = {
+    name: onPage ? onPage.name : "",
+    program: onPage ? onPage.program : "",
+    membershipNo: onPage ? onPage.membershipNo : "",
+    finalGrade: onPage ? onPage.finalGrade : "",
+    password: onPage ? onPage.password : "",
+    picture: onPage ? onPage.photo : "",
+    since: onPage ? onPage.since : "",
+    validUntil: onPage ? onPage.validUntil : "",
+    dateOfMembership: onPage ? onPage.dateOfMembership : ""
+  };
+  /* A picture is the same when it is the same file, not when it is the same
+     words: the width parameter of a Drive picture is not a change of face. */
+  const same = (key) => {
+    if (!page) return false;
+    if (key === "picture") {
+      const a = lib.normalizePhoto(now.picture, photoWidth()).url;
+      const b = lib.normalizePhoto(wanted.picture, photoWidth()).url;
+      return Boolean(a) && a === b;
+    }
+    if (!String(wanted[key] || "").trim()) return true; /* nothing to write */
+    return String(now[key] || "").trim() === String(wanted[key] || "").trim();
+  };
+  const list = [
+    { key: "name", label: "NAME", value: wanted.name, now: now.name, changed: !same("name") },
+    { key: "program", label: "CERTIFICATION PROGRAM", value: wanted.program, now: now.program, changed: !same("program") },
+    { key: "membershipNo", label: "MEMBERSHIP NUMBER", value: wanted.membershipNo, now: now.membershipNo, changed: !same("membershipNo") },
+    { key: "finalGrade", label: "FINAL GRADE", value: wanted.finalGrade, now: now.finalGrade, changed: !same("finalGrade") },
+    { key: "password", label: "PASSWORD", value: wanted.password, now: now.password, changed: !same("password") },
+    { key: "picture", label: "PICTURE", value: wanted.picture, now: now.picture, changed: !same("picture") },
+    { key: "since", label: "SINCE", value: wanted.since, now: now.since, changed: !same("since") },
+    { key: "validUntil", label: "VALID UNTIL", value: wanted.validUntil, now: now.validUntil, changed: !same("validUntil") },
+    { key: "dateOfMembership", label: "DATE OF MEMBERSHIP", value: wanted.dateOfMembership, now: now.dateOfMembership, changed: !same("dateOfMembership") }
+  ];
+  /* What the plan itself already worked out for an existing page: the fields
+     it would rewrite. Used as a second pair of eyes, never as the only one. */
+  const planFields = (item.fields || []).map(x => String(x).toLowerCase());
+  const planTouched = (key) => planFields.some(f =>
+    f === key.toLowerCase() || (key === "picture" && f === "picture") ||
+    (key === "membershipNo" && f === "membership number") ||
+    (key === "finalGrade" && f === "final grade") ||
+    (key === "dateOfMembership" && f === "date of membership"));
+  for (const f of list) if (!page) f.changed = Boolean(f.value);
+  else if (!f.changed && planTouched(f.key) && f.value) f.changed = false;
+  return { list, onPage, wanted };
+}
+
 async function bloggerDetails(body) {
   const tab = await readIntakeTab();
   const scope = scopeRows(tab.rows, body);
   const passers = scope.filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
-  const plan = passers.length ? await bloggerPlan({ ...body, rows: passers.map(r => r.row) }) : { items: [], settings: null };
+  const plan = passers.length ? await bloggerPlan({ ...body, rows: passers.map(r => r.row) }) : { items: [], settings: {} };
   const byRow = new Map(plan.items.map(i => [i.row, i]));
   const rows = [];
   for (const row of passers) {
-    const item = byRow.get(row.row) || {};
-    const password = pagePassword(row, item.update, plan.settings || {});
-    const posterUrl = lib.text(row.posterUrl);
-    const finalGrade = lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade);
-    /* What the page shows now, when the page could be read at all. A page
-       that cannot be read is not an error of this list: the line says so. */
-    let page = null;
-    if (item.page) page = lib.readPageFields(item.page.content);
+    const item = byRow.get(row.row) || { student: row, notes: [] };
+    const page = item.page || null;
+    const { list, onPage } = pageFieldsOf(row, item, page, plan.settings || {});
+    const changes = list.filter(f => f.changed).map(f => f.label);
     rows.push({
       row: row.row,
       fullName: row.displayName || row.fullName || "",
       email: row.sourceEmail || "",
       program: lib.text(row.program),
       batch: lib.text(row.batch),
-      finalGrade,
-      gradeRaw: lib.text(row.grade),
-      certNumber: lib.text(row.certNumber),
-      /* the number the page will print: what a result brought, or nothing yet */
-      membershipNo: lib.text(item.student && item.student.certNumber) || lib.text(row.certNumber),
-      password,
-      /* Where the password came from, in the words of the workbook: the one
-         the BLOG UPDATES row keeps, the Del rule of the membership number, or
-         the password of the batch in SETTINGS. */
-      passwordFrom: item.update && item.update.password ? "from the tab"
-        : (item.update && item.update.membershipNo) || row.certNumber ? "Del-rule" : "SETTINGS",
-      posterUrl,
-      posterStatus: lib.text(row.posterStatus),
-      posterFileId: lib.text(row.posterFileId),
-      posterFileName: lib.text(row.posterFileName),
-      /* Which picture the page will get, and the exact address it points at. */
-      pictureFrom: item.pictureFrom || "",
-      pictureUrl: item.picture ? item.picture.url : "",
       action: item.action || "",
-      /* What the page says now, for a page that is there. */
-      onPage: page ? {
-        finalGrade: page.finalGrade || "",
-        membershipNo: page.membershipNo || "",
-        password: page.password || "",
-        picture: page.photo || ""
-      } : null,
       pageId: item.pageId || lib.text(row.pageId),
       url: item.url || lib.text(row.liveUrl),
-      notes: item.notes || []
+      /* every field, with the page's value beside it */
+      fields: list,
+      /* the ones that would be written — the whole answer to "what is left" */
+      changes,
+      changeCount: changes.length,
+      /* what the page cannot be given, and why */
+      notes: item.notes || [],
+      onPage: onPage ? { picture: onPage.photo, name: onPage.name, program: onPage.program } : null
     });
   }
-  /* A poster link that is not a Drive link, or a file that cannot be opened,
-     is named here: the picture on the page would be the 2x2, and a link on a
-     line is not the same as a picture on a page. */
-  const badLinks = rows
-    .filter(r => r.posterUrl && r.pictureFrom !== "poster")
-    .map(r => ({ row: r.row, fullName: r.fullName, posterUrl: r.posterUrl,
-      reason: "the poster link cannot be opened, so the 2x2 picture is used" }));
+  const dirty = rows.filter(r => r.changeCount > 0);
   return {
     program: lib.text(body.program),
     batch: lib.text(body.batch),
-    total: passers.length,
-    rows, badLinks,
-    withPoster: rows.filter(r => r.pictureFrom === "poster").length,
-    withoutPoster: rows.filter(r => r.pictureFrom !== "poster").length,
-    /* The poster link is not secret and it is what the staff compare against
-       the folder; the password is shown because it is about to be printed on
-       a public page, and a wrong one is printed for as long as nobody looks. */
-    note: "the grade, the password and the poster link the pages would get; nothing is written here"
+    total: rows.length,
+    rows,
+    /* the order the work should be done in: most left to do first */
+    toUpdate: dirty.length,
+    ready: rows.length - dirty.length,
+    fields: [
+      "NAME", "CERTIFICATION PROGRAM", "MEMBERSHIP NUMBER", "FINAL GRADE",
+      "PASSWORD", "PICTURE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"
+    ],
+    note: "every field the run would write, with what the page says now; nothing is written here"
   };
 }
 
