@@ -118,6 +118,9 @@ the results come out is a batch that misses its deadline.
 | **A poster uploaded again is the newer file of that name** | **added** | `modifiedTime` in the Drive listing; the older copy is reported under "replaced by a newer upload", never offered twice. Two *different* names that both fit stay a question for the staff |
 | **`no poster` is a warning, not a wall** | **added** | `blogger_preview` returns `missingPosters`; the scan lists who has none; the page uses the 2x2 and the run goes on (owner's choice) |
 | A poster is only looked for among the **passers** | **added** | a student whose result is not saved yet is not a passer yet: this step waits for step 2 |
+| **The staff approves each poster, one student at a time** | **added** | `poster_decide`; **Use this** approves, **Not this student** refuses. The decision is kept in `blogger_poster_decisions` (row + file id + who + when) |
+| **A refused file is never used** | **added** | the student is listed under "waiting for a new poster" and her page keeps the 2x2. A re-upload is a **new file id**, so it is a new question and is asked |
+| **Saving a poster link does not write the blog** | **by design** | `posters_save` returns `pageNeedsUpdate`; the page is written by the **Update Blogger** run, which previews first. A change to a live public page still passes the approval gate (§5) |
 
 What the staff see, in order: **1** list and details → titles, QR, posters
 (**Prepare** is offered here) → **2** results and e-mail → **3** the pages

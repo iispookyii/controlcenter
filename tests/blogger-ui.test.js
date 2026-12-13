@@ -935,8 +935,15 @@ const phaseReply = () => {
       unmatchedFiles: [], skipped: []
     };
   }
+  if (payload.action === "poster_decide") {
+    const yes = payload.approved === true;
+    return {
+      ok: true, row: payload.row, fileId: payload.fileId, approved: yes, by: "management@actinst.com", at: "2026-12-12T08:00:00.000Z",
+      next: yes ? "press “Save the poster links” when the list is right" : "the page of this student uses the 2x2 picture until a new poster is uploaded"
+    };
+  }
   if (payload.action === "posters_save") {
-    return { ok: true, saved: (payload.picks || []).length, rows: [] };
+    return { ok: true, saved: (payload.picks || []).length, rows: [], pageNeedsUpdate: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", pageId: "7000000000000000001" }] };
   }
   if (payload.action === "blogger_preview") {
     return {
@@ -1486,4 +1493,46 @@ test("New Batch step 3: a folder link is required before the scan", async () => 
   await settle();
   assert.equal(t.calls.length, 0, "nothing is sent without a folder");
   assert.match(t.root.innerHTML, /Paste the Google Drive link of the folder that holds the posters\./);
+});
+
+test("New Batch step 3: each poster is approved or refused by the staff, one student at a time", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
+  t.click({ "data-act": "posters-scan" });
+  await settle();
+  const html = t.root.innerHTML;
+  assert.match(html, /Look at each file before it goes on a page/);
+  assert.match(html, /Use this/);
+  assert.match(html, /Not this student/);
+
+  /* Approve the first student: the question says whose poster it is. */
+  t.click({ "data-act": "poster-approve", "data-row": "2" });
+  await idle(t);
+  assert.match(t.confirms[0], /Use CASTRO\.png as the poster of MABELLE PRINCESS CASTRO\?/);
+  assert.deepEqual(t.calls[1], {
+    action: "poster_decide", row: 2, fileId: "1Castro000000000000000",
+    posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view", approved: true
+  });
+
+  /* Refuse the second: the question says what happens to her page. */
+  t.click({ "data-act": "poster-refuse", "data-row": "3", "data-file": "1Abo00000000000000000" });
+  await idle(t);
+  assert.match(t.confirms[1], /This file is not KHATRISSE JOY U\. ABO\?/);
+  assert.match(t.confirms[1], /keeps the 2x2 picture until a new poster is uploaded/);
+  assert.equal(t.calls[3].action, "poster_decide");
+  assert.equal(t.calls[3].approved, false);
+});
+
+test("New Batch step 3: a saved poster says which pages still show the old picture", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
+  t.click({ "data-act": "posters-scan" });
+  await settle();
+  t.click({ "data-act": "posters-save" });
+  await idle(t);
+  /* Not "done": the workbook is not the page, and the staff is told which. */
+  assert.match(t.root.innerHTML, /1 page\(s\) still show the old picture/);
+  assert.match(t.root.innerHTML, /run “Update Blogger” \(Preview first\) to put the new one on the page/);
 });

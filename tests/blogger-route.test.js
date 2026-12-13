@@ -3045,3 +3045,75 @@ test("step 3: a folder link that is a file link says so and writes nothing", asy
   assert.equal(bad.status, 400);
   assert.equal(bad.json.code, "bad_folder");
 });
+
+/* ---------- the staff decides which file is the poster ---------- */
+
+test("step 3: a poster is used only after the staff says so, and a refusal waits for a new upload", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\n") });
+  driveFiles.push(
+    { id: "1CastroPoster00000000000", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T15:30:00.000Z", permissions: [] },
+    { id: "1AboWrongPoster000000000", name: "ABO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-05T10:00:00.000Z", permissions: [] }
+  );
+  const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER });
+  assert.equal(scan.json.matches.length, 2);
+  assert.ok(scan.json.matches.every(x => !x.approved), "nothing is approved by a scan");
+
+  /* The file named ABO is not Khatrisse: the staff says so. */
+  const refused = await post(m, { action: "poster_decide", row: 3, fileId: "1AboWrongPoster000000000", approved: false });
+  assert.equal(refused.status, 200);
+  assert.equal(refused.json.approved, false);
+  assert.match(refused.json.next, /uses the 2x2 picture until a new poster is uploaded/);
+
+  const after = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER });
+  /* A refused file is never offered as a poster again, and the student is
+     listed as waiting instead of being given the wrong face. */
+  assert.deepEqual(after.json.matches.map(x => x.fullName), ["MABELLE PRINCESS CASTRO"]);
+  assert.deepEqual(after.json.refused.map(x => [x.fullName, x.fileName]), [["KHATRISSE JOY U. ABO", "ABO.png"]]);
+  assert.deepEqual(after.json.waiting.map(x => x.fullName), ["KHATRISSE JOY U. ABO"]);
+
+  /* The one that is right is approved and saved. */
+  const ok = await post(m, { action: "poster_decide", row: 2, fileId: "1CastroPoster00000000000", approved: true, posterUrl: "https://drive.google.com/file/d/1CastroPoster00000000000/view" });
+  assert.equal(ok.json.approved, true);
+  const approved = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER });
+  assert.equal(approved.json.matches[0].approved, true);
+  assert.equal(approved.json.approved.length, 1);
+});
+
+test("step 3: a new upload of a refused student is a new file, so it is asked again", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\nabo.khatrisse@gmail.com,90\r\n") });
+  driveFiles.push({ id: "1AboWrongPoster000000000", name: "ABO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-05T10:00:00.000Z", permissions: [] });
+  await post(m, { action: "poster_decide", row: 3, fileId: "1AboWrongPoster000000000", approved: false });
+  /* The right poster arrives under the same name: a new file id. */
+  driveFiles.push({ id: "1AboRightPoster000000000", name: "ABO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-12T08:00:00.000Z", permissions: [] });
+  const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER });
+  assert.deepEqual(scan.json.matches.map(x => [x.fullName, x.fileId]), [["KHATRISSE JOY U. ABO", "1AboRightPoster000000000"]]);
+  assert.equal(scan.json.matches[0].approved, false, "a new file is a new question");
+});
+
+test("step 3: saving a poster does not write the page — the Blogger run does, and it says so", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  /* The pages are made first, with the 2x2 picture. */
+  const made = await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  /* Every student of the batch gets a draft, the one without a result too. */
+  assert.equal(made.json.summary.created, 3);
+  const pageId = made.json.results.find(r => r.email === "castro.mpe@gmail.com").pageId;
+  assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400", "the 2x2 is on the page");
+
+  driveFiles.push({ id: "1CastroPoster00000000000", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T15:30:00.000Z", permissions: [] });
+  const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER });
+  const one = scan.json.matches.find(x => x.row === 2);
+  const saved = await post(m, { action: "posters_save", picks: [{ row: 2, fileId: one.fileId, posterUrl: one.posterUrl }] });
+  assert.equal(saved.json.saved, 1);
+  /* The workbook has the poster. The page still has the 2x2: that is the
+     promise, and the save says which pages are behind. */
+  assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w400", "saving a link does not touch the blog");
+  assert.deepEqual(saved.json.pageNeedsUpdate.map(x => x.fullName), ["MABELLE PRINCESS CASTRO"]);
+
+  /* The run the staff presses next puts it there. */
+  const ran = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(ran.status, 200);
+  assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1CastroPoster00000000000=w400");
+});

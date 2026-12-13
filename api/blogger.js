@@ -2003,7 +2003,7 @@ async function postersScan(body) {
   const m = lib.matchPhotos(rows, listing.files);
   const byRow = new Map(passers.map(r => [r.row, r]));
   const posterUrlOf = (id) => `https://drive.google.com/file/d/${id}/view`;
-  return {
+  const scan = {
     folderId: folder,
     files: listing.files.length,
     folders: listing.folders,
@@ -2033,6 +2033,24 @@ async function postersScan(body) {
     unmatchedFiles: m.unmatchedFiles.slice(0, 300).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder })),
     skipped: m.skippedFiles.slice(0, 100).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder }))
   };
+  return withDecisions(scan, await posterDecisions());
+}
+
+/* The staff looks at the file the scan found and says yes or no. Yes is a
+   poster; no is "this is not that student", and the student waits for another
+   upload instead of being given the wrong face. */
+async function posterDecide(body, user) {
+  const row = Number(body.row);
+  const fileId = lib.text(body.fileId);
+  const approved = body.approved === true;
+  if (!Number.isInteger(row) || row < 2) throw lib.fail("invalid_row", "Choose the student first.", 400);
+  const record = await decidePoster({ row, fileId, approved, by: (user && user.email) || "", posterUrl: lib.text(body.posterUrl) });
+  await appendLog(user, "POSTERS", approved ? `poster approved for row ${row}` : `poster refused for row ${row}; the student waits for a new upload`);
+  return {
+    row, fileId, approved, by: record.by, at: record.at,
+    /* What the screen says next: no poster is written on a refusal. */
+    next: approved ? "press “Save the poster links” when the list is right" : "the page of this student uses the 2x2 picture until a new poster is uploaded"
+  };
 }
 
 /* Writes the poster links the scan found, and only the ones the staff kept:
@@ -2059,7 +2077,96 @@ async function postersSave(body, user) {
     await writeCells({ raw, typed: [] }, intake.INTAKE_TAB);
     await appendLog(user, "POSTERS", `${changed} poster link(s) saved from the Drive folder`);
   }
-  return { saved: changed, rows };
+  /* Saving a poster in the workbook is not the same as putting it on the page.
+     The pages are written by the Blogger run, which asks first: the answer says
+     how many of the students saved here have a page that does not show this
+     file yet, so the staff knows to run it. */
+  const wb = await loadWorkbook();
+  const shows = [];
+  for (const r of rows.filter(x => !x.unchanged)) {
+    const onPage = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(r.email) && lib.normProgram(u.program) === lib.normProgram(r.program));
+    if (!onPage) continue;
+    const pageId = lib.text(onPage.pageId);
+    if (!pageId) continue;
+    try {
+      const page = await getPage(pageId);
+      const onIt = lib.readPageFields(page.content).photo;
+      const wanted = lib.normalizePhoto(r.posterUrl, photoWidth()).url;
+      if (onIt !== wanted) shows.push({ row: r.row, fullName: r.fullName, pageId, onPage: onIt, wanted });
+    } catch (_) { /* a page that cannot be read is the run's problem, not the save's */ }
+  }
+  return { saved: changed, rows, pageNeedsUpdate: shows };
+}
+
+/* ---------- the poster decisions ---------- */
+
+/* The staff decides, student by student, which file is the poster of that
+   student. The decision is kept, so that the next scan does not ask again
+   about the same file, and so that a file the staff refused is never used
+   behind their back. A re-upload makes a new file id: that is a new question,
+   and it is asked. */
+const POSTER_DECISIONS = "blogger_poster_decisions";
+
+const decisionKey = (row, fileId) => `${row}:${fileId}`;
+
+async function posterDecisions() {
+  try { return await store.list(POSTER_DECISIONS); }
+  catch (_) { return []; }
+}
+
+async function decidePoster({ row, fileId, approved, by, posterUrl }) {
+  if (!row || !fileId) throw lib.fail("invalid_pick", "A decision needs a row and a file.", 400);
+  if (!/^[A-Za-z0-9_-]{10,}$/.test(String(fileId))) throw lib.fail("invalid_file", "That is not a Google Drive file id.", 400);
+  const id = decisionKey(row, fileId);
+  const record = {
+    id, row: Number(row), fileId: String(fileId), approved: approved === true,
+    posterUrl: lib.text(posterUrl), by: lib.text(by), at: new Date().toISOString()
+  };
+  let saved;
+  try { saved = await store.update(POSTER_DECISIONS, id, record); }
+  catch (_) { saved = null; }
+  if (!saved) {
+    try { saved = await store.create(POSTER_DECISIONS, record); }
+    catch (e) { throw lib.fail("decision_failed", "The decision could not be kept: " + (e && e.message), 500); }
+  }
+  return saved || record;
+}
+
+/* The scan, with what the staff already decided: an approved file is the one
+   offered, a refused file is left out, and a row whose only file was refused
+   is listed as waiting for a new upload. */
+function withDecisions(scan, decisions) {
+  const byKey = new Map((decisions || []).map(d => [decisionKey(d.row, d.fileId), d]));
+  const approved = new Map();
+  const refused = new Set();
+  for (const d of decisions || []) {
+    if (d.approved === true) approved.set(Number(d.row), d);
+    else refused.add(decisionKey(d.row, d.fileId));
+  }
+  const matches = [];
+  const waiting = [];
+  for (const m of scan.matches || []) {
+    const d = byKey.get(decisionKey(m.row, m.fileId));
+    if (d && d.approved !== true) { waiting.push({ ...m, note: "a file for this student was refused; upload a new poster" }); continue; }
+    matches.push({ ...m, approved: Boolean(d && d.approved === true) });
+  }
+  const seen = new Set(matches.map(m => Number(m.row)));
+  for (const [row, d] of approved) {
+    if (seen.has(row)) continue;
+    /* A decided poster that the scan did not find: the file may have been
+       renamed, and the decision still names the picture the staff chose. */
+    if (!scan.matches.some(m => Number(m.row) === row)) {
+      waiting.push({ row, fullName: "", note: "the poster chosen for this student is not in the folder any more: scan again or choose another", fileId: d.fileId });
+    }
+  }
+  return {
+    ...scan,
+    matches,
+    refused: (scan.matches || []).filter(m => refused.has(decisionKey(m.row, m.fileId)))
+      .map(m => ({ ...m, note: "refused by the staff: this file is not the poster of this student" })),
+    waiting,
+    approved: Array.from(approved.values()).map(d => ({ row: d.row, fileId: d.fileId, posterUrl: d.posterUrl, by: d.by, at: d.at }))
+  };
 }
 
 /* ---------- phase 2: the results ---------- */
@@ -3517,6 +3624,7 @@ const ACTIONS = {
   batch_posters: batchPosters,
   posters_scan: postersScan,
   posters_save: postersSave,
+  poster_decide: posterDecide,
   results_check: resultsCheck,
   results_save: resultsSave,
   certificates_check: certificatesCheck,

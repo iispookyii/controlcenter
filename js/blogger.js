@@ -1149,13 +1149,34 @@ var ACTIBlogger = (function (global) {
           return "<tr><td>" + esc(f.fileName) + "</td><td>" + esc(f.replacedBy.fileName) + "</td><td>" + esc(shortTime(f.replacedBy.modifiedTime)) + "</td></tr>";
         }).join("") + "</tbody></table></div>";
     }
+    if ((r.refused || []).length) {
+      out += '<p class="hint" style="margin-top:10px;">Refused by the staff. Nothing uses these files; the student waits for a new upload.</p>' +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>The file that was refused</th></tr></thead><tbody>' +
+        r.refused.map(function (m) {
+          return "<tr><td>" + esc(m.fullName) + "</td><td>" + esc(m.fileName) + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    if ((r.waiting || []).length) {
+      out += '<p class="hint" style="margin-top:10px;">Waiting for a new poster: the picture on their page is the 2x2 until one is uploaded.</p>' +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Why</th></tr></thead><tbody>' +
+        r.waiting.map(function (m) {
+          return "<tr><td>" + esc(m.fullName || ("row " + m.row)) + "</td><td>" + esc(m.note) + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
     if ((r.matches || []).length) {
-      out += '<div class="bl-wrap" style="margin-top:10px;"><table class="bl-table"><thead><tr><th>Student</th><th>File</th><th>Uploaded</th><th>Link</th></tr></thead><tbody>' +
+      out += '<p class="hint" style="margin-top:10px;">Look at each file before it goes on a page: <strong>Use this</strong> approves it, ' +
+        "<strong>Not this student</strong> refuses it and that student waits for a new upload. A new upload is a new file, so it is asked again.</p>" +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>File</th><th>Uploaded</th><th>Look</th><th>Decide</th></tr></thead><tbody>' +
         r.matches.map(function (m) {
+          var yes = m.approved ? '<span class="badge badge-success">approved</span>' : "";
           return "<tr><td><div class=\"bl-main\">" + esc(m.fullName) + '</div><div class="bl-sub">' + esc(m.program || "") + " · row " + m.row + "</div></td>" +
             "<td>" + esc(m.fileName) + (m.already ? ' <span class="badge badge-success">already saved</span>' : "") + "</td>" +
             "<td>" + esc(shortTime(m.modifiedTime)) + "</td>" +
-            '<td><a class="bl-link" href="' + esc(m.posterUrl) + '" target="_blank" rel="noopener noreferrer">open</a></td></tr>';
+            '<td><a class="bl-link" href="' + esc(m.posterUrl) + '" target="_blank" rel="noopener noreferrer">open</a></td>' +
+            '<td><div class="bl-inline">' + yes +
+            '<button class="btn-sm teal" data-act="poster-approve" data-row="' + m.row + '"' + disabled() + ">Use this</button>" +
+            '<button class="btn-sm" data-act="poster-refuse" data-row="' + m.row + '" data-file="' + esc(m.fileId) + '"' + disabled() + ">Not this student</button>" +
+            "</div></td></tr>";
         }).join("") + "</tbody></table></div>";
     }
     return out;
@@ -1491,6 +1512,28 @@ var ACTIBlogger = (function (global) {
         program: state.posterProgram.trim(), batch: state.posterBatch.trim()
       }, { into: "posterScan", toast: "The folder was read. Nothing is written until you save." });
     },
+    /* One student at a time, after looking at the file. Yes is a poster; no is
+       "this is not that student", and she waits for a new upload. */
+    "poster-approve": function (el) {
+      var row = Number(el.getAttribute("data-row"));
+      var m = ((state.posterScan && state.posterScan.matches) || []).filter(function (x) { return x.row === row; })[0];
+      if (!m) return null;
+      if (!ask("Use " + m.fileName + " as the poster of " + m.fullName + "?")) return null;
+      return call({ action: "poster_decide", row: row, fileId: m.fileId, posterUrl: m.posterUrl, approved: true },
+        { into: "posterDecision", toast: "Approved. Press “Save the poster links” when the list is right." }).then(function () {
+          return state.posterScan ? call({ action: "posters_scan", folderId: state.posterFolder.trim(), program: state.posterProgram.trim(), batch: state.posterBatch.trim() }, { into: "posterScan", quiet: true }) : null;
+        });
+    },
+    "poster-refuse": function (el) {
+      var row = Number(el.getAttribute("data-row"));
+      var fileId = el.getAttribute("data-file");
+      var m = ((state.posterScan && state.posterScan.matches) || []).filter(function (x) { return x.row === row; })[0];
+      if (!ask("This file is not " + (m ? m.fullName : "this student") + "? Her page keeps the 2x2 picture until a new poster is uploaded.")) return null;
+      return call({ action: "poster_decide", row: row, fileId: fileId, posterUrl: m ? m.posterUrl : "", approved: false },
+        { into: "posterDecision", toast: "Refused. Nothing uses that file for this student." }).then(function () {
+          return state.posterScan ? call({ action: "posters_scan", folderId: state.posterFolder.trim(), program: state.posterProgram.trim(), batch: state.posterBatch.trim() }, { into: "posterScan", quiet: true }) : null;
+        });
+    },
     "posters-save": function () {
       var r = state.posterScan;
       var picks = (r && (r.matches || [])).filter(function (m) { return !m.already; })
@@ -1503,7 +1546,20 @@ var ACTIBlogger = (function (global) {
       var missing = (r.missing || []).length;
       if (!ask("Save " + picks.length + " poster link(s)?" + (missing ? " " + missing + " passer(s) still have no poster: their page uses the 2x2 picture." : ""))) return null;
       return call({ action: "posters_save", picks: picks }, { into: "posterSave", toast: picks.length + " poster link(s) saved." }).then(function (res) {
-        if (res) { state.posterScan = null; paint(); }
+        if (!res) return res;
+        state.posterScan = null;
+        paint();
+        /* The workbook and the blog are two places. Saving here puts the link
+           in the tab; the page is written by the Blogger run, which shows what
+           it will change first. The staff is told, not surprised. */
+        var stale = (res.pageNeedsUpdate || []).length;
+        if (stale) {
+          state.notice = {
+            text: picks.length + " poster link(s) saved. " + stale + " page(s) still show the old picture: run “Update Blogger” (Preview first) to put the new one on the page.",
+            error: false
+          };
+          paint();
+        }
         return res;
       });
     },
