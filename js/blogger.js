@@ -158,7 +158,10 @@ var ACTIBlogger = (function (global) {
     makePagesRun: null,      // the last press of "Make Blogger pages"
     posterBlanks: null,      // null = not read yet; the pane reads it when it opens
     posterBlanksLoaded: false,
-    phaseThreePane: "work",
+    phaseThreeStep: 1,
+    phaseThreeTransition: "",
+    phaseThreeOptionsOpen: false,
+    phaseThreePane: "work", // kept as the legacy alias for the No poster pane
     bloggerDeleteFailed: false,
     bloggerPublish: false,
     bloggerSavedPhotoOverride: false,
@@ -902,9 +905,9 @@ var ACTIBlogger = (function (global) {
   var PHASE_STEPS = {
     1: ["Check the student list", "Save it to For Poster", "Confirm dates, then create pages", "QR is saved automatically"],
     2: ["Choose the results file or link", "Preview and check the results", "Save results to the batch", "Preview, then send e-mails if needed"],
-    3: ["Load batch results and review the page list", "Open No poster and save missing poster links", "Preview, then update Blogger; publish only if ready"],
     4: ["Check the batch and certificate numbers", "Download the certificate list", "Download the membership ID list"]
   };
+  var PHASE3_STEPS = ["The pages", "No poster", "Preview and update"];
   var FILE_ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
   function phaseBar() {
@@ -922,6 +925,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseStepGuide() {
+    if (state.phase === 3) return "";
     var steps = PHASE_STEPS[state.phase] || [];
     return '<div class="bl-phase-guide" aria-label="Steps to follow in this phase">' +
       '<span class="bl-phase-guide-title">Do in order</span>' +
@@ -930,7 +934,21 @@ var ACTIBlogger = (function (global) {
       }).join("") + '</ol></div>';
   }
 
+  function phaseThreeFoot() {
+    var current = Math.max(1, Math.min(3, Number(state.phaseThreeStep) || 1));
+    var prev = current > 1 ? current - 1 : 0;
+    var next = current < 3 ? current + 1 : 0;
+    var backButton = prev
+      ? '<button class="btn-sm" data-act="phase3-step" data-step="' + prev + '"' + disabled() + ">← Back: " + esc(PHASE3_STEPS[prev - 1]) + "</button>"
+      : '<button class="btn-sm" data-act="phase" data-phase="2"' + disabled() + ">← Back: Results</button>";
+    var nextButton = next
+      ? '<button class="btn-sm teal" data-act="phase3-step" data-step="' + next + '"' + disabled() + ">Next: " + esc(PHASE3_STEPS[next - 1]) + " →</button>"
+      : '<button class="btn-sm teal" data-act="phase" data-phase="4"' + disabled() + ">Next: Cert and ID list →</button>";
+    return '<div class="bl-phase-foot">' + backButton + nextButton + "</div>";
+  }
+
   function phaseFoot() {
+    if (state.phase === 3) return phaseThreeFoot();
     var prev = PHASES[state.phase - 2];
     var next = PHASES[state.phase];
     return '<div class="bl-phase-foot">' +
@@ -945,6 +963,12 @@ var ACTIBlogger = (function (global) {
     if (!(wanted >= 1 && wanted <= PHASES.length)) return null;
     var previous = state.phase;
     state.phaseTransition = wanted === previous ? "" : (wanted > previous ? "forward" : "back");
+    if (wanted === 3 && previous !== 3) {
+      state.phaseThreeStep = 1;
+      state.phaseThreeTransition = "";
+      state.phaseThreeOptionsOpen = false;
+      state.phaseThreePane = "work";
+    }
     state.phase = wanted;
     state.notice = null;
     paint();
@@ -2408,110 +2432,67 @@ var ACTIBlogger = (function (global) {
     return resultsCard() + mailCard();
   }
 
-  /* Phase 3 has two panes: the work of the pages, and the standing list of
-     the passers whose picture is still not on their page. The list is not a
-     screen of its own at the top of the app: it belongs to this phase, where
-     the posters are scanned and where the pages are updated. */
-  function phaseThreeTabs() {
-    var keys = [["work", "The pages"], ["missing", "No poster"]];
-    var count = state.posterBlanks ? (state.posterBlanks.waitingCount || 0) : 0;
-    return '<div class="bl-subtabs">' + keys.map(function (k) {
-      var extra = k[0] === "missing" && count ? '<span class="badge badge-warning">' + count + "</span>" : "";
-      return '<button class="bl-subtab' + (state.phaseThreePane === k[0] ? " active" : "") + '" data-act="phase3-pane" data-pane="' + k[0] + '">' +
-        "<span>" + esc(k[1]) + "</span>" + extra + "</button>";
-    }).join("") + "</div>";
+  /* Phase 3 is a short guided sequence: review the batch pages, handle any
+     missing posters, then preview and write the Blogger changes. */
+  function phaseThreeStepTo(value) {
+    var wanted = Number(value);
+    if (!(wanted >= 1 && wanted <= PHASE3_STEPS.length) || wanted === state.phaseThreeStep) return null;
+    var previous = state.phaseThreeStep;
+    state.phaseThreeStep = wanted;
+    state.phaseThreeTransition = wanted > previous ? "forward" : "back";
+    state.phaseThreePane = wanted === 2 ? "missing" : "work";
+    state.phaseThreeOptionsOpen = false;
+    paint();
+    var stepper = root && root.querySelector ? root.querySelector(".bl-phase3-stepper") : null;
+    if (stepper && typeof stepper.scrollIntoView === "function") stepper.scrollIntoView({ behavior: "smooth", block: "start" });
+    var direction = state.phaseThreeTransition;
+    setTimeout(function () {
+      if (state.phaseThreeTransition === direction) state.phaseThreeTransition = "";
+    }, 280);
+    return null;
   }
 
-  /* The one question of this phase: what is left to do, and which press does
-     it. Read from the two answers the phase already has — the values of the
-     pages and the list of the ones without a poster — so it asks the server
-     for nothing a card below is already showing. */
-  function phaseThreeBanner() {
-    var d = state.bloggerDetails;
-    var nb = state.posterBlanks;
-    if (!d && !nb) return "";
-    var parts = [];
-    var next = null;
-    var toWrite = d ? (d.toUpdate || 0) : 0;
-    var waiting = nb ? (nb.waitingCount || 0) : 0;
-    var noPage = state.noPages ? (state.noPages.noPage || 0) : 0;
-    if (toWrite) {
-      parts.push('<span class="bl-step"><b>' + toWrite + "</b> passer(s) still have something to write on their page — " +
-        "the grade, the number, the password, the picture or the dates.</span>");
-      next = ["work", "Read the values below, then press Preview and Update Blogger."];
-    } else if (d) {
-      parts.push('<span class="bl-step ok">Every page of this batch is up to date.</span>');
-    }
-    if (noPage) {
-      parts.push('<span class="bl-step"><b>' + noPage + "</b> passer(s) have no Blogger page yet.</span>");
-      if (!next) next = ["work", "Press Make Blogger pages: it makes the page and its QR picture."];
-    }
-    if (waiting) {
-      parts.push('<span class="bl-step warn"><b>' + waiting + "</b> passer(s) have no poster yet; their page shows the 2x2 picture.</span>");
-      if (!next) next = ["missing", "Upload the poster to the program's Drive folder, then Scan the folder."];
-    } else if (nb) {
-      parts.push('<span class="bl-step ok">Every passer who was scanned has a poster.</span>');
-    }
-    if (!parts.length) return "";
-    var done = Boolean(d) && !toWrite && Boolean(nb) && !waiting;
-    return '<div class="card"><div class="card-body"><div class="bl-banner">' +
-      '<div class="bl-steps">' + parts.join("") + "</div>" +
-      (next
-        ? '<div class="bl-banner-next"><span>Next</span><strong>' + esc(next[1]) + "</strong>" +
-          '<button class="btn-sm teal" data-act="phase3-pane" data-pane="' + next[0] + '">Go there</button></div>'
-        : "") +
-      '<div class="bl-banner-done"><button class="btn-sm' + (done ? " teal" : "") + '" data-act="phase3-done"' + disabled() + ">Done</button>" +
-      '<span class="bl-sub">' + (done ? "everything of this batch is written and every scanned passer has a poster"
-        : "checks what is left, then says the batch is done") + "</span></div>" +
-      "</div></div></div>";
+  function phaseThreeStepper() {
+    return '<ol class="bl-phase3-stepper" aria-label="Update Blogger steps">' +
+      PHASE3_STEPS.map(function (label, index) {
+        var number = index + 1;
+        var cls = "bl-phase3-step" + (number === state.phaseThreeStep ? " active" : number < state.phaseThreeStep ? " visited" : "");
+        return '<li class="' + cls + '"' + (number === state.phaseThreeStep ? ' aria-current="step"' : "") +
+          '><span>' + esc(label) + "</span></li>";
+      }).join('<li class="bl-phase3-arrow" aria-hidden="true">→</li>') + '</ol>';
   }
 
-  /* Phase 3, in three slides and one bar. Before this it was six cards, each
-     with its own read, its own list and its own button: the same answers twice
-     and three presses that all led to the pages. The order of the slides is
-     the order of the work — who is left to write, the posters, the pages —
-     and the bar under them says which press comes next.
-     "The results of this batch" is not here at all: Phase 2 shows it, and a
-     third copy on the screen of the pages was the first thing nobody read. */
-  var PHASE3_SLIDES = [
-    ["p3-pages", "Step 1 · The pages", "review results and read the page list"],
-    ["p3-posters", "Step 2 · The posters", "check poster links and save anything missing"],
-    ["p3-update", "Step 3 · Update Blogger", "preview the changes, then update"]
-  ];
+  function phaseThreeStepContent() {
+    var step = Number(state.phaseThreeStep) || 1;
+    var content;
+    if (step === 1) {
+      var d = state.bloggerDetails;
+      var noPage = state.noPages ? (state.noPages.noPage || 0) : 0;
+      var summary = d ? (d.toUpdate || 0) + " page(s) to review" : "load the batch and review its pages";
+      if (noPage) summary += " · " + noPage + " without a page";
+      content = slide("p3-pages", "Load batch results and review the page list", summary,
+        resultsViewCard("The results of this batch",
+          "Load the correct programs and batches, then view the saved results for this batch. Nothing is written here.") +
+        noPagesCard() + bloggerDetailsCard(), "", true);
+    } else if (step === 2) {
+      content = posterBlanksView() +
+        '<div class="bl-phase3-options"><button class="btn-sm" data-act="phase3-options">' +
+        (state.phaseThreeOptionsOpen ? "Hide other poster tools" : "Other poster tools (optional)") + "</button>" +
+        (state.phaseThreeOptionsOpen
+          ? '<div class="bl-phase3-options-body">' + posterFinderCard() + posterCardHolder() + "</div>"
+          : "") + "</div>";
+    } else {
+      var counts = state.blogger && state.blogger.counts;
+      var summary = counts ? (counts.create + counts.update) + " page(s) to write" : "preview the changes, then update";
+      content = slide("p3-update", "Preview and update Blogger", summary,
+        bloggerCard(), "", true);
+    }
+    var motion = state.phaseThreeTransition ? " bl-page-enter-" + state.phaseThreeTransition : "";
+    return '<div class="bl-phase3-content' + motion + '" data-substep="' + step + '">' + content + '</div>';
+  }
 
   function phaseThree() {
-    return phaseThreeTabs() + phaseThreeBanner() +
-      (state.phaseThreePane === "missing" ? posterBlanksView() : phaseThreeWork());
-  }
-
-  function phaseThreeWork() {
-    var d = state.bloggerDetails;
-    var nb = state.posterBlanks;
-    var noPage = state.noPages ? (state.noPages.noPage || 0) : 0;
-    var pagesSummary = d
-      ? (d.toUpdate || 0) + " left to write · " + (noPage ? noPage + " with no page" : "every page made")
-      : "";
-    var postersSummary = nb
-      ? (nb.waitingCount || 0) + " still without a poster"
-      : "";
-    /* Every slide is open when the phase has not been folded by hand: a card
-       that starts shut hides the press somebody came for, and a press they
-       cannot see is a press they will not make. The fold is remembered once
-       they use it, so the screen they arranged is the screen that comes back. */
-    return slide("p3-pages", "Step 1 · The pages", pagesSummary,
-        resultsViewCard("The results of this batch",
-          "Read from the tab, the way Phase 2 saved them: who passed, who failed, and the link they came from. " +
-          "Nothing is written here — the presses below are what write.") +
-        noPagesCard() + bloggerDetailsCard(), "", true) +
-      slide("p3-posters", "Step 2 · The posters", postersSummary,
-        posterFinderCard() + posterCardHolder() +
-        '<p class="hint">Anyone the scan does not find is on <strong>No poster</strong>, the tab above: ' +
-        "paste the Drive link of their poster there and press Save.</p>", "", true) +
-      slide("p3-update", "Step 3 · Update Blogger",
-        (state.blogger && state.blogger.counts)
-          ? (state.blogger.counts.create + state.blogger.counts.update) + " page(s) to write"
-          : "the preview, then the pages",
-        bloggerCard(), "", true);
+    return phaseThreeStepper() + phaseThreeStepContent();
   }
 
   function phaseFour() {
@@ -2795,13 +2776,19 @@ var ACTIBlogger = (function (global) {
     /* Step 3: the posters of a batch, found by name in the folder of Drive. */
     /* The two panes of Phase 3. The list is read the first time it is opened,
        so the badge on the tab is right without a press of its own. */
+    "phase3-step": function (el) {
+      return phaseThreeStepTo(el.getAttribute("data-step"));
+    },
+    "phase3-options": function () {
+      state.phaseThreeOptionsOpen = !state.phaseThreeOptionsOpen;
+      paint();
+    },
+    /* Compatibility for older UI actions: the former work/missing panes now
+       open the matching page of the guided Phase 3 flow. */
     "phase3-pane": function (el) {
       var pane = el.getAttribute("data-pane");
       if (pane !== "missing" && pane !== "work") return;
-      state.phaseThreePane = pane;
-      paint();
-      if (pane === "missing" && !state.posterBlanksLoaded) return ACTIONS["posters-blanks"]();
-      return;
+      return phaseThreeStepTo(pane === "missing" ? 2 : 1);
     },
     /* The two answers this phase needs are read once, when the phase opens:
        what is left to write, and who still has no poster. The staff should not
