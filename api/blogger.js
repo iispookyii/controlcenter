@@ -2182,10 +2182,21 @@ function resultsFromRows(table, name, kind) {
   return list.rows;
 }
 
-/* An uploaded file: the rows are parsed from the bytes. */
+/* An uploaded file: the rows are parsed from the bytes. A workbook with a tab
+   called PASSED (or RANK, or RESULTS) is read from that tab — the tab that
+   carries the result — not from the first tab, which is QUIZ 1. */
 function readResults(body) {
-  const parsed = uploadRows(body, "the results");
-  return { name: parsed.name, kind: parsed.kind, rows: resultsFromRows(parsed.rows) };
+  const file = body && body.file;
+  if (!file || typeof file !== "object") {
+    throw lib.fail("no_file", "Choose the CSV or Excel file of the results first.", 400);
+  }
+  let parsed;
+  try { parsed = intake.readResults(file); }
+  catch (e) { throw lib.fail("bad_file", e.message || "The file could not be read.", 400); }
+  const rows = resultsFromRows(parsed.rows, parsed.name, parsed.kind);
+  /* Only a workbook has tabs to report; a CSV has none. */
+  const sheet = parsed.kind === "xlsx" ? intake.sheetReport(parsed) : null;
+  return { name: parsed.name, kind: parsed.kind, rows, sheet };
 }
 
 /* The file behind a link: the rows are the cells of the sheet or of the
@@ -2202,6 +2213,7 @@ function resultsFromLink(body) {
 /* The file against the tab: who passed, who failed, and who is not in the file. */
 async function resultsPlan(body, forWrite, source) {
   const upload = source || readResults(body);
+  const sheet = upload.sheet || (upload.linked && upload.linked.sheet) || null;
   const tab = forWrite ? await ensureIntakeTab(0) : await readIntakeTab();
   const program = lib.normProgram(body.program);
   const batch = lib.normBatch(body.batch);
@@ -2253,7 +2265,7 @@ async function resultsPlan(body, forWrite, source) {
   const failed = matched.filter(m => m.result === "FAILED");
   const mode = body.mode === "all" ? "all" : "passers";
   return {
-    tab, mode, passing, inScope,
+    tab, mode, passing, inScope, sheet,
     file: { name: upload.name, kind: upload.kind, students: upload.rows.length },
     total: upload.rows.length, passed: passed.length, failed: failed.length,
     matched, failedByAbsence, noResult, unmatched: found.unmatched, ambiguous: found.ambiguous,
@@ -2267,6 +2279,9 @@ const resultsAnswer = (plan, dryRun, saved) => ({
   total: plan.total, passed: plan.passed, failed: plan.failed,
   matched: plan.matched, failedByAbsence: plan.failedByAbsence, noResult: plan.noResult,
   unmatched: plan.unmatched, ambiguous: plan.ambiguous,
+  /* Which tab the rows were read from, and the tabs the workbook has, so the
+     screen can say "read from PASSED" instead of leaving the staff to guess. */
+  sheet: plan.sheet || null,
   ...(dryRun ? {} : { saved })
 });
 
@@ -3624,13 +3639,16 @@ async function readDriveWorkbook(id) {
   const isZip = buffer.length > 4 && buffer.readUInt32LE(0) === 0x04034b50;
   let parsed;
   try {
-    parsed = intake.readList({ filename: isZip ? "linked.xlsx" : "linked.csv", base64: buffer.toString("base64") });
+    parsed = intake.readResults({ filename: isZip ? "linked.xlsx" : "linked.csv", base64: buffer.toString("base64") });
   } catch (e) {
     throw lib.fail("bad_file", `The file behind that link could not be read: ${e.message}`, 400);
   }
   return {
     kind: parsed.kind === "xlsx" ? "drive-xlsx" : "drive-file",
-    name: name || "linked file", sheetId: "", rows: [parsed.headers || [], ...(parsed.rows || [])]
+    name: name || "linked file", sheetId: "",
+    rows: [parsed.headers || [], ...(parsed.rows || [])],
+    /* Only a workbook has tabs to report; a CSV has none. */
+    sheet: parsed.kind === "xlsx" ? intake.sheetReport(parsed) : null
   };
 }
 
@@ -3644,7 +3662,13 @@ async function resultsLinkCheck(body) {
   const passing = Number(body.passing) > 0 ? Number(body.passing) : intake.PASSING_GRADE;
   return {
     ...resultsAnswer(plan, true, 0),
-    source: { kind: source.kind, name: source.name, sheetId: source.linked.sheetId },
+    /* Which tab of a workbook was read, and every tab it has: the screen says
+       "read from PASSED" instead of leaving the staff to guess. */
+    source: {
+      kind: source.kind, name: source.name, sheetId: source.linked.sheetId,
+      sheet: (source.linked.sheet && source.linked.sheet.picked) || "",
+      sheets: (source.linked.sheet && source.linked.sheet.sheets) || []
+    },
     /* What the link holds, in the words the screen has always used. The
        comparison with the tab travels beside it: the same answer a check of an
        uploaded file gives, so "not in the tab" is known before any save. */

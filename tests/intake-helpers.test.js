@@ -11,6 +11,8 @@ const ROOT = path.join(__dirname, "..");
 const intake = require(path.join(ROOT, "api/_intake.js"));
 const { readXlsx, entries } = require(path.join(ROOT, "api/_xlsx.js"));
 const resultsFromRows = intake.resultsFromRows;
+const results = intake.readResults;
+const readBrand = (buffer) => ({ filename: "CBLP 10 (1).xlsx", base64: buffer.toString("base64") });
 const resultOf = intake.resultOf;
 const normalizeResult = intake.normalizeResult;
 
@@ -422,4 +424,71 @@ test("a grade out of its own scale is shown as a percentage", () => {
   assert.equal(formatGrade("12", 25), "48.00%");
   assert.equal(formatGrade("88"), "88.00%", "a grade with no scale is out of 100");
   assert.equal(formatGrade("0.88"), "88.00%", "a fraction is still a fraction");
+});
+
+/* ---------- the workbook of a batch: the PASSED tab is the result ---------- */
+
+test("a workbook is read from the PASSED tab, not from the first tab", () => {
+  /* The real workbook of the institute: QUIZ 1, QUIZ 2, FINAL EXAM and a tab
+     called PASSED. Reading the first tab (QUIZ 1) is what put every student on
+     the screen as "no result and no grade". */
+  const book = require(path.join(ROOT, "api/_xlsx.js"));
+  const file = book.writeXlsx([
+    { title: "QUIZ 1", rows: [["Name", "Grade/25.00"], ["Abo,Khatrisse Joy U.", "24"]] },
+    { title: "QUIZ 2", rows: [["Name", "Grade/25.00"], ["Abo,Khatrisse Joy U.", "20"]] },
+    { title: "PASSED", rows: [
+      ["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
+      ["1", "Abo,Khatrisse Joy U.", "Abo", "Khatrisse Joy U.", "khatrisse26@gmail.com", "26CP10D00300", "76.83%", "PASSED"],
+      ["2", "Sion,Jeromy Jeron S.", "Sion", "Jeromy Jeron S.", "jeromysion4@gmail.com", "26CP10D00322", "75.00%", "FOR CONSIDERATION"]
+    ] }
+  ]);
+  const read = results(readBrand(file));
+  assert.deepEqual(read.sheets, ["QUIZ 1", "QUIZ 2", "PASSED"]);
+  assert.equal(read.picked, "PASSED", "the tab called PASSED is the one read");
+  const list = resultsFromRows(read.rows);
+  assert.equal(list.rows.length, 2);
+  assert.equal(list.rows[0].fullName, "Abo,Khatrisse Joy U.");
+  assert.equal(list.rows[0].certNumber, "26CP10D00300");
+  assert.equal(list.rows[0].grade, "76.83%");
+  assert.equal(resultOf(list.rows[0]), "PASSED");
+  /* 75% is not below the passing mark. */
+  assert.equal(resultOf(list.rows[1]), "PASSED");
+});
+
+test("a workbook with no PASSED tab is read from the tab whose header is a results header", () => {
+  const book = require(path.join(ROOT, "api/_xlsx.js"));
+  const file = book.writeXlsx([
+    { title: "NOTES", rows: [["something", "else"], ["a", "b"]] },
+    { title: "FINAL EXAM", rows: [
+      ["No.", "Name", "Email address", "GRADE", "REMARKS"],
+      ["1", "Castro,Mabelle Princess", "castro.mpe@gmail.com", "90", "PASSED"]
+    ] }
+  ]);
+  const read = results(readBrand(file));
+  assert.equal(read.picked, "", "no tab is called PASSED");
+  assert.equal(read.sheetName, "FINAL EXAM", "the tab whose first row reads like a header is used");
+  assert.equal(resultsFromRows(read.rows).rows.length, 1);
+});
+
+test("a tab called RANK or RESULTS is read too, and a CSV has no tabs at all", () => {
+  const book = require(path.join(ROOT, "api/_xlsx.js"));
+  const rank = book.writeXlsx([
+    { title: "QUIZ 1", rows: [["Name", "Grade/25.00"], ["A,B", "24"]] },
+    { title: "RANK", rows: [["Name", "Email address", "GRADE"], ["A,B", "a@x.com", "88"]] }
+  ]);
+  assert.equal(results(readBrand(rank)).picked, "RANK");
+  const csv = results({ filename: "results.csv", base64: Buffer.from("Name,Email address,GRADE\nA,B,a@x.com,88\n").toString("base64") });
+  assert.equal(csv.kind, "csv");
+  assert.deepEqual(csv.sheets, [], "a CSV has no tabs");
+  assert.equal(resultsFromRows(csv.rows).rows.length, 1);
+});
+
+test("the tab of the workbook is reported, so the screen can name it", () => {
+  const book = require(path.join(ROOT, "api/_xlsx.js"));
+  const file = book.writeXlsx([
+    { title: "QUIZ 1", rows: [["Name", "Grade/25.00"], ["A,B", "24"]] },
+    { title: "PASSED", rows: [["Name", "Email address", "GRADE"], ["A,B", "a@x.com", "88"]] }
+  ]);
+  const report = intake.sheetReport(results(readBrand(file)));
+  assert.deepEqual(report, { sheets: ["QUIZ 1", "PASSED"], sheet: "PASSED", picked: "PASSED" });
 });

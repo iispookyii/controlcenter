@@ -22,7 +22,7 @@
    is saved.
    ========================================================================== */
 
-const { readXlsx } = require("./_xlsx");
+const { readXlsx, readSheets } = require("./_xlsx");
 
 const DEFAULT_REGISTRATION_SHEET_ID = "1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk";
 const INTAKE_TAB = "FOR POSTER (THIS WEEK)";
@@ -179,6 +179,60 @@ function readList(input) {
     return { name, kind: "xlsx", sheetName: sheet.sheetName, rows: sheet.rows };
   }
   return { name, kind: "csv", rows: parseCsv(buffer.toString("utf8")) };
+}
+
+/* The names a sheet of RESULTS is called by. A workbook of the institute is
+   not one table: QUIZ 1, QUIZ 2, FINAL EXAM are tabs, and the tab that carries
+   the result of each student is the one called PASSED (or RANK, or RESULTS).
+   Reading the first tab — QUIZ 1 — is what put every student in the screen as
+   "no result and no grade". */
+const RESULT_TAB_NAMES = ["PASSED", "PASSERS", "PASSER", "PASSEDLIST", "RESULT", "RESULTS", "RANK", "RANKING", "FINALRESULT", "FINALRESULTS", "RESULTOFEXAM", "EXAMRESULT", "EXAMRESULTS", "MASTERLIST"];
+
+/* { filename, base64 } -> { name, kind, sheetName, rows, sheets }. An .xlsx
+   with a tab called PASSED (or RANK, or RESULTS) is read from that tab; a file
+   with no such tab is read from the first, as before. Every sheet is kept
+   under `sheets`, so a screen can say which tabs there were. */
+function readResults(input) {
+  const name = text(input && input.filename);
+  let buffer;
+  if (input && typeof input.base64 === "string" && input.base64) buffer = Buffer.from(input.base64, "base64");
+  else if (input && typeof input.text === "string") buffer = Buffer.from(input.text, "utf8");
+  else throw new Error("No file was uploaded.");
+  if (/\.xls$/i.test(name)) throw new Error("An old .xls file cannot be read. Save it as .xlsx or as CSV.");
+  const zip = buffer.length > 4 && buffer.readUInt32LE(0) === 0x04034b50;
+  if (!/\.xlsx$/i.test(name) && !zip) {
+    return { name, kind: "csv", sheetName: "", rows: parseCsv(buffer.toString("utf8")), sheets: [] };
+  }
+  const sheets = readSheets(buffer);
+  const wanted = sheets.find(s => RESULT_TAB_NAMES.includes(norm(s.sheetName)));
+  /* A tab of its own, or a sheet whose FIRST row already reads like a results
+     header, before giving up and taking the first tab. */
+  const chosen = wanted || sheets.find(s => resultsHeaderAt(s.rows) >= 0) || sheets[0];
+  return {
+    name, kind: "xlsx", sheetName: chosen ? chosen.sheetName : "", rows: chosen ? chosen.rows : [],
+    sheets: sheets.map(s => s.sheetName), picked: wanted ? wanted.sheetName : ""
+  };
+}
+
+/* Where the header of a results table is, or -1: the same reading as
+   resultsFromRows, so the two never disagree. */
+function resultsHeaderAt(rows) {
+  const table = (rows || []).slice(0, 10);
+  for (let i = 0; i < table.length; i++) {
+    const keys = (table[i] || []).map(cell => RESULT_MATCH.get(norm(cell))).filter(Boolean);
+    if (keys.includes("sourceEmail") || keys.length >= 2) return i;
+  }
+  return -1;
+}
+
+/* What the tabs of the workbook are, for the screen: every tab, and the one
+   the results would be read from. */
+function sheetReport(list) {
+  return {
+    sheets: list.sheets || [],
+    sheet: list.sheetName || "",
+    picked: list.picked || list.sheetName || ""
+  };
 }
 
 /* rows of cells -> { headers, fields, rows } where every row is one student
@@ -528,6 +582,8 @@ const RESULT_HEADERS = RESULT_FIELDS.map(f => f.header);
 const RESULT_MATCH = new Map();
 for (const field of RESULT_FIELDS) for (const alias of field.match) RESULT_MATCH.set(alias, field.key);
 const PASSING_GRADE = 75;
+/* The lines a sheet keeps under the students: an average, a total, a count. */
+const SUMMARY_ROW = /^(OVERALL|TOTAL|AVERAGE|MEAN|SUMMARY|GRANDAVERAGE|OVERALLAVERAGE|CLASS)($|[^A-Z])|AVERAGE$/;
 
 /* rows of cells -> { headers, fields, rows }. The header is the first row
    with the e-mail column, or with two known column names. */
@@ -565,10 +621,17 @@ function resultsFromRows(rows) {
       if (value) any = true;
     }
     if (!student.fullName) student.fullName = fullNameOf(student);
-    /* "24 out of 25" is 96%, not 24%. The scale is kept on the row, so the
-       check and the save read the same grade the same way. */
-    if (scales.grade) student.gradeScale = scales.grade;
-    if (any) out.push(student);
+    /* A row that names nobody and reaches nobody is not a student: the empty
+       rows at the foot of a sheet. A summary line ("Overall average") is not
+       a student either, even though it has a name in the name column. */
+    const nobody = (!student.sourceEmail && !norm(student.fullName)) ||
+      SUMMARY_ROW.test(norm(student.fullName) || norm(student.result));
+    if (!nobody) {
+      /* "24 out of 25" is 96%, not 24%. The scale is kept on the row, so the
+         check and the save read the same grade the same way. */
+      if (scales.grade) student.gradeScale = scales.grade;
+      out.push(student);
+    }
   }
   return { headers, fields, scales, rows: out };
 }
@@ -799,6 +862,10 @@ module.exports = {
   norm,
   parseCsv,
   readList,
+  readResults,
+  resultsHeaderAt,
+  sheetReport,
+  RESULT_TAB_NAMES,
   listFromRows,
   isEmail,
   firstNameOf,
