@@ -1971,3 +1971,46 @@ test("New Batch step 2: a tab that cannot be read is said in the card, and the l
   assert.match(html, /could not be read/);
   assert.match(html, /Share the workbook/);
 });
+
+test("New Batch step 3: the preview shows the number, the grade, the password and the picture", async () => {
+  const t = await load({
+    reply: (p) => {
+      if (p.action === "blogger_preview") {
+        return {
+          ok: true, dryRun: true, counts: { create: 0, update: 2, delete: 0, skip: 0 },
+          items: [
+            { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", action: "update", fields: ["membership number", "final grade", "password"] },
+            { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", result: "PASSED", action: "update", fields: ["membership number"] }
+          ],
+          fields: [
+            { row: 2, list: [
+              { label: "MEMBERSHIP NUMBER", value: "26CP10D00300" },
+              { label: "FINAL GRADE", value: "88.00%" },
+              { label: "PASSWORD", value: "Del00300" },
+              { label: "PICTURE", value: "the poster" }
+            ] },
+            { row: 3, list: [{ label: "MEMBERSHIP NUMBER", value: "26CP10D00301" }] }
+          ],
+          missingPosters: [], unreadablePosters: []
+        };
+      }
+      return { ok: true };
+    }
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  await phase(t, 3);
+  t.click({ "data-act": "blogger-preview" });
+  await settle();
+  const html = t.root.innerHTML;
+  assert.match(html, /What would be written on the pages \(2\)/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /26CP10D00300/);
+  assert.match(html, /88\.00%/);
+  assert.match(html, /Del00300/);
+  assert.match(html, /the poster/);
+  assert.match(html, /26CP10D00301/);
+  assert.match(html, /Nothing is written until/);
+});

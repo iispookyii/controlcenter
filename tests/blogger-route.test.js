@@ -3610,3 +3610,39 @@ test("phase 4: a check on an empty tab reads only the link, and writes nothing",
   assert.equal(res.json.passers[0].fullName, "Mabelle Princess Castro");
   assert.equal(JSON.stringify(sheet[TAB] || []), before, "a check writes nothing");
 });
+
+test("step 3: the scan says which names it looked for, so a poster can be named for one of them", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\n") });
+  const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER, program: "NCB", batch: "153" });
+  assert.equal(scan.status, 200, JSON.stringify(scan.json));
+  const castro = scan.json.missing.find(x => x.fullName === "MABELLE PRINCESS CASTRO");
+  assert.ok(castro, "the passer with no file is named");
+  /* The shape a hand types: LASTNAME, FIRSTNAME, then the name whole. */
+  assert.deepEqual(castro.lookedFor, ["CASTRO, MABELLE PRINCESS", "MABELLE PRINCESS", "MABELLE PRINCESS CASTRO", "CASTRO"]);
+});
+
+test("step 3: the preview says what would be written on each page, not only how many", async () => {
+  const m = await withTab();
+  /* A result with a certificate number and a grade: both travel to the page. */
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153", confirm: true });
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  assert.ok(Array.isArray(preview.json.fields), "the values are in the answer");
+  assert.ok(preview.json.fields.length >= 2, "every page of the batch that would be touched");
+  const castro = preview.json.fields.find(f => f.row === 2);
+  assert.ok(castro, "the row of the first student");
+  const byLabel = {};
+  for (const f of castro.list) byLabel[f.label] = f.value;
+  /* The number of the certificate, the grade as a percentage, a password and
+     the picture: the four things that change on a page. */
+  assert.equal(byLabel["MEMBERSHIP NUMBER"], "26CP10D00300");
+  assert.equal(byLabel["FINAL GRADE"], "88.00%");
+  /* The password is the one the e-mail would carry, whatever the rule makes
+     of this batch: the preview must show it, not a blank. */
+  assert.ok(byLabel["PASSWORD"], "the password the page will keep is shown");
+  assert.equal(byLabel["PICTURE"], "the 2x2");
+  assert.ok(byLabel["SINCE / VALID UNTIL"], "the dates of the batch are shown");
+  /* A preview still writes nothing to the blog. */
+  assert.equal(preview.json.dryRun, true);
+});

@@ -1174,6 +1174,42 @@ function missingFields(row) {
   return missing;
 }
 
+/* The names a scan looked for, in the words a person can check against the
+   folder: the same candidates the matcher built, plus the order a hand types
+   them in ("LASTNAME, FIRSTNAME"). Nothing here decides anything; it is what
+   the screen shows beside a student whose poster was not found. */
+function missingKeys(row) {
+  const out = [];
+  const add = (value) => { const t = text(value); if (t && !out.includes(t)) out.push(t); };
+  const full = normName(row && row.fullName);
+  const last = normName(row && row.lastName);
+  if (last && full.endsWith(" " + last)) {
+    const first = full.slice(0, full.length - last.length).trim();
+    add(last.toUpperCase() + ", " + first);
+    add(first);
+  }
+  add(full);
+  add(last);
+  return out.filter(Boolean).slice(0, 4);
+}
+
+/* What a run would put on the page of one student, in the words of the page
+   itself, so the screen can show it before anything is written: the numbers
+   that travel with a result and the picture that goes on it. A field left
+   empty is not a change, and is said that way. */
+function previewFields(row, extra) {
+  const r = row || {};
+  const e = extra || {};
+  const clean = (v) => (v === null || v === undefined ? "" : String(v).replace(/\s+/g, " ").trim());
+  return [
+    { label: "MEMBERSHIP NUMBER", value: clean(r.certNumber) || clean(e.membershipNo), note: "from the result" },
+    { label: "FINAL GRADE", value: clean(e.finalGrade) || clean(r.grade), note: "from the result" },
+    { label: "PASSWORD", value: clean(e.password), note: "the Del-rule password" },
+    { label: "PICTURE", value: clean(e.pictureFrom) === "poster" ? "the poster" : clean(e.pictureFrom) ? "the 2x2" : "", note: "the picture of the page" },
+    { label: "SINCE / VALID UNTIL", value: [clean(e.since), clean(e.until)].filter(Boolean).join(" / "), note: "the dates of the batch" }
+  ].filter(f => f.value);
+}
+
 module.exports = {
   DEFAULT_SHEET_ID,
   DEFAULT_BLOG_ID,
@@ -1209,6 +1245,8 @@ module.exports = {
   fileBase,
   noPostFile,
   matchPhotos,
+  missingKeys,
+  previewFields,
   toDate,
   formatDate,
   isoDate,
