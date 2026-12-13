@@ -475,7 +475,7 @@ test("one fictional student: page created, QR picture made for its address, resu
   assert.equal(fields.since, "October 31, 2026", "the dates of the BLOG DATES row of NCB BATCH 153");
   assert.equal(fields.validUntil, "October 31, 2028");
   assert.equal(fields.dateOfMembership, "October 31, 2026");
-  assert.equal(fields.photo, `https://lh3.googleusercontent.com/d/${PHOTO_ID}=w400`, "the 2x2 of the registration is the picture");
+  assert.equal(fields.photo, `https://lh3.googleusercontent.com/d/${PHOTO_ID}=w1200`, "the 2x2 of the registration is the picture, at the width a phone can show sharp");
   assert.equal(cell(intake.INTAKE_TAB, "T2"), NEW_PAGE_ID, "the PAGE ID is written back to the tab");
   assert.equal(cell(intake.INTAKE_TAB, "U2"), "Draft");
   assert.equal(cell(intake.INTAKE_TAB, "V2"), PAGE_URL);

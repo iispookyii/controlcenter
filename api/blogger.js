@@ -80,7 +80,7 @@
      BLOGGER_PHOTO_FOLDER_ID     Drive folder with the student pictures and
                                  the folders inside it (default: "POSTER
                                  PASSERS PER PROGRAM" of management@actinst.com)
-     BLOGGER_PHOTO_WIDTH         picture width on the page (default 400)
+     BLOGGER_PHOTO_WIDTH         picture width on the page (default 1200)
      BLOGGER_ALLOW_OTHER_PHOTOS  "1" also accepts pictures that are not in Drive
      BLOGGER_ALLOW_SERVICE_ACCOUNT  "1" lets the service account read the
                                  workbook and Drive when the connected
@@ -1331,6 +1331,8 @@ function intakeSummary(upload, id, index, merged) {
     total: merged.students.length,
     ready: merged.ready.length,
     blocked: merged.blocked.length,
+    needsAttention: merged.students.filter(s => s.needsAttention).length,
+    publicHold: merged.students.filter(s => s.publicHold).length,
     students: merged.students
   };
 }
@@ -1379,10 +1381,43 @@ async function ensureIntakeTab(extraRows) {
   return { ...parsed, heads, created: false, nextRow: parsed.rows.length ? parsed.rows[parsed.rows.length - 1].row + 1 : 2 };
 }
 
+const INTAKE_EDITABLE_KEYS = new Set(intake.LIST_FIELDS.map(field => field.key));
+
+function applyIntakeEdits(rows, edits) {
+  if (edits === undefined) return rows;
+  if (!Array.isArray(edits) || edits.length > LIST_LIMIT) {
+    throw lib.fail("bad_edits", "The edited list could not be read. Reload the preview and try again.", 400);
+  }
+  const byLine = new Map(rows.map(row => [Number(row.line), row]));
+  for (const edit of edits) {
+    const line = Number(edit && edit.line);
+    const row = byLine.get(line);
+    const fields = edit && edit.fields;
+    if (!row || !fields || typeof fields !== "object" || Array.isArray(fields)) {
+      throw lib.fail("bad_edits", "One edited row no longer matches the uploaded list. Check the preview and try again.", 400);
+    }
+    const explicit = new Set(Array.isArray(row.__explicitFields) ? row.__explicitFields : []);
+    for (const [key, value] of Object.entries(fields)) {
+      if (!INTAKE_EDITABLE_KEYS.has(key) || typeof value !== "string" || value.length > 4000) {
+        throw lib.fail("bad_edits", "The edited list contains an unsupported or too-long field.", 400);
+      }
+      row[key] = value.trim();
+      explicit.add(key);
+    }
+    if (["firstName", "middleName", "lastName"].some(key => Object.prototype.hasOwnProperty.call(fields, key)) && !Object.prototype.hasOwnProperty.call(fields, "fullName")) {
+      row.fullName = intake.fullNameOf(row);
+      explicit.add("fullName");
+    }
+    row.__explicitFields = [...explicit];
+  }
+  return rows;
+}
+
 /* Saves the list in the tab. A student whose e-mail, program and batch are
    already there is left alone and reported. */
 async function intakeSave(body, user) {
   const upload = readUpload(body);
+  applyIntakeEdits(upload.rows, body.edits);
   const id = registrationSheetId(body);
   const index = await loadRegistration(id);
   const merged = intake.mergeList(upload.rows, index);
@@ -1390,6 +1425,7 @@ async function intakeSave(body, user) {
   const seen = new Set(tab.rows.map(intake.intakeKey));
   const rows = [];
   const skipped = [];
+  const savedRowBySource = new Map();
   const addedAt = nowText();
   const addedBy = user && user.email;
   for (const student of merged.students) {
@@ -1399,6 +1435,7 @@ async function intakeSave(body, user) {
       continue;
     }
     seen.add(key);
+    savedRowBySource.set(`${student.line}|${String(student.sourceEmail || "").toLowerCase()}`, tab.nextRow + rows.length);
     rows.push(intake.intakeRowValues(tab.heads, student, addedAt, addedBy));
   }
   const firstRow = rows.length ? tab.nextRow : 0;
@@ -1409,8 +1446,13 @@ async function intakeSave(body, user) {
     await writeCells({ raw: [{ range: intakeRange(`A${firstRow}:${last}${firstRow + rows.length - 1}`), values }], typed: [] });
     await appendLog(user, "NEW BATCH", `${rows.length} students saved to ${intake.INTAKE_TAB} (${upload.name || "list"})`);
   }
+  const summary = intakeSummary(upload, id, index, merged);
+  summary.students = summary.students.map(student => ({
+    ...student,
+    savedRow: savedRowBySource.get(`${student.line}|${String(student.sourceEmail || "").toLowerCase()}`) || 0
+  }));
   return {
-    dryRun: false, ...intakeSummary(upload, id, index, merged),
+    dryRun: false, ...summary,
     tab: intake.INTAKE_TAB, created: tab.created,
     saved: rows.length, firstRow, lastRow: rows.length ? firstRow + rows.length - 1 : 0, skipped
   };
@@ -1426,13 +1468,79 @@ async function intakeView() {
     throw e;
   }
   const rows = parsed.rows.slice(-INTAKE_VIEW_LIMIT).reverse();
+  const batchMap = new Map();
+  for (const row of parsed.rows) {
+    const program = lib.text(row.program);
+    const batch = lib.text(row.batch);
+    const key = `${lib.normProgram(program)}|${lib.normBatch(batch)}`;
+    if (!batchMap.has(key)) batchMap.set(key, { program, batch, total: 0, withPage: 0, withoutPage: 0, withQr: 0, publicHold: 0, heldWithoutPage: 0 });
+    const group = batchMap.get(key);
+    group.total++;
+    if (row.pageId) group.withPage++;
+    if (row.qrStatus === "SAVED" && row.qrUrl) group.withQr++;
+    if (row.publicHold) {
+      group.publicHold++;
+      if (!row.pageId) group.heldWithoutPage++;
+    }
+  }
+  const batches = [...batchMap.values()].map(group => ({ ...group, withoutPage: group.total - group.withPage }));
   return {
     exists: true, tab: intake.INTAKE_TAB,
     total: parsed.rows.length,
+    batches,
     ready: parsed.rows.filter(r => !r.blocked).length,
     blocked: parsed.rows.filter(r => r.blocked).length,
+    needsAttention: parsed.rows.filter(r => r.needsAttention).length,
+    publicHold: parsed.rows.filter(r => r.publicHold).length,
     rows
   };
+}
+
+/* The admin may correct a saved poster-list row. Only the student/list
+   columns are editable; status, page ids and audit fields remain system-owned. */
+async function intakeUpdate(body, user) {
+  const updates = body && body.rows;
+  if (!Array.isArray(updates) || !updates.length || updates.length > INTAKE_VIEW_LIMIT) {
+    throw lib.fail("bad_edits", `Choose between 1 and ${INTAKE_VIEW_LIMIT} saved row(s) to update.`, 400);
+  }
+  const lastColumn = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
+  const parsed = intake.parseIntake(await read(intake.INTAKE_TAB, `A1:${lastColumn}`));
+  const existing = new Map(parsed.rows.map(row => [Number(row.row), row]));
+  const seen = new Set();
+  const raw = [];
+  for (const update of updates) {
+    const rowNumber = Number(update && update.row);
+    const fields = update && update.fields;
+    const current = existing.get(rowNumber);
+    if (!Number.isInteger(rowNumber) || rowNumber < 2 || !current || seen.has(rowNumber) || !fields || typeof fields !== "object" || Array.isArray(fields)) {
+      throw lib.fail("bad_edits", "One saved row could not be identified. Refresh the list and try again.", 400);
+    }
+    seen.add(rowNumber);
+    const writeFields = { ...fields };
+    if (["firstName", "middleName", "lastName"].some(key => Object.prototype.hasOwnProperty.call(fields, key)) && !Object.prototype.hasOwnProperty.call(fields, "fullName")) {
+      writeFields.fullName = intake.fullNameOf({ ...current, ...fields });
+    }
+    const keys = Object.keys(writeFields);
+    if (!keys.length || keys.some(key => !INTAKE_EDITABLE_KEYS.has(key))) {
+      throw lib.fail("bad_edits", "Only the student details in the poster list can be edited.", 400);
+    }
+    for (const key of keys) {
+      const value = writeFields[key];
+      if (typeof value !== "string" || value.length > 4000) {
+        throw lib.fail("bad_edits", "A detail is too long or invalid.", 400);
+      }
+      const next = value.trim();
+      if (key === "sourceEmail" && !intake.isEmail(next)) {
+        throw lib.fail("invalid_email", "Enter a valid SOURCE EMAIL before saving this row.", 400);
+      }
+      const range = lib.cellRange(intake.INTAKE_TAB, parsed.columns, rowNumber, key);
+      if (!range) throw lib.fail("intake_columns", `The ${key} column is missing from the poster-list tab.`, 409);
+      raw.push({ range, values: [[next]] });
+    }
+  }
+  await writeCells({ raw: raw.map(cell => ({ range: cell.range, values: cell.values })) });
+  await appendLog(user, "EDIT POSTER LIST", `${updates.length} row(s) in ${intake.INTAKE_TAB}`);
+  return intakeView();
 }
 
 /* ---------- the exam-result e-mails ---------- */
@@ -2193,6 +2301,17 @@ async function postersSave(body, user) {
   return { saved: changed, rows, pageNeedsUpdate: shows, blanksSettled: settled };
 }
 
+/* What a paste really holds: the address, wherever it sits in what was copied
+   — an <a href="…"> around it, a chat message, a line of the sheet. The first
+   Drive address is the link; a paste with none is not one. */
+function cleanPosterUrl(value) {
+  const raw = lib.text(value).replace(/&amp;/g, "&").trim();
+  const found = /https?:\/\/[^\s"'<>]+/.exec(raw);
+  if (found) return found[0];
+  /* No address: the text itself, for the message that says it is not a link. */
+  return raw.replace(/^[<"']+|[>"']+$/g, "").trim();
+}
+
 /* A poster pasted straight from the NO POSTER tab: the person is found by the
    line of THAT tab, never by a row number typed here — the ROW column of the
    tab is the student's row in FOR POSTER, and it is a different number as soon
@@ -2203,7 +2322,10 @@ async function postersSave(body, user) {
 async function postersLink(body, user) {
   const line = Number(body.line);
   if (!Number.isInteger(line) || line < 2) throw lib.fail("invalid_line", "Choose the student on the No poster list first.", 400);
-  const posterUrl = lib.text(body.posterUrl);
+  /* The address is read the way Drive copies it: a trailing space, the share
+     parameter, an <a> around it. What is written to the list is the clean
+     address, not the paste. */
+  const posterUrl = cleanPosterUrl(body.posterUrl);
   if (!posterUrl) throw lib.fail("no_link", "Paste the Google Drive link of the poster first.", 400);
   if (!intake.driveFileId(posterUrl)) {
     throw lib.fail("bad_link", "That is not a Google Drive link. Open the poster in Drive and copy the address; it looks like https://drive.google.com/file/d/…/view", 400);
@@ -2222,12 +2344,22 @@ async function postersLink(body, user) {
   if (found.length > 1) throw lib.fail("ambiguous", `More than one row of the list has ${blank.emailText || blank.email} under ${blank.program}: set the poster from the list instead.`, 409);
   const row = found[0];
   const facts = await posterFacts(posterUrl);
-  if (facts.posterStatus !== "READY") {
-    throw lib.fail("link_not_found", "Drive did not accept that link: the file is not there, or it is in the trash. Open the poster in Drive and copy the address again.", 409);
+  /* A file that Drive will not open is not refused outright: the staff may be
+     pasting from a folder the account has not been shared, and the address is
+     still the one somebody will fix. It is written, marked CHECK LINK — which
+     the list shows as a warning — and the answer says so. Only a trash or a
+     wrong id is a question here. */
+  const unsure = facts.posterStatus !== "READY";
+  if (unsure && body.acceptUnreadable !== true) {
+    throw lib.fail("link_not_found",
+      "Drive did not open that file: it may be in the trash, the link may be for a folder, or this account has not been given the file. " +
+      "Open the poster in Drive and copy its address, or say yes to save it anyway, marked CHECK LINK.", 409);
   }
   await writeCells({ raw: intakeCells(tab.columns, row.row, { posterUrl, ...facts }), typed: [] }, intake.INTAKE_TAB);
   await appendLog(user, "POSTERS", `poster link pasted on No poster line ${line} (${blank.fullName || blank.email})`);
-  const settled = await settleBlanks([{ email: blank.email, program: blank.program }], user);
+  /* A link saved as CHECK LINK does not close the wait: the picture is not on
+     the page and Drive has not confirmed it is anywhere. */
+  const settled = unsure ? 0 : await settleBlanks([{ email: blank.email, program: blank.program }], user);
   /* What the page shows now: said plainly, because a saved link is not a
      written page. A page that cannot be read is the run's problem, not this. */
   let pageNeedsUpdate = false;
@@ -2242,7 +2374,8 @@ async function postersLink(body, user) {
   return {
     line, row: row.row, fullName: row.displayName || blank.student || "", email: row.sourceEmail,
     posterUrl, posterFileName: facts.posterFileName, posterStatus: facts.posterStatus,
-    blanksSettled: settled, pageNeedsUpdate
+    blanksSettled: settled, pageNeedsUpdate: unsure ? true : pageNeedsUpdate,
+    warning: unsure ? "Drive did not open that file, so it is saved as CHECK LINK. The wait on the list is not closed until a file Drive can open is saved." : ""
   };
 }
 
@@ -3202,9 +3335,18 @@ async function bloggerPlan(body) {
        because Blogger's creation quota is not something a deadline waits for. */
     const preparing = body.prepare === true;
     if (!result && !preparing) { item.notes.push("no result yet: upload the results first"); continue; }
+    const privacyHold = (row.warnings || []).find(w => w.code === "no_consent" || w.code === "dont_post");
+    if (privacyHold) { item.notes.push(`${privacyHold.text}; no public page is made or updated`); continue; }
     if (!row.program) { item.notes.push("no program"); continue; }
     if (!row.displayName) { item.notes.push("no name"); continue; }
-    const title = row.titleName || intake.titleNameOf(row);
+    /* The title is worked out from the name every time, never taken from the
+       cell of the tab: that cell is written once and then goes stale. The
+       tab of one batch still says "KHATRISSE JOY U. U. ABO, CBLP" and the
+       page it made is at .../khatrisse-joy-u-u-abo-cblp.html, long after the
+       doubled initial was fixed. Reading the name again is what heals the
+       name on the page; the address of the page stays where it is (it is
+       printed on a QR), so the title and the address are two questions. */
+    const title = intake.titleNameOf(row);
     item.title = title;
     item.url = intake.pageUrl(settings.BLOG_URL || "", title);
     if (template.note) item.notes.push(template.note);
@@ -3329,7 +3471,9 @@ async function bloggerRun(body, user) {
       lookedFor: lib.missingKeys({
         firstName: row.firstName, middleName: row.middleName, lastName: row.lastName,
         fullName: row.fullName || row.displayName
-      }), action: item.action, status: "", pageId: item.pageId, url: item.url, title: item.title, pictureFrom: item.pictureFrom || "", fields: [], notes: [...item.notes], error: "" };
+      }), action: item.action, status: "", pageId: item.pageId, url: item.url, title: item.title,
+      pictureFrom: item.pictureFrom || "", qrUrl: row.qrUrl || "", qrFileName: row.qrFileName || "",
+      fields: [], notes: [...item.notes], error: "" };
     const cells = {};
     const raw = [];
     try {
@@ -3423,6 +3567,8 @@ async function bloggerRun(body, user) {
           cells.qrUrl = qrMade.qrUrl;
           cells.qrFileId = qrMade.qrFileId;
           cells.qrStatus = qrMade.qrStatus;
+          result.qrUrl = qrMade.qrUrl;
+          result.qrFileName = qrMade.fileName;
           result.notes.push(row.qrUrl ? "the QR picture was made again for the address of the page" : "the QR picture was made");
           if (qrMade.tookOver) result.notes.push("the picture already in the folder was written over");
         }
@@ -3495,6 +3641,8 @@ async function bloggerRun(body, user) {
           cells.qrUrl = qrMade.qrUrl;
           cells.qrFileId = qrMade.qrFileId;
           cells.qrStatus = qrMade.qrStatus;
+          result.qrUrl = qrMade.qrUrl;
+          result.qrFileName = qrMade.fileName;
           result.notes.push("the QR picture was made again for the address of the page");
           if (qrMade.tookOver) result.notes.push("the picture already in the folder was written over");
         }
@@ -3563,6 +3711,14 @@ async function bloggerRun(body, user) {
      the next week can see it — the pages were touched, the picture was not.
      The list is written before the run's own log line, so the last word of the
      LOG tab stays "Blogger", as the screen and the staff read it. */
+  /* The other half of the same question: who left this run WITH the poster on
+     the page. Their wait is over, whether the link was saved a moment ago or
+     last week, so the line is settled by the run that put the picture there —
+     not only by the save that wrote the link. Without this, a poster pasted
+     into the list before the page was written left a line waiting for a
+     poster that was already on the page. */
+  const reached = results.filter(r => r.action !== "delete" && r.pictureFrom === "poster");
+  const settledByPage = await settleBlanks(reached, user);
   const notUpdated = results.filter(r => r.action !== "delete" && r.pictureFrom !== "poster");
   for (const r of notUpdated) r.posterMissing = true;
   const blanks = await recordBlanks(notUpdated.map(r => ({
@@ -3592,8 +3748,9 @@ async function bloggerRun(body, user) {
   return {
     dryRun: false, counts: plan.counts, summary, processed: batch.length, remaining, done: remaining === 0,
     results, skipped: plan.items.filter(i => i.action === "skip").map(bloggerItem),
-    /* The tab that keeps the answer, and how many this run put on it. */
-    blanks: { ...blanks, tab: intake.BLANK_TAB, count: (blanks.added || 0) + (blanks.already || 0) }
+    /* The tab that keeps the answer, and how many this run put on it — and how
+       many waits it closed because the poster reached the page. */
+    blanks: { ...blanks, tab: intake.BLANK_TAB, count: (blanks.added || 0) + (blanks.already || 0), settled: settledByPage }
   };
 }
 
@@ -3860,10 +4017,12 @@ async function bloggerPagesView(body) {
   const readOnly = body && body.peek === true;
   const settings = lib.parseSettings(await read(lib.TABS.settings, "A:B"));
   const rootId = qrRootId(settings);
-  const inScope = scopeRows(tab.rows, body)
-    .filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
+  /* Phase 1 creates draft pages before results exist, so this view covers the
+     whole chosen intake batch, not only the passers used by Phase 3. */
+  const inScope = scopeRows(tab.rows, body);
   const withPage = inScope.filter(r => lib.text(r.pageId));
   const without = inScope.filter(r => !lib.text(r.pageId));
+  const publicHold = inScope.filter(r => r.publicHold).length;
   /* The batches the tab holds, each with its own folder: a program and a batch
      are what a folder is named after, and what the staff pick a link for. */
   const batches = new Map();
@@ -3890,6 +4049,7 @@ async function bloggerPagesView(body) {
     total: inScope.length,
     withPage: withPage.length,
     withoutPage: without.length,
+    publicHold,
     batches: [...batches.values()].sort((a, b) =>
       String(a.program).localeCompare(String(b.program)) || String(a.batch).localeCompare(String(b.batch))),
     pages: inScope.map(row => ({
@@ -3903,7 +4063,10 @@ async function bloggerPagesView(body) {
       pageStatus: lib.text(row.pageStatus),
       url: lib.text(row.liveUrl),
       qrUrl: lib.text(row.qrUrl),
-      qrStatus: lib.text(row.qrStatus)
+      qrStatus: lib.text(row.qrStatus),
+      publicHold: Boolean(row.publicHold),
+      pictureFrom: row.posterUrl ? "poster" : (row.photo ? "2x2" : ""),
+      pictureUrl: lib.normalizePhoto(row.posterUrl || row.photo, 220).url
     }))
   };
 }
@@ -4000,14 +4163,21 @@ function pageFieldsOf(row, item, page, settings) {
     validUntil: onPage ? onPage.validUntil : "",
     dateOfMembership: onPage ? onPage.dateOfMembership : ""
   };
-  /* A picture is the same when it is the same file, not when it is the same
-     words: the width parameter of a Drive picture is not a change of face. */
+  /* A picture is the same file, whatever its =w — a poster does not change
+     its face because the link asks for another size. The width is a separate
+     question, and it is asked the same way: a page written when the picture
+     was asked for at 400 is a page whose picture is blurry on a phone, so the
+     width alone is enough to send it back through the run. */
   const same = (key) => {
     if (!page) return false;
     if (key === "picture") {
       const a = lib.normalizePhoto(now.picture, photoWidth()).url;
       const b = lib.normalizePhoto(wanted.picture, photoWidth()).url;
-      return Boolean(a) && a === b;
+      if (!a || a !== b) return false;
+      /* The same file at the size the run writes now: nothing to do. At the
+         old size: the page has to be written again, even though the face is
+         the same. */
+      return lib.photoWidthOf(now.picture) === photoWidth();
     }
     if (!String(wanted[key] || "").trim()) return true; /* nothing to write */
     return String(now[key] || "").trim() === String(wanted[key] || "").trim();
@@ -4378,7 +4548,7 @@ async function certificatesPlan(body) {
       name: intake.certificateName(row),
       certNumber: lib.text(row.certNumber),
       /* The membership ID: four columns, in capitals, middle name whole. */
-      membershipFirst: lib.text(parts.first).toUpperCase(),
+      membershipFirst: intake.membershipFirstName(row).toUpperCase(),
       membershipMiddle: lib.text(parts.middle).toUpperCase(),
       membershipLast: lib.text(parts.last).toUpperCase(),
       membershipName: intake.membershipName(row),
@@ -4443,11 +4613,24 @@ async function certificatesExport(body, user) {
       `${plan.missing.length} passer(s) have no CERT. NO.: ${plan.missing.map(m => m.name).join(", ")}. Put the numbers in the tab, or upload the file of passers again.`, 400);
   }
   const buffer = xlsx.writeXlsx([{ title, widths, rows: [header, ...values] }]);
-  const stamp = new Date().toISOString().slice(0, 10);
+  const scopeValue = (requested, key) => {
+    const chosen = lib.text(requested);
+    if (chosen) return chosen;
+    const values = [...new Set(plan.rows.map(row => lib.text(row[key])).filter(Boolean))];
+    return values.length === 1 ? values[0] : "all";
+  };
+  const filePart = (value) => lib.text(value).normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase() || "ALL";
+  const programPart = filePart(scopeValue(body.program, "program"));
+  const batchPart = filePart(scopeValue(body.batch, "batch"));
+  const fileName = kind === "membership"
+    ? `memb_ID_${programPart}_${batchPart}.xlsx`
+    : `cert_${programPart}_${batchPart}.xlsx`;
   const label = kind === "membership" ? "membership" : "certificate";
   await appendLog(user, "CERTIFICATES", `${plan.rows.length} ${label} row(s) exported`);
   return {
-    fileName: `acti-${label}-${stamp}.xlsx`,
+    fileName,
     mimeType: XLSX_MIME,
     base64: buffer.toString("base64"),
     rows: plan.rows.length,
@@ -5009,6 +5192,7 @@ const ACTIONS = {
   make_photos_public: makePhotosPublic,
   intake_check: intakeCheck,
   intake_save: intakeSave,
+  intake_update: intakeUpdate,
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
   posters_scan: postersScan,

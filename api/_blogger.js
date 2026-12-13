@@ -37,7 +37,12 @@
    management@actinst.com owns (Drive id 1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw). */
 const DEFAULT_SHEET_ID = "1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw";
 const DEFAULT_BLOG_ID = "7849997954804289339";
-const DEFAULT_PHOTO_WIDTH = 400;
+/* The width of the picture a page shows. 400 was too small for the phone the
+   page is read on: the tab is 440px wide, a retina screen asks for 880 device
+   pixels, and a 400px file is stretched 2.2× — a sharp poster turn blurry the
+   moment it reaches the page. 1200 covers the same box at 2× and a tablet at
+   1×, and Drive sends the same file at any width, so nothing is uploaded twice. */
+const DEFAULT_PHOTO_WIDTH = 1200;
 /* "POSTER PASSERS PER PROGRAM" in the Drive of management@actinst.com: one
    folder per program, each with one folder per batch. */
 const DEFAULT_PHOTO_FOLDER_ID = "1trMQEVH7ceOpOwj4r69hFFh-IVfAghu6";
@@ -56,19 +61,21 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December"
 ];
 
-/* The student picture sits in a 1200×630 box that follows the width of the
-   tab, the way the old script showed it: the attributes keep the box from
-   jumping while the picture loads and the style stops it from overflowing the
-   500px tab on a phone. */
+/* The student picture follows the width of the tab and the shape of its own
+   file. It used to sit in a box fixed at 1200×630 — a television shape — while
+   the poster of a batch is 1080×1350 (portrait): object-fit: contain put the
+   whole poster inside that short box, so a phone showed it 185px wide with
+   128px of white on either side. The height is left to the file now, so a
+   portrait poster fills the tab and a 2×2 stays square; object-fit is gone
+   with the box that needed it. */
+/* The width the <img> attribute carries while the file loads. It is not a
+   forced box: the style's height:auto wins, and the file keeps its own shape. */
 const PICTURE_WIDTH = 1200;
-const PICTURE_HEIGHT = 630;
 const STUDENT_IMAGE_STYLE = {
   "width": "100% !important",
   "height": "auto !important",
   "max-width": "100% !important",
   "max-height": "none !important",
-  "object-fit": "contain !important",
-  "aspect-ratio": PICTURE_WIDTH + " / " + PICTURE_HEIGHT + " !important",
   "display": "block !important",
   "margin": "0 auto !important"
 };
@@ -678,6 +685,15 @@ function driveFileId(value) {
   return "";
 }
 
+/* The =w a Drive picture link asks for, or 0 when it asks for none. The width
+   is what makes a picture sharp on the phone the page is read on, so it is a
+   fact the page is checked against, not decoration of the link. */
+const PHOTO_WIDTH_PARAM = /=w(\d+)(?:-[a-z]+)?$/i;
+function photoWidthOf(value) {
+  const match = text(value).match(PHOTO_WIDTH_PARAM);
+  return match ? Number(match[1]) : 0;
+}
+
 /* Any photo link -> the address an <img> on a public page can load.
    kind: "drive" (a Drive file, served by lh3), "other" (some other http link,
    used as it is) or "none". */
@@ -777,9 +793,17 @@ function applyStudentPicture(content, src, options) {
     }
     if (opts.fit !== false) {
       const before = next;
+      /* The box a page written before this rule carries has to be taken off,
+         not only overridden: a leftover "aspect-ratio: 1200 / 630" and its
+         "object-fit: contain" still flatten a portrait poster, because the
+         style a browser applies is the last one it reads. */
+      next = removeTagStyle(next, ["aspect-ratio", "object-fit"]);
       next = setTagStyle(next, STUDENT_IMAGE_STYLE);
+      /* The width attribute is a hint for the box before the file loads; a
+         fixed height would print the television shape again, so it is taken
+         off the tag (the style's height:auto is what the page follows). */
       next = setTagAttribute(next, "width", PICTURE_WIDTH);
-      next = setTagAttribute(next, "height", PICTURE_HEIGHT);
+      next = removeTagAttribute(next, "height");
       if (next !== before) changed = true;
     }
     return next;
@@ -1257,7 +1281,6 @@ module.exports = {
   TABS,
   MONTHS,
   PICTURE_WIDTH,
-  PICTURE_HEIGHT,
   STUDENT_IMAGE_STYLE,
   fail,
   text,
@@ -1295,6 +1318,7 @@ module.exports = {
   formatGrade,
   driveFileId,
   normalizePhoto,
+  photoWidthOf,
   samePhoto,
   esc,
   unesc,

@@ -2146,8 +2146,8 @@ a.btn-sm {
 }
 /* short pop-up messages at the top of the page */
 .toast-host {
-  position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
-  z-index: 300; width: min(560px, calc(100vw - 32px));
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  z-index: 300; width: min(560px, calc(100vw - 32px)); max-height: min(70vh, 520px); overflow: auto;
   display: grid; gap: 8px; pointer-events: none;
 }
 .toast {

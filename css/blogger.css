@@ -9,6 +9,8 @@
 .bl-table td.bl-actions { white-space: nowrap; }
 .bl-table td.bl-actions .btn-sm { margin-right: 4px; }
 .bl-table td.bl-nowrap { white-space: nowrap; }
+.bl-intake-table { min-width: 2200px; }
+.bl-intake-cell { min-width: 120px; max-width: 220px; font-size: 0.7rem; }
 .bl-table code { font-size: 0.7rem; background: #f1f5f9; padding: 1px 4px; border-radius: 4px; }
 .bl-main { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .bl-sub { font-size: 0.64rem; color: var(--ink-dim); margin-top: 2px; overflow-wrap: anywhere; }
@@ -194,6 +196,10 @@
 }
 .bl-subtab:hover { color: var(--ink, #111827); }
 .bl-subtab.active { color: var(--ink, #111827); border-bottom-color: var(--teal, #0f766e); }
+.bl-phase1-tabs { flex-wrap: wrap; }
+@media (max-width: 540px) {
+  .bl-phase1-tabs .bl-subtab { flex: 1 1 calc(50% - 6px); justify-content: flex-start; }
+}
 
 /* Whether a field is left to write or already right on the page: the two must
    be told apart at a glance, because "what is left" is the question. */
@@ -276,3 +282,39 @@
 .bl-made { margin-top: 14px; padding-top: 12px; border-top: 1px solid #f1f5f9; }
 .bl-made-head { font-weight: 600; font-size: 0.8rem; color: var(--ink); }
 .bl-notice-line { font-size: 0.72rem; color: var(--ink-dim); margin-top: 2px; }
+
+/* A poster, big: pressed open over the table, put away by a press anywhere.
+   The picture is the point, so it is as wide as the screen allows and the
+   name sits under it — never a caption on top of a face. */
+.bl-zoom-btn {
+  padding: 0; border: 0; background: none; cursor: zoom-in; line-height: 0;
+  border-radius: 6px;
+}
+.bl-zoom-btn:hover .bl-face, .bl-zoom-btn:focus .bl-face { border-color: var(--teal); }
+.bl-zoom-btn:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.bl-zoom {
+  position: fixed; inset: 0; z-index: 90; background: rgba(15, 23, 42, 0.78);
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+  cursor: zoom-out; overflow: auto;
+}
+.bl-zoom-box { margin: 0; background: #fff; border-radius: 12px; padding: 10px; max-width: min(90vw, 720px); }
+.bl-zoom-box img { display: block; max-width: 100%; max-height: 76vh; width: auto; height: auto; margin: 0 auto; border-radius: 8px; }
+.bl-zoom-box figcaption { margin-top: 8px; font-size: 0.8rem; color: var(--ink); text-align: center; }
+
+/* A long card that slides: its head is the whole of it when folded, and the
+   press opens it where it stands. The arrow turns, the count stays visible, so
+   a folded card still answers "how much is in here". */
+.bl-slide .card-header { align-items: center; }
+.bl-fold-btn {
+  display: flex; align-items: baseline; gap: 7px; width: 100%;
+  padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; color: inherit; text-align: left;
+}
+.bl-fold-btn:hover { color: var(--teal-dark); }
+.bl-fold-btn:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; border-radius: 4px; }
+.bl-fold-arrow { color: var(--teal-dark); font-size: 0.66rem; width: 10px; flex: none; }
+.bl-fold-sum {
+  font-size: 0.64rem; font-weight: 500; color: var(--ink-dim);
+  background: #f1f5f9; border-radius: 10px; padding: 1px 8px; white-space: nowrap;
+}
+.bl-slide.is-open .bl-fold-sum { display: none; }

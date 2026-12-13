@@ -264,7 +264,7 @@ The record is the workbook **"ACTI BLOGGER WORKBOOK"** (https://docs.google.com/
 | `BLOGGER_SHEET_ID` | `1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw` ("ACTI BLOGGER WORKBOOK") |
 | `BLOGGER_BLOG_ID` | `7849997954804289339` |
 | `BLOGGER_PHOTO_FOLDER_ID` | `1trMQEVH7ceOpOwj4r69hFFh-IVfAghu6` — "POSTER PASSERS PER PROGRAM" in the Drive of management@actinst.com |
-| `BLOGGER_PHOTO_WIDTH` | `400` |
+| `BLOGGER_PHOTO_WIDTH` | `1200` (the source default; a deployment environment value overrides it) |
 | `BLOGGER_REGISTRATION_SHEET_ID` | `1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk` — "ACTI ONLINE REGISTRATION V2 (Mga Tugon)" |
 | `BLOGGER_LOGO_URL` | not set — the logo that is already on the page is kept; set it to put the right logo back on a page whose logo shows the student's picture |
 | `BLOGGER_ALLOW_OTHER_PHOTOS` | not set — a picture that is not in Drive is not pushed to the page |
