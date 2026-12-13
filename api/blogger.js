@@ -1381,10 +1381,43 @@ async function ensureIntakeTab(extraRows) {
   return { ...parsed, heads, created: false, nextRow: parsed.rows.length ? parsed.rows[parsed.rows.length - 1].row + 1 : 2 };
 }
 
+const INTAKE_EDITABLE_KEYS = new Set(intake.LIST_FIELDS.map(field => field.key));
+
+function applyIntakeEdits(rows, edits) {
+  if (edits === undefined) return rows;
+  if (!Array.isArray(edits) || edits.length > LIST_LIMIT) {
+    throw lib.fail("bad_edits", "The edited list could not be read. Reload the preview and try again.", 400);
+  }
+  const byLine = new Map(rows.map(row => [Number(row.line), row]));
+  for (const edit of edits) {
+    const line = Number(edit && edit.line);
+    const row = byLine.get(line);
+    const fields = edit && edit.fields;
+    if (!row || !fields || typeof fields !== "object" || Array.isArray(fields)) {
+      throw lib.fail("bad_edits", "One edited row no longer matches the uploaded list. Check the preview and try again.", 400);
+    }
+    const explicit = new Set(Array.isArray(row.__explicitFields) ? row.__explicitFields : []);
+    for (const [key, value] of Object.entries(fields)) {
+      if (!INTAKE_EDITABLE_KEYS.has(key) || typeof value !== "string" || value.length > 4000) {
+        throw lib.fail("bad_edits", "The edited list contains an unsupported or too-long field.", 400);
+      }
+      row[key] = value.trim();
+      explicit.add(key);
+    }
+    if (["firstName", "middleName", "lastName"].some(key => Object.prototype.hasOwnProperty.call(fields, key)) && !Object.prototype.hasOwnProperty.call(fields, "fullName")) {
+      row.fullName = intake.fullNameOf(row);
+      explicit.add("fullName");
+    }
+    row.__explicitFields = [...explicit];
+  }
+  return rows;
+}
+
 /* Saves the list in the tab. A student whose e-mail, program and batch are
    already there is left alone and reported. */
 async function intakeSave(body, user) {
   const upload = readUpload(body);
+  applyIntakeEdits(upload.rows, body.edits);
   const id = registrationSheetId(body);
   const index = await loadRegistration(id);
   const merged = intake.mergeList(upload.rows, index);
@@ -1392,6 +1425,7 @@ async function intakeSave(body, user) {
   const seen = new Set(tab.rows.map(intake.intakeKey));
   const rows = [];
   const skipped = [];
+  const savedRowBySource = new Map();
   const addedAt = nowText();
   const addedBy = user && user.email;
   for (const student of merged.students) {
@@ -1401,6 +1435,7 @@ async function intakeSave(body, user) {
       continue;
     }
     seen.add(key);
+    savedRowBySource.set(`${student.line}|${String(student.sourceEmail || "").toLowerCase()}`, tab.nextRow + rows.length);
     rows.push(intake.intakeRowValues(tab.heads, student, addedAt, addedBy));
   }
   const firstRow = rows.length ? tab.nextRow : 0;
@@ -1411,8 +1446,13 @@ async function intakeSave(body, user) {
     await writeCells({ raw: [{ range: intakeRange(`A${firstRow}:${last}${firstRow + rows.length - 1}`), values }], typed: [] });
     await appendLog(user, "NEW BATCH", `${rows.length} students saved to ${intake.INTAKE_TAB} (${upload.name || "list"})`);
   }
+  const summary = intakeSummary(upload, id, index, merged);
+  summary.students = summary.students.map(student => ({
+    ...student,
+    savedRow: savedRowBySource.get(`${student.line}|${String(student.sourceEmail || "").toLowerCase()}`) || 0
+  }));
   return {
-    dryRun: false, ...intakeSummary(upload, id, index, merged),
+    dryRun: false, ...summary,
     tab: intake.INTAKE_TAB, created: tab.created,
     saved: rows.length, firstRow, lastRow: rows.length ? firstRow + rows.length - 1 : 0, skipped
   };
@@ -1428,15 +1468,79 @@ async function intakeView() {
     throw e;
   }
   const rows = parsed.rows.slice(-INTAKE_VIEW_LIMIT).reverse();
+  const batchMap = new Map();
+  for (const row of parsed.rows) {
+    const program = lib.text(row.program);
+    const batch = lib.text(row.batch);
+    const key = `${lib.normProgram(program)}|${lib.normBatch(batch)}`;
+    if (!batchMap.has(key)) batchMap.set(key, { program, batch, total: 0, withPage: 0, withoutPage: 0, withQr: 0, publicHold: 0, heldWithoutPage: 0 });
+    const group = batchMap.get(key);
+    group.total++;
+    if (row.pageId) group.withPage++;
+    if (row.qrStatus === "SAVED" && row.qrUrl) group.withQr++;
+    if (row.publicHold) {
+      group.publicHold++;
+      if (!row.pageId) group.heldWithoutPage++;
+    }
+  }
+  const batches = [...batchMap.values()].map(group => ({ ...group, withoutPage: group.total - group.withPage }));
   return {
     exists: true, tab: intake.INTAKE_TAB,
     total: parsed.rows.length,
+    batches,
     ready: parsed.rows.filter(r => !r.blocked).length,
     blocked: parsed.rows.filter(r => r.blocked).length,
     needsAttention: parsed.rows.filter(r => r.needsAttention).length,
     publicHold: parsed.rows.filter(r => r.publicHold).length,
     rows
   };
+}
+
+/* The admin may correct a saved poster-list row. Only the student/list
+   columns are editable; status, page ids and audit fields remain system-owned. */
+async function intakeUpdate(body, user) {
+  const updates = body && body.rows;
+  if (!Array.isArray(updates) || !updates.length || updates.length > INTAKE_VIEW_LIMIT) {
+    throw lib.fail("bad_edits", `Choose between 1 and ${INTAKE_VIEW_LIMIT} saved row(s) to update.`, 400);
+  }
+  const lastColumn = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
+  const parsed = intake.parseIntake(await read(intake.INTAKE_TAB, `A1:${lastColumn}`));
+  const existing = new Map(parsed.rows.map(row => [Number(row.row), row]));
+  const seen = new Set();
+  const raw = [];
+  for (const update of updates) {
+    const rowNumber = Number(update && update.row);
+    const fields = update && update.fields;
+    const current = existing.get(rowNumber);
+    if (!Number.isInteger(rowNumber) || rowNumber < 2 || !current || seen.has(rowNumber) || !fields || typeof fields !== "object" || Array.isArray(fields)) {
+      throw lib.fail("bad_edits", "One saved row could not be identified. Refresh the list and try again.", 400);
+    }
+    seen.add(rowNumber);
+    const writeFields = { ...fields };
+    if (["firstName", "middleName", "lastName"].some(key => Object.prototype.hasOwnProperty.call(fields, key)) && !Object.prototype.hasOwnProperty.call(fields, "fullName")) {
+      writeFields.fullName = intake.fullNameOf({ ...current, ...fields });
+    }
+    const keys = Object.keys(writeFields);
+    if (!keys.length || keys.some(key => !INTAKE_EDITABLE_KEYS.has(key))) {
+      throw lib.fail("bad_edits", "Only the student details in the poster list can be edited.", 400);
+    }
+    for (const key of keys) {
+      const value = writeFields[key];
+      if (typeof value !== "string" || value.length > 4000) {
+        throw lib.fail("bad_edits", "A detail is too long or invalid.", 400);
+      }
+      const next = value.trim();
+      if (key === "sourceEmail" && !intake.isEmail(next)) {
+        throw lib.fail("invalid_email", "Enter a valid SOURCE EMAIL before saving this row.", 400);
+      }
+      const range = lib.cellRange(intake.INTAKE_TAB, parsed.columns, rowNumber, key);
+      if (!range) throw lib.fail("intake_columns", `The ${key} column is missing from the poster-list tab.`, 409);
+      raw.push({ range, values: [[next]] });
+    }
+  }
+  await writeCells({ raw: raw.map(cell => ({ range: cell.range, values: cell.values })) });
+  await appendLog(user, "EDIT POSTER LIST", `${updates.length} row(s) in ${intake.INTAKE_TAB}`);
+  return intakeView();
 }
 
 /* ---------- the exam-result e-mails ---------- */
@@ -3367,7 +3471,9 @@ async function bloggerRun(body, user) {
       lookedFor: lib.missingKeys({
         firstName: row.firstName, middleName: row.middleName, lastName: row.lastName,
         fullName: row.fullName || row.displayName
-      }), action: item.action, status: "", pageId: item.pageId, url: item.url, title: item.title, pictureFrom: item.pictureFrom || "", fields: [], notes: [...item.notes], error: "" };
+      }), action: item.action, status: "", pageId: item.pageId, url: item.url, title: item.title,
+      pictureFrom: item.pictureFrom || "", qrUrl: row.qrUrl || "", qrFileName: row.qrFileName || "",
+      fields: [], notes: [...item.notes], error: "" };
     const cells = {};
     const raw = [];
     try {
@@ -3461,6 +3567,8 @@ async function bloggerRun(body, user) {
           cells.qrUrl = qrMade.qrUrl;
           cells.qrFileId = qrMade.qrFileId;
           cells.qrStatus = qrMade.qrStatus;
+          result.qrUrl = qrMade.qrUrl;
+          result.qrFileName = qrMade.fileName;
           result.notes.push(row.qrUrl ? "the QR picture was made again for the address of the page" : "the QR picture was made");
           if (qrMade.tookOver) result.notes.push("the picture already in the folder was written over");
         }
@@ -3533,6 +3641,8 @@ async function bloggerRun(body, user) {
           cells.qrUrl = qrMade.qrUrl;
           cells.qrFileId = qrMade.qrFileId;
           cells.qrStatus = qrMade.qrStatus;
+          result.qrUrl = qrMade.qrUrl;
+          result.qrFileName = qrMade.fileName;
           result.notes.push("the QR picture was made again for the address of the page");
           if (qrMade.tookOver) result.notes.push("the picture already in the folder was written over");
         }
@@ -5076,6 +5186,7 @@ const ACTIONS = {
   make_photos_public: makePhotosPublic,
   intake_check: intakeCheck,
   intake_save: intakeSave,
+  intake_update: intakeUpdate,
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
   posters_scan: postersScan,

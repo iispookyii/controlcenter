@@ -125,8 +125,9 @@ function load(options) {
   /* The two downloads of phase 4 go through atob, Blob and a link click. The
      smallest versions of them: the bytes are kept, and the name is recorded. */
   const saved = [];
+  const blobs = [];
   context.atob = (b64) => Buffer.from(b64, "base64").toString("binary");
-  context.Blob = function (parts, options) { this.parts = parts; this.type = (options || {}).type || ""; };
+  context.Blob = function (parts, options) { this.parts = parts; this.type = (options || {}).type || ""; blobs.push(this); };
   context.URL = { createObjectURL: () => "blob:test", revokeObjectURL() {} };
   context.setTimeout = (fn) => { fn(); return 0; };
   context.document = {
@@ -160,7 +161,7 @@ function load(options) {
     listeners.click.forEach(fn => fn({ target: { closest: () => target }, preventDefault() {} }));
   };
 
-  return { api, root, node, calls, confirms, toasts, el, click, deps, saved, state: api._test.state };
+  return { api, root, node, calls, confirms, toasts, el, click, deps, saved, blobs, state: api._test.state };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -238,7 +239,7 @@ const CHECK = {
       warnings: [{ code: "not_found", text: "Not in the registration sheet", blocking: true }, { code: "no_photo", text: "No 2x2 picture", blocking: true }] }
   ]
 };
-const SAVED = { ...CHECK, dryRun: false, created: true, tab: "FOR POSTER (THIS WEEK)", saved: 3, firstRow: 2, lastRow: 4, skipped: [] };
+const SAVED = { ...CHECK, students: CHECK.students.map((s, i) => ({ ...s, savedRow: i + 2 })), dryRun: false, created: true, tab: "FOR POSTER (THIS WEEK)", saved: 3, firstRow: 2, lastRow: 4, skipped: [] };
 const reply = (payload) => (payload.action === "intake_save" ? SAVED : CHECK);
 
 test("New Batch: a file is checked first, and only a confirmed list is saved", async () => {
@@ -247,7 +248,7 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   await settle();
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
-  assert.match(t.root.innerHTML, /Previously saved rows/);
+  assert.match(t.root.innerHTML, /FOR POSTER list/);
   assert.match(t.root.innerHTML, /SOURCE EMAIL, FIRST NAME, MIDDLE NAME/);
 
   t.click({ "data-act": "intake-check" });
@@ -265,7 +266,7 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   assert.match(html, /3 student\(s\) in this list/);
   assert.match(html, /2 ready/);
   assert.match(html, /1 need attention/);
-  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /Mabelle Princess Castro/);
   assert.match(html, /NEEDS FIXING/);
   assert.match(html, /Not in the registration sheet/);
   assert.match(html, /Registration sheet: 3 student\(s\) in 1 tab\(s\)/);
@@ -279,8 +280,8 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   assert.equal(t.calls[1].action, "intake_save");
   assert.equal(t.calls[1].file.filename, "list.csv");
   assert.match(t.root.innerHTML, /<strong>3<\/strong> new row\(s\) saved to FOR POSTER \(THIS WEEK\)/);
-  assert.match(t.root.innerHTML, /Make Blogger pages \+ dates \+ QR \(drafts\)/);
-  assert.match(t.root.innerHTML, /Download list/);
+  assert.match(t.root.innerHTML, /Make Blogger pages \+ QR/);
+  assert.match(t.root.innerHTML, /Preview before download/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="intake-save"/, "a saved list cannot be saved again");
   assert.match(t.toasts[t.toasts.length - 1].text, /3 student\(s\) saved to FOR POSTER \(THIS WEEK\)/);
 });
@@ -307,9 +308,9 @@ test("after saving, the list shows only newly saved rows and recalculates their 
   assert.match(t.root.innerHTML, /1 student\(s\) in this list/);
   assert.match(t.root.innerHTML, /1 ready/);
   assert.doesNotMatch(t.root.innerHTML, /1 need attention/);
-  assert.match(t.root.innerHTML, /MABELLE PRINCESS CASTRO/);
+  assert.match(t.root.innerHTML, /Mabelle Princess Castro/);
   assert.doesNotMatch(t.root.innerHTML, /NO BODY|&lt;script&gt;alert/);
-  assert.match(t.root.innerHTML, /<th>Address<\/th>/);
+  assert.match(t.root.innerHTML, /<th>ADDRESS<\/th>/);
 });
 
 test("New Batch: a list is not saved when the confirmation is refused", async () => {
@@ -338,10 +339,10 @@ test("New Batch: the students who need fixing can be listed on their own", async
   await settle();
   t.api._test.CHANGES["intake-blocked"]({ checked: true });
   const only = t.node("blIntakeTable").innerHTML;
-  assert.match(only, /NO BODY/);
-  assert.doesNotMatch(only, /MABELLE PRINCESS CASTRO/);
+  assert.match(only, /No Body/);
+  assert.doesNotMatch(only, /Mabelle Princess Castro/);
   t.api._test.CHANGES["intake-blocked"]({ checked: false });
-  assert.match(t.node("blIntakeTable").innerHTML, /MABELLE PRINCESS CASTRO/);
+  assert.match(t.node("blIntakeTable").innerHTML, /Mabelle Princess Castro/);
   t.click({ "data-act": "intake-clear" });
   assert.match(t.root.innerHTML, /no file chosen/);
 });
@@ -387,8 +388,8 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
   const expanded = t.root.innerHTML;
   assert.match(expanded, /2 saved student\(s\) in FOR POSTER \(THIS WEEK\): 1 ready for the poster list, 1 need attention/);
   assert.match(html, /<span>Phase 1–4<\/span><span class="badge badge-warning">1<\/span>/);
-  assert.match(expanded, /MABELLE PRINCESS CASTRO/);
-  assert.match(expanded, /NO BODY/);
+  assert.match(expanded, /Mabelle Princess Castro/);
+  assert.match(expanded, /No Body/);
   assert.match(expanded, /No 2x2 picture/);
 
   const failing = load({ intakeFails: true });
@@ -1180,30 +1181,68 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(t.root.innerHTML, /Certificate and membership ID/, "a step that does not exist changes nothing");
 });
 
-test("Phase 1: the generated poster list is saved, downloadable, then offers draft pages with dates and QR", async () => {
-  const oneBatch = { ...CHECK, total: 1, ready: 1, blocked: 0, students: [CHECK.students[0]] };
-  const savedBatch = { ...SAVED, ...oneBatch, dryRun: false, saved: 1, skipped: [] };
-  const t = await openIntake({ reply: (p) => p.action === "intake_save" ? savedBatch : p.action === "intake_check" ? oneBatch : null });
+test("Phase 1: edit and save the poster list, preview its download, confirm dates, then make pages and QR", async () => {
+  const student = {
+    ...CHECK.students[0], line: 2, program: "CBLP", batch: "CBLP BATCH", firstName: "Mabelle",
+    middleName: "Princess", lastName: "Castro", address: "San Jose", photo: "https://drive.google.com/file/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP/view",
+    consent: "YES", remarks: ""
+  };
+  const oneBatch = { ...CHECK, total: 1, ready: 1, blocked: 0, students: [student] };
+  const savedBatch = { ...oneBatch, dryRun: false, saved: 1, skipped: [], students: [{ ...student, savedRow: 2 }] };
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "intake_save") return savedBatch;
+    if (p.action === "intake_check") return oneBatch;
+    if (p.action === "intake_update") return { ok: true, exists: true, total: 1, rows: [{ ...student, row: 2 }] };
+    if (p.action === "save_dates") return { ok: true, ...p };
+    if (p.action === "blogger_run") return { ok: true, processed: 1, remaining: 0, summary: { created: 1, errors: 0 }, results: [] };
+    return { ok: true };
+  } });
   t.api._test.CHANGES["intake-file"]({ files: [{ name: "sample for poster generated.csv" }] });
   await settle();
   t.click({ "data-act": "intake-check" });
   await settle();
   assert.match(t.root.innerHTML, /Generate for poster list/);
+  assert.match(t.root.innerHTML, /data-input="intake-row"/);
   t.click({ "data-act": "intake-save" });
   await settle();
-  assert.match(t.root.innerHTML, /2x2 \/ Drive link/);
-  assert.match(t.root.innerHTML, /Consent/);
-  assert.doesNotMatch(t.root.innerHTML, /data-act="poster-row"/, "poster links are not saved one row at a time here");
-  assert.match(t.root.innerHTML, /Make Blogger pages \+ dates \+ QR \(drafts\)/);
+  assert.match(t.root.innerHTML, /2X2 · Drive link/);
+  assert.match(t.root.innerHTML, /CONSENT/);
+  assert.match(t.root.innerHTML, /data-act="intake-row-edit" data-row="2">Edit/);
+  t.click({ "data-act": "intake-row-edit", "data-row": "2" });
+  assert.match(t.root.innerHTML, /data-source="saved" data-id="2" data-field="school"/);
+  t.api._test.INPUTS["intake-row"]({
+    getAttribute(name) { return ({ "data-source": "saved", "data-id": "2", "data-field": "school" })[name] || null; },
+    value: "Updated College"
+  });
+  t.click({ "data-act": "intake-row-save", "data-row": "2" });
+  await idle(t);
+  assert.deepEqual(t.calls.find(c => c.action === "intake_update"), {
+    action: "intake_update", rows: [{ row: 2, fields: { school: "Updated College" } }]
+  });
+  assert.doesNotMatch(t.root.innerHTML, /data-act="intake-save"/, "a saved list cannot be saved again");
+  assert.match(t.root.innerHTML, /Preview before download/);
+  t.click({ "data-act": "intake-download-preview" });
+  assert.match(t.root.innerHTML, /Preview the download/);
   t.click({ "data-act": "intake-download" });
-  assert.equal(t.saved[0].name, "poster-list_NCB_153.csv");
+  assert.equal(t.saved[0].name, "poster-list_CBLP_CBLP_BATCH.csv");
+  const csv = t.blobs[0].parts.join("");
+  assert.match(csv, /2X2,CONSENT,REMARKS,PROGRAM,BATCH/);
+  assert.match(csv, /https:\/\/drive\.google\.com\/file\/d\/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP\/view,YES/);
 
+  t.node("blIntakeDateSince").value = "2026-12-15";
+  t.node("blIntakeDateUntil").value = "2028-12-15";
+  t.click({ "data-act": "intake-save-dates", "data-row": "2" });
+  await idle(t);
+  assert.deepEqual(t.calls.find(c => c.action === "save_dates"), {
+    action: "save_dates", row: 2, since: "2026-12-15", validUntil: "2028-12-15"
+  });
+  assert.match(t.root.innerHTML, /1 students in this batch/);
   t.click({ "data-act": "intake-prepare-pages" });
   await idle(t);
-  assert.match(t.confirms[1], /Prepare draft Blogger pages for 1 saved student\(s\) in NCB · Batch 153/);
-  assert.match(t.confirms[1], /page is made first, then its QR picture/);
+  assert.match(t.confirms[t.confirms.length - 1], /Prepare draft Blogger pages for the 1 remaining student\(s\) in CBLP · Batch CBLP BATCH/);
+  assert.match(t.confirms[t.confirms.length - 1], /QR picture is saved to Drive/);
   assert.deepEqual(t.calls.filter(c => c.action === "blogger_run")[0], {
-    action: "blogger_run", prepare: true, publish: false, confirm: true, program: "NCB", batch: "153"
+    action: "blogger_run", prepare: true, publish: false, confirm: true, program: "CBLP", batch: "CBLP BATCH"
   });
   assert.match(t.root.innerHTML, /draft Blogger page\(s\) made with dates and QR/);
 });
@@ -1733,10 +1772,14 @@ test("New Batch step 4: the programs and the batches are lists, not free text, a
 test("Phase 1 shows the page-preparation button only after saving the list", async () => {
   const t = await openIntake();
   assert.doesNotMatch(t.root.innerHTML, /intake-prepare-pages/);
-  t.state.intake = { dryRun: false, saved: 2, students: [{ program: "NCB", batch: "153" }] };
+  t.state.intake = { dryRun: false, saved: 2, students: [{ program: "CBLP", batch: "CBLP BATCH" }] };
   t.api._test.paint();
-  assert.match(t.root.innerHTML, /Make Blogger pages \+ dates \+ QR \(drafts\)/);
-  assert.match(t.root.innerHTML, /confirm this batch’s dates in BLOG DATES/);
+  assert.match(t.root.innerHTML, /Step 1 · confirm membership validity dates/);
+  assert.match(t.root.innerHTML, /Save\/confirm dates/);
+  assert.match(t.root.innerHTML, /Make Blogger pages \+ QR/);
+  assert.match(t.root.innerHTML, /2 students in this batch/);
+  assert.match(t.root.innerHTML, /2 eligible pages remaining/);
+  assert.match(t.root.innerHTML, /data-act="intake-prepare-pages" disabled/);
 });
 
 test("New Batch step 3: publishing the drafts is its own button, with its own question", async () => {
@@ -2111,7 +2154,7 @@ test("New Batch step 2: a tab that cannot be read is said in the card, and the l
 
 test("Phase 1 keeps saved history folded and moves poster work to Phase 3", async () => {
   const t = await openIntake();
-  assert.match(t.root.innerHTML, /Previously saved rows/);
+  assert.match(t.root.innerHTML, /FOR POSTER list/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="batch-pages"/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="gen-run"/);
   assert.doesNotMatch(t.root.innerHTML, /Poster links from a file/);

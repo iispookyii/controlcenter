@@ -88,6 +88,13 @@ var ACTIBlogger = (function (global) {
     intakeList: null,       // the FOR POSTER (THIS WEEK) tab as the server lists it
     intakeLoading: false,
     intakeOnlyBlocked: false,
+    intakeEdits: {},
+    intakeEditRow: "",
+    intakeEditValues: {},
+    intakeDownloadPreview: false,
+    intakeDatesConfirmedRow: 0,
+    intakeDateSince: "",
+    intakeDateUntil: "",
     phase: 1,               // the step of New Batch that is open
     gen: null,              // the last batch_generate answer
     posterFile: null,       // { filename, base64 } of the file with the poster links
@@ -504,10 +511,12 @@ var ACTIBlogger = (function (global) {
   function intakeFileChosen(el) {
     var file = el && el.files && el.files[0];
     state.intake = null;
+    state.intakeEdits = {};
+    state.intakeDownloadPreview = false;
     if (!file) { state.intakeFile = null; paint(); return null; }
     return readFile(file).then(function (upload) {
       state.intakeFile = upload;
-      state.notice = { text: upload.filename + " is ready. Press “Check list”.", error: false };
+      state.notice = { text: upload.filename + " is ready. Generate the poster-list preview next.", error: false };
       paint();
     }).catch(function (e) {
       state.intakeFile = null;
@@ -517,12 +526,18 @@ var ACTIBlogger = (function (global) {
   }
 
   function intakePayload(action) {
-    return {
+    var payload = {
       action: action,
       file: state.intakeFile,
       program: state.intakeProgram,
       batch: state.intakeBatch
     };
+    if (action === "intake_save") {
+      payload.edits = Object.keys(state.intakeEdits || {}).map(function (line) {
+        return { line: Number(line), fields: state.intakeEdits[line] };
+      });
+    }
+    return payload;
   }
 
   function intakeCheck() {
@@ -532,7 +547,9 @@ var ACTIBlogger = (function (global) {
       return null;
     }
     state.intake = null;
-    return call(intakePayload("intake_check"), { into: "intake", toast: "The list was checked. Nothing was written." });
+    state.intakeEdits = {};
+    state.intakeDownloadPreview = false;
+    return call(intakePayload("intake_check"), { into: "intake", toast: "Preview ready. Nothing was written." });
   }
 
   function intakeSave() {
@@ -546,39 +563,93 @@ var ACTIBlogger = (function (global) {
     if (!ask("Save " + (total ? total + " student(s)" : "the list") + " to the " + tab + " tab of the workbook?")) return null;
     return call(intakePayload("intake_save"), { into: "intake", toast: "The list was saved." }).then(function (res) {
       if (!res) return null;
+      state.intakeEdits = {};
+      state.intakeEditRow = "";
+      state.intakeEditValues = {};
+      state.intakeDownloadPreview = false;
       toast(res.saved + " student(s) saved to " + res.tab + (res.skipped.length ? ", " + res.skipped.length + " already there" : "") + ".", "success");
       return intakeLoad();
     });
   }
 
-  function intakeStudentsTable(students) {
-    return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>#</th><th>Student</th><th>E-mail</th><th>Program / batch</th><th>Course / school</th><th>Address</th><th>2x2 / Drive link</th><th>Consent</th><th>Status</th></tr></thead><tbody>' +
-      students.map(function (s) {
-        var privacyCodes = ["no_consent", "dont_post"];
+  function intakeSaveRow(row) {
+    var id = String(row || "");
+    var fields = state.intakeEditValues[id] || {};
+    if (!Object.keys(fields).length) {
+      state.intakeEditRow = "";
+      paint();
+      return null;
+    }
+    return call({ action: "intake_update", rows: [{ row: Number(id), fields: fields }] }, { into: "intakeList", toast: "The poster-list row was updated." }).then(function (res) {
+      if (!res) return null;
+      var current = (res.rows || []).find(function (s) { return Number(s.row) === Number(id); });
+      if (current && state.intake && state.intake.students) {
+        state.intake.students = state.intake.students.map(function (s) {
+          return Number(s.savedRow) === Number(id) ? { ...s, ...current, savedRow: Number(id) } : s;
+        });
+      }
+      state.intakeEditRow = "";
+      delete state.intakeEditValues[id];
+      state.intakeDownloadPreview = false;
+      paint();
+      return res;
+    });
+  }
+
+  function intakeStudentsTable(students, mode) {
+    var fields = [
+      ["sourceEmail", "SOURCE EMAIL"], ["firstName", "FIRST NAME"], ["middleName", "MIDDLE NAME"],
+      ["lastName", "LAST NAME"], ["fullName", "FULL NAME"], ["eligibility", "ELIGIBILITY"],
+      ["course", "COURSE"], ["school", "SCHOOL"], ["address", "ADDRESS"], ["photo", "2X2 · Drive link"],
+      ["consent", "CONSENT"], ["remarks", "REMARKS"], ["program", "PROGRAM"], ["batch", "BATCH"]
+    ];
+    var editableCell = function (student, field, id, source) {
+      var edits = source === "preview" ? (state.intakeEdits[id] || {}) : (state.intakeEditValues[id] || {});
+      var initial = field === "fullName" ? (student.fullName || student.displayName || "") : (student[field] || "");
+      var value = Object.prototype.hasOwnProperty.call(edits, field) ? edits[field] : initial;
+      if ((source === "preview") || state.intakeEditRow === id) {
+        return '<input class="bl-input bl-intake-cell" data-input="intake-row" data-source="' + source + '" data-id="' + esc(id) +
+          '" data-field="' + field + '" value="' + esc(value) + '" aria-label="' + esc(fields.find(function (f) { return f[0] === field; })[1]) + '">';
+      }
+      if (field === "photo" && value) return link(value, "View 2x2 in Drive");
+      return esc(value || "—");
+    };
+    var editable = mode === "preview" || mode === "saved" || mode === "history";
+    return '<div class="bl-wrap"><table class="bl-table bl-intake-table"><thead><tr><th>#</th>' +
+      fields.map(function (f) { return '<th>' + esc(f[1]) + '</th>'; }).join("") +
+      '<th>Consent / status</th>' + (mode === "saved" || mode === "history" ? "<th>Actions</th>" : "") +
+      "</tr></thead><tbody>" + (students || []).map(function (s) {
+        var id = String(mode === "preview" ? (s.line || s.row || "") : (mode === "saved" ? (s.savedRow || "") : (s.row || "")));
+        var source = mode === "preview" ? "preview" : "saved";
         var warnings = s.warnings || [];
-        var needs = warnings.filter(function (w) { return privacyCodes.indexOf(w.code) < 0; }).map(function (w) {
-          return '<span class="bl-chip' + (w.blocking ? " bl-chip-warn" : "") + '">' + esc(w.text) + "</span>";
-        }).join("");
         var needsAttention = s.needsAttention !== undefined
           ? s.needsAttention
-          : warnings.some(function (w) { return w.blocking && privacyCodes.indexOf(w.code) < 0; });
+          : warnings.some(function (w) { return w.blocking && ["no_consent", "dont_post"].indexOf(w.code) < 0; });
         var publicHold = s.publicHold !== undefined
           ? s.publicHold
-          : warnings.some(function (w) { return privacyCodes.indexOf(w.code) >= 0; });
-        var photo = s.photo ? link(s.photo, "Open 2x2 in Drive") : '<span class="bl-muted">—</span>';
+          : warnings.some(function (w) { return ["no_consent", "dont_post"].indexOf(w.code) >= 0; });
         var status = needsAttention
           ? '<span class="badge badge-error">NEEDS FIXING</span>'
           : publicHold
             ? '<span class="badge badge-info">NO — NOT PUBLIC</span>'
             : '<span class="badge badge-success">READY</span>';
-        return '<tr><td class="bl-nowrap">' + esc(s.line || s.row) + '</td><td class="bl-nowrap">' + esc(s.displayName || s.fullName || "—") + "</td>" +
-          '<td class="bl-nowrap">' + esc(s.sourceEmail || "—") + "</td>" +
-          '<td class="bl-nowrap">' + esc((s.program || "—") + (s.batch ? " · Batch " + s.batch : "")) + "</td>" +
-          '<td class="bl-nowrap">' + esc([s.course, s.school].filter(Boolean).join(" / ") || "—") + "</td>" +
-          '<td class="bl-nowrap">' + esc(s.address || "—") + "</td>" +
-          '<td class="bl-nowrap">' + photo + "</td>" +
-          '<td class="bl-nowrap">' + (s.consentYes ? '<span class="badge badge-success">YES</span>' : '<span class="badge badge-info">NO</span>') + "</td>" +
-          "<td>" + status + (needs ? '<div class="bl-chips">' + needs + "</div>" : "") + "</td></tr>";
+        var controls = "";
+        if ((mode === "saved" || mode === "history") && id) {
+          controls = state.intakeEditRow === id
+            ? '<button class="btn-sm teal" data-act="intake-row-save" data-row="' + esc(id) + '"' + disabled() + ">Save changes</button> " +
+              '<button class="btn-sm" data-act="intake-row-cancel" data-row="' + esc(id) + '">Cancel</button>'
+            : '<button class="btn-sm" data-act="intake-row-edit" data-row="' + esc(id) + '">Edit</button>';
+        }
+        return '<tr><td class="bl-nowrap">' + esc(s.line || s.row || "—") + "</td>" + fields.map(function (f) {
+          return '<td class="bl-nowrap">' + (editable ? editableCell(s, f[0], id, source) : esc(s[f[0]] || "—")) + "</td>";
+        }).join("") +
+          '<td class="bl-nowrap">' + (s.consentYes ? '<span class="badge badge-success">YES</span>' : '<span class="badge badge-info">' + esc(s.consent || "NO") + "</span>") +
+          '<div class="bl-sub">' + status + "</div>" +
+          (warnings.length ? '<div class="bl-chips">' + warnings.filter(function (w) { return w.code !== "no_consent" && w.code !== "dont_post"; }).map(function (w) {
+            return '<span class="bl-chip' + (w.blocking ? " bl-chip-warn" : "") + '">' + esc(w.text) + "</span>";
+          }).join("") + "</div>" : "") + "</td>" +
+          ((mode === "saved" || mode === "history") ? '<td class="bl-nowrap">' + controls + "</td>" : "") +
+          "</tr>";
       }).join("") + "</tbody></table></div>";
   }
 
@@ -617,7 +688,7 @@ var ACTIBlogger = (function (global) {
     var ready = rows.length - needsAttention;
     return '<div class="card"><div class="card-header"><h3>' + (r.dryRun ? "Poster list ready: " : "Saved poster list: ") + esc(file.name || "the list") + "</h3>" +
       '<div class="card-actions">' +
-      (!r.dryRun && rows.length ? '<button class="btn-sm" data-act="intake-download">Download list</button>' : "") +
+      (!r.dryRun && rows.length ? '<button class="btn-sm" data-act="intake-download-preview">Preview before download</button>' : "") +
       (r.dryRun ? '<button class="btn-sm teal" data-act="intake-save"' + disabled() + ">Save the list</button>" : "") +
       '<button class="btn-sm" data-act="intake-clear">Clear</button></div></div><div class="card-body">' +
       '<div class="bl-kv"><span class="badge badge-info">' + rows.length + " student(s) in this list</span>" +
@@ -633,7 +704,18 @@ var ACTIBlogger = (function (global) {
         : "<strong>" + (r.saved || 0) + "</strong> new row(s) saved to " + esc(r.tab || "FOR POSTER (THIS WEEK)") +
           (r.skipped && r.skipped.length ? "; existing rows are not repeated here" : "") + ".") + "</p>" +
       (needsAttention ? '<label class="bl-check" style="margin-bottom:8px;"><input type="checkbox" data-change="intake-blocked"' + (state.intakeOnlyBlocked ? " checked" : "") + "> show only rows that need attention</label>" : "") +
-      '<div id="blIntakeTable">' + intakeStudentsTable(shown) + "</div></div></div>";
+      '<div id="blIntakeTable">' + intakeStudentsTable(shown, r.dryRun ? "preview" : "saved") + "</div></div></div>" + intakeDownloadPreview();
+  }
+
+  function intakeDownloadPreview() {
+    if (!state.intakeDownloadPreview || !state.intake || state.intake.dryRun) return "";
+    var rows = intakeResultRows(state.intake);
+    if (!rows.length) return "";
+    return '<div class="card bl-confirm"><div class="card-header"><h3>Preview the download · ' + rows.length + " saved row(s)</h3>" +
+      '<div class="card-actions"><button class="btn-sm" data-act="intake-download-cancel">Close</button>' +
+      '<button class="btn-sm teal" data-act="intake-download">Download CSV</button></div></div>' +
+      '<div class="card-body"><p class="hint">Review the exact rows before downloading. The 2X2 column contains the Drive link and CONSENT is included.</p>' +
+      intakeStudentsTable(rows, "read") + "</div></div>";
   }
 
   function intakeListCard() {
@@ -650,10 +732,12 @@ var ACTIBlogger = (function (global) {
       ? (list.exists
           ? '<p class="hint">' + list.total + " saved student(s) in " + esc(name) + ": " + (list.total - needCount) + " ready for the poster list, " +
           needCount + " need attention, " + holdCount + " not for public posting." +
-          (list.total > list.rows.length ? " The newest " + list.rows.length + " are shown here." : "") + "</p>" + intakeStudentsTable(list.rows)
+          (list.total > list.rows.length ? " The newest " + list.rows.length + " are shown here." : "") + "</p>" + intakeStudentsTable(list.rows, "history")
         : '<p class="hint">The workbook has no ' + esc(name) + " tab yet. It is created the first time a list is saved.</p>")
       : '<p class="hint">Press Refresh to list the students that were saved.</p>';
-    return slide("p1-saved-history", "Previously saved rows", list ? `${list.total || 0} in ${name}` : "in the workbook", body +
+    var open = !!state.folds["p1-saved-history"];
+    var view = '<div class="card-actions"><button class="btn-sm" data-act="fold" data-key="p1-saved-history">' + (open ? "Hide list" : "View list") + "</button></div>";
+    return view + slide("p1-saved-history", "FOR POSTER list", list ? `${list.total || 0} saved` : "in the workbook", body +
       '<div class="card-actions"><button class="btn-sm" data-act="intake-refresh"' + disabled() + ">" + (state.intakeLoading ? "Loading…" : "Refresh") + "</button></div>", "", false);
   }
 
@@ -670,17 +754,82 @@ var ACTIBlogger = (function (global) {
     };
   }
 
+  function intakeDateRow(scope) {
+    var rows = (state.data && state.data.dates) || [];
+    var program = String(scope.program || "").trim().toUpperCase().replace(/\s+/g, " ");
+    var batch = String(scope.batch || "").trim().toUpperCase().replace(/\s+/g, " ");
+    var candidates = rows.filter(function (row) { return String(row.program || "").trim().toUpperCase() === program; });
+    var exact = candidates.find(function (row) { return String(row.batch || "").trim().toUpperCase().replace(/\s+/g, " ") === batch; });
+    if (exact) return exact;
+    var targetNumber = batch.match(/[0-9]+/);
+    if (targetNumber) {
+      var numbered = candidates.find(function (row) {
+        var number = String(row.batch || "").match(/[0-9]+/);
+        return number && number[0] === targetNumber[0];
+      });
+      if (numbered) return numbered;
+      var numbers = candidates.map(function (row) { return Number((String(row.batch || "").match(/[0-9]+/) || [])[0]) || 0; });
+      if (Number(targetNumber[0]) > Math.max.apply(Math, numbers)) return candidates.find(function (row) { return !/[0-9]/.test(String(row.batch || "")); }) || null;
+      return null;
+    }
+    var numberedForPlain = candidates.find(function (row) {
+      var rowBatch = String(row.batch || "").trim().toUpperCase().replace(/\s+/g, " ");
+      return rowBatch.indexOf(batch + " ") === 0 && /^[0-9]+$/.test(rowBatch.slice(batch.length + 1));
+    });
+    if (numberedForPlain) return numberedForPlain;
+    return candidates.find(function (row) { return !/[0-9]/.test(String(row.batch || "")); }) || (candidates.length === 1 ? candidates[0] : null);
+  }
+
+  function intakeBatchStats(scope) {
+    var groups = state.intakeList && state.intakeList.batches || [];
+    var exact = groups.find(function (item) {
+      return String(item.program || "").trim().toUpperCase() === String(scope.program || "").trim().toUpperCase() &&
+        String(item.batch || "").trim().toUpperCase() === String(scope.batch || "").trim().toUpperCase();
+    });
+    if (exact) return exact;
+    var targetNumber = String(scope.batch || "").match(/[0-9]+/);
+    if (targetNumber) return groups.find(function (item) {
+      var number = String(item.batch || "").match(/[0-9]+/);
+      return String(item.program || "").trim().toUpperCase() === String(scope.program || "").trim().toUpperCase() &&
+        number && number[0] === targetNumber[0];
+    }) || null;
+    return null;
+  }
+
   function intakeNextCard() {
     var r = state.intake;
     if (!r || r.dryRun || !(r.saved > 0)) return "";
     var scope = intakeBatchScope();
-    var canPrepare = Boolean(scope.program && scope.batch);
-    return '<div class="card bl-confirm"><div class="card-header"><h3>Next: make this batch’s Blogger pages</h3>' +
-      '<div class="card-actions"><button class="btn-sm teal" data-act="intake-prepare-pages"' + (canPrepare ? "" : " disabled") + '>Make Blogger pages + dates + QR (drafts)</button></div></div>' +
-      '<div class="card-body"><p class="hint">This makes draft pages only for ' + esc(scope.program || "choose one program") +
-      (scope.batch ? " · Batch " + esc(scope.batch) : " · choose one batch") +
-      '. Before continuing, confirm this batch’s dates in BLOG DATES; without a matching row, drafts use the dates in SETTINGS. Each page is made first, then its QR picture. Nothing is published.</p></div></div>' +
-      (state.prepareIntakeRun ? bloggerView(state.prepareIntakeRun) : "");
+    var dateRow = intakeDateRow(scope);
+    var rowId = dateRow ? Number(dateRow.row) : 0;
+    var since = rowId && state.intakeDatesConfirmedRow === rowId ? state.intakeDateSince : (dateRow && dateRow.sinceIso) || "";
+    var until = rowId && state.intakeDatesConfirmedRow === rowId ? state.intakeDateUntil : (dateRow && dateRow.validUntilIso) || "";
+    var datesConfirmed = Boolean(rowId && state.intakeDatesConfirmedRow === rowId && since);
+    var stats = intakeBatchStats(scope);
+    var total = stats ? stats.total : r.saved;
+    var made = stats ? stats.withPage : 0;
+    var held = stats ? (stats.heldWithoutPage || 0) : 0;
+    var remaining = stats ? Math.max(0, stats.withoutPage - held) : Math.max(0, total - made);
+    var canPrepare = Boolean(scope.program && scope.batch && datesConfirmed && remaining > 0);
+    var datePanel = dateRow
+      ? '<div class="card bl-date-gate"><div class="card-header"><h4>Step 1 · confirm membership validity dates</h4><span class="badge ' + (datesConfirmed ? "badge-success" : "badge-warning") + '">' +
+        (datesConfirmed ? "DATES SAVED" : "REQUIRED BEFORE BLOGGER PAGES") + '</span></div><div class="card-body">' +
+        '<p class="hint">' + esc(dateRow.program) + " · " + esc(dateRow.batch) + ". These dates are written to BLOG DATES before page creation.</p>" +
+        '<div class="bl-row"><label class="bl-field"><span>SINCE</span><input class="bl-input" id="blIntakeDateSince" type="date" data-input="intake-date-since" value="' + esc(since) + '"></label>' +
+        '<label class="bl-field"><span>VALID UNTIL <i>(optional; defaults to SINCE + 2 years)</i></span><input class="bl-input" id="blIntakeDateUntil" type="date" data-input="intake-date-until" value="' + esc(until) + '"></label>' +
+        '<button class="btn-sm teal" data-act="intake-save-dates" data-row="' + rowId + '"' + (since ? "" : " disabled") + '>Save/confirm dates</button></div>' +
+        '<p class="bl-muted">' + (datesConfirmed ? "Dates are saved. You can continue to the Blogger page step." : "Save or confirm these batch dates before making pages.") + "</p></div></div>"
+      : '<div class="concerns-notice error">No matching BLOG DATES row was found for ' + esc(scope.program || "this program") + " · " + esc(scope.batch || "this batch") +
+        ". Add the batch’s membership dates under Setup → Update Dates first.</div>";
+    return datePanel + '<div class="card bl-confirm"><div class="card-header"><h3>Step 2 · Blogger pages and QR codes</h3>' +
+      '<div class="card-actions"><button class="btn-sm teal" data-act="intake-prepare-pages"' + (canPrepare ? "" : " disabled") + '>' +
+      (remaining ? "Make Blogger pages + QR" : (held ? "Consent holds" : "All pages made")) + "</button></div></div>" +
+      '<div class="card-body"><div class="bl-kv"><span class="badge badge-info">' + total + " students in this batch</span>" +
+      '<span class="badge badge-success">' + made + " pages made</span>" +
+      '<span class="badge ' + (remaining ? "badge-warning" : "badge-success") + '">' + remaining + " eligible pages remaining</span>" +
+      (held ? '<span class="badge badge-info">' + held + " held for consent</span>" : "") + "</div>" +
+      '<p class="hint">The system continues through the batch while each run makes progress. Every new draft page gets its QR saved to Drive immediately; rows held for privacy are not made, and nothing is published.</p>' +
+      (state.prepareIntakeRun ? bloggerView(state.prepareIntakeRun) : "") + "</div></div>";
   }
 
   function csvValue(value) {
@@ -691,9 +840,9 @@ var ACTIBlogger = (function (global) {
   function downloadIntakeList() {
     var rows = intakeResultRows(state.intake || {});
     if (!rows.length) return null;
-    var headers = ["SOURCE EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "FULL NAME", "ELIGIBILITY", "COURSE", "SCHOOL", "ADDRESS", "2X2", "CONSENT", "PROGRAM", "BATCH"];
+    var headers = ["SOURCE EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "FULL NAME", "ELIGIBILITY", "COURSE", "SCHOOL", "ADDRESS", "2X2", "CONSENT", "REMARKS", "PROGRAM", "BATCH"];
     var body = rows.map(function (s) {
-      return [s.sourceEmail, s.firstName, s.middleName, s.lastName, s.fullName, s.eligibility, s.course, s.school, s.address, s.photo, s.consent, s.program, s.batch]
+      return [s.sourceEmail, s.firstName, s.middleName, s.lastName, s.fullName, s.eligibility, s.course, s.school, s.address, s.photo, s.consent, s.remarks, s.program, s.batch]
         .map(csvValue).join(",");
     });
     var csv = "\uFEFF" + [headers.join(",")].concat(body).join("\r\n");
@@ -930,7 +1079,7 @@ var ACTIBlogger = (function (global) {
         students.map(function (x) {
           return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email) + "</div></td>" +
             "<td>" + esc(x.title) + "</td><td>" + link(x.url, x.url) + "</td>" +
-            "<td>" + (x.qrUrl ? link(x.qrUrl, x.fileName || "picture") : '<span class="bl-muted">—</span>') + "</td>" +
+            "<td>" + (x.qrUrl ? link(x.qrUrl, "View QR") + '<div class="bl-sub">' + esc(x.fileName || "") + "</div>" : '<span class="bl-muted">—</span>') + "</td>" +
             "<td>" + badge(x.status) + "</td><td>" + chips(x.notes) + "</td></tr>";
         }).join("") + "</tbody></table></div>" : "");
   }
@@ -1235,7 +1384,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function resultsCard() {
-    return '<div class="card"><div class="card-header"><h3>Results</h3>' +
+    return '<div class="card"><div class="card-header"><h3>Step 1 · Exam results</h3>' +
       '<div class="card-actions">' +
       '<button class="btn-sm" data-act="results-clear"' + disabled() + ">Clear the results</button>" +
       "</div></div>" +
@@ -1509,7 +1658,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function mailCard() {
-    return '<div class="card"><div class="card-header"><h3>Result e-mails</h3>' +
+    return '<div class="card"><div class="card-header"><h3>Step 2 · Result e-mails</h3>' +
       '<div class="card-actions">' +
       '<button class="btn-sm" data-act="mail-scopes"' + disabled() + ">Load the programs and batches</button>" +
       '<button class="btn-sm teal" data-act="mail-preview"' + disabled() + ">Preview the e-mails</button>" +
@@ -1687,11 +1836,12 @@ var ACTIBlogger = (function (global) {
          pages" above is the one place where every field is read beside what
          the page has now. Two lists of the same numbers, one under the other,
          only made the screen long. */
-      (items.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Result</th><th>What</th><th>Page</th><th>Notes</th><th>Picture</th></tr></thead><tbody>' +
+      (items.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Result</th><th>What</th><th>Page</th><th>QR</th><th>Notes</th><th>Picture</th></tr></thead><tbody>' +
         items.map(function (x) {
           return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email) + "</div></td>" +
             "<td>" + esc(x.result || "—") + "</td><td>" + (r.dryRun ? actionBadge(x.action) + (x.status ? ' <span class="bl-sub">' + esc(x.status) + "</span>" : "") : badge(x.status)) + "</td>" +
-            "<td>" + page(x) + "</td><td>" + chips(x.notes) + (x.fields && x.fields.length ? '<div class="bl-sub">sets: ' + esc(x.fields.join(", ")) + "</div>" : "") + "</td>" +
+            "<td>" + page(x) + "</td><td>" + (x.qrUrl ? link(x.qrUrl, "View QR") + (x.qrFileName ? '<div class="bl-sub">' + esc(x.qrFileName) + "</div>" : "") : '<span class="bl-muted">not made yet</span>') + "</td>" +
+            "<td>" + chips(x.notes) + (x.fields && x.fields.length ? '<div class="bl-sub">sets: ' + esc(x.fields.join(", ")) + "</div>" : "") + "</td>" +
             "<td>" + ranPicture(x) + "</td></tr>";
         }).join("") + "</tbody></table></div>" : "");
   }
@@ -3248,7 +3398,21 @@ var ACTIBlogger = (function (global) {
 
     "intake-check": function () { return intakeCheck(); },
     "intake-save": function () { return intakeSave(); },
+    "intake-download-preview": function () { state.intakeDownloadPreview = true; paint(); },
+    "intake-download-cancel": function () { state.intakeDownloadPreview = false; paint(); },
     "intake-download": function () { return downloadIntakeList(); },
+    "intake-row-edit": function (el) {
+      state.intakeEditRow = String(el.getAttribute("data-row") || "");
+      state.intakeEditValues[state.intakeEditRow] = {};
+      paint();
+    },
+    "intake-row-cancel": function (el) {
+      var row = String(el.getAttribute("data-row") || "");
+      state.intakeEditRow = "";
+      delete state.intakeEditValues[row];
+      paint();
+    },
+    "intake-row-save": function (el) { return intakeSaveRow(el.getAttribute("data-row")); },
     "intake-prepare-pages": function () {
       var scope = intakeBatchScope();
       if (!scope.program || !scope.batch) {
@@ -3256,11 +3420,30 @@ var ACTIBlogger = (function (global) {
         paint();
         return null;
       }
-      var count = intakeResultRows(state.intake || {}).length;
-      if (!ask("Prepare draft Blogger pages for " + count + " saved student(s) in " + scope.program + " · Batch " + scope.batch + "? Confirm this batch’s dates in BLOG DATES first; without a matching row, drafts use SETTINGS dates. Each page is made first, then its QR picture. Nothing is published.")) return null;
+      var stats = intakeBatchStats(scope);
+      var count = stats ? stats.withoutPage : intakeResultRows(state.intake || {}).length;
+      if (!ask("Prepare draft Blogger pages for the " + count + " remaining student(s) in " + scope.program + " · Batch " + scope.batch + " using the membership dates saved in BLOG DATES? Each page is made first, then its QR picture is saved to Drive. Nothing is published.")) return null;
       return runLoop("blogger_run", { prepare: true, publish: false, confirm: true, program: scope.program, batch: scope.batch }, "prepareIntakeRun", true, function (r) {
         var s = r.summary || {};
         return { text: (s.created || 0) + " draft Blogger page(s) made with dates and QR" + (s.errors ? ", " + s.errors + " error(s)" : "") + ".", error: s.errors > 0 };
+      });
+    },
+    "intake-save-dates": function (el) {
+      var row = Number(el.getAttribute("data-row"));
+      var since = val("blIntakeDateSince");
+      var validUntil = val("blIntakeDateUntil");
+      if (!row || !since) {
+        state.notice = { text: "Enter the batch’s SINCE date first.", error: true };
+        paint();
+        return null;
+      }
+      if (!ask("Save membership validity dates for this batch to BLOG DATES before making its Blogger pages?")) return null;
+      return call({ action: "save_dates", row: row, since: since, validUntil: validUntil }, { toast: "The batch dates were saved." }).then(function (res) {
+        if (!res) return null;
+        state.intakeDatesConfirmedRow = row;
+        state.intakeDateSince = since;
+        state.intakeDateUntil = validUntil;
+        return load(false);
       });
     },
     "intake-refresh": function () { return intakeLoad(); },
@@ -3379,6 +3562,15 @@ var ACTIBlogger = (function (global) {
   };
 
   var INPUTS = {
+    "intake-row": function (el) {
+      var source = el.getAttribute("data-source") || "preview";
+      var id = String(el.getAttribute("data-id") || "");
+      var field = String(el.getAttribute("data-field") || "");
+      if (!id || !field) return;
+      var bucket = source === "preview" ? state.intakeEdits : state.intakeEditValues;
+      bucket[id] = bucket[id] || {};
+      bucket[id][field] = String(el.value == null ? "" : el.value);
+    },
     "details-search": function (el) {
       state.search = String(el.value || "");
       repaint("blDetailsList", detailsTable());
@@ -3388,6 +3580,8 @@ var ACTIBlogger = (function (global) {
     },
     "intake-program": function (el) { state.intakeProgram = String(el.value || ""); },
     "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); },
+    "intake-date-since": function (el) { state.intakeDateSince = String(el.value || ""); state.intakeDatesConfirmedRow = 0; },
+    "intake-date-until": function (el) { state.intakeDateUntil = String(el.value || ""); state.intakeDatesConfirmedRow = 0; },
     /* A saved line comes alive again the moment its link is changed: the
        button goes back to Save, and the line says it will be written again.
        No repaint on the way, so the cursor stays where it is. */

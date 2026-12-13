@@ -9,6 +9,8 @@
 .bl-table td.bl-actions { white-space: nowrap; }
 .bl-table td.bl-actions .btn-sm { margin-right: 4px; }
 .bl-table td.bl-nowrap { white-space: nowrap; }
+.bl-intake-table { min-width: 2200px; }
+.bl-intake-cell { min-width: 120px; max-width: 220px; font-size: 0.7rem; }
 .bl-table code { font-size: 0.7rem; background: #f1f5f9; padding: 1px 4px; border-radius: 4px; }
 .bl-main { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .bl-sub { font-size: 0.64rem; color: var(--ink-dim); margin-top: 2px; overflow-wrap: anywhere; }

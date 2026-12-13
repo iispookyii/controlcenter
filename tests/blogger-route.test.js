@@ -680,6 +680,7 @@ test("saving a list creates the FOR POSTER (THIS WEEK) tab, writes the rows, and
   assert.equal(res.json.created, true);
   assert.equal(res.json.tab, TAB);
   assert.equal(res.json.saved, 3);
+  assert.deepEqual(res.json.students.map(s => s.savedRow), [2, 3, 4]);
   assert.equal(res.json.firstRow, 2);
   assert.equal(res.json.lastRow, 4);
   assert.deepEqual(sheet[TAB][0], intake.INTAKE_HEADERS);
@@ -724,7 +725,44 @@ test("saving a list creates the FOR POSTER (THIS WEEK) tab, writes the rows, and
   assert.deepEqual(view.json.rows.map(r => r.row), [4, 3, 2], "the newest rows first");
   assert.equal(view.json.rows[2].displayName, "MABELLE PRINCESS CASTRO");
   assert.equal(view.json.rows[2].addedBy, "actinst.admin@gmail.com");
+  assert.deepEqual(view.json.batches.map(b => [b.program, b.batch, b.total, b.withPage, b.withoutPage]), [
+    ["NCB", "153", 2, 0, 2], ["CBLP", "01", 1, 0, 1]
+  ]);
   assert.deepEqual(view.json.rows[0].warnings.filter(w => w.blocking).map(w => w.code), ["no_photo"]);
+});
+
+test("admin-edited poster preview fields are what the workbook saves", async () => {
+  const m = await signedIn();
+  const res = await post(m, {
+    action: "intake_save", file: upload(LIST),
+    edits: [{ line: 2, fields: { firstName: "Ada", middleName: "M", lastName: "Luna", address: "", photo: "https://drive.google.com/file/d/1EditedPictureFile123456/view" } }]
+  });
+  assert.equal(res.status, 200);
+  assert.equal(cell(TAB, "B2"), "Ada");
+  assert.equal(cell(TAB, "C2"), "M");
+  assert.equal(cell(TAB, "D2"), "Luna");
+  assert.equal(cell(TAB, "E2"), "Ada M Luna", "the full name follows edited name parts when it was not separately edited");
+  assert.equal(cell(TAB, "I2"), "", "an intentional blank does not get refilled from registration");
+  assert.equal(cell(TAB, "J2"), "https://drive.google.com/file/d/1EditedPictureFile123456/view");
+  assert.equal(res.json.students[0].displayName, "ADA M. LUNA");
+});
+
+test("saved poster-list details can be edited by an admin and are returned refreshed", async () => {
+  const m = await signedIn();
+  await post(m, { action: "intake_save", file: upload(LIST) });
+  const changed = await post(m, { action: "intake_update", rows: [{ row: 2, fields: { school: "Updated College", consent: "NO" } }] });
+  assert.equal(changed.status, 200);
+  assert.equal(cell(TAB, "H2"), "Updated College");
+  assert.equal(cell(TAB, "K2"), "NO");
+  const row = changed.json.rows.find(s => s.row === 2);
+  assert.equal(row.school, "Updated College");
+  assert.equal(row.consentYes, false);
+  assert.equal(row.publicHold, true);
+  assert.equal(row.needsAttention, false);
+  const invalid = await post(m, { action: "intake_update", rows: [{ row: 2, fields: { sourceEmail: "not-an-email" } }] });
+  assert.equal(invalid.status, 400);
+  assert.equal(cell(TAB, "A2"), "castro.mpe@gmail.com", "an invalid e-mail cannot break the saved row key");
+  assert.equal(lastLog()[2], "EDIT POSTER LIST");
 });
 
 test("EXAM DATE and WEEK of the list are saved in the columns the tab already has", async () => {
@@ -3072,6 +3110,8 @@ test("phase 3: pages are prepared as drafts before a result exists", async () =>
   const made = await prepare(m);
   assert.equal(made.status, 200);
   assert.equal(made.json.summary.created, 3);
+  assert.equal(made.json.results.length, 3);
+  assert.ok(made.json.results.every(r => /^https:\/\/drive\.google\.com\/file\/d\//.test(r.qrUrl)), "each prepared page returns a viewable Drive QR link");
   /* Three pages, all drafts, and every one of them waits for its number. */
   const drafts = preparedPages();
   assert.equal(drafts.length, 3);

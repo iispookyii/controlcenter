@@ -526,8 +526,12 @@ function displayName(student) {
 function describe(row, reg, duplicates, options) {
   const opts = options || {};
   const email = text(row.sourceEmail).toLowerCase();
+  const explicitFields = new Set(Array.isArray(row && row.__explicitFields) ? row.__explicitFields : []);
   const s = { ...row, sourceEmail: email };
-  for (const key of REG_KEYS) s[key] = text(row[key]) || (reg ? reg[key] : "");
+  for (const key of REG_KEYS) {
+    s[key] = explicitFields.has(key) ? text(row[key]) : (text(row[key]) || (reg ? reg[key] : ""));
+  }
+  delete s.__explicitFields;
   /* The picture of the list is the one the staff chose. When the list has
      none, or something that is not a Drive link, the picture the student
      uploaded in the registration form is used and the row says so. */
