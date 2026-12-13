@@ -148,8 +148,15 @@ function connect(req, res, url) {
   if (!key) return json(res, 404, { error: "Not found" });
   if (!same(url.searchParams.get("key"), key)) return json(res, 401, { error: "Unauthorized" });
 
-  const clientId = String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
-  const clientSecret = String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
+  /* The consent screen must name the client that will later exchange the code.
+     Blogger Automation may own a separate client (BLOGGER_OAUTH_*), and this
+     link is the one that mints ITS token, so use that client when it exists.
+     The shared GOOGLE_OAUTH_* values stay untouched for Student Concerns. */
+  const bloggerId = String(process.env.BLOGGER_OAUTH_CLIENT_ID || "").trim();
+  const bloggerSecret = String(process.env.BLOGGER_OAUTH_CLIENT_SECRET || "").trim();
+  const ownClient = bloggerId && bloggerSecret;
+  const clientId = ownClient ? bloggerId : String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
+  const clientSecret = ownClient ? bloggerSecret : String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
   if (!clientId || !clientSecret) {
     return json(res, 503, {
       error: "The Google OAuth client is not configured",
@@ -208,8 +215,9 @@ async function callback(req, res, url) {
     body: new URLSearchParams({
       grant_type: "authorization_code",
       code,
-      client_id: String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim(),
-      client_secret: String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim(),
+      /* Same client that produced the consent request — see connect(). */
+      client_id: String(process.env.BLOGGER_OAUTH_CLIENT_ID || process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim(),
+      client_secret: String(process.env.BLOGGER_OAUTH_CLIENT_SECRET || process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim(),
       redirect_uri: payload.r   // exactly the URI used in the consent request
     }).toString()
   });
@@ -231,14 +239,32 @@ async function callback(req, res, url) {
           <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code> again.</p>`);
   }
 
-  // Which mailbox consented? (gmail.send is enough for this lookup.)
+  // Which account consented? This page decides whether the right account
+  // authorized the app, so the answer must not be "unknown".
+  // Gmail's profile endpoint cannot answer it: gmail.send does not permit
+  // reading a mailbox, and gmail.send is exactly what this project asks for.
+  // Drive can — `auth/drive` is in the scope list, and about.get names the
+  // account behind the token.
   let who = "";
   try {
-    const me = await fetchJson(`${API_BASE}/gmail/v1/users/me/profile`, {
-      headers: { Authorization: `Bearer ${token.access_token}` }
-    });
-    if (me.ok) who = String(me.data.emailAddress || "");
+    const about = await fetchJson(
+      `${API_BASE}/drive/v3/about?fields=${encodeURIComponent("user(emailAddress,displayName)")}`,
+      { headers: { Authorization: `Bearer ${token.access_token}` } }
+    );
+    if (about.ok && about.data && about.data.user) {
+      who = String(about.data.user.emailAddress || "");
+    }
   } catch (_) { /* the token is still valid; the name is only a hint */ }
+  if (!who) {
+    // A token without auth/drive falls back to the mailbox lookup; it answers
+    // only when the token also carries a Gmail read scope.
+    try {
+      const me = await fetchJson(`${API_BASE}/gmail/v1/users/me/profile`, {
+        headers: { Authorization: `Bearer ${token.access_token}` }
+      });
+      if (me.ok) who = String(me.data.emailAddress || "");
+    } catch (_) { /* still only a hint */ }
+  }
 
   // What did Google actually grant? A token only carries the scopes that were
   // ticked on the consent screen; one that lacks `blogger` cannot edit pages.

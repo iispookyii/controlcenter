@@ -16,7 +16,8 @@ const ENV_KEYS = [
   "GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SERVICE_ACCOUNT_EMAIL", "GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY",
   "GOOGLE_SENDER_EMAIL", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET",
   "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_OAUTH_REDIRECT_URI", "CRON_SECRET", "CONCERNS_CRON_SECRET",
-  "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "CONCERNS_FROM_NAME", "CONCERNS_REPLY_TO"
+  "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "CONCERNS_FROM_NAME", "CONCERNS_REPLY_TO",
+  "BLOGGER_OAUTH_CLIENT_ID", "BLOGGER_OAUTH_CLIENT_SECRET", "BLOGGER_OAUTH_REFRESH_TOKEN"
 ];
 
 const SENDER = "management@actinst.com";
@@ -55,6 +56,7 @@ function googleDefault(req, entry) {
   }
   if (req.url === "/gmail/v1/users/me/messages/send") return { body: { id: "msg-1", threadId: "th-1" } };
   if (req.url === "/gmail/v1/users/me/profile") return { body: { emailAddress: SENDER } };
+  if (String(req.url).startsWith("/drive/v3/about")) return { body: { user: { emailAddress: SENDER, displayName: "ACTI Management" } } };
   return { status: 404, body: { error: { message: "not found" } } };
 }
 
@@ -519,9 +521,11 @@ test("callback: a rejected code reports Google's reason, without the code", asyn
 });
 
 test("callback: warns when another mailbox consented", async () => {
+  /* The account behind the token is read from Drive now (gmail.send cannot
+     read a mailbox), so that is where a wrong account must show up. */
   const { route } = load({ ...GOOGLE_ENV, CRON_SECRET: "s3cret" });
-  respond = (req, entry) => req.url === "/gmail/v1/users/me/profile"
-    ? { body: { emailAddress: "someone.else@actinst.com" } }
+  respond = (req, entry) => String(req.url).startsWith("/drive/v3/about")
+    ? { body: { user: { emailAddress: "someone.else@actinst.com" } } }
     : googleDefault(req, entry);
   const state = await stateFromConnect(route);
   const res = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}`);
@@ -538,6 +542,128 @@ test("the connect flow never writes secrets to the logs", async () => {
   });
   const secrets = [OAUTH.GOOGLE_OAUTH_CLIENT_SECRET, OAUTH.GOOGLE_OAUTH_REFRESH_TOKEN, "1//new-refresh", "fresh-access", "s3cret", "AUTH-CODE"];
   for (const line of lines) for (const value of secrets) assert.ok(!line.includes(value), `a log line leaked ${value}`);
+});
+
+test("callback: names the account from Drive, because gmail.send cannot read a mailbox", async () => {
+  /* The four-scope token cannot call /gmail/v1/users/me/profile: gmail.send
+     does not permit reading a mailbox. It CAN call drive's about endpoint,
+     because auth/drive is one of the four scopes. The token page must not say
+     "unknown" - it exists so the operator can see WHICH account consented. */
+  const { route } = load({ ...GOOGLE_ENV, CRON_SECRET: "s3cret" });
+  let profileAsked = false;
+  respond = (req, entry) => {
+    if (req.url === "/gmail/v1/users/me/profile") {
+      profileAsked = true;
+      return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
+    }
+    if (String(req.url).startsWith("/drive/v3/about")) {
+      return { body: { user: { emailAddress: SENDER, displayName: "ACTI Management" } } };
+    }
+    return googleDefault(req, entry);
+  };
+  const state = await stateFromConnect(route);
+  const res = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}`);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /Authorized account: <strong>management@actinst\.com<\/strong>/);
+  assert.ok(!res.body.includes("unknown"), "the page must not answer 'unknown' for the account it just authorized");
+  assert.equal(profileAsked, false, "Gmail's profile endpoint is not usable on a send-only token");
+});
+
+test("callback: falls back to the mailbox when Drive does not answer", async () => {
+  const { route } = load({ ...GOOGLE_ENV, CRON_SECRET: "s3cret" });
+  respond = (req, entry) => {
+    if (String(req.url).startsWith("/drive/v3/about")) {
+      return { status: 403, body: { error: { code: 403, message: "insufficient", errors: [{ reason: "insufficientPermissions" }] } } };
+    }
+    return googleDefault(req, entry);
+  };
+  const state = await stateFromConnect(route);
+  const res = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}`);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /Authorized account: <strong>management@actinst\.com<\/strong>/);
+});
+
+test("a Blogger-owned OAuth client does not disturb the shared Student Concerns client", async () => {
+  /* The whole point of BLOGGER_OAUTH_*: migrate Blogger Automation to another
+     Cloud project while the Concerns notices keep running on the old one. If
+     the two ever share state the change is worthless, so this pins the split:
+       - oauthClient() must keep returning the SHARED trio
+       - bloggerClient() must return the BLOGGER trio
+       - sendMail() (Concerns) must keep using the shared one
+  */
+  const { google } = load({
+    ...GOOGLE_ENV,
+    BLOGGER_OAUTH_CLIENT_ID: "blogger-client-id.apps.googleusercontent.com",
+    BLOGGER_OAUTH_CLIENT_SECRET: "blogger-secret",
+    BLOGGER_OAUTH_REFRESH_TOKEN: "1//blogger-refresh"
+  });
+  assert.equal(google.oauthClient().clientId, OAUTH.GOOGLE_OAUTH_CLIENT_ID, "Concerns keeps the shared id");
+  assert.equal(google.oauthClient().clientSecret, OAUTH.GOOGLE_OAUTH_CLIENT_SECRET);
+  assert.equal(google.oauthClient().refreshToken, OAUTH.GOOGLE_OAUTH_REFRESH_TOKEN);
+  assert.equal(google.bloggerClient().clientId, "blogger-client-id.apps.googleusercontent.com");
+  assert.equal(google.bloggerClient().refreshToken, "1//blogger-refresh");
+});
+
+test("without BLOGGER_OAUTH_* the Blogger client falls back to the shared one", async () => {
+  const { google } = load(GOOGLE_ENV);
+  assert.deepEqual(google.bloggerClient(), google.oauthClient());
+});
+
+test("a half-configured BLOGGER_OAUTH_* trio is ignored rather than half-used", async () => {
+  /* Two of three values is the dangerous shape: it looks configured but cannot
+     mint a token. blogClient() must fall back to the working shared client. */
+  const { google } = load({ ...GOOGLE_ENV, BLOGGER_OAUTH_CLIENT_ID: "only-an-id", BLOGGER_OAUTH_CLIENT_SECRET: "only-a-secret" });
+  assert.deepEqual(google.bloggerClient(), google.oauthClient());
+});
+
+test("the connect link mints the token through the Blogger client when it exists", async () => {
+  /* The consent screen names a client id, and the callback exchanges the code
+     with that same client. When Blogger owns one, the token it hands out must
+     belong to that client — otherwise the new token cannot be used by the
+     module it was minted for. */
+  const env = { ...GOOGLE_ENV, CRON_SECRET: "s3cret",
+    BLOGGER_OAUTH_CLIENT_ID: "blogger-client-id.apps.googleusercontent.com",
+    BLOGGER_OAUTH_CLIENT_SECRET: "blogger-secret",
+    BLOGGER_OAUTH_REFRESH_TOKEN: "1//blogger-refresh" };
+  const { route } = load(env);
+  const res = await get(route, "/api/google/connect?key=s3cret&dry=1");
+  assert.equal(res.statusCode, 200);
+  const authUrl = new URL(JSON.parse(res.body).authUrl);
+  assert.equal(authUrl.searchParams.get("client_id"), "blogger-client-id.apps.googleusercontent.com");
+  assert.equal(authUrl.searchParams.get("client_id") === OAUTH.GOOGLE_OAUTH_CLIENT_ID, false,
+    "the shared client must not be used for the Blogger token");
+});
+
+test("a broken Blogger client cannot stop a Student Concerns notice", async () => {
+  /* The migration's safety property, stated as a test. Blogger moves to a new
+     Cloud project; its refresh token is new and can be wrong, revoked or from
+     another client. None of that may reach the Concerns mailer, which keeps
+     sending through the old, working values. */
+  const env = { ...GOOGLE_ENV,
+    BLOGGER_OAUTH_CLIENT_ID: "blogger-client-id.apps.googleusercontent.com",
+    BLOGGER_OAUTH_CLIENT_SECRET: "blogger-secret",
+    BLOGGER_OAUTH_REFRESH_TOKEN: "1//blogger-refresh" };
+  const { mailer } = load(env);
+  respond = (req, entry) => {
+    // The Blogger trio is bogus: Google rejects it outright.
+    if (entry.form && entry.form.refresh_token === "1//blogger-refresh") {
+      return { status: 400, body: { error: "invalid_grant", error_description: "Token has been expired or revoked." } };
+    }
+    return googleDefault(req, entry);
+  };
+  const sent = await mailer.sendMail(MAIL);
+  assert.equal(sent.ok, true, "the Concerns notice must still go out");
+  const used = tokenCalls().find(c => c.form && c.form.grant_type === "refresh_token");
+  assert.equal(used.form.refresh_token, OAUTH.GOOGLE_OAUTH_REFRESH_TOKEN, "and through the shared token");
+  assert.equal(used.form.client_id, OAUTH.GOOGLE_OAUTH_CLIENT_ID, "never the Blogger client");
+});
+
+test("with no Blogger client of its own, the connect link uses the shared one", async () => {
+  const { route } = load({ ...GOOGLE_ENV, CRON_SECRET: "s3cret" });
+  const res = await get(route, "/api/google/connect?key=s3cret&dry=1");
+  assert.equal(res.statusCode, 200);
+  const authUrl = new URL(JSON.parse(res.body).authUrl);
+  assert.equal(authUrl.searchParams.get("client_id"), OAUTH.GOOGLE_OAUTH_CLIENT_ID);
 });
 
 test("other methods and paths are refused", async () => {
