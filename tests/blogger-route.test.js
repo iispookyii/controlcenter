@@ -3354,3 +3354,35 @@ test("phase 2: a tab with rows offers exactly those, and nothing from the exam-l
   assert.deepEqual(res.json.programs, ["NCB"], "the tab decides when it has rows");
   assert.equal(res.json.empty, false);
 });
+
+test("phase 2: a link saves the list and its results in one press, on an empty tab", async () => {
+  /* No Phase 1 first: an empty tab and a link that carries the names and the
+     results. The save writes the students and then the results onto them, in
+     one press, so the screens are usable without a detour. */
+  const m = await signedIn();
+  sheet[TAB] = [["SOURCE EMAIL", "FIRST NAME", "LAST NAME", "FULL NAME", "PROGRAM", "BATCH"]];
+  linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
+    ["1", "Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "26CP10D00300", "0.88", "PASSED"],
+    ["2", "Abo, Khatrisse Joy U.", "Abo", "Khatrisse Joy U.", "abo.khatrisse@gmail.com", "26CP10D00301", "0.90", "PASSED"]];
+  linkedBook["FAILED"] = [["No.", "Name", "Last name", "First name", "Email address", "GRADE", "REMARKS"],
+    ["1", "Puno, Joshua Joseph", "Puno", "Joshua Joseph", "joshuajosephpuno@gmail.com", "0.65", "FAILED"]];
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const res = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10" });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.seeded.saved, 3, "the three names of the link were written to the tab first");
+  assert.equal(res.json.saved, 3, JSON.stringify({seeded:res.json.seeded, unmatched:res.json.unmatched}));
+  assert.equal(res.json.passed, 2);
+  assert.equal(res.json.failed, 1);
+});
+
+test("phase 2: a link does not duplicate a list that is already saved", async () => {
+  const m = await withTab();
+  const before = (sheet[TAB] || []).length;
+  linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
+    ["1", "Mabelle Princess Castro", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "26CP10D00300", "0.88", "PASSED"]];
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const res = await post(m, { action: "results_link_save", link, mode: "passers", program: "NCB", batch: "153" });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.seeded, null, "a tab that has students is not seeded again");
+  assert.equal((sheet[TAB] || []).length, before, "no row was added");
+});
