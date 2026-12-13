@@ -604,13 +604,17 @@ function sanitizeText(value, max) {
 
 /* What the page shows as FINAL GRADE.
      0.85 -> "85.00%"   85 -> "85.00%"   "85%" -> "85%"   "Passed" -> "Passed" */
-function formatGrade(value) {
+/* "24" out of "Grade/25.00" is 96%, not 24%. A grade without a scale is a
+   grade out of 100, as it always was. */
+function formatGrade(value, scale) {
   if (value === null || value === undefined) return "";
   const raw = text(value);
   if (!raw) return "";
   if (/%$/.test(raw)) return raw;
   const n = Number(raw.replace(/,/g, ""));
   if (!Number.isFinite(n)) return raw;
+  const outOf = Number(scale) > 0 ? Number(scale) : 100;
+  if (outOf !== 100) return ((n / outOf) * 100).toFixed(2) + "%";
   if (n >= 0 && n <= 1) return (n * 100).toFixed(2) + "%";
   if (n > 1 && n <= 100) return n.toFixed(2) + "%";
   return raw;

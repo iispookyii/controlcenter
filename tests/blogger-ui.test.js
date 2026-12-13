@@ -1379,7 +1379,9 @@ test("New Batch step 2: saving from the link asks first and saves with the chose
   t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
   t.click({ "data-act": "results-link-save" });
   await settle();
-  assert.match(t.confirms[0], /^Save the results behind that link to the /);
+  assert.match(t.confirms[0], /^Save the results behind that link to the rows of the students in the workbook\?$/);
+  /* The list of a new batch (FOR POSTER) is never named in Phase 2. */
+  assert.doesNotMatch(t.confirms[0], /FOR POSTER/);
   assert.deepEqual(t.calls[0], {
     action: "results_link_save", link: "https://docs.google.com/spreadsheets/d/abc/edit",
     program: "", batch: "", mode: "passers"

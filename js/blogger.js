@@ -1679,8 +1679,12 @@ var ACTIBlogger = (function (global) {
         paint();
         return null;
       }
-      var tab = (state.data && state.data.intakeTab) || "FOR POSTER (THIS WEEK)";
-      if (!ask("Save the results behind that link to the " + tab + " tab of the workbook?")) return null;
+      /* The results are written into the rows of the tab that already hold the
+         students (Phase 1 made them): the RESULT, the GRADE and the certificate
+         number. This is not the list of a new batch, so its name is not read
+         out here: the server knows which tab holds the students and says so in
+         its own answer. */
+      if (!ask("Save the results behind that link to the rows of the students in the workbook?")) return null;
       return call({ action: "results_link_save", link: state.resultsLink, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode },
         { into: "results", toast: "The results were saved from the link." }).then(afterIntake);
     },

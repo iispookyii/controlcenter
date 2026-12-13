@@ -510,7 +510,10 @@ const RESULT_FIELDS = [
   { key: "middleName", header: "MIDDLE NAME", match: ["MIDDLENAME", "MIDDLE", "MIDDLEINITIAL"] },
   { key: "lastName", header: "LAST NAME", match: ["LASTNAME", "LAST", "SURNAME", "FAMILYNAME"] },
   { key: "fullName", header: "FULL NAME", match: ["FULLNAME", "NAME", "COMPLETENAME", "STUDENTNAME"] },
-  { key: "grade", header: "GRADE", match: ["GRADE", "FINALGRADE", "SCORE", "PERCENTAGE", "RATING", "OVERALLGRADE", "AVERAGE"] },
+  /* "Grade/25.00" and "Score /50" are the headers of a quiz exported from a
+     form: the grade is out of its own scale, not out of 100. Both are read as
+     a grade, and the number after the slash is the scale. */
+  { key: "grade", header: "GRADE", match: ["GRADE", "FINALGRADE", "SCORE", "PERCENTAGE", "RATING", "OVERALLGRADE", "AVERAGE", "TOTALSCORE", "RAWSCORE"] },
   { key: "result", header: "RESULT", match: ["RESULT", "STATUS", "PASSED", "PASSFAIL", "OUTCOME"] },
   { key: "examDate", header: "EXAM DATE", match: ["EXAMDATE", "DATEOFEXAM", "EXAMINATIONDATE", "DATE"] },
   { key: "program", header: "PROGRAM", match: ["PROGRAM", "PROGRAMS", "CERTIFICATIONPROGRAM", "CERTIFICATIONPROGRAMS"] },
@@ -538,9 +541,17 @@ function resultsFromRows(rows) {
   if (headerAt < 0) return { headers: [], fields: {}, rows: [] };
   const headers = (table[headerAt] || []).map(text);
   const fields = {};
+  /* The scale of a column called "Grade/25.00": the grade is out of 25, not
+     out of 100. A header without a slash has no scale. */
+  const scales = {};
   headers.forEach((header, index) => {
-    const key = RESULT_MATCH.get(norm(header));
-    if (key && fields[key] === undefined) fields[key] = index;
+    const bare = norm(String(header).replace(/\s*[\/]\s*\d+(\.\d+)?\s*$/, ""));
+    const key = RESULT_MATCH.get(bare) || RESULT_MATCH.get(norm(header));
+    if (key && fields[key] === undefined) {
+      fields[key] = index;
+      const scale = /[\/]\s*(\d+(?:\.\d+)?)\s*$/.exec(String(header));
+      if (key === "grade" && scale && Number(scale[1]) > 0) scales.grade = Number(scale[1]);
+    }
   });
   const out = [];
   for (let i = headerAt + 1; i < table.length; i++) {
@@ -554,9 +565,12 @@ function resultsFromRows(rows) {
       if (value) any = true;
     }
     if (!student.fullName) student.fullName = fullNameOf(student);
+    /* "24 out of 25" is 96%, not 24%. The scale is kept on the row, so the
+       check and the save read the same grade the same way. */
+    if (scales.grade) student.gradeScale = scales.grade;
     if (any) out.push(student);
   }
-  return { headers, fields, rows: out };
+  return { headers, fields, scales, rows: out };
 }
 
 /* What the file says about the exam -> "PASSED" | "FAILED" | "" */
@@ -570,19 +584,22 @@ function normalizeResult(value) {
 
 /* A grade -> "PASSED" | "FAILED" | "". "88", "88%" and "0.88" are the same
    grade; a grade that is not a number says nothing. */
-function resultFromGrade(value, passing) {
+function resultFromGrade(value, passing, scale) {
   const raw = text(value).replace(/[%,\s]/g, "");
   if (!raw) return "";
   const number = Number(raw);
   if (!Number.isFinite(number)) return "";
   const limit = Number(passing) > 0 ? Number(passing) : PASSING_GRADE;
-  const percent = number > 0 && number <= 1 ? number * 100 : number;
+  const outOf = Number(scale) > 0 ? Number(scale) : 100;
+  /* A grade is turned into a percentage first: 24 out of 25 is 96%, and "88"
+     out of nothing is still 88%. */
+  const percent = number > 0 && number <= 1 && outOf === 100 ? number * 100 : (number / outOf) * 100;
   return percent >= limit ? "PASSED" : "FAILED";
 }
 
 /* What the file says about one row: "PASSED", "FAILED" or "". */
 function resultOf(row, passing) {
-  return normalizeResult(row && row.result) || resultFromGrade(row && row.grade, passing);
+  return normalizeResult(row && row.result) || resultFromGrade(row && row.grade, passing, row && row.gradeScale);
 }
 
 /* The ways a name may be written in the file. */
@@ -621,7 +638,7 @@ function matchResults(resultRows, intakeRows, options) {
     }
     candidates = candidates.filter(c => agree(r.program, c.program) && agree(r.batch, c.batch));
     const entry = {
-      line: r.line, email, fullName: text(r.fullName), grade: text(r.grade), examDate: text(r.examDate),
+      line: r.line, email, fullName: text(r.fullName), grade: text(r.grade), gradeScale: r.gradeScale || 0, examDate: text(r.examDate),
       program: text(r.program), batch: text(r.batch),
       /* The name of the file as well as the name of the tab, so the certificate
          list can show where the two disagree. */
