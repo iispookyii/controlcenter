@@ -954,13 +954,9 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseFoot() {
-    if (state.phase === 3) return phaseThreeFoot();
-    var prev = PHASES[state.phase - 2];
-    var next = PHASES[state.phase];
-    return '<div class="bl-phase-foot">' +
-      (prev ? '<button class="btn-sm" data-act="phase" data-phase="' + prev.n + '"' + disabled() + ">← Back: " + esc(prev.label) + "</button>" : "<span></span>") +
-      (next ? '<button class="btn-sm teal" data-act="phase" data-phase="' + next.n + '"' + disabled() + ">Next: " + esc(next.label) + " →</button>" : "<span></span>") +
-      "</div>";
+    /* Keep the guided footer controls with the sequential Update Blogger flow.
+       Other phases remain reachable from the top phase bar. */
+    return state.phase === 3 ? phaseThreeFoot() : "";
   }
 
   /* Moving from one step to the next sends nothing and writes nothing. */

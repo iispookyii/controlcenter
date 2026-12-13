@@ -1139,7 +1139,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(html, /Confirm dates, then create pages/);
   assert.match(CSS, /\.bl-phase-foot \.btn-sm\s*\{[^}]*min-height:\s*27px/s);
   assert.match(CSS, /\.bl-phase-guide\s*\{[^}]*position:\s*sticky;[^}]*top:\s*52px;/s);
-  assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next: Results →</);
+  assert.doesNotMatch(html, /class="bl-phase-foot"/, "Phase 1 uses the phase bar, not a footer Next button");
   assert.doesNotMatch(html, /← 0\./);
   assert.match(html, /Upload the list of students/);
   assert.match(html, /Generate for poster list/);
@@ -1160,8 +1160,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.doesNotMatch(t.root.innerHTML, /Save from the link/);
   assert.doesNotMatch(t.root.innerHTML, /type="file"/, "phase 2 has nothing to upload");
   assert.doesNotMatch(t.root.innerHTML, /Upload the list of students/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← Back: Poster list \+ pages/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next: Update Blogger →/);
+  assert.doesNotMatch(t.root.innerHTML, /class="bl-phase-foot"/, "Phase 2 uses the phase bar, not footer Back/Next controls");
 
   await phase(t, 3);
   /* Step 3 opens by reading its own two answers: what is left to write, and
@@ -1210,6 +1209,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.deepEqual(t.calls.map(c => c.action), ["blogger_details", "posters_blanks", "blogger_no_pages", "blogger_preview", "certificates_scopes"],
     "moving to step 4 asks the tab only");
   const four = t.root.innerHTML;
+  assert.doesNotMatch(four, /class="bl-phase-foot"/, "Phase 4 also uses the top phase bar without footer navigation");
   assert.match(four, /Certificate and membership ID/);
   assert.match(four, /Check the batch and certificate numbers/);
   assert.match(four, /Download the certificate list/);
