@@ -19,6 +19,7 @@ records what was done, in order, so the state is never guessed at.
 | # | Step | Gate |
 |---|---|---|
 | 6 | Deploy a preview from `arena/3a20140f-controlcenter` so the preview carries the new values | none — no production effect |
+| 6a | Register the branch alias callback in the new client (`...-git-arena-3a20140f-controlcenter-iispookyii.vercel.app/api/google/callback`), because `redirectUri()` derives the host when `GOOGLE_OAUTH_REDIRECT_URI` is unset. Never point that variable at production: the browser would land on the old client and mint a token bound to it | none |
 | 7 | Consent at `<preview>/api/google/connect?key=<CRON_SECRET>` as `management@actinst.com`, all four scopes | none |
 | 8 | Copy the refresh token from the one-time page | none |
 | 9 | Replace **all three** production values in one edit, then **one** redeploy | **owner approval** — this is the only step that changes production |
