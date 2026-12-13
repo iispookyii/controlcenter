@@ -658,7 +658,13 @@ function nameParts(student) {
 function properCase(value) {
   const raw = text(value);
   if (!raw) return "";
-  if (!/^[A-Z\s.'-]+$/.test(raw) && !/^[a-z\s.'-]+$/.test(raw)) return raw;
+  /* A name that is already mixed case was written that way on purpose: "Ma.",
+     "McArthur", "dela Cruz" are kept. A name that is all capitals (Ñ
+     included) or all small letters is rewritten. */
+  const letters = raw.match(/\p{L}/gu) || [];
+  const allUpper = letters.length > 0 && letters.every(ch => ch === ch.toUpperCase());
+  const allLower = letters.length > 0 && letters.every(ch => ch === ch.toLowerCase());
+  if (!allUpper && !allLower) return raw;
   return raw.toLowerCase().replace(/(^|[\s.'-])(\p{L})/gu, (all, before, ch) => before + ch.toUpperCase());
 }
 

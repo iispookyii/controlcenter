@@ -351,3 +351,39 @@ test("the result of a row of the results file: the word, or the grade against th
   assert.equal(intake.firstNameOf({ firstName: "Mabelle Princess" }), "Mabelle Princess");
   assert.equal(intake.firstNameOf({ fullName: "Juan Dela Cruz" }), "Juan");
 });
+
+/* ---------- phase 4: the two names a certificate and an ID carry ---------- */
+
+test("a certificate name is proper case with the middle initial, and an accent is not lost", () => {
+  /* The two names of the pictures the staff sent: the certificate in proper
+     case, the ID in capitals with the whole middle name. */
+  assert.equal(intake.certificateName({ firstName: "KHATRISSE JOY", middleName: "UNTALAN", lastName: "ABO" }), "Khatrisse Joy U. Abo");
+  assert.equal(intake.certificateName({ firstName: "NIÑA KEITH", middleName: "VILLANUEVA", lastName: "DIMAYUGA" }), "Niña Keith V. Dimayuga");
+  assert.equal(intake.certificateName({ firstName: "Ma. Santina", middleName: "MALAYAS", lastName: "ABRAHAM" }), "Ma. Santina M. Abraham");
+  assert.equal(intake.certificateName({ firstName: "FADLIA", middleName: "N/A", lastName: "ZACARIA" }), "Fadlia Zacaria");
+  assert.equal(intake.membershipName({ firstName: "KHATRISSE JOY", middleName: "UNTALAN", lastName: "ABO" }), "KHATRISSE JOY UNTALAN ABO");
+  assert.equal(intake.membershipName({ firstName: "FADLIA", middleName: "N/A", lastName: "ZACARIA" }), "FADLIA ZACARIA");
+});
+
+test("proper case rewrites a name that is all capitals or all small letters and leaves the rest alone", () => {
+  assert.equal(intake.properCase("JUAN DELA CRUZ"), "Juan Dela Cruz");
+  assert.equal(intake.properCase("juan dela cruz"), "Juan Dela Cruz");
+  assert.equal(intake.properCase("Ma. Santina"), "Ma. Santina", "a mixed case name was written that way on purpose");
+  assert.equal(intake.properCase("dela Cruz"), "dela Cruz");
+  assert.equal(intake.properCase("McArthur"), "McArthur");
+  assert.equal(intake.properCase("U."), "U.");
+  assert.equal(intake.properCase(""), "");
+});
+
+test("a difference between the registration and the file is named, not corrected", () => {
+  const reg = { firstName: "Khatrisse Joy", middleName: "UNTALAN", lastName: "Abo" };
+  assert.deepEqual(intake.nameDiscrepancy(reg, { firstName: "Khatrisse Joy", middleName: "UNTALAN", lastName: "Abo" }), []);
+  assert.deepEqual(intake.nameDiscrepancy(reg, { firstName: "Khatrisse Joy", middleName: "U.", lastName: "Abo" }), [],
+    "an initial agrees with the whole middle name");
+  const wrong = intake.nameDiscrepancy(reg, { firstName: "Khatrisse Joy", middleName: "U.", lastName: "Abbo" });
+  assert.equal(wrong.length, 1);
+  assert.match(wrong[0], /last name: registration "Abo", result file "Abbo"/);
+  const badMiddle = intake.nameDiscrepancy(reg, { firstName: "Khatrisse Joy", middleName: "MALAYAS", lastName: "Abo" });
+  assert.match(badMiddle[0], /middle name/);
+  assert.deepEqual(intake.nameDiscrepancy(reg, {}), [], "a file that names nobody has nothing to disagree about");
+});
