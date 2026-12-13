@@ -3415,8 +3415,12 @@ async function connectionCheck() {
    reported next to the row: nothing is corrected silently. */
 async function certificatesPlan(body) {
   const tab = await ensureIntakeTab(0);
+  /* "Passed" is read from the result, or from the grade when the file carried
+     only a grade — the same reading as the poster scan and the pages. Reading
+     the RESULT column alone left a passer out of the two lists (and off the
+     certificate) because her result was saved as a number. */
   const inScope = scopeRows(tab.rows, body)
-    .filter(r => String(r.result || "").toUpperCase() === "PASSED");
+    .filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
   const rows = [];
   const discrepancies = [];
   const missing = [];
