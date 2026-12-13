@@ -388,8 +388,11 @@ async function driveMakePublic(fileId) {
   });
 }
 
-async function driveDownload(fileId) {
-  const token = await getAccessToken([SCOPES.drive]);
+/* The file is read as the connected account when one is given, so a file that
+   only management@actinst.com can open is readable. Without it the service
+   account is used, which is what Student Concerns has always done. */
+async function driveDownload(fileId, client) {
+  const token = client ? await getUserAccessToken(false, client) : await getAccessToken([SCOPES.drive]);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
