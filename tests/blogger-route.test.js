@@ -3117,3 +3117,17 @@ test("step 3: saving a poster does not write the page — the Blogger run does, 
   assert.equal(ran.status, 200);
   assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1CastroPoster00000000000=w400");
 });
+
+/* ---------- phase 4: the two lists ---------- */
+
+test("phase 4: a result saved as a grade alone still makes the two lists", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* The results file has a GRADE column and no RESULT column: the tab keeps
+     the grade, and the word PASSED is never written. A passer is a passer. */
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  const check = await post(m, { action: "certificates_check", program: "NCB", batch: "153" });
+  assert.equal(check.status, 200);
+  assert.deepEqual(check.json.rows.map(r => r.certNumber).sort(), ["26CP10D00300", "26CP10D00301"],
+    "both passers are in the list, though neither row says the word PASSED");
+  assert.equal(check.json.withNumber, 2);
+});
