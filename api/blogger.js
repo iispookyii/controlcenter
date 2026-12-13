@@ -3798,12 +3798,25 @@ async function resultsLinkCheck(body) {
      said PASSED (0) next to "27 with a cert number". The match travels beside
      the list, in its own words. */
   const wanted = await guessScope(source.rows, source.name, body);
-  const passers = source.rows
-    .filter(r => intake.resultOf(r, passing) === "PASSED")
-    .map(r => ({ line: r.line, email: r.sourceEmail, fullName: r.fullName, program: lib.text(r.program), batch: lib.text(r.batch), grade: lib.text(r.grade), certNumber: lib.text(r.certNumber) }));
-  const failures = source.rows
-    .filter(r => intake.resultOf(r, passing) === "FAILED")
-    .map(r => ({ line: r.line, email: r.sourceEmail, fullName: r.fullName, program: lib.text(r.program), batch: lib.text(r.batch), grade: lib.text(r.grade), certNumber: lib.text(r.certNumber) }));
+  /* A workbook whose tab names the batch ("CBLP BATCH 10") is read as well:
+     the name of the tab is the scope, written in the file itself. */
+  const tabScope = await guessScope([], (source.linked.sheet && source.linked.sheet.picked) || "", wanted);
+  if (!wanted.program && tabScope.program) wanted.program = tabScope.program;
+  if (!wanted.batch && tabScope.batch) wanted.batch = tabScope.batch;
+  /* The grade is the one the tab will keep: a grade out of its own scale
+     ("Grade/25.00") becomes a percentage, 0.7683 becomes 76.83%, and a grade
+     that is already written ("88%") is left exactly as it is. The program and
+     the batch of the link are filled in from the batch it belongs to when the
+     rows do not repeat them — the FAILED tab of a workbook carries neither. */
+  const rowOf = (r) => ({
+    line: r.line, email: r.sourceEmail, fullName: r.fullName,
+    program: lib.text(r.program) || wanted.program,
+    batch: lib.text(r.batch) || wanted.batch,
+    grade: lib.formatGrade(r.grade, r.gradeScale) || lib.text(r.grade),
+    certNumber: lib.text(r.certNumber)
+  });
+  const passers = source.rows.filter(r => intake.resultOf(r, passing) === "PASSED").map(rowOf);
+  const failures = source.rows.filter(r => intake.resultOf(r, passing) === "FAILED").map(rowOf);
   return {
     ...resultsAnswer(plan, true, 0),
     /* The numbers are the link's, not the tab's: a chip that says "0 passed"
@@ -3827,8 +3840,8 @@ async function resultsLinkCheck(body) {
        uploaded file gives, so "not in the tab" is known before any save. */
     withNumber: source.rows.filter(r => r.certNumber).length,
     rows: source.rows.map(r => ({
-      line: r.line, email: r.sourceEmail, fullName: r.fullName,
-      result: intake.resultOf(r, passing), grade: r.grade, certNumber: r.certNumber
+      ...rowOf(r),
+      result: intake.resultOf(r, passing)
     }))
   };
 }
