@@ -3166,9 +3166,16 @@ async function readLinkedSheet(link) {
   const fileId = /\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(raw) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(raw);
   const id = fileId ? fileId[1] : "";
   if (!id) throw lib.fail("bad_link", "That does not look like a Google Sheets or Google Drive link. Open the file, press Share, copy the link, and paste it here.", 400);
+  /* The file is read as the connected account, because the file belongs to it:
+     the workbook of this institute is owned by management@actinst.com, and the
+     service account has no business in a file nobody shared with it. */
   let buffer;
-  try { buffer = await google.driveDownload(id); }
-  catch (e) { throw lib.fail("link_unreadable", `The file behind that link could not be read: ${shortSaid(e)}. Make sure the link is set to “Anyone with the link can view”.`, 400); }
+  try { buffer = await google.driveDownload(id, google.bloggerClient()); }
+  catch (e) {
+    throw lib.fail("link_unreadable",
+      `The file behind that link could not be read as management@actinst.com: ${shortSaid(e)}. ` +
+      "If the file is not shared with that account, open it and press Share to give it access.", 400);
+  }
   let parsed;
   try { parsed = intake.readList({ name: "linked", base64: buffer.toString("base64") }); }
   catch (e) { throw lib.fail("bad_file", `The file behind that link could not be read: ${e.message}`, 400); }

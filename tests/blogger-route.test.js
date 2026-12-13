@@ -345,6 +345,21 @@ function drive(req, entry, url, pathname) {
     file.permissions.push({ type: "anyone", role: "reader" });
     return { body: { id: "perm-1" } };
   }
+  /* The bytes of a file: what readLinkedSheet downloads. */
+  if (rest[0] === "files" && rest.length === 2 && url.searchParams.get("alt") === "media") {
+    const file = driveFiles.find(f => f.id === rest[1]);
+    if (!file) return { status: 404, body: { error: { code: 404, message: "File not found." } } };
+    /* Only an account the file was shared with may read it. This is the whole
+       point of reading as management@actinst.com. */
+    /* Only the owner and an account the file was shared with may read it,
+       whichever token is used. That is what makes reading as the connected
+       account a real guarantee, not a formality. */
+    const shared = (file.permissions || []).length > 0;
+    if (file.owner !== "management@actinst.com" && !shared) {
+      return { status: 403, body: { error: { code: 403, message: "The user has not granted the app read access to the file." } } };
+    }
+    return { raw: file.bytesBuffer || Buffer.from(file.csv || "", "utf8") };
+  }
   if (rest[0] === "files" && rest.length === 2) {
     const file = driveFiles.find(f => f.id === rest[1]) || driveFolders.find(f => f.id === rest[1]);
     if (!file) return { status: 404, body: { error: { code: 404, message: "File not found." } } };
@@ -480,6 +495,11 @@ before(async () => {
       let reply;
       try { reply = respond(req, entry); }
       catch (e) { reply = { status: 500, body: { error: { message: String(e && e.message || e) } } }; }
+      /* A download answers with bytes, not with JSON. */
+      if (reply.raw) {
+        res.writeHead(reply.status || 200, { "Content-Type": "application/octet-stream" });
+        return res.end(reply.raw);
+      }
       res.writeHead(reply.status || 200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(reply.body === undefined ? {} : reply.body));
     });
@@ -2631,4 +2651,36 @@ test("phase 4: the program and batch combinations come from the tab, with how ma
   const res = await post(m, { action: "certificates_scopes" });
   assert.equal(res.status, 200);
   assert.deepEqual(res.json.scopes, [{ program: "NCB", batch: "153", total: 3, passed: 2, withNumber: 2 }]);
+});
+
+test("phase 4: a file link is read as management@actinst.com, not as the service account", async () => {
+  const m = await withTab();
+  /* An .xlsx in Drive that only the connected account can open. The service
+     account has no business in a file nobody shared with it. */
+  const csv = "CERT. NO.,EMAIL,FIRST NAME,MIDDLE NAME,LAST NAME,RESULT\r\n" +
+    "26CP10D00300,castro.mpe@gmail.com,Mabelle Princess,,Castro,PASSED\r\n";
+  driveFiles.push({
+    id: "1ResultsFile000000000000000", name: "results.xlsx", folder: "1Elsewhere0000000000000000",
+    owner: "management@actinst.com", bytesBuffer: Buffer.from(csv, "utf8"), permissions: []
+  });
+  const res = await post(m, { action: "results_link_check", link: "https://drive.google.com/file/d/1ResultsFile000000000000000/view" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.total, 1);
+  assert.equal(res.json.withNumber, 1);
+  const download = calls.find(c => c.url.includes("alt=media"));
+  assert.ok(download, "the file was downloaded");
+  assert.equal(download.auth, "Bearer user-token", "as the connected account, which owns the file");
+});
+
+test("phase 4: a file nobody shared is refused with what to do, not read with another identity", async () => {
+  const m = await withTab();
+  driveFiles.push({
+    id: "1PrivateFile0000000000000000", name: "private.xlsx", folder: "1Elsewhere0000000000000000",
+    owner: "somebody@else.com", bytesBuffer: Buffer.from("a,b\n1,2\n", "utf8"), permissions: []
+  });
+  const res = await post(m, { action: "results_link_check", link: "https://drive.google.com/file/d/1PrivateFile0000000000000000/view" });
+  assert.equal(res.status, 400);
+  assert.equal(res.json.code, "link_unreadable");
+  assert.match(res.json.error, /management@actinst\.com/);
+  assert.match(res.json.error, /Share/);
 });
