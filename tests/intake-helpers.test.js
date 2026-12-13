@@ -470,13 +470,16 @@ test("a workbook with no PASSED tab is read from the tab whose header is a resul
   assert.equal(resultsFromRows(read.rows).rows.length, 1);
 });
 
-test("a tab called RANK or RESULTS is read too, and a CSV has no tabs at all", () => {
+test("RANK is an order, not a result: it is not read, and a CSV has no tabs at all", () => {
   const book = require(path.join(ROOT, "api/_xlsx.js"));
   const rank = book.writeXlsx([
     { title: "QUIZ 1", rows: [["Name", "Grade/25.00"], ["A,B", "24"]] },
     { title: "RANK", rows: [["Name", "Email address", "GRADE"], ["A,B", "a@x.com", "88"]] }
   ]);
-  assert.equal(results(readBrand(rank)).picked, "RANK");
+  /* RANK holds the order of the students, not their result. Reading it as a
+     result would send a FAILED student a pass, or no mail at all. */
+  assert.equal(results(readBrand(rank)).picked, "", "RANK is not read");
+  assert.equal(results(readBrand(rank)).sheetName, "QUIZ 1");
   const csv = results({ filename: "results.csv", base64: Buffer.from("Name,Email address,GRADE\nA,B,a@x.com,88\n").toString("base64") });
   assert.equal(csv.kind, "csv");
   assert.deepEqual(csv.sheets, [], "a CSV has no tabs");
@@ -491,4 +494,38 @@ test("the tab of the workbook is reported, so the screen can name it", () => {
   ]);
   const report = intake.sheetReport(results(readBrand(file)));
   assert.deepEqual(report, { sheets: ["QUIZ 1", "PASSED"], sheet: "PASSED", picked: "PASSED" });
+});
+
+test("PASSED and FAILED are read together, and the columns of the two are matched by name", () => {
+  /* The two tabs of the institute, with their columns in different places:
+     PASSED has CERT. NO. before GRADE, FAILED has GRADE before REMARKS. */
+  const book = require(path.join(ROOT, "api/_xlsx.js"));
+  const file = book.writeXlsx([
+    { title: "QUIZ 1", rows: [["Name", "Grade/25.00"], ["Abo,K.", "24"]] },
+    { title: "PASSED", rows: [
+      ["No.", "Name", "Last name", "First name", "Email address", "", "", "", "", "", "", "", "", "", "", "CERT. NO.", "GRADE", "REMARKS"],
+      ["1", "Abo,Khatrisse Joy U.", "Abo", "Khatrisse Joy U.", "khatrisse26@gmail.com", "", "", "", "", "", "", "", "", "", "", "26CP10D00300", "0.7683", "PASSED"]
+    ] },
+    { title: "RANK", rows: [["No.", "Name", "Email address"], ["1", "Abo,Khatrisse Joy U.", "khatrisse26@gmail.com"]] },
+    { title: "FAILED", rows: [
+      ["No.", "Name", "Last name", "First name", "Email address", "", "", "", "", "", "", "", "", "", "", "GRADE", "REMARKS"],
+      ["1", "PAGGAO,BERNARDINA V.", "PAGGAO", "BERNARDINA V.", "bernardinapaggao28@gmail.com", "", "", "", "", "", "", "", "", "", "", "0.1566", "FAILED"]
+    ] }
+  ]);
+  const read = results(readBrand(file));
+  assert.equal(read.picked, "PASSED + FAILED", "both tabs are read");
+  assert.deepEqual(read.sheets, ["QUIZ 1", "PASSED", "RANK", "FAILED"]);
+  const list = resultsFromRows(read.rows);
+  assert.equal(list.rows.length, 2, "the passer and the failure, and nobody else");
+  const passer = list.rows.find(r => r.sourceEmail === "khatrisse26@gmail.com");
+  const failure = list.rows.find(r => r.sourceEmail === "bernardinapaggao28@gmail.com");
+  /* The grade of FAILED is mapped into the GRADE column of PASSED, not into a
+     column of its own: the real grade, not the word FAILED. */
+  assert.equal(passer.grade, "0.7683");
+  assert.equal(passer.certNumber, "26CP10D00300");
+  assert.equal(passer.result, "PASSED");
+  assert.equal(failure.grade, "0.1566");
+  assert.equal(failure.result, "FAILED");
+  assert.equal(resultOf(passer), "PASSED");
+  assert.equal(resultOf(failure), "FAILED");
 });

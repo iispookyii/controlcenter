@@ -2493,7 +2493,11 @@ test("phase 4: a certificate list carries the registration name in proper case a
   const m = await withTab();
   const saved = await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
   assert.equal(saved.status, 200);
-  assert.equal(saved.json.saved, 2, "only the two passers");
+  /* The file answers for three students: two passers and one failure. All
+     three are written — a failure that is not written never gets its e-mail
+     (the failures have their own tab, FAILED) — and the certificate list
+     still carries the two passers alone. */
+  assert.equal(saved.json.saved, 3, "the passers and the failure the file names");
 
   const check = await post(m, { action: "certificates_check" });
   assert.equal(check.status, 200);
