@@ -173,3 +173,17 @@
   text-transform: uppercase; color: var(--ink-dim);
 }
 .bl-field-note strong { font-size: 0.72rem; font-weight: 600; color: var(--ink); }
+
+/* The two panes of Phase 3: the work of the pages, and the standing list of
+   the passers whose picture is still not on theirs. */
+.bl-subtabs {
+  display: flex; gap: 6px; margin: 0 0 12px;
+  border-bottom: 1px solid var(--line, #e5e7eb); padding-bottom: 0;
+}
+.bl-subtab {
+  border: 0; background: none; cursor: pointer; padding: 8px 12px;
+  font: inherit; font-size: 0.74rem; font-weight: 600; color: var(--ink-dim, #6b7280);
+  border-bottom: 2px solid transparent; display: inline-flex; align-items: center; gap: 6px;
+}
+.bl-subtab:hover { color: var(--ink, #111827); }
+.bl-subtab.active { color: var(--ink, #111827); border-bottom-color: var(--teal, #0f766e); }
