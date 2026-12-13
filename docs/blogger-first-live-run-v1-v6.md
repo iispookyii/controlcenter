@@ -154,7 +154,19 @@ https://controlcenter.acti.ph/api/google/callback
 `GOOGLE_OAUTH_REDIRECT_URI` is set in Vercel, that variable wins and must match
 Google exactly.)
 
-Copy the new **client id** and **client secret**. **Vercel is still untouched —
+Copy the new **client id** and **client secret**. **Vercel is still untouched
+
+**Exact redirect URI — no trailing slash, no `http://`, no `www`:**
+`https://controlcenter.acti.ph/api/google/callback` — anything else yields
+`redirect_uri_mismatch` at the consent screen (harmless, but costs a round).
+
+**One risk specific to an Internal app:** because the project lives inside a
+Workspace organization, an admin policy can refuse a scope even when the
+consent screen shows it. If the consent fails with `admin_policy_enforced` or
+`access_denied`, that is the cause — not a mistake in the steps above, and not
+something a redeploy fixes. Nothing has been changed at that point, so the
+safe move is to stop and read the exact error.
+'' —
 production keeps working.**
 
 ### Step 3 — mint the new token WITHOUT redeploying
