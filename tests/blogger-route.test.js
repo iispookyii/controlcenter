@@ -352,6 +352,11 @@ function drive(req, entry, url, pathname) {
     let files = driveFiles.filter(f => f.folder === folder[1]).map(f => ({
       id: f.id, name: f.name, mimeType: mimeOf(f), permissions: f.permissions,
       modifiedTime: f.modifiedTime || "2026-12-01T09:00:00.000Z",
+      /* Drive makes a small copy of every picture, and this is the shape of
+         the link it hands back: asked for only when the query names it. */
+      ...(/thumbnailLink/.test(String(url.searchParams.get("fields") || "")) && /^image\//.test(String(mimeOf(f) || ""))
+        ? { thumbnailLink: `https://drive.google.com/thumbnail?id=${f.id}&sz=s220` }
+        : {}),
       ...(f.description ? { description: f.description } : {}),
       ...(f.trashed ? { trashed: true } : {})
     }));
@@ -2438,9 +2443,19 @@ test("phase 3: the poster is the picture of the page, and it is opened to anyone
     ["donanrosemay@gmail.com", "update", "poster"]
   ]);
   assert.deepEqual(poster.permissions, [], "a preview opens nothing");
+  /* The picture the page would show is on the preview, at a size that fits a
+     row: the image on the screen names whose face the run is about to use,
+     without anybody opening Drive. */
+  assert.equal(preview.json.items.find(i => i.email === "castro.mpe@gmail.com").pictureUrl, PICTURE.replace("=w400", "=w220"));
+  assert.equal(preview.json.items.find(i => i.email === "castro.mpe@gmail.com").pictureKind, "poster");
+  assert.equal(preview.json.items.find(i => i.email === "nobody@gmail.com").pictureUrl, "", "a skipped student has no picture to show");
 
   const res = await post(m, { action: "blogger_run", confirm: true });
   assert.equal(res.status, 200);
+  /* The answer of the run shows the picture each page ended with: "the picture
+     was not updated" is seen, not read. */
+  assert.equal(res.json.results.find(r => r.email === "castro.mpe@gmail.com").pictureUrl, PICTURE.replace("=w400", "=w220"));
+  assert.equal(res.json.results.find(r => r.email === "abo.khatrisse@gmail.com").pictureUrl.length > 0, true, "the 2x2 is shown too, as what the page got");
   assert.deepEqual(res.json.results.map(r => [r.email, r.status, r.pictureFrom]), [
     ["castro.mpe@gmail.com", "CREATED", "poster"],
     ["abo.khatrisse@gmail.com", "CREATED", "2x2"],
@@ -3214,6 +3229,20 @@ test("step 3: the folder of a batch is scanned, and a passer without a poster is
   /* The student who failed has no poster and is not nagged about it. */
   assert.deepEqual(scan.json.missing, []);
   assert.equal(scan.json.files, 3);
+  /* Each file carries a small copy of its picture, so the face is on the
+     screen beside the name and nothing has to be opened in another tab. */
+  for (const m of scan.json.matches) {
+    assert.match(m.thumb, /^https:\/\/drive\.google\.com\/thumbnail\?id=/, "a thumbnail of the poster comes with the scan");
+    assert.match(m.thumb, /(^|=)s\d+$/, "asked for at a size that fits a row");
+  }
+  /* Two files that fit one student are shown as two faces: the right one is
+     chosen by looking, not by opening Drive twice. */
+  driveFiles.push({ id: "1CastroAlt000000000000", name: "CASTRO MABELLE PRINCESS.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-09T09:00:00.000Z", permissions: [] });
+  const both = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER, program: "NCB", batch: "153" });
+  const doubtful = both.json.ambiguous.filter(a => a.fullName === "MABELLE PRINCESS CASTRO");
+  assert.equal(doubtful.length, 1, "two files, one student: a question, not a guess");
+  assert.equal(doubtful[0].files.length, 2);
+  assert.ok(doubtful[0].files.every(f => /thumbnail\?id=/.test(f.thumb)), "the doubtful files show their faces too");
 });
 
 test("step 3: a passer with no file is in the warning, and the others are saved", async () => {

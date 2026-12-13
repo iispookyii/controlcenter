@@ -960,8 +960,8 @@ const phaseReply = () => {
     return {
       ok: true, folderId: "1FolderFromLink00000000", files: 40, folders: 0, rows: 3,
       matches: [
-        { row: 2, fullName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153", fileId: "1Castro000000000000000", fileName: "CASTRO.png", folder: "BATCH 153", modifiedTime: "2026-12-11T15:30:00.000Z", how: "exact", posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view", already: false },
-        { row: 3, fullName: "KHATRISSE JOY U. ABO", program: "NCB", batch: "153", fileId: "1Abo00000000000000000", fileName: "ABO.png", folder: "BATCH 153", modifiedTime: "2026-12-05T10:00:00.000Z", how: "exact", posterUrl: "https://drive.google.com/file/d/1Abo00000000000000000/view", already: true }
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153", fileId: "1Castro000000000000000", fileName: "CASTRO.png", folder: "BATCH 153", modifiedTime: "2026-12-11T15:30:00.000Z", how: "exact", thumb: "https://drive.google.com/thumbnail?id=1Castro000000000000000&sz=s220", posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view", already: false },
+        { row: 3, fullName: "KHATRISSE JOY U. ABO", program: "NCB", batch: "153", fileId: "1Abo00000000000000000", fileName: "ABO.png", folder: "BATCH 153", modifiedTime: "2026-12-05T10:00:00.000Z", how: "exact", thumb: "https://drive.google.com/thumbnail?id=1Abo00000000000000000&sz=s220", posterUrl: "https://drive.google.com/file/d/1Abo00000000000000000/view", already: true }
       ],
       replaced: [{ fileId: "1CastroOld000000000000", fileName: "CASTRO.png", modifiedTime: "2026-12-01T09:00:00.000Z", replacedBy: { fileId: "1Castro000000000000000", fileName: "CASTRO.png", modifiedTime: "2026-12-11T15:30:00.000Z" } }],
       ambiguous: [{ row: 5, fullName: "ANGIE MAE P. ROMANDA", program: "NCB", files: [{ fileId: "1AAA", fileName: "ROMANDA.jpg", folder: "BATCH 153" }, { fileId: "1BBB", fileName: "ROMANDA ANGIE.jpg", folder: "BATCH 153" }] }],
@@ -983,8 +983,8 @@ const phaseReply = () => {
     return {
       ok: true, dryRun: true, counts: { create: 1, update: 1, delete: 0, skip: 1 },
       items: [
-        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", action: "create", pageId: "", title: "MABELLE PRINCESS CASTRO, NCB", url: "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html", status: "Draft", pictureFrom: "poster", fields: [], notes: [] },
-        { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", result: "PASSED", action: "update", pageId: "3876164650486634502", title: "KHATRISSE JOY U. ABO, NCB", url: "https://www.acti-passers.com/p/khatrisse-joy-u-abo-ncb.html", status: "Published", pictureFrom: "2x2", fields: ["picture", "final grade"], notes: [] },
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", action: "create", pageId: "", title: "MABELLE PRINCESS CASTRO, NCB", url: "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html", status: "Draft", pictureFrom: "poster", pictureUrl: "https://lh3.googleusercontent.com/d/1CastroPoster00000000000=w220", fields: [], notes: [] },
+        { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", result: "PASSED", action: "update", pageId: "3876164650486634502", title: "KHATRISSE JOY U. ABO, NCB", url: "https://www.acti-passers.com/p/khatrisse-joy-u-abo-ncb.html", status: "Published", pictureFrom: "2x2", pictureUrl: "https://lh3.googleusercontent.com/d/1Abo2x200000000000000000=w220", fields: ["picture", "final grade"], notes: [] },
         { row: 4, fullName: "NO BODY", email: "nobody@gmail.com", result: "FAILED", action: "skip", pageId: "", title: "", url: "", status: "", fields: [], notes: ["failed"] }
       ]
     };
@@ -994,7 +994,7 @@ const phaseReply = () => {
     return {
       ok: true, dryRun: false, counts: { create: 1, update: 1, delete: 0, skip: 1 },
       summary: { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 0 }, processed: 1, remaining: first ? 1 : 0, done: !first,
-      results: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", action: "create", status: "CREATED", pageId: "7000000000000000001", url: "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html", title: "MABELLE PRINCESS CASTRO, NCB", fields: [], notes: [], error: "" }],
+      results: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", action: "create", status: "CREATED", pageId: "7000000000000000001", url: "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html", title: "MABELLE PRINCESS CASTRO, NCB", fields: [], notes: [], error: "", pictureFrom: "poster", pictureUrl: "https://lh3.googleusercontent.com/d/1CastroPoster00000000000=w220" }],
       skipped: [{ row: 4, fullName: "NO BODY", email: "nobody@gmail.com", action: "skip", notes: ["failed"] }]
     };
   }
@@ -1079,8 +1079,15 @@ test("the batch: the four phases, and moving between them sends nothing", async 
     "moving to phase 3 reads the values and the list, and nothing else");
   const three = t.root.innerHTML;
   assert.match(three, /Update Blogger/);
-  assert.match(three, /delete the page of a student who failed/);
-  assert.match(three, /publish the new pages right away/);
+  /* The two ticks change what a run writes, so they are shown once a preview
+     has named what it writes — not above a button that is still disabled. */
+  assert.doesNotMatch(three, /delete the page of a student who failed/);
+  assert.doesNotMatch(three, /publish the new pages right away/);
+  assert.match(three, /Prepare the pages \(draft\)/, "a draft is prepared before the results exist");
+  t.click({ "data-act": "blogger-preview" });
+  await settle();
+  assert.match(t.root.innerHTML, /delete the page of a student who failed/);
+  assert.match(t.root.innerHTML, /publish the new pages right away/);
   assert.doesNotMatch(three, /type="file"/, "phase 3 has nothing to upload");
   assert.match(three, /data-act="phase" data-phase="4"[^>]*>Next 3 → 4\. Cert and ID list/);
   assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← 2\. Results/);
@@ -1089,7 +1096,9 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   /* Step 4 asks the tab which programs and batches it has, so its two lists are
      filled from the tab: that one request is the only one, after the two of
      step 3. */
-  assert.deepEqual(t.calls.map(c => c.action), ["blogger_details", "posters_blanks", "blogger_no_pages", "certificates_scopes"],
+  /* The preview of the assertion above is the one press this test made, and it
+     is the last call before step 4, which asks the tab and nothing else. */
+  assert.deepEqual(t.calls.map(c => c.action), ["blogger_details", "posters_blanks", "blogger_no_pages", "blogger_preview", "certificates_scopes"],
     "moving to step 4 asks the tab only");
   const four = t.root.innerHTML;
   assert.match(four, /Certificate and membership ID/);
@@ -1239,10 +1248,19 @@ test("New Batch step 3: Update Blogger previews first, then asks before it chang
   assert.match(html, /CREATE/);
   assert.match(html, /UPDATE/);
   assert.match(html, /a new page \(draft\)/);
-  assert.match(html, /picture: the poster/);
-  assert.match(html, /picture: the 2x2/);
+  /* The preview shows the face the page would carry, small, next to whether it
+     is the poster or the 2x2: the picture is checked before a run, not after. */
+  assert.match(html, /<img class="bl-thumb bl-face" src="https:\/\/lh3\.googleusercontent\.com\/d\/1CastroPoster00000000000=w220"/,
+    "the poster the page would show is on the preview");
+  assert.match(html, /<img class="bl-thumb bl-face" src="https:\/\/lh3\.googleusercontent\.com\/d\/1Abo2x200000000000000000=w220"/,
+    "so is a 2x2 where a poster belongs");
+  assert.match(html, /the 2x2/);
   assert.match(html, /sets: picture, final grade/);
   assert.match(html, /Preview ready\. Nothing was changed\./);
+  /* The controls of a run are shown with the preview that gives them meaning,
+     and not one moment before it. */
+  assert.match(html, /delete the page of a student who failed/);
+  assert.match(html, /publish the new pages right away/);
 
   t.api._test.CHANGES["blogger-publish"]({ checked: true });
   t.api._test.CHANGES["blogger-delete"]({ checked: true });
@@ -1265,6 +1283,12 @@ test("New Batch step 3: Update Blogger previews first, then asks before it chang
   assert.match(html, /Created 2, updated 0, published 0, unchanged 0, deleted 0, errors 0\./, "the two batches are added up");
   assert.match(html, /CREATED/);
   assert.match(html, /MABELLE PRINCESS CASTRO, NCB/);
+  /* "Wala namang nangyari" has an answer on the screen: the picture each page
+     ended with is in the result of the run, so a picture that did not change
+     is seen at once. */
+  assert.match(html, /<th>Picture<\/th>/);
+  assert.match(html, /<img class="bl-thumb bl-face" src="https:\/\/lh3\.googleusercontent\.com\/d\/1CastroPoster00000000000=w220"/,
+    "the picture the run put on the page is shown in its answer");
 
   t.click({ "data-act": "connection-check" });
   await settle();
@@ -1734,33 +1758,33 @@ test("New Batch step 3: a folder link is required before the scan", async () => 
   assert.match(t.root.innerHTML, /bl-input-bad/);
 });
 
-test("New Batch step 3: each poster is approved or refused by the staff, one student at a time", async () => {
+test("New Batch step 3: the poster faces are shown, and a wrong one is left unticked", async () => {
   const t = await openIntake();
   await phase(t, 3);
   t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
   t.click({ "data-act": "posters-scan" });
   await settle();
   const html = t.root.innerHTML;
-  assert.match(html, /Look at each file before it goes on a page/);
-  assert.match(html, /Use this/);
-  assert.match(html, /Not this student/);
+  /* The face is on the screen beside the name, so there is nothing to open in
+     another tab and nothing to confirm one student at a time. */
+  assert.match(html, /Check each face against the name/);
+  assert.match(html, /<img class="bl-thumb bl-face" src="https:\/\/drive\.google\.com\/thumbnail\?id=1Castro000000000000000&amp;sz=s220"/,
+    "the face is on the screen, small");
+  assert.match(html, /use this/);
+  assert.doesNotMatch(html, /Use this<\/button>/, "no per-student decision any more");
+  assert.doesNotMatch(html, /Not this student/);
 
-  /* Approve the first student: the question says whose poster it is. */
-  t.click({ "data-act": "poster-approve", "data-row": "2" });
+  /* A face that is wrong is left unticked, and Save writes only the others. */
+  t.api._test.CHANGES["poster-keep"]({ checked: false, getAttribute: (n) => (n === "data-row" ? "3" : null) });
+  t.click({ "data-act": "posters-save" });
   await idle(t);
-  assert.match(t.confirms[0], /Use CASTRO\.png as the poster of MABELLE PRINCESS CASTRO\?/);
-  assert.deepEqual(pressCalls(t)[1], {
-    action: "poster_decide", row: 2, fileId: "1Castro000000000000000",
-    posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view", approved: true
-  });
-
-  /* Refuse the second: the question says what happens to her page. */
-  t.click({ "data-act": "poster-refuse", "data-row": "3", "data-file": "1Abo00000000000000000" });
-  await idle(t);
-  assert.match(t.confirms[1], /This file is not KHATRISSE JOY U\. ABO\?/);
-  assert.match(t.confirms[1], /keeps the 2x2 picture until a new poster is uploaded/);
-  assert.equal(pressCalls(t)[3].action, "poster_decide");
-  assert.equal(pressCalls(t)[3].approved, false);
+  assert.match(t.confirms[0], /^Save 1 poster link\(s\)\?/);
+  const saved = pressCalls(t).filter(c => c.action === "posters_save")[0];
+  assert.deepEqual(saved.picks, [{
+    row: 2, fileId: "1Castro000000000000000",
+    posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view"
+  }], "the unticked student is not written");
+  assert.equal(pressCalls(t).filter(c => c.action === "poster_decide").length, 0, "no decision is sent any more");
 });
 
 test("New Batch step 3: a saved poster says which pages still show the old picture", async () => {
