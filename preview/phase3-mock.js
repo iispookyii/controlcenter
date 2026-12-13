@@ -173,6 +173,9 @@
         pageId: r.pageId, title: r.fullName + ", NCB", url: r.url,
         status: r.pageId ? "Published" : "Draft",
         pictureFrom: r.row === 2 ? "poster" : "2x2",
+        pictureUrl: r.row === 2
+          ? "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w220"
+          : "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w220",
         fields: r.changes, notes: r.notes
       };
     }),
@@ -199,7 +202,8 @@
         return Promise.resolve({
           ok: true, folderId: "1FolderFromLink00000000", files: 40, folders: 0, rows: 6,
           matches: [
-            { row: 2, fullName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153", fileId: "1Castro000000000000000", fileName: "CASTRO.png", folder: "BATCH 153", modifiedTime: "2026-12-11T15:30:00.000Z", how: "exact", posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view", already: false }
+            { row: 2, fullName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153", fileId: "1Castro000000000000000", fileName: "CASTRO.png", folder: "BATCH 153", modifiedTime: "2026-12-11T15:30:00.000Z", how: "exact", thumb: "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w220", posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view", already: false },
+            { row: 3, fullName: "KHATRISSE JOY U. ABO", program: "NCB", batch: "153", fileId: "1Abo00000000000000000", fileName: "ABO, KHATRISSE JOY.jpg", folder: "BATCH 153", modifiedTime: "2026-12-04T16:36:00.000Z", how: "exact", thumb: "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w220", posterUrl: "https://drive.google.com/file/d/1Abo00000000000000000/view", already: false }
           ],
           replaced: [], ambiguous: [],
           missing: [{ row: 3, fullName: "KHATRISSE JOY U. ABO", program: "NCB", batch: "153", reason: "no file in the folder is named after this student" }],

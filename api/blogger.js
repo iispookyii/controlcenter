@@ -1055,7 +1055,28 @@ async function syncPages(body, user) {
 const IMAGE_LIMIT = 50000;
 const FOLDER_LIMIT = 1000;
 const FOLDER_CONCURRENCY = 8;
-const DRIVE_LIST_FIELDS = "nextPageToken,files(id,name,mimeType,modifiedTime,permissions(type,role))";
+const DRIVE_LIST_FIELDS = "nextPageToken,files(id,name,mimeType,modifiedTime,permissions(type,role),thumbnailLink)";
+
+/* A small copy of a picture, made by Drive (`=s220` asks for 220 pixels on its
+   longest side). The link Drive hands out lives about an hour, which is long
+   enough for the screen that asked for it and short enough to be no use to
+   anybody else. When the file has no thumbnail — a format Drive does not
+   render — the picture's own address is used instead: the page of the blog
+   already shows it to anyone with the link. */
+function thumbOf(file, width) {
+  const url = String((file && file.thumbnailLink) || "");
+  return url ? url.replace(/=s\d+(-\w+)?$/, "=s" + (width || 220)) : "";
+}
+
+/* The address of a picture the page already shows, asked for at a size that
+   fits a row of a table (`=w400` becomes `=w220`). */
+function smallPicture(url, width) {
+  const raw = lib.text(url);
+  if (!raw) return "";
+  return /\/(d\/[A-Za-z0-9_-]{10,})=w\d+$/.test(raw)
+    ? raw.replace(/=w\d+$/, "=w" + (width || 220))
+    : raw;
+}
 
 /* One page after the other of one folder: its pictures and its folders. */
 async function listFolder(folder, take) {
@@ -1116,6 +1137,9 @@ async function listImages(folder) {
           images.push({
             id,
             name: String(f.name || ""),
+            /* A small copy of the picture, made by Drive, so the staff can see
+               whose face is on the file without opening it in another tab. */
+            thumb: thumbOf(f),
             folder: entry.item.name,
             /* When a poster is uploaded again it is a new file with the same
                name; the newer upload is the picture that counts. */
@@ -2032,6 +2056,9 @@ async function postersScan(body, user) {
       fileId: x.file.id, fileName: x.file.name, folder: x.file.folder,
       modifiedTime: x.file.at ? new Date(x.file.at).toISOString() : "",
       how: x.how, posterUrl: posterUrlOf(x.file.id),
+      /* The picture itself, small, so the name on the file is confirmed by a
+         face on the screen and not by opening Drive in another tab. */
+      thumb: x.file.thumb || thumbOf(x.file),
       already: lib.text((byRow.get(x.row.row) || {}).posterFileId) === x.file.id
     })),
     replaced: m.replaced.map(f => ({
@@ -2041,6 +2068,7 @@ async function postersScan(body, user) {
     ambiguous: m.ambiguous.map(x => ({
       row: x.row.row, fullName: x.row.fullName, program: x.row.program,
       files: x.files.map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder,
+        thumb: f.thumb || thumbOf(f), posterUrl: posterUrlOf(f.id),
         modifiedTime: f.at ? new Date(f.at).toISOString() : "" }))
     })),
     /* The warning the staff asked for: who of this batch has no poster yet.
@@ -3240,6 +3268,9 @@ async function bloggerRun(body, user) {
          really asked, so it is answered per student and kept: "poster" is the
          poster itself, "2x2" is the stand-in that says the poster is missing. */
       result.pictureFrom = (photo && photo.from) || "";
+      /* The picture the page now shows, small: the answer to "did the picture
+         change?" is a face on the screen, not a word in a column. */
+      result.pictureUrl = smallPicture(photo && photo.url);
       if (photo && photo.facts && photo.facts.posterStatus !== row.posterStatus) {
         cells.posterFileId = photo.facts.posterFileId;
         cells.posterFileName = photo.facts.posterFileName;
@@ -3535,6 +3566,9 @@ async function bloggerNoPages(body) {
          after. */
       poster: ok ? "ok" : (posterUrl ? "unreadable" : "none"),
       pictureFrom: i.pictureFrom || "",
+      /* The face the page will carry, small, so the last list before a page
+         is made is looked at, not trusted. */
+      pictureUrl: smallPicture(i.picture && i.picture.url),
       notes: i.notes || []
     };
   });
@@ -3617,6 +3651,9 @@ async function bloggerMakePages(body, user) {
     try {
       const photo = await pagePicture(row, state);
       result.pictureFrom = (photo && photo.from) || "";
+      /* The picture the page now shows, small: the answer to "did the picture
+         change?" is a face on the screen, not a word in a column. */
+      result.pictureUrl = smallPicture(photo && photo.url);
       if (photo && photo.facts && photo.facts.posterStatus !== row.posterStatus) {
         cells.posterFileId = photo.facts.posterFileId;
         cells.posterFileName = photo.facts.posterFileName;
@@ -3838,8 +3875,13 @@ async function bloggerPreview(body) {
       until: item.until
     }));
   }
+  /* The picture the page would show, small, so the face is checked before a
+     run and not after it. The link is the same one the page gets, asked for a
+     thumbnail size: nothing new is written, and nothing has to be opened. */
+  const pictures = new Map(plan.items.map(item => [item.row, smallPicture(item.picture && item.picture.url)]));
+  const items = plan.items.map(item => ({ ...bloggerItem(item), pictureUrl: pictures.get(item.row) || "", pictureKind: item.pictureFrom || "" }));
   return {
-    dryRun: true, counts: plan.counts, items: plan.items.map(bloggerItem),
+    dryRun: true, counts: plan.counts, items,
     missingPosters: missing, unreadablePosters: unreadable,
     fields: Array.from(fields.entries()).map(([row, list]) => ({ row, list }))
   };

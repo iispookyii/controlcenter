@@ -441,6 +441,9 @@ const noPostFile = (name) => NO_POST.test(fileBase(name));
 function matchPhotos(rows, files) {
   const all = (files || []).map(f => ({
     id: String(f.id || ""), name: text(f.name), folder: text(f.folder),
+    /* The small copy of the picture travels with the match, so the screen can
+       show the face beside the name it is being matched to. */
+    thumb: text(f.thumb), modified: text(f.modifiedTime),
     key: fileBase(f.name), flat: compact(fileBase(f.name)),
     /* When a picture is re-uploaded to Drive it is a new file with the same
        name, and the newer one is the picture of the student: the old file is

@@ -129,6 +129,7 @@ var ACTIBlogger = (function (global) {
     posterProgram: "",
     posterBatch: "",
     posterScan: null,        // the last posters_scan answer
+    posterSkip: {},          // rows of the scan the staff left unticked (a wrong face)
     /* Phase 3, the second pane: the passers whose picture was not updated,
        kept from every scan and every Update Blogger, program by program. It is
        a record, so a batch worked yesterday is still there today. */
@@ -216,6 +217,14 @@ var ACTIBlogger = (function (global) {
 
   var thumb = function (url) {
     return url ? '<img class="bl-thumb" src="' + esc(url) + '" alt="" loading="lazy">' : '<span class="bl-muted">none</span>';
+  };
+
+  /* The picture of a poster: small enough to sit in a row of the table, big
+     enough to know whose face it is. The name is under it, so the face is a
+     confirmation and not a puzzle. */
+  var face = function (url, name) {
+    if (!url) return '<span class="bl-muted">—</span>';
+    return '<img class="bl-thumb bl-face" src="' + esc(url) + '" alt="' + esc(name || "") + '" loading="lazy">';
   };
 
   var code = function (value) {
@@ -1466,10 +1475,22 @@ var ACTIBlogger = (function (global) {
     var c = r.counts || {};
     var items = r.items || r.results || [];
     var s = r.summary;
+    /* What the page shows, said in a word and shown as a face: "picture: the
+       poster" was a sentence nobody could check, and a 2x2 where a poster
+       belongs is exactly what must be noticed before a run, not after. */
     var picture = function (x) {
+      var img = x.pictureUrl ? face(x.pictureUrl, x.fullName) : "";
+      if (img) return '<div class="bl-pic">' + img + '<span class="bl-sub">' + (x.pictureFrom === "poster" ? "the poster" : x.pictureFrom === "2x2" ? "the 2x2" : "") + "</span></div>";
       if (x.pictureFrom === "poster") return '<div class="bl-sub">picture: the poster</div>';
       if (x.pictureFrom === "2x2") return '<div class="bl-sub">picture: the 2x2</div>';
       return "";
+    };
+    /* The picture each student ended with, shown in the answer of the run:
+       "the picture was not updated" is seen here, not guessed from a note. */
+    var ranPicture = function (x) {
+      if (!x.pictureUrl) return "";
+      return '<div class="bl-pic">' + face(x.pictureUrl, x.fullName) + '<span class="bl-sub">' +
+        (x.pictureFrom === "poster" ? "the poster" : x.pictureFrom === "2x2" ? "the 2x2" : "") + "</span></div>";
     };
     var page = function (x) {
       if (x.action === "create" && !x.pageId) {
@@ -1497,11 +1518,12 @@ var ACTIBlogger = (function (global) {
          pages" above is the one place where every field is read beside what
          the page has now. Two lists of the same numbers, one under the other,
          only made the screen long. */
-      (items.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Result</th><th>What</th><th>Page</th><th>Notes</th></tr></thead><tbody>' +
+      (items.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Result</th><th>What</th><th>Page</th><th>Notes</th><th>Picture</th></tr></thead><tbody>' +
         items.map(function (x) {
           return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email) + "</div></td>" +
             "<td>" + esc(x.result || "—") + "</td><td>" + (r.dryRun ? actionBadge(x.action) + (x.status ? ' <span class="bl-sub">' + esc(x.status) + "</span>" : "") : badge(x.status)) + "</td>" +
-            "<td>" + page(x) + "</td><td>" + chips(x.notes) + (x.fields && x.fields.length ? '<div class="bl-sub">sets: ' + esc(x.fields.join(", ")) + "</div>" : "") + "</td></tr>";
+            "<td>" + page(x) + "</td><td>" + chips(x.notes) + (x.fields && x.fields.length ? '<div class="bl-sub">sets: ' + esc(x.fields.join(", ")) + "</div>" : "") + "</td>" +
+            "<td>" + ranPicture(x) + "</td></tr>";
         }).join("") + "</tbody></table></div>" : "");
   }
 
@@ -1541,7 +1563,8 @@ var ACTIBlogger = (function (global) {
         : (r.poster === "unreadable"
           ? '<span class="badge badge-warning">link cannot be opened</span>'
           : '<span class="badge badge-warning">2x2 picture</span>');
-      return '<tr><td class="bl-who"><div class="bl-main">' + esc(r.fullName || ("row " + r.row)) + "</div>" +
+      return '<tr><td>' + face(r.pictureUrl, r.fullName) + "</td>" +
+        '<td class="bl-who"><div class="bl-main">' + esc(r.fullName || ("row " + r.row)) + "</div>" +
         '<div class="bl-sub">' + esc(r.email) + " · row " + r.row + "</div></td>" +
         "<td>" + esc(r.program || "—") + '<div class="bl-sub">' + esc(r.batch ? "Batch " + r.batch : "") + "</div></td>" +
         "<td>" + poster + "</td>" +
@@ -1569,7 +1592,7 @@ var ACTIBlogger = (function (global) {
       (folderLine ? ", in <code>QR UPLOADING</code> → " + folderLine : "") +
       ". A passer without a poster still gets a page, with the 2x2 picture, and is written on <strong>No poster</strong>.</p>" +
       (rows.length
-        ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Picture</th><th>Title of the page</th></tr></thead><tbody>' + body + "</tbody></table></div>"
+        ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th></th><th>Student</th><th>Program / batch</th><th>Picture</th><th>Title of the page</th></tr></thead><tbody>' + body + "</tbody></table></div>"
         : '<p class="hint" style="color:#065f46;">Nobody: every passer of this batch has a page.</p>') +
       made + "</div></div>";
   }
@@ -1796,10 +1819,16 @@ var ACTIBlogger = (function (global) {
         }).join("") + "</tbody></table></div>";
     }
     if ((r.ambiguous || []).length) {
-      out += '<p class="hint" style="margin-top:10px;">These files fit more than one student: choose the right one in the tab. Nothing is written on a guess.</p>' +
+      /* Two files fit one student: the faces are shown side by side, and the
+         right one is typed into the list. A guess would put a stranger's face
+         on a page. */
+      out += '<p class="hint" style="margin-top:10px;">These files fit more than one student: look at the faces and choose the right one in the tab. Nothing is written on a guess.</p>' +
         '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>The files that fit</th></tr></thead><tbody>' +
         r.ambiguous.map(function (m) {
-          return "<tr><td>" + esc(m.fullName) + '</td><td>' + m.files.map(function (f) { return esc(f.fileName); }).join(" · ") + "</td></tr>";
+          return "<tr><td>" + esc(m.fullName) + '</td><td><div class="bl-inline">' +
+            m.files.map(function (f) {
+              return '<span class="bl-facewrap">' + face(f.thumb || f.posterUrl, f.fileName) + '<span class="bl-sub">' + esc(f.fileName) + "</span></span>";
+            }).join("") + "</div></td></tr>";
         }).join("") + "</tbody></table></div>";
     }
     if ((r.replaced || []).length) {
@@ -1824,18 +1853,23 @@ var ACTIBlogger = (function (global) {
         }).join("") + "</tbody></table></div>";
     }
     if ((r.matches || []).length) {
-      out += '<p class="hint" style="margin-top:10px;">Look at each file before it goes on a page: <strong>Use this</strong> approves it, ' +
-        "<strong>Not this student</strong> refuses it and that student waits for a new upload. A new upload is a new file, so it is asked again.</p>" +
-        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>File</th><th>Uploaded</th><th>Look</th><th>Decide</th></tr></thead><tbody>' +
+      /* The face on the screen is the decision: the file is named after the
+         student and the picture is right beside the name, so nobody has to
+         open Drive in another tab, and nobody has to confirm one at a time
+         what they can see at once. Saving is one press for the whole list. */
+      out += '<p class="hint" style="margin-top:10px;">Check each face against the name: the picture the poster shows is on the screen, ' +
+        "so there is nothing to open and nothing to decide one by one. <strong>Save the poster links</strong> writes the ones below; " +
+        "a student whose face is wrong is left for a new upload by unticking them.</p>" +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th></th><th>Student</th><th>File</th><th>Uploaded</th><th>In the list</th></tr></thead><tbody>' +
         r.matches.map(function (m) {
-          var yes = m.approved ? '<span class="badge badge-success">approved</span>' : "";
-          return "<tr><td><div class=\"bl-main\">" + esc(m.fullName) + '</div><div class="bl-sub">' + esc(m.program || "") + " · row " + m.row + "</div></td>" +
-            "<td>" + esc(m.fileName) + (m.already ? ' <span class="badge badge-success">already saved</span>' : "") + "</td>" +
+          var yes = m.approved ? ' <span class="badge badge-success">approved</span>' : "";
+          return "<tr><td>" + face(m.thumb || m.posterUrl, m.fullName) + "</td>" +
+            '<td><div class="bl-main">' + esc(m.fullName) + '</div><div class="bl-sub">' + esc(m.program || "") + " \u00b7 row " + m.row + "</div></td>" +
+            "<td>" + esc(m.fileName) + "</td>" +
             "<td>" + esc(shortTime(m.modifiedTime)) + "</td>" +
-            '<td><a class="bl-link" href="' + esc(m.posterUrl) + '" target="_blank" rel="noopener noreferrer">open</a></td>' +
-            '<td><div class="bl-inline">' + yes +
-            '<button class="btn-sm teal" data-act="poster-approve" data-row="' + m.row + '"' + disabled() + ">Use this</button>" +
-            '<button class="btn-sm" data-act="poster-refuse" data-row="' + m.row + '" data-file="' + esc(m.fileId) + '"' + disabled() + ">Not this student</button>" +
+            '<td><div class="bl-inline">' +
+            (m.already ? '<span class="badge badge-success">already saved</span>' : '<label class="bl-check"><input type="checkbox" data-change="poster-keep" data-row="' + m.row + '" data-file="' + esc(m.fileId) + '"' +
+              (state.posterSkip[m.row] ? "" : " checked") + "> use this</label>") + yes +
             "</div></td></tr>";
         }).join("") + "</tbody></table></div>";
     }
@@ -1849,6 +1883,42 @@ var ACTIBlogger = (function (global) {
     return d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
+  /* The presses that happen once a batch. The two that can wait — preparing
+     the drafts and checking the connection — are always there: a batch is
+     prepared before its results exist, and a tick has nothing to say about
+     that. */
+  function alwaysRow() {
+    return '<div class="bl-btnrow">' +
+      '<span class="bl-btnrow-label">Once a batch</span>' +
+      '<button class="btn-sm quiet" data-act="blogger-prepare"' + disabled() + ">Prepare the pages (draft)</button>" +
+      '<button class="btn-sm quiet" data-act="connection-check"' + disabled() + ">Check the Google connection</button>" +
+      "</div>" +
+      helpMore("What each press does", [
+        "<strong>Prepare the pages</strong> makes a <em>draft</em> page for every student of the batch, so the day the results come out only the grade, the certificate number and the password are filled in — not 300 pages made.",
+        "A prepared page says <strong>FOR UPDATE</strong> where the number and the grade will go, and never shows a grade it does not have. It is never published by this button.",
+        "<strong>Update Blogger</strong> fills those in, makes the page of a passer who has none, and deletes the page of a student who failed if that is ticked.",
+        "The membership number and the password travel with the result."
+      ]);
+  }
+
+  /* What only a Preview can make honest: the two ticks that change what the
+     run writes, and the press that publishes drafts. Shown once a preview has
+     been read, so nothing on the screen looks like an update that is already
+     waiting to happen. Ticking either one asks for the preview again. */
+  function afterPreviewRow() {
+    return '<div class="bl-btnrow">' +
+      '<span class="bl-btnrow-label">Publishing</span>' +
+      '<button class="btn-sm quiet" data-act="blogger-publish"' + disabled() + ">Publish the drafts</button>" +
+      "</div>" +
+      (state.bloggerPreviewStale
+        ? '<p class="hint bl-stale">A tick changed what the run writes, so the preview above no longer matches it: press <strong>Preview again</strong>.</p>'
+        : "") +
+      '<div class="bl-inline">' +
+      '<label class="bl-check"><input type="checkbox" data-change="blogger-delete"' + (state.bloggerDeleteFailed ? " checked" : "") + "> delete the page of a student who failed</label>" +
+      '<label class="bl-check"><input type="checkbox" data-change="blogger-publish"' + (state.bloggerPublish ? " checked" : "") + "> publish the new pages right away</label>" +
+      "</div>";
+  }
+
   function bloggerCard() {
     /* Two buttons where the work happens, and the three that are pressed once
        a batch — a strip of five equal buttons made nobody read any of them. */
@@ -1860,28 +1930,22 @@ var ACTIBlogger = (function (global) {
          of. Update Blogger waits for the Preview, and says why in its title. */
       '<button class="btn-sm' + (state.bloggerPreviewStale ? "" : " teal") + '" data-act="blogger-run"' +
       (state.busy || state.bloggerPreviewStale ? " disabled" : "") +
-      (state.bloggerPreviewStale ? ' title="Press Preview first: it reads the pages and says what would change, and writes nothing."' : "") +
+      (state.bloggerPreviewStale
+        ? ' title="Press Preview first: it reads the pages and says what would change, and writes nothing."'
+        : ' title="Write the grade, the number, the password, the picture and the dates of the pages the preview named."') +
       ">Update Blogger</button>" +
       "</div></div>" +
       '<div class="card-body"><p class="hint"><strong>Preview</strong> first: it reads the pages, says what would change and how many, and changes nothing. ' +
       "<strong>Update Blogger</strong> then writes the grade, the number, the password, the picture and the dates. " +
       (state.bloggerPreviewStale ? "<strong>Update Blogger is waiting for a Preview.</strong>" : "The Preview above is the list this run writes.") + "</p>" +
-      '<div class="bl-btnrow">' +
-      '<span class="bl-btnrow-label">Once a batch</span>' +
-      '<button class="btn-sm quiet" data-act="blogger-prepare"' + disabled() + ">Prepare the pages (draft)</button>" +
-      '<button class="btn-sm quiet" data-act="blogger-publish"' + disabled() + ">Publish the drafts</button>" +
-      '<button class="btn-sm quiet" data-act="connection-check"' + disabled() + ">Check the Google connection</button>" +
-      "</div>" +
-      helpMore("What each press does", [
-        "<strong>Prepare the pages</strong> makes a <em>draft</em> page for every student of the batch, so the day the results come out only the grade, the certificate number and the password are filled in — not 300 pages made.",
-        "A prepared page says <strong>FOR UPDATE</strong> where the number and the grade will go, and never shows a grade it does not have. It is never published by this button.",
-        "<strong>Update Blogger</strong> fills those in, makes the page of a passer who has none, and deletes the page of a student who failed if that is ticked.",
-        "The membership number and the password travel with the result."
-      ]) +
-      '<div class="bl-inline">' +
-      '<label class="bl-check"><input type="checkbox" data-change="blogger-delete"' + (state.bloggerDeleteFailed ? " checked" : "") + "> delete the page of a student who failed</label>" +
-      '<label class="bl-check"><input type="checkbox" data-change="blogger-publish"' + (state.bloggerPublish ? " checked" : "") + "> publish the new pages right away</label>" +
-      "</div>" +
+      /* The screen opens on what the preview says, not on a row of controls
+         that belong to the run: a tick above a disabled button is a question
+         that looks answerable before the list it belongs to has been read. */
+      alwaysRow() +
+      /* Ticks are shown only once a preview has named what they change; after
+         that they stay, even when they are stale, so nothing jumps under the
+         hand that ticked it. */
+      (state.blogger ? afterPreviewRow() : "") +
       connectionView(state.connection) + bloggerView(state.blogger) + "</div></div>";
   }
 
@@ -2383,36 +2447,19 @@ var ACTIBlogger = (function (global) {
         return null;
       }
       state.posterFolderMissing = false;
+      state.posterSkip = {};
       return call({
         action: "posters_scan", folderId: state.posterFolder.trim(),
         program: state.posterProgram.trim(), batch: state.posterBatch.trim()
       }, { into: "posterScan", toast: "The folder was read. Nothing is written until you save." });
     },
-    /* One student at a time, after looking at the file. Yes is a poster; no is
-       "this is not that student", and she waits for a new upload. */
-    "poster-approve": function (el) {
-      var row = Number(el.getAttribute("data-row"));
-      var m = ((state.posterScan && state.posterScan.matches) || []).filter(function (x) { return x.row === row; })[0];
-      if (!m) return null;
-      if (!ask("Use " + m.fileName + " as the poster of " + m.fullName + "?")) return null;
-      return call({ action: "poster_decide", row: row, fileId: m.fileId, posterUrl: m.posterUrl, approved: true },
-        { into: "posterDecision", toast: "Approved. Press “Save the poster links” when the list is right." }).then(function () {
-          return state.posterScan ? call({ action: "posters_scan", folderId: state.posterFolder.trim(), program: state.posterProgram.trim(), batch: state.posterBatch.trim() }, { into: "posterScan", quiet: true }) : null;
-        });
-    },
-    "poster-refuse": function (el) {
-      var row = Number(el.getAttribute("data-row"));
-      var fileId = el.getAttribute("data-file");
-      var m = ((state.posterScan && state.posterScan.matches) || []).filter(function (x) { return x.row === row; })[0];
-      if (!ask("This file is not " + (m ? m.fullName : "this student") + "? Her page keeps the 2x2 picture until a new poster is uploaded.")) return null;
-      return call({ action: "poster_decide", row: row, fileId: fileId, posterUrl: m ? m.posterUrl : "", approved: false },
-        { into: "posterDecision", toast: "Refused. Nothing uses that file for this student." }).then(function () {
-          return state.posterScan ? call({ action: "posters_scan", folderId: state.posterFolder.trim(), program: state.posterProgram.trim(), batch: state.posterBatch.trim() }, { into: "posterScan", quiet: true }) : null;
-        });
-    },
+
     "posters-save": function () {
       var r = state.posterScan;
-      var picks = (r && (r.matches || [])).filter(function (m) { return !m.already; })
+      /* What is ticked is what is saved: a face the staff left unticked is a
+         student who waits for a new upload, and no picture is written for
+         them. */
+      var picks = (r && (r.matches || [])).filter(function (m) { return !m.already && !state.posterSkip[m.row]; })
         .map(function (m) { return { row: m.row, fileId: m.fileId, posterUrl: m.posterUrl }; });
       if (!picks.length) {
         state.notice = { text: "Every poster the scan found is already saved.", error: false };
@@ -3075,6 +3122,13 @@ var ACTIBlogger = (function (global) {
       state.mail = null;
       state.mailStep = 0;
       state.mailConfirmed = "";
+    },
+    /* A wrong face is left unticked; what is ticked is what Save writes. */
+    "poster-keep": function (el) {
+      var row = String(el.getAttribute("data-row") || "");
+      if (!row) return;
+      if (el.checked === true) delete state.posterSkip[row];
+      else state.posterSkip[row] = true;
     },
     "blogger-delete": function (el) {
       state.bloggerDeleteFailed = !!el.checked;
