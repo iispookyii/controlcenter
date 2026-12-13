@@ -492,6 +492,21 @@ test("a new batch: the BLOG DATES row of a program and batch", () => {
   assert.equal(lib.sameBatch("", ""), true);
 });
 
+test("Notice of Rating download button is removed from existing and newly generated pages", () => {
+  const button = '<button class="download-button" id="downloadBtn" onclick="downloadNotice()">DOWNLOAD NOTICE OF RATING</button>';
+  const legacy = fx.TEMPLATE.replace('  <p class="validity-note">', "  " + button + '\n  <p class="validity-note">');
+  assert.notEqual(legacy, fx.TEMPLATE);
+
+  const refreshed = lib.replaceDetails(legacy, {});
+  assert.ok(refreshed.fields.includes("Notice of Rating button"));
+  assert.doesNotMatch(refreshed.content, /DOWNLOAD NOTICE OF RATING|id="downloadBtn"|class="download-button"/i);
+  const again = lib.replaceDetails(refreshed.content, {});
+  assert.equal(again.changed, false, "removal is idempotent");
+
+  const made = lib.newPageContent({ name: "TEST STUDENT" }, { template: legacy });
+  assert.doesNotMatch(made.content, /DOWNLOAD NOTICE OF RATING|id="downloadBtn"|class="download-button"/i);
+});
+
 test("a new batch: the content of a new page starts from the template", () => {
   assert.equal(lib.PAGE_TEMPLATE, fx.TEMPLATE, "the built-in template is the page template of the blog");
   const made = lib.newPageContent({

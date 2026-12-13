@@ -740,6 +740,20 @@ function hasCompactStudentImage(content) {
   return Boolean(image && /max-width:\s*240px\s*!important/i.test(style) && /height:\s*auto\s*!important/i.test(style));
 }
 
+/* Remove only the visible Notice of Rating download control. This is applied
+   to the template for new pages and during updates to existing page content. */
+function removeNoticeOfRatingButton(content) {
+  const original = String(content || "");
+  const out = original.replace(/<button\b([^>]*)>([\s\S]*?)<\/button\s*>/gi, (whole, attrs, inner) => {
+    const isRatingControl = /\bid\s*=\s*[\"']downloadBtn[\"']/i.test(attrs) ||
+      /\bclass\s*=\s*[\"'][^\"']*\bdownload-button\b[^\"']*[\"']/i.test(attrs) ||
+      /\bonclick\s*=\s*[\"'][^\"']*downloadNotice\s*\(/i.test(attrs) ||
+      /DOWNLOAD\s+NOTICE\s+OF\s+RATING/i.test(inner);
+    return isRatingControl ? "" : whole;
+  });
+  return { content: out, changed: out !== original };
+}
+
 function unesc(value) {
   return text(value)
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
@@ -964,6 +978,10 @@ function replaceDetails(content, data, options) {
     notes.push("the certification logo shows the student's picture; set BLOGGER_LOGO_URL to put the logo back");
   }
 
+  const ratingButton = removeNoticeOfRatingButton(out);
+  out = ratingButton.content;
+  if (ratingButton.changed) fields.push("Notice of Rating button");
+
   const display = applyPageDisplayStyle(out);
   out = display.content;
   if (display.changed) fields.push("page title size");
@@ -1139,6 +1157,7 @@ function newPageContent(data, options) {
   const d = data || {};
   const notes = [];
   let out = String(opts.template || PAGE_TEMPLATE);
+  out = removeNoticeOfRatingButton(out).content;
 
   const picture = applyStudentPicture(out, text(d.photo) || BLANK_IMAGE);
   out = picture.content;
@@ -1356,6 +1375,7 @@ module.exports = {
   PAGE_DISPLAY_STYLE_ID,
   PAGE_DISPLAY_CSS,
   applyPageDisplayStyle,
+  removeNoticeOfRatingButton,
   hasPageDisplayStyle,
   hasCompactStudentImage,
   unesc,
