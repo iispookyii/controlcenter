@@ -922,6 +922,22 @@ const phaseReply = () => {
       results: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", status: "SENT", at: "Dec 8, 2026 4:15 PM", error: "" }]
     };
   }
+  if (payload.action === "posters_scan") {
+    return {
+      ok: true, folderId: "1FolderFromLink00000000", files: 40, folders: 0, rows: 3,
+      matches: [
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153", fileId: "1Castro000000000000000", fileName: "CASTRO.png", folder: "BATCH 153", modifiedTime: "2026-12-11T15:30:00.000Z", how: "exact", posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view", already: false },
+        { row: 3, fullName: "KHATRISSE JOY U. ABO", program: "NCB", batch: "153", fileId: "1Abo00000000000000000", fileName: "ABO.png", folder: "BATCH 153", modifiedTime: "2026-12-05T10:00:00.000Z", how: "exact", posterUrl: "https://drive.google.com/file/d/1Abo00000000000000000/view", already: true }
+      ],
+      replaced: [{ fileId: "1CastroOld000000000000", fileName: "CASTRO.png", modifiedTime: "2026-12-01T09:00:00.000Z", replacedBy: { fileId: "1Castro000000000000000", fileName: "CASTRO.png", modifiedTime: "2026-12-11T15:30:00.000Z" } }],
+      ambiguous: [{ row: 5, fullName: "ANGIE MAE P. ROMANDA", program: "NCB", files: [{ fileId: "1AAA", fileName: "ROMANDA.jpg", folder: "BATCH 153" }, { fileId: "1BBB", fileName: "ROMANDA ANGIE.jpg", folder: "BATCH 153" }] }],
+      missing: [{ row: 4, fullName: "NO BODY", program: "NCB", batch: "153", reason: "no file in the folder is named after this student" }],
+      unmatchedFiles: [], skipped: []
+    };
+  }
+  if (payload.action === "posters_save") {
+    return { ok: true, saved: (payload.picks || []).length, rows: [] };
+  }
   if (payload.action === "blogger_preview") {
     return {
       ok: true, dryRun: true, counts: { create: 1, update: 1, delete: 0, skip: 1 },
@@ -1409,4 +1425,65 @@ test("New Batch step 3: a prepared run says nothing about publishing", async () 
   t.click({ "data-act": "blogger-prepare" });
   await idle(t);
   assert.equal(t.calls[0].publish, false);
+});
+
+/* ---------- step 3: the posters, from the folder in Drive ---------- */
+
+test("New Batch step 3: the posters are found in a Drive folder by the names of the files", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  let html = t.root.innerHTML;
+  assert.match(html, /Find the posters in Drive/);
+  assert.match(html, /link of the Drive folder/);
+  assert.match(html, /by the name on the file/);
+  assert.match(html, /CASTRO\.png/);
+  assert.match(html, /A poster uploaded again is the newer file of that name/);
+
+  /* Program and batch, then the folder: the same two fields as step 2. */
+  t.api._test.INPUTS["poster-program"]({ value: "NCB" });
+  t.api._test.INPUTS["poster-batch"]({ value: "153" });
+  t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
+  t.click({ "data-act": "posters-scan" });
+  await settle();
+  assert.deepEqual(t.calls[0], {
+    action: "posters_scan", folderId: "https://drive.google.com/drive/folders/1FolderFromLink00000000",
+    program: "NCB", batch: "153"
+  });
+  html = t.root.innerHTML;
+  /* The warning first: who has no poster. It is said, and nothing is blocked. */
+  assert.match(html, /1 passer\(s\) of this batch have no poster in the folder/);
+  assert.match(html, /Their page uses the 2x2 picture/);
+  assert.match(html, /NO BODY/);
+  /* The re-upload is explained, not silently chosen. */
+  assert.match(html, /Uploaded again: the newer file of the same name/);
+  assert.match(html, /replaced by a newer upload/);
+  /* A doubtful pair is a question, never a guess. */
+  assert.match(html, /These files fit more than one student/);
+  assert.match(html, /ROMANDA ANGIE\.jpg/);
+});
+
+test("New Batch step 3: saving the posters asks first, and skips the ones already saved", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
+  t.click({ "data-act": "posters-scan" });
+  await settle();
+  t.click({ "data-act": "posters-save" });
+  await idle(t);
+  /* Two files were found, one is already on its row: only the other is saved. */
+  assert.match(t.confirms[0], /Save 1 poster link\(s\)\? 1 passer\(s\) still have no poster/);
+  assert.deepEqual(t.calls[1], {
+    action: "posters_save",
+    picks: [{ row: 2, fileId: "1Castro000000000000000", posterUrl: "https://drive.google.com/file/d/1Castro000000000000000/view" }]
+  });
+  assert.match(t.root.innerHTML, /1 poster link\(s\) saved\./);
+});
+
+test("New Batch step 3: a folder link is required before the scan", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.click({ "data-act": "posters-scan" });
+  await settle();
+  assert.equal(t.calls.length, 0, "nothing is sent without a folder");
+  assert.match(t.root.innerHTML, /Paste the Google Drive link of the folder that holds the posters\./);
 });

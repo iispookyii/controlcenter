@@ -99,6 +99,11 @@ var ACTIBlogger = (function (global) {
     mailScopes: null,       // the program and batch combinations with a result
     mailConfirmed: "",      // the scope that passed both questions
     blogger: null,          // the last blogger_preview / blogger_run answer
+    /* step 3, before the pages: the posters of a batch, found in Drive by name */
+    posterFolder: "",        // the link of the folder the posters are in
+    posterProgram: "",
+    posterBatch: "",
+    posterScan: null,        // the last posters_scan answer
     bloggerDeleteFailed: false,
     bloggerPublish: false,
     connection: null,       // the last connection_check answer
@@ -1039,7 +1044,15 @@ var ACTIBlogger = (function (global) {
       }
       return (x.url ? link(x.url, x.title || x.url) : '<span class="bl-muted">—</span>') + picture(x);
     };
-    return '<div class="bl-kv">' +
+    /* The posters that are missing are said before the table: a page made
+       with a 2x2 where a poster belongs is a page that will be looked at
+       again, and the staff should know it now. */
+    var missingPosters = (r.missingPosters || []).length
+      ? '<div class="concerns-notice error">' + (r.missingPosters || []).length +
+        " passer(s) have no poster: their page uses the 2x2 picture. " +
+        esc((r.missingPosters || []).map(function (m) { return m.fullName; }).join(", ").slice(0, 400)) + "</div>"
+      : "";
+    return missingPosters + '<div class="bl-kv">' +
       '<span class="badge badge-success">' + (c.create || 0) + " to create</span>" +
       '<span class="badge badge-info">' + (c.update || 0) + " to update</span>" +
       countBadge(c.delete, "to delete", "badge-error") +
@@ -1075,6 +1088,84 @@ var ACTIBlogger = (function (global) {
         return "sending as " + (x.email || "the connected account");
       }) +
       "</tbody></table></div>";
+  }
+
+  /* ----- step 3: the posters of a batch, found in Drive ----- */
+
+  /* The posters are named after the student — first name, or last name, or
+     last name then first name — so the folder is the list, not a file of
+     links. The staff choose the batch, paste the folder, and look at what the
+     scan found before anything is written. */
+  function posterFinderCard() {
+    var r = state.posterScan;
+    return '<div class="card"><div class="card-header"><h3>Find the posters in Drive</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="posters-scan"' + disabled() + ">Scan the folder</button>" +
+      (r && (r.matches || []).length ? '<button class="btn-sm" data-act="posters-save"' + disabled() + ">Save the poster links</button>" : "") +
+      "</div></div>" +
+      '<div class="card-body"><p class="hint">Choose the program and the batch, then paste the <strong>link of the Drive folder</strong> that holds the posters. ' +
+      "Every passer of that batch is looked for by the name on the file: <code>CASTRO.png</code>, <code>MABELLE.png</code> or <code>CASTRO MABELLE.png</code> all find Mabelle Princess Castro. " +
+      "A poster uploaded again is the newer file of that name. " +
+      "The 2x2 picture is used for a passer without a poster, and the scan says who they are.</p>" +
+      '<div class="bl-inline">' +
+      '<input class="bl-input" id="blPosterProgram" data-input="poster-program" value="' + esc(state.posterProgram) + '" placeholder="Program (NCB)">' +
+      '<input class="bl-input" id="blPosterBatch" data-input="poster-batch" value="' + esc(state.posterBatch) + '" placeholder="Batch (153)">' +
+      "</div>" +
+      '<div class="bl-inline" style="margin-top:8px;">' +
+      '<input class="bl-input bl-wide" id="blPosterFolder" data-input="poster-folder" style="min-width:380px;" value="' + esc(state.posterFolder) + '" placeholder="https://drive.google.com/drive/folders/…">' +
+      "</div>" +
+      scanView(r) + "</div></div>";
+  }
+
+  function scanView(r) {
+    if (!r) return "";
+    var out = '<div class="bl-kv" style="margin-top:10px;">' +
+      '<span class="badge badge-success">' + (r.matches || []).length + " found</span>" +
+      countBadge((r.missing || []).length, "without a poster", "badge-warning") +
+      countBadge((r.ambiguous || []).length, "doubtful", "badge-warning") +
+      countBadge((r.replaced || []).length, "replaced by a newer upload", "badge-info") +
+      '<span class="badge badge-info">' + (r.files || 0) + " file(s) in the folder</span></div>";
+    if (r.folderId) out += '<div class="bl-sub">folder <code>' + esc(r.folderId) + "</code></div>";
+    /* The warning the owner asked for: said first, and it does not stop the run. */
+    if ((r.missing || []).length) {
+      out += '<div class="concerns-notice error" style="margin-top:10px;">' + (r.missing || []).length +
+        " passer(s) of this batch have no poster in the folder. Their page uses the 2x2 picture. Upload the poster and scan again, or save the others and come back.</div>" +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program</th><th>Why</th></tr></thead><tbody>' +
+        r.missing.map(function (m) {
+          return '<tr><td><div class="bl-main">' + esc(m.fullName) + '</div><div class="bl-sub">row ' + m.row + "</div></td><td>" + esc(m.program || "—") + "</td><td>" + esc(m.reason) + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    if ((r.ambiguous || []).length) {
+      out += '<p class="hint" style="margin-top:10px;">These files fit more than one student: choose the right one in the tab. Nothing is written on a guess.</p>' +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>The files that fit</th></tr></thead><tbody>' +
+        r.ambiguous.map(function (m) {
+          return "<tr><td>" + esc(m.fullName) + '</td><td>' + m.files.map(function (f) { return esc(f.fileName); }).join(" · ") + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    if ((r.replaced || []).length) {
+      out += '<p class="hint" style="margin-top:10px;">Uploaded again: the newer file of the same name is the poster that will be used.</p>' +
+        '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>The older file</th><th>Used instead</th><th>When</th></tr></thead><tbody>' +
+        r.replaced.map(function (f) {
+          return "<tr><td>" + esc(f.fileName) + "</td><td>" + esc(f.replacedBy.fileName) + "</td><td>" + esc(shortTime(f.replacedBy.modifiedTime)) + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    if ((r.matches || []).length) {
+      out += '<div class="bl-wrap" style="margin-top:10px;"><table class="bl-table"><thead><tr><th>Student</th><th>File</th><th>Uploaded</th><th>Link</th></tr></thead><tbody>' +
+        r.matches.map(function (m) {
+          return "<tr><td><div class=\"bl-main\">" + esc(m.fullName) + '</div><div class="bl-sub">' + esc(m.program || "") + " · row " + m.row + "</div></td>" +
+            "<td>" + esc(m.fileName) + (m.already ? ' <span class="badge badge-success">already saved</span>' : "") + "</td>" +
+            "<td>" + esc(shortTime(m.modifiedTime)) + "</td>" +
+            '<td><a class="bl-link" href="' + esc(m.posterUrl) + '" target="_blank" rel="noopener noreferrer">open</a></td></tr>';
+        }).join("") + "</tbody></table></div>";
+    }
+    return out;
+  }
+
+  function shortTime(value) {
+    if (!value) return "";
+    var d = new Date(value);
+    if (isNaN(d.getTime())) return "";
+    return d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
   function bloggerCard() {
@@ -1128,7 +1219,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseThree() {
-    return bloggerCard();
+    return posterFinderCard() + bloggerCard();
   }
 
   function phaseFour() {
@@ -1386,6 +1477,34 @@ var ACTIBlogger = (function (global) {
         var saved = students.filter(function (x) { return x.status === "SAVED"; }).length;
         var failed = students.length - saved;
         return { text: students.length + " title(s): " + saved + " QR picture(s) saved" + (failed ? ", " + failed + " failed" : "") + ".", error: failed > 0 };
+      });
+    },
+    /* Step 3: the posters of a batch, found by name in the folder of Drive. */
+    "posters-scan": function () {
+      if (!state.posterFolder.trim()) {
+        state.notice = { text: "Paste the Google Drive link of the folder that holds the posters.", error: true };
+        paint();
+        return null;
+      }
+      return call({
+        action: "posters_scan", folderId: state.posterFolder.trim(),
+        program: state.posterProgram.trim(), batch: state.posterBatch.trim()
+      }, { into: "posterScan", toast: "The folder was read. Nothing is written until you save." });
+    },
+    "posters-save": function () {
+      var r = state.posterScan;
+      var picks = (r && (r.matches || [])).filter(function (m) { return !m.already; })
+        .map(function (m) { return { row: m.row, fileId: m.fileId, posterUrl: m.posterUrl }; });
+      if (!picks.length) {
+        state.notice = { text: "Every poster the scan found is already saved.", error: false };
+        paint();
+        return null;
+      }
+      var missing = (r.missing || []).length;
+      if (!ask("Save " + picks.length + " poster link(s)?" + (missing ? " " + missing + " passer(s) still have no poster: their page uses the 2x2 picture." : ""))) return null;
+      return call({ action: "posters_save", picks: picks }, { into: "posterSave", toast: picks.length + " poster link(s) saved." }).then(function (res) {
+        if (res) { state.posterScan = null; paint(); }
+        return res;
       });
     },
     "poster-save": function () {
@@ -1848,6 +1967,9 @@ var ACTIBlogger = (function (global) {
     },
     "intake-program": function (el) { state.intakeProgram = String(el.value || ""); },
     "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); },
+    "poster-program": function (el) { state.posterProgram = String(el.value || ""); state.posterScan = null; },
+    "poster-batch": function (el) { state.posterBatch = String(el.value || ""); state.posterScan = null; },
+    "poster-folder": function (el) { state.posterFolder = String(el.value || ""); state.posterScan = null; },
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     "cert-program": function (el) { state.certProgram = String(el.value || ""); state.cert = null; },

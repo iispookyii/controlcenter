@@ -323,6 +323,7 @@ function drive(req, entry, url, pathname) {
     assert.ok(folder, "the query names the parent folder");
     let files = driveFiles.filter(f => f.folder === folder[1]).map(f => ({
       id: f.id, name: f.name, mimeType: mimeOf(f), permissions: f.permissions,
+      modifiedTime: f.modifiedTime || "2026-12-01T09:00:00.000Z",
       ...(f.description ? { description: f.description } : {}),
       ...(f.trashed ? { trashed: true } : {})
     }));
@@ -2964,4 +2965,83 @@ test("phase 3: a page with no certificate number is not published, and the row s
   assert.equal(cell(TAB, "U2"), "Draft", "the tab says Draft, not Published");
   /* The QR is not pointed at the address of a page that is not live. */
   assert.equal(cell(TAB, "AE2"), castro.url);
+});
+
+/* ---------- the posters of a batch, found in Drive ---------- */
+
+/* The folder of the batch: the files are named after the student, the way the
+   staff name them, and the batch is two passers and one who failed. */
+const POSTER_FOLDER = "1PosterBatch153Folder00000";
+const posterFixtures = () => {
+  driveFiles.push(
+    { id: "1CastroOld000000000000", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-01T09:00:00.000Z", permissions: [] },
+    { id: "1CastroNew000000000000", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T15:30:00.000Z", permissions: [] },
+    { id: "1AboPoster0000000000000", name: "ABO KHATRISSE.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-05T10:00:00.000Z", permissions: [] }
+  );
+};
+
+test("step 3: the folder of a batch is scanned, and a passer without a poster is a warning", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* The results are already saved by step 2: one passer has a number, no
+     poster. That is the day this step runs. */
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,60\r\n") });
+  posterFixtures();
+  const scan = await post(m, {
+    action: "posters_scan", folderId: `https://drive.google.com/drive/folders/${POSTER_FOLDER}?usp=sharing`,
+    program: "NCB", batch: "153"
+  });
+  assert.equal(scan.status, 200);
+  assert.equal(scan.json.folderId, POSTER_FOLDER, "the folder id is read from the link");
+  assert.deepEqual(scan.json.matches.map(x => [x.fullName, x.fileId]).sort(), [
+    ["KHATRISSE JOY U. ABO", "1AboPoster0000000000000"],
+    ["MABELLE PRINCESS CASTRO", "1CastroNew000000000000"]
+  ]);
+  /* The older upload of the same name is reported, not offered. */
+  assert.deepEqual(scan.json.replaced.map(r => [r.fileId, r.replacedBy.fileId]), [["1CastroOld000000000000", "1CastroNew000000000000"]]);
+  /* The student who failed has no poster and is not nagged about it. */
+  assert.deepEqual(scan.json.missing, []);
+  assert.equal(scan.json.files, 3);
+});
+
+test("step 3: a passer with no file is in the warning, and the others are saved", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\n") });
+  driveFiles.push({ id: "1AboPoster0000000000000", name: "ABO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-05T10:00:00.000Z", permissions: [] });
+  const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER, program: "NCB", batch: "153" });
+  assert.deepEqual(scan.json.matches.map(x => x.fullName), ["KHATRISSE JOY U. ABO"]);
+  assert.deepEqual(scan.json.missing.map(x => x.fullName), ["MABELLE PRINCESS CASTRO"], "the passer with no file is the warning");
+
+  const picks = scan.json.matches.map(x => ({ row: x.row, fileId: x.fileId, posterUrl: x.posterUrl }));
+  const saved = await post(m, { action: "posters_save", picks });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.saved, 1);
+  assert.equal(saved.json.rows[0].posterStatus, "READY");
+  /* The link is in the tab, and the row that had none is untouched. */
+  const header = sheet[TAB][0];
+  const col = header.indexOf("POSTER LINK");
+  assert.equal(sheet[TAB][2][col], "https://drive.google.com/file/d/1AboPoster0000000000000/view");
+  assert.equal(sheet[TAB][1][col] || "", "");
+
+  /* A second save of the same poster writes nothing. */
+  const twice = await post(m, { action: "posters_save", picks });
+  assert.equal(twice.json.saved, 0);
+});
+
+test("step 3: the preview says who has no poster, and the run still goes on", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  const preview = await post(m, { action: "blogger_preview" });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.json.missingPosters.map(x => x.fullName).sort(), ["KHATRISSE JOY U. ABO", "MABELLE PRINCESS CASTRO"]);
+  assert.match(preview.json.missingPosters[0].reason, /Find the posters in Drive/);
+  /* The warning does not stop the run: the pages are still made. */
+  const ran = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(ran.json.summary.created, 2);
+});
+
+test("step 3: a folder link that is a file link says so and writes nothing", async () => {
+  const m = await withTab();
+  const bad = await post(m, { action: "posters_scan", folderId: "https://drive.google.com/file/d/1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF/view" });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.code, "bad_folder");
 });

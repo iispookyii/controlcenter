@@ -113,6 +113,11 @@ the results come out is a batch that misses its deadline.
 | **Fill in a prepared page** when the result arrives | **added** | cert. no. + grade + password from `CERT. NO.` of the results file / `FOR BLOGGER`; the page stays a draft until the publish step |
 | **Delete the page of a failed student** | added (existing) | its own tick, counted separately in the preview and in the confirm |
 | **Update Dates** | added (existing) | Preview → Change, per row, with `STATUS` in the `BLOG DATES` tab |
+| **`Find the posters in Drive`** — program + batch + the link of the Drive folder | **added** | `posters_scan` / `posters_save`; the folder is the list, not a file of links |
+| Posters matched by the **name on the file** | added (existing rule, now in step 3) | `CASTRO.png`, `MABELLE.png`, `CASTRO MABELLE.png` all find Mabelle Princess Castro; a short name is never a match (`LINY.jpg` does not land on `YSITA LINY O`) |
+| **A poster uploaded again is the newer file of that name** | **added** | `modifiedTime` in the Drive listing; the older copy is reported under "replaced by a newer upload", never offered twice. Two *different* names that both fit stay a question for the staff |
+| **`no poster` is a warning, not a wall** | **added** | `blogger_preview` returns `missingPosters`; the scan lists who has none; the page uses the 2x2 and the run goes on (owner's choice) |
+| A poster is only looked for among the **passers** | **added** | a student whose result is not saved yet is not a passer yet: this step waits for step 2 |
 
 What the staff see, in order: **1** list and details → titles, QR, posters
 (**Prepare** is offered here) → **2** results and e-mail → **3** the pages

@@ -1041,7 +1041,7 @@ async function syncPages(body, user) {
 const IMAGE_LIMIT = 50000;
 const FOLDER_LIMIT = 1000;
 const FOLDER_CONCURRENCY = 8;
-const DRIVE_LIST_FIELDS = "nextPageToken,files(id,name,mimeType,permissions(type,role))";
+const DRIVE_LIST_FIELDS = "nextPageToken,files(id,name,mimeType,modifiedTime,permissions(type,role))";
 
 /* One page after the other of one folder: its pictures and its folders. */
 async function listFolder(folder, take) {
@@ -1102,6 +1102,9 @@ async function listImages(folder) {
             id,
             name: String(f.name || ""),
             folder: entry.item.name,
+            /* When a poster is uploaded again it is a new file with the same
+               name; the newer upload is the picture that counts. */
+            modifiedTime: String(f.modifiedTime || ""),
             public: (f.permissions || []).some(p => p.type === "anyone")
           });
         }
@@ -1961,6 +1964,102 @@ async function batchPosters(body, user) {
     await appendLog(user, "POSTERS", `${rows.length} poster link(s) saved`);
   }
   return { saved: rows.length, rows, unmatched, ambiguous };
+}
+
+/* The posters of a batch, read from the Drive folder they are made in.
+   The staff choose a program and a batch and paste the link of the folder;
+   every passer of that batch is looked for by name in it — first name, last
+   name, or last name then first name, which is how the files are named. A
+   poster that was uploaded again is the newer file with the same name.
+
+   Nothing is written until the staff press Save, and a poster that is missing
+   is a warning, not a wall: the pages of the other passers go on. */
+async function postersScan(body) {
+  const link = lib.text(body.folderId);
+  const folder = intake.driveFolderId(link) || (String(body.folderId || "").trim() || photoFolderId());
+  if (!folder) {
+    throw lib.fail("no_folder",
+      "Paste the Google Drive link of the folder that holds the posters of this batch.", 400);
+  }
+  if (link && !intake.driveFolderId(link) && !/^[A-Za-z0-9_-]{10,}$/.test(link)) {
+    throw lib.fail("bad_folder",
+      "That is not a Google Drive folder link. Open the folder in Drive and copy the address; it looks like https://drive.google.com/drive/folders/…", 400);
+  }
+  const tab = await ensureIntakeTab(0);
+  const scope = scopeRows(tab.rows, body);
+  /* Only the passers: a poster is the picture of a passer's page, and a
+     student who failed has no page to put it on. A student whose result is not
+     saved yet is not a passer yet, so this step waits for step 2, as it should. */
+  const passers = scope.filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
+  if (!passers.length) {
+    throw lib.fail("no_students",
+      "No student of that program and batch is in the tab. Check the program and the batch.", 409);
+  }
+  const listing = await listImages(folder);
+  const rows = passers.map(r => ({
+    row: r.row, fullName: r.displayName, lastName: r.lastName,
+    program: r.program, batch: r.batch
+  }));
+  const m = lib.matchPhotos(rows, listing.files);
+  const byRow = new Map(passers.map(r => [r.row, r]));
+  const posterUrlOf = (id) => `https://drive.google.com/file/d/${id}/view`;
+  return {
+    folderId: folder,
+    files: listing.files.length,
+    folders: listing.folders,
+    truncated: listing.truncated,
+    rows: passers.length,
+    matches: m.matches.map(x => ({
+      row: x.row.row, fullName: x.row.fullName, program: x.row.program, batch: x.row.batch,
+      fileId: x.file.id, fileName: x.file.name, folder: x.file.folder,
+      modifiedTime: x.file.at ? new Date(x.file.at).toISOString() : "",
+      how: x.how, posterUrl: posterUrlOf(x.file.id),
+      already: lib.text((byRow.get(x.row.row) || {}).posterFileId) === x.file.id
+    })),
+    replaced: m.replaced.map(f => ({
+      fileId: f.id, fileName: f.name, modifiedTime: f.at ? new Date(f.at).toISOString() : "",
+      replacedBy: { fileId: f.replacedBy.id, fileName: f.replacedBy.name, modifiedTime: f.replacedBy.at ? new Date(f.replacedBy.at).toISOString() : "" }
+    })),
+    ambiguous: m.ambiguous.map(x => ({
+      row: x.row.row, fullName: x.row.fullName, program: x.row.program,
+      files: x.files.map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder,
+        modifiedTime: f.at ? new Date(f.at).toISOString() : "" }))
+    })),
+    /* The warning the staff asked for: who of this batch has no poster yet. */
+    missing: m.rowsWithoutFile.map(r => ({
+      row: r.row, fullName: r.fullName, program: r.program, batch: r.batch,
+      reason: "no file in the folder is named after this student"
+    })),
+    unmatchedFiles: m.unmatchedFiles.slice(0, 300).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder })),
+    skipped: m.skippedFiles.slice(0, 100).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder }))
+  };
+}
+
+/* Writes the poster links the scan found, and only the ones the staff kept:
+   a doubtful pair is never written on a guess. A row that already points at
+   the same file is left alone, so a second save is not a second change. */
+async function postersSave(body, user) {
+  const picks = Array.isArray(body.picks) ? body.picks : [];
+  if (!picks.length) throw lib.fail("nothing_to_do", "Choose at least one poster to save.", 400);
+  const tab = await ensureIntakeTab(0);
+  const raw = [];
+  const rows = [];
+  for (const pick of picks.slice(0, 500)) {
+    const row = findRow(tab.rows, pick.row, "row");
+    const fileId = lib.text(pick.fileId);
+    if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw lib.fail("invalid_file", "That is not a Google Drive file id.", 400);
+    const posterUrl = lib.text(pick.posterUrl) || `https://drive.google.com/file/d/${fileId}/view`;
+    if (lib.text(row.posterFileId) === fileId) { rows.push({ ...studentBase(row), posterUrl, posterStatus: row.posterStatus, unchanged: true }); continue; }
+    const facts = await posterFacts(posterUrl);
+    raw.push(...intakeCells(tab.columns, row.row, { posterUrl, ...facts }));
+    rows.push({ ...studentBase(row), posterUrl, ...facts });
+  }
+  const changed = rows.filter(r => !r.unchanged).length;
+  if (raw.length) {
+    await writeCells({ raw, typed: [] }, intake.INTAKE_TAB);
+    await appendLog(user, "POSTERS", `${changed} poster link(s) saved from the Drive folder`);
+  }
+  return { saved: changed, rows };
 }
 
 /* ---------- phase 2: the results ---------- */
@@ -2913,7 +3012,23 @@ async function growGrid(title, row) {
 
 async function bloggerPreview(body) {
   const plan = await bloggerPlan(body);
-  return { dryRun: true, counts: plan.counts, items: plan.items.map(bloggerItem) };
+  /* Who of this batch has no poster is a warning the staff asked for: it is
+     said in one place, before anything is written, and it never stops the run
+     — a passer without a poster still gets a page with the 2x2 picture. */
+  const missing = plan.items
+    .filter(i => i.action !== "skip" && !lib.text(i.student && i.student.posterUrl))
+    .map(i => ({
+      row: i.row, fullName: i.fullName, email: i.email, program: i.program,
+      reason: "no poster link in the tab: use “Find the posters in Drive”, or the 2x2 picture is used"
+    }));
+  const unreadable = plan.items
+    .filter(i => i.action !== "skip" && lib.text(i.student && i.student.posterUrl) && i.pictureFrom !== "poster")
+    .map(i => ({ row: i.row, fullName: i.fullName, posterUrl: i.student.posterUrl,
+      reason: "the poster link cannot be opened, so the 2x2 picture is used" }));
+  return {
+    dryRun: true, counts: plan.counts, items: plan.items.map(bloggerItem),
+    missingPosters: missing, unreadablePosters: unreadable
+  };
 }
 
 /* ---------- page copies (backup and restore) ---------- */
@@ -3400,6 +3515,8 @@ const ACTIONS = {
   intake_save: intakeSave,
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
+  posters_scan: postersScan,
+  posters_save: postersSave,
   results_check: resultsCheck,
   results_save: resultsSave,
   certificates_check: certificatesCheck,
