@@ -2347,7 +2347,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseOneTabs() {
-    var keys = [["intake", "New batch"], ["list", "FOR POSTER"], ["pages", "Blogger Pages"], ["titles", "QR"]];
+    var keys = [["intake", "New batch"], ["list", "For Poster"], ["pages", "Blogger Pages"], ["titles", "QR"]];
     var saved = state.intakeList && Number(state.intakeList.total);
     return '<div class="bl-subtabs bl-phase1-tabs" role="tablist" aria-label="Phase 1 work">' + keys.map(function (item) {
       var badge = item[0] === "list" && saved ? '<span class="badge badge-info">' + saved + "</span>" : "";

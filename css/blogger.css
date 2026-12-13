@@ -226,14 +226,18 @@
 }
 .bl-photo-override { display: flex; margin: 10px 0 4px; padding: 9px 11px; border: 1px solid #f2c56d; border-radius: 8px; background: #fffbeb; color: #78350f; }
 .bl-photo-override-note { margin: 5px 0 10px; }
-.bl-batch-work .bl-phase1-tabs { gap: 6px; border-bottom: 0; }
+.bl-batch-work .bl-phase1-tabs { gap: 6px; border-bottom: 1px solid var(--line, #e5e7eb); }
 .bl-batch-work .bl-phase1-tabs .bl-subtab {
-  background: var(--teal, #0e90a2); color: #fff; border: 1px solid var(--teal, #0e90a2);
-  border-radius: 8px 8px 0 0; margin-bottom: 0;
+  background: none; color: var(--ink-dim, #6b7280); border: 0;
+  border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px;
 }
 .bl-batch-work .bl-phase1-tabs .bl-subtab:hover,
 .bl-batch-work .bl-phase1-tabs .bl-subtab.active {
-  background: var(--teal-dark, #087184); color: #fff; border-color: var(--teal-dark, #087184);
+  background: none; color: var(--ink, #111827); border-color: transparent;
+}
+.bl-batch-work .bl-phase1-tabs .bl-subtab.active { border-bottom-color: var(--line, #e5e7eb); font-weight: 700; }
+.bl-batch-work .bl-phase1-tabs .badge-info {
+  background: none; color: var(--ink-dim, #6b7280); padding: 0; border-radius: 0; font-weight: 500;
 }
 @media (max-width: 540px) {
   .bl-phase1-tabs .bl-subtab { flex: 1 1 calc(50% - 6px); justify-content: flex-start; }

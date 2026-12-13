@@ -12,6 +12,7 @@ const vm = require("node:vm");
 
 const ROOT = path.join(__dirname, "..");
 const SRC = fs.readFileSync(path.join(ROOT, "js/blogger.js"), "utf8");
+const CSS = fs.readFileSync(path.join(ROOT, "css/blogger.css"), "utf8");
 
 const DATA = {
   sheetId: "1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw",
@@ -2207,14 +2208,17 @@ test("Phase 2 hides completed Phase 3 rows from the checked-link preview", async
   assert.match(t.root.innerHTML, /1 successfully updated in Phase 3 hidden from this preview/);
 });
 
-test("Phase 1 puts New batch, FOR POSTER, Blogger Pages, then QR in workflow order", async () => {
+test("Phase 1 uses quiet, sentence-case text tabs in workflow order", async () => {
   const t = await openIntake();
   const html = t.root.innerHTML;
   assert.match(html, /data-act="phase1-pane" data-pane="intake"/);
   assert.match(html, /data-act="phase1-pane" data-pane="list"/);
   assert.match(html, /data-act="phase1-pane" data-pane="pages"/);
   assert.match(html, /data-act="phase1-pane" data-pane="titles"/);
-  const labels = ["New batch", "FOR POSTER", "Blogger Pages", "QR"];
+  const labels = ["New batch", "For Poster", "Blogger Pages", "QR"];
+  assert.doesNotMatch(html, /data-pane="list"[^>]*><span>FOR POSTER<\/span>/);
+  assert.match(CSS, /\.bl-batch-work \.bl-phase1-tabs \.bl-subtab\s*\{[^}]*background:\s*none;/s);
+  assert.match(CSS, /\.bl-batch-work \.bl-phase1-tabs \.bl-subtab\.active\s*\{[^}]*font-weight:\s*700;/s);
   const positions = labels.map(label => html.indexOf('><span>' + label + '</span>'));
   assert.ok(positions.every(position => position >= 0), "all four workflow tabs are named");
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b), "tabs follow the requested work order");
