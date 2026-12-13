@@ -1088,6 +1088,7 @@ async function listImages(folder) {
       try {
         const out = await listFolder(item.id, IMAGE_LIMIT);
         return { item, files: out.files, more: out.more };
+
       } catch (e) {
         return { item, error: e };
       }
@@ -2035,9 +2036,14 @@ async function postersScan(body) {
       files: x.files.map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder,
         modifiedTime: f.at ? new Date(f.at).toISOString() : "" }))
     })),
-    /* The warning the staff asked for: who of this batch has no poster yet. */
+    /* The warning the staff asked for: who of this batch has no poster yet.
+       The names that were looked for travel with it: "no file is named after
+       this student" is not something a person can act on until they see what
+       the scan actually looked for — and a file named after the first name,
+       the middle name or the last name is exactly what a re-upload gets. */
     missing: m.rowsWithoutFile.map(r => ({
       row: r.row, fullName: r.fullName, program: r.program, batch: r.batch,
+      lookedFor: lib.missingKeys(r),
       reason: "no file in the folder is named after this student"
     })),
     unmatchedFiles: m.unmatchedFiles.slice(0, 300).map(f => ({ fileId: f.id, fileName: f.name, folder: f.folder })),
@@ -3232,9 +3238,27 @@ async function bloggerPreview(body) {
     .filter(i => i.action !== "skip" && lib.text(i.student && i.student.posterUrl) && i.pictureFrom !== "poster")
     .map(i => ({ row: i.row, fullName: i.fullName, posterUrl: i.student.posterUrl,
       reason: "the poster link cannot be opened, so the 2x2 picture is used" }));
+  /* What would be written on each page, before it is written: the number,
+     the grade, the password and the picture, with the dates of the batch. A
+     preview is read before 300 pages are touched, and a count of "27 to
+     update" says nothing about the numbers that are about to change. */
+  const fields = new Map();
+  for (const item of plan.items) {
+    if (item.action === "skip") continue;
+    const password = pagePassword(item.student, item.update, plan.settings);
+    fields.set(item.row, lib.previewFields(item.student, {
+      membershipNo: lib.text(item.student && item.student.certNumber),
+      finalGrade: lib.formatGrade(item.student && item.student.grade),
+      password,
+      pictureFrom: item.pictureFrom,
+      since: item.since,
+      until: item.until
+    }));
+  }
   return {
     dryRun: true, counts: plan.counts, items: plan.items.map(bloggerItem),
-    missingPosters: missing, unreadablePosters: unreadable
+    missingPosters: missing, unreadablePosters: unreadable,
+    fields: Array.from(fields.entries()).map(([row, list]) => ({ row, list }))
   };
 }
 

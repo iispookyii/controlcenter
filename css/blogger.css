@@ -160,3 +160,16 @@
   text-transform: uppercase; color: var(--ink-dim);
 }
 .bl-or::before, .bl-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+/* One value a press would write on a page, in the words of the page itself:
+   the label small and above, the value in the hand of the record. */
+.bl-field-note {
+  display: inline-flex; flex-direction: column; gap: 1px;
+  padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface-2, #f7fafc); min-width: 92px;
+}
+.bl-field-note span {
+  font-size: 0.56rem; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--ink-dim);
+}
+.bl-field-note strong { font-size: 0.72rem; font-weight: 600; color: var(--ink); }

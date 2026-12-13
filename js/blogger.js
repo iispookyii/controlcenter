@@ -1001,14 +1001,6 @@ var ACTIBlogger = (function (global) {
       '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">also mark the students who are not in the file as FAILED</option>" +
       "</select></label></div>" +
       resultsView(state.results) +
-      /* The same read-only card Phase 3 and Phase 4 open, in Phase 2 as well:
-         the person who saved the batch is the person who wants to see it, and
-         until now the only way to look at what was just written was to move to
-         the next phase. It reads, it never writes, so it cannot disturb a save
-         that is about to happen. */
-      resultsViewCard("The results of this batch",
-        "The same list Phase 3 and Phase 4 show, read from the tab. Nothing is written here: " +
-        "“View the results” only reads what “Save result” already wrote.") +
       /* What the tab holds now, read back after the save: the same two lists
          Phase 3 and Phase 4 show, so the staff see the batch once and know it
          is really written. */
@@ -1405,12 +1397,36 @@ var ACTIBlogger = (function (global) {
       countBadge(c.skip, "skipped", "badge-warning") + "</div>" +
       (s ? '<div class="bl-kv">' + countBadge(s.created, "created", "badge-success") + countBadge(s.updated, "updated", "badge-success") +
         countBadge(s.unchanged, "unchanged") + countBadge(s.deleted, "deleted", "badge-error") + countBadge(s.errors, "error(s)", "badge-error") + "</div>" : "") +
+      /* What the run would write on each page, before it writes: the number,
+         the grade, the password and the picture. A count of "27 to update"
+         says nothing about the numbers that are about to change. */
+      previewFieldsView(r) +
       (items.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Result</th><th>What</th><th>Page</th><th>Notes</th></tr></thead><tbody>' +
         items.map(function (x) {
           return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email) + "</div></td>" +
             "<td>" + esc(x.result || "—") + "</td><td>" + (r.dryRun ? actionBadge(x.action) + (x.status ? ' <span class="bl-sub">' + esc(x.status) + "</span>" : "") : badge(x.status)) + "</td>" +
             "<td>" + page(x) + "</td><td>" + chips(x.notes) + (x.fields && x.fields.length ? '<div class="bl-sub">sets: ' + esc(x.fields.join(", ")) + "</div>" : "") + "</td></tr>";
         }).join("") + "</tbody></table></div>" : "");
+  }
+
+  /* The values a run would put on the pages of the batch, grouped by the
+     wording of the page itself. Read-only: this is a preview. */
+  function previewFieldsView(r) {
+    var list = r.fields || [];
+    if (!list.length) return "";
+    var byRow = {};
+    (r.items || []).forEach(function (x) { byRow[x.row] = x; });
+    var rows = list.map(function (f) {
+      var item = byRow[f.row] || {};
+      return '<tr><td><div class="bl-main">' + esc(item.fullName || ("row " + f.row)) + '</div><div class="bl-sub">' + esc(item.email || "") + "</div></td>" +
+        '<td><div class="bl-inline">' + (f.list || []).map(function (v) {
+          return '<span class="bl-field-note"><span>' + esc(v.label) + '</span><strong>' + esc(v.value) + '</strong></span>';
+        }).join("") + "</div></td></tr>";
+    }).join("");
+    return '<div class="bl-subhead"><h4>What would be written on the pages (' + list.length + ")</h4></div>" +
+      '<p class="hint">The number, the grade, the password and the picture of each page, and the dates of the batch. ' +
+      "Nothing is written until <strong>Update Blogger</strong> is pressed.</p>" +
+      '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Would be written</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
   }
 
   function connectionView(r) {
@@ -1484,7 +1500,12 @@ var ACTIBlogger = (function (global) {
         " passer(s) of this batch have no poster in the folder. Their page uses the 2x2 picture. Upload the poster and scan again, or save the others and come back.</div>" +
         '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Program</th><th>Why</th></tr></thead><tbody>' +
         r.missing.map(function (m) {
-          return '<tr><td><div class="bl-main">' + esc(m.fullName) + '</div><div class="bl-sub">row ' + m.row + "</div></td><td>" + esc(m.program || "—") + "</td><td>" + esc(m.reason) + "</td></tr>";
+          /* What the scan looked for, so a poster named after another part of
+             the name is a thing the staff can see, not guess at. */
+          var looked = (m.lookedFor || []).length
+            ? '<div class="bl-sub">looked for: ' + (m.lookedFor || []).map(function (k) { return "<code>" + esc(k) + "</code>"; }).join(" · ") + "</div>"
+            : "";
+          return '<tr><td><div class="bl-main">' + esc(m.fullName) + '</div><div class="bl-sub">row ' + m.row + "</div>" + looked + "</td><td>" + esc(m.program || "—") + "</td><td>" + esc(m.reason) + "</td></tr>";
         }).join("") + "</tbody></table></div>";
     }
     if ((r.ambiguous || []).length) {
@@ -1591,7 +1612,9 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseTwo() {
-    return resultsCard() + mailCard();
+    return resultsCard() + mailCard() + resultsViewCard("The results of this batch",
+      "The same list Phase 3 and Phase 4 show, read from the tab. Nothing is written here: " +
+      "“View the results” only reads what “Save result” already wrote.");
   }
 
   function phaseThree() {
