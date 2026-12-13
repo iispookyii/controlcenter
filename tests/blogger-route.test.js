@@ -4059,3 +4059,150 @@ test("phase 3: a page whose title carries the doubled initial is found, not made
   assert.equal(abo.pageId, "3876164650486634502", "the page is found by its title, doubled initial and all");
   assert.notEqual(abo.action, "create", "a second page is never made for the same certificate");
 });
+
+/* ---------- the line of the NO POSTER tab, not the student's row ----------
+
+   The ROW column says where the student sits in FOR POSTER (2 for Abo, 20 for
+   Mirabueno). The tab's own line is a different number as soon as a line is
+   blank, and writing FOUND AT to the student's row marked somebody else's wait
+   as over. */
+
+test("step 3: FOUND AT goes to the line of the NO POSTER tab, not to the student's row", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  /* Two passers with no poster, so both are written on the tab. */
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const list = await post(m, { action: "posters_blanks" });
+  assert.equal(list.json.waitingCount, 2);
+  const roster = sheet["NO POSTER"];
+  /* Push the lines apart the way a real sheet has them: a blank line between
+     the two, so the tab's line and the student's row stop agreeing. */
+  const header = roster[0];
+  const abo = roster.find(r => r && /abo\.khatrisse/i.test(String(r[0])));
+  const castro = roster.find(r => r && /castro\.mpe/i.test(String(r[0])));
+  const lines = [header, [], abo, [], [], castro];
+  sheet["NO POSTER"].length = 0;
+  sheet["NO POSTER"].push(...lines);
+
+  /* Abo is on line 3; the ROW column still says 2. */
+  const before = await post(m, { action: "posters_blanks" });
+  assert.equal(before.status, 200, JSON.stringify(before.json));
+  const aboLine = before.json.rows.find(r => /abo\.khatrisse/i.test(r.email));
+  const castroLine = before.json.rows.find(r => /castro\.mpe/i.test(r.email));
+  assert.equal(aboLine.line, 3, "the line of the tab");
+  assert.equal(aboLine.row, 3, "the student's row in FOR POSTER, from the ROW column");
+  assert.equal(castroLine.line, 6, "the line of the second student");
+  assert.equal(castroLine.row, 2, "and its ROW column is the other way round from its line");
+
+  /* Saving Castro's poster settles Castro's line — line 6, not row 2 and not
+     row 20 — and leaves Abo's line waiting. */
+  driveFiles.push({ id: "1CastroPoster00000000000", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T15:30:00.000Z", permissions: [] });
+  const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER, program: "NCB", batch: "153" });
+  const castroHit = scan.json.matches.find(x => /castro/i.test(x.fullName));
+  const saved = await post(m, { action: "posters_save", picks: [{ row: castroHit.row, fileId: castroHit.fileId, posterUrl: castroHit.posterUrl }] });
+  assert.equal(saved.json.blanksSettled, 1);
+  assert.ok(sheet["NO POSTER"][5][7], "FOUND AT is on line 6, the line of that student");
+  assert.equal(sheet["NO POSTER"][2][7], "", "the line of the other student is untouched");
+  assert.deepEqual(sheet["NO POSTER"][1], [], "the blank line stays blank");
+});
+
+test("step 3: a second scan settles nobody, and a found wait that comes back keeps its line", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const list = await post(m, { action: "posters_blanks" });
+  /* Both are waiting, and both carry a day they were first seen. */
+  assert.equal(list.json.rows.filter(r => !r.foundAt).length, 2);
+  /* A second read reports the same lines, so nothing drifts between paints. */
+  const again = await post(m, { action: "posters_blanks" });
+  assert.deepEqual(again.json.rows.map(r => r.line), list.json.rows.map(r => r.line).sort((a, b) => a - b));
+});
+
+/* ---------- pasting a poster link from the NO POSTER tab ---------- */
+
+test("step 3: a pasted link is saved on the student's row and settles that line of the tab", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const list = await post(m, { action: "posters_blanks" });
+  const target = list.json.rows.find(r => /castro\.mpe/i.test(r.email));
+  assert.ok(target, JSON.stringify(list.json));
+  const nameBefore = target.fullName;
+
+  driveFiles.push({ id: "1PastedCastro0000000000", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T15:30:00.000Z", permissions: [] });
+  const saved = await post(m, {
+    action: "posters_link", line: target.line,
+    posterUrl: "https://drive.google.com/file/d/1PastedCastro0000000000/view"
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(saved.json.posterFileName, "CASTRO.png");
+  assert.equal(saved.json.posterStatus, "READY");
+  assert.equal(saved.json.fullName, nameBefore, "the answer names the student of that line");
+  /* The four facts of the scan went in beside the link, on the student's row of
+     the list — not on the tab. */
+  const tab = await post(m, { action: "posters_blanks" });
+  const after = tab.json.rows.find(r => /castro\.mpe/i.test(r.email));
+  assert.ok(after.foundAt, "the wait of that line is over");
+  assert.equal(tab.json.waitingCount, 1, "the other student still waits");
+
+  /* The page did not change: the answer says so, and the notice on the screen
+     must say it too. */
+  assert.equal(saved.json.pageNeedsUpdate, true);
+});
+
+test("step 3: a link pasted on a line that moved settles THAT line, not the student's row", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  /* Push the lines apart: Castro's line becomes 6 while the ROW column says 2. */
+  const roster = sheet["NO POSTER"];
+  const header = roster[0];
+  const abo = roster.find(r => r && /abo\.khatrisse/i.test(String(r[0])));
+  const castro = roster.find(r => r && /castro\.mpe/i.test(String(r[0])));
+  sheet["NO POSTER"].length = 0;
+  sheet["NO POSTER"].push(header, [], abo, [], [], castro);
+
+  driveFiles.push({ id: "1PastedCastro2222222222", name: "CASTRO.png", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T15:30:00.000Z", permissions: [] });
+  const saved = await post(m, {
+    action: "posters_link", line: 6,
+    posterUrl: "https://drive.google.com/file/d/1PastedCastro2222222222/view"
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.ok(/castro/i.test(saved.json.email), `the line found Castro, not somebody else: ${saved.json.email}`);
+
+  /* Line 6 is where the wait ended; line 3 (Abo) is untouched; the two blank
+     lines are still blank. */
+  assert.ok(sheet["NO POSTER"][5][7], "FOUND AT is on line 6");
+  assert.equal(sheet["NO POSTER"][2][7], "", "Abo still waits");
+  assert.deepEqual(sheet["NO POSTER"][3], [], "the blank line is still blank");
+  assert.deepEqual(sheet["NO POSTER"][4], []);
+  /* And the wait of Castro alone is over. */
+  const tab = await post(m, { action: "posters_blanks" });
+  assert.equal(tab.json.waitingCount, 1);
+  assert.ok(!tab.json.rows.find(r => /castro\.mpe/i.test(r.email)).waiting);
+});
+
+test("step 3: a pasted link Drive cannot find, or that is not a Drive link, saves nothing", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const list = await post(m, { action: "posters_blanks" });
+  const target = list.json.rows.find(r => /castro\.mpe/i.test(r.email));
+
+  const notDrive = await post(m, { action: "posters_link", line: target.line, posterUrl: "https://example.com/poster.png" });
+  assert.equal(notDrive.status, 400);
+  assert.equal(notDrive.json.code, "bad_link");
+
+  const empty = await post(m, { action: "posters_link", line: target.line, posterUrl: "" });
+  assert.equal(empty.status, 400);
+  assert.equal(empty.json.code, "no_link");
+
+  /* A real Drive address of a file that is not there. */
+  const gone = await post(m, { action: "posters_link", line: target.line, posterUrl: "https://drive.google.com/file/d/1NoSuchFileAtAll0000000/view" });
+  assert.equal(gone.status, 409);
+  assert.equal(gone.json.code, "link_not_found");
+
+  /* Every one of them left the tab alone. */
+  const after = await post(m, { action: "posters_blanks" });
+  assert.equal(after.json.waitingCount, 2, "nothing was settled by a bad link");
+});
