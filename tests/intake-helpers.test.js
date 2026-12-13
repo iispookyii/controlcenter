@@ -10,6 +10,9 @@ const path = require("node:path");
 const ROOT = path.join(__dirname, "..");
 const intake = require(path.join(ROOT, "api/_intake.js"));
 const { readXlsx, entries } = require(path.join(ROOT, "api/_xlsx.js"));
+const resultsFromRows = intake.resultsFromRows;
+const resultOf = intake.resultOf;
+const normalizeResult = intake.normalizeResult;
 
 const fx = require("./intake-fixture.js");
 const { HEADERS, csv, csvRow, REG_HEADERS, regRow, REG_ROWS: REG, xlsx, zip } = fx;
@@ -386,4 +389,37 @@ test("a difference between the registration and the file is named, not corrected
   const badMiddle = intake.nameDiscrepancy(reg, { firstName: "Khatrisse Joy", middleName: "MALAYAS", lastName: "Abo" });
   assert.match(badMiddle[0], /middle name/);
   assert.deepEqual(intake.nameDiscrepancy(reg, {}), [], "a file that names nobody has nothing to disagree about");
+});
+
+/* ---------- the file a quiz is exported as ---------- */
+
+test("a quiz export: the grade is out of its own scale, and Status is not a result", () => {
+  /* The real header of the file the staff exported: no RESULT column, a
+     "Grade/25.00" column, and a Status column that says "Finished". Reading
+     "Finished" as the result, and the grade as a grade out of 100, put every
+     student in the screen as "no result and no grade". */
+  const rows = [
+    ["Name", "Last name", "First name", "Email address", "Status", "Grade/25.00"],
+    ["Mirabueno,Joana Marie O.", "Mirabueno", "Joana Marie O.", "mirabuenomarie@gmail.com", "Finished", "24"],
+    ["Suringa,Terence Dylan O.", "Suringa", "Terence Dylan O.", "dylansuringa@gmail.com", "Finished", "16"],
+    ["Abraham,Ma. Santina Malayas", "Abraham", "Ma. Santina Malayas", "mariasantinamabrahm@gmail.com", "Finished", "25"]
+  ];
+  const list = resultsFromRows(rows);
+  assert.deepEqual(list.scales, { grade: 25 }, "the scale after the slash is the scale of the grade");
+  assert.equal(list.rows[0].grade, "24");
+  assert.equal(list.rows[0].gradeScale, 25);
+  /* "Finished" is not PASSED, FAILED or anything that reads as one. */
+  assert.equal(normalizeResult(list.rows[0].result), "");
+  /* 24 out of 25 is 96%; 16 out of 25 is 64%. */
+  assert.equal(resultOf(list.rows[0]), "PASSED");
+  assert.equal(resultOf(list.rows[1]), "FAILED");
+  assert.equal(resultOf(list.rows[2]), "PASSED");
+});
+
+test("a grade out of its own scale is shown as a percentage", () => {
+  const { formatGrade } = require(path.join(ROOT, "api/_blogger.js"));
+  assert.equal(formatGrade("24", 25), "96.00%", "24 out of 25");
+  assert.equal(formatGrade("12", 25), "48.00%");
+  assert.equal(formatGrade("88"), "88.00%", "a grade with no scale is out of 100");
+  assert.equal(formatGrade("0.88"), "88.00%", "a fraction is still a fraction");
 });

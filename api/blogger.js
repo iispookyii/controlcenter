@@ -2220,12 +2220,22 @@ async function resultsPlan(body, forWrite, source) {
   for (const r of upload.rows) {
     const result = intake.resultOf(r, passing);
     if (result) withResult.push(r);
-    else noResult.push({ line: r.line, email: r.sourceEmail, fullName: r.fullName, reason: "no result and no grade" });
+    /* The reason names the column that was really read, so a staff member who
+       exported "Status: Finished" with no grade is told what is missing, not
+       sent looking for a column that is already there. */
+    else {
+      const hasStatus = Boolean(intake.normalizeResult(r.result));
+      const hasGradeColumn = r.grade !== "" && r.grade !== undefined;
+      const why = hasStatus || hasGradeColumn
+        ? "the grade says nothing (it is not a number), and the status is not PASSED or FAILED"
+        : "no result and no grade";
+      noResult.push({ line: r.line, email: r.sourceEmail, fullName: r.fullName, reason: why });
+    }
   }
   const found = intake.matchResults(withResult, inScope, { passing });
   const matched = found.matched.map(m => ({
     line: m.line, row: m.row, fullName: m.student.displayName || m.student.fullName, email: m.student.sourceEmail,
-    program: m.student.program, batch: m.student.batch, result: m.result, grade: m.grade, examDate: m.examDate, matchedBy: m.matchedBy,
+    program: m.student.program, batch: m.student.batch, result: m.result, grade: m.grade, gradeScale: m.gradeScale, examDate: m.examDate, matchedBy: m.matchedBy,
     /* The number is read from the file of passers, and the tab keeps it once
        the results are saved. */
     certNumber: m.certNumber || m.student.certNumber || "",
@@ -2269,7 +2279,7 @@ async function resultsSave(body, user, source) {
   const at = nowText();
   const raw = [];
   for (const m of plan.toSave) {
-    const cells = { result: m.result, grade: lib.formatGrade(m.grade), resultAt: at };
+    const cells = { result: m.result, grade: lib.formatGrade(m.grade, m.gradeScale), resultAt: at };
     const row = plan.tab.rows.find(r => r.row === m.row);
     if (m.examDate && row && !row.examDate) cells.examDate = m.examDate;
     /* The number of the certificate and of the membership ID travel with the
