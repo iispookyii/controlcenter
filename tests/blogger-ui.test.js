@@ -2151,6 +2151,29 @@ test("New Batch step 2: a tab that cannot be read is said in the card, and the l
   assert.match(html, /Share the workbook/);
 });
 
+test("Phase 2 hides completed Phase 3 rows from the checked-link preview", async () => {
+  const t = await openIntake({ reply: (p) => p.action === "results_link_check" ? {
+    ok: true, dryRun: true, file: { name: "results.csv" }, total: 2, passed: 2, failed: 0,
+    matched: [
+      { line: 2, row: 8, fullName: "ALREADY UPDATED STUDENT", email: "done@example.com", program: "NCB", batch: "153", result: "PASSED", phase3Done: true },
+      { line: 3, row: 9, fullName: "STILL ACTIVE STUDENT", email: "active@example.com", program: "NCB", batch: "153", result: "PASSED", phase3Done: false }
+    ],
+    passers: [
+      { line: 2, fullName: "ALREADY UPDATED STUDENT", email: "done@example.com", program: "NCB", batch: "153", result: "PASSED", phase3Done: true },
+      { line: 3, fullName: "STILL ACTIVE STUDENT", email: "active@example.com", program: "NCB", batch: "153", result: "PASSED", phase3Done: false }
+    ],
+    failures: [], hiddenCompleted: 1,
+    failedByAbsence: [], noResult: [], unmatched: [], ambiguous: []
+  } : null });
+  await phase(t, 2);
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/example/edit";
+  t.click({ "data-act": "results-link-check" });
+  await settle();
+  assert.doesNotMatch(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
+  assert.match(t.root.innerHTML, /STILL ACTIVE STUDENT/);
+  assert.match(t.root.innerHTML, /1 successfully updated in Phase 3 hidden from this preview/);
+});
+
 test("Phase 1 keeps list, titles and QR, and batch pages in top tabs", async () => {
   const t = await openIntake();
   assert.match(t.root.innerHTML, /data-act="phase1-pane" data-pane="intake"/);
@@ -2167,6 +2190,26 @@ test("Phase 1 keeps list, titles and QR, and batch pages in top tabs", async () 
   assert.match(t.root.innerHTML, /The posters/);
   assert.match(t.root.innerHTML, /Poster links from a file/);
   assert.match(t.root.innerHTML, /Find the posters in Drive/);
+});
+
+test("Phase 1 hides Phase 3-updated rows from its preview but keeps the saved records", async () => {
+  const t = await openIntake({ intake: {
+    ok: true, exists: true, tab: "FOR POSTER (THIS WEEK)", total: 2, ready: 2, blocked: 0,
+    needsAttention: 0, publicHold: 0,
+    rows: [
+      { row: 8, sourceEmail: "done@example.com", fullName: "ALREADY UPDATED STUDENT", consentYes: true, phase3Done: true, warnings: [] },
+      { row: 9, sourceEmail: "active@example.com", fullName: "STILL ACTIVE STUDENT", consentYes: true, phase3Done: false, warnings: [] }
+    ]
+  } });
+  t.click({ "data-act": "phase1-pane", "data-pane": "list" });
+  await settle();
+  t.click({ "data-act": "fold", "data-key": "p1-saved-history" });
+  await settle();
+  assert.doesNotMatch(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
+  assert.match(t.root.innerHTML, /STILL ACTIVE STUDENT/);
+  assert.match(t.root.innerHTML, /1 successfully updated in Phase 3 hidden from this preview/);
+  assert.match(t.root.innerHTML, /The saved records are kept/);
+  assert.equal(t.state.intakeList.total, 2, "the underlying list count is preserved");
 });
 
 test("New Batch step 3: the passers with no page are named before anything is made", async () => {
@@ -2766,6 +2809,26 @@ test("Phase 3 is three slides and one bar, not six cards each with its own read"
   assert.equal(t.state.folds["p3-posters"], false);
   /* Folding writes nothing and reads nothing. */
   assert.equal(t.calls.filter(c => /_save$|_run$/.test(c.action)).length, 0);
+});
+
+test("Phase 2 hides successful Phase 3 updates from the saved-results preview", async () => {
+  const t = await openIntake({ reply: (p) => p.action === "results_view" ? {
+    ok: true, program: "NCB", batch: "153", total: 2, passed: 2, failed: 0, hiddenCompleted: 1,
+    passers: [
+      { row: 2, fullName: "ALREADY UPDATED STUDENT", email: "done@example.com", program: "NCB", batch: "153", grade: "88%", phase3Done: true },
+      { row: 3, fullName: "STILL ACTIVE STUDENT", email: "active@example.com", program: "NCB", batch: "153", grade: "90%", phase3Done: false }
+    ],
+    failures: [], scopes: []
+  } : null });
+  await phase(t, 2);
+  t.state.resultsProgram = "NCB";
+  t.state.resultsBatch = "153";
+  t.click({ "data-act": "results-view" });
+  await settle();
+  assert.doesNotMatch(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
+  assert.match(t.root.innerHTML, /STILL ACTIVE STUDENT/);
+  assert.match(t.root.innerHTML, /1 successfully updated in Phase 3 hidden from this preview/);
+  assert.match(t.root.innerHTML, /The saved records are kept/);
 });
 
 test("Phase 2 does not print the list it just saved a second time", async () => {
