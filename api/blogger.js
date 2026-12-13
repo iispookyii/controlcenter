@@ -3797,19 +3797,38 @@ async function readDriveWorkbook(id) {
    plan, so "not in the tab" is answered here and not only after a save. */
 async function resultsLinkCheck(body) {
   const source = await resultsFromLink(body);
-  const plan = await resultsPlan(body, false, source);
+  /* The comparison with the tab is a second answer, never a condition of the
+     first. When the tab cannot be read — the workbook is not shared with the
+     Control Center, or the registration sheet behind a save is not readable —
+     the list of the link is still the answer the staff pressed for, and a
+     check that says nothing about 30 students because of an unrelated tab is
+     a check that failed for no reason. The reason travels as `tabError`. */
+  let plan = null;
+  let tabError = "";
+  try {
+    plan = await resultsPlan(body, false, source);
+  } catch (e) {
+    tabError = lib.text((e && (e.message || e.googleMessage)) || "");
+  }
   const passing = Number(body.passing) > 0 ? Number(body.passing) : intake.PASSING_GRADE;
   /* A check is about the LINK, so the two tables are the students of the link,
      not only the ones that could be written onto the tab. On empty tab every
      student of the link is "not in the tab yet", and showing the match alone
      said PASSED (0) next to "27 with a cert number". The match travels beside
      the list, in its own words. */
-  const wanted = await guessScope(source.rows, source.name, body);
+  /* A guess that needs the workbook of the tab must never cost the link its
+     answer: the program the staff chose and the batch in the file's name are
+     still read when the workbook cannot be opened. */
+  let wanted;
+  try { wanted = await guessScope(source.rows, source.name, body); }
+  catch (e) { wanted = { program: lib.text(body.program), batch: lib.text(body.batch), from: "" }; }
   /* A workbook whose tab names the batch ("CBLP BATCH 10") is read as well:
      the name of the tab is the scope, written in the file itself. */
-  const tabScope = await guessScope([], (source.linked.sheet && source.linked.sheet.picked) || "", wanted);
-  if (!wanted.program && tabScope.program) wanted.program = tabScope.program;
-  if (!wanted.batch && tabScope.batch) wanted.batch = tabScope.batch;
+  try {
+    const tabScope = await guessScope([], (source.linked.sheet && source.linked.sheet.picked) || "", wanted);
+    if (!wanted.program && tabScope.program) wanted.program = tabScope.program;
+    if (!wanted.batch && tabScope.batch) wanted.batch = tabScope.batch;
+  } catch (e) { /* the link's own scope is enough */ }
   /* The grade is the one the tab will keep: a grade out of its own scale
      ("Grade/25.00") becomes a percentage, 0.7683 becomes 76.83%, and a grade
      that is already written ("88%") is left exactly as it is. The program and
@@ -3824,8 +3843,20 @@ async function resultsLinkCheck(body) {
   });
   const passers = source.rows.filter(r => intake.resultOf(r, passing) === "PASSED").map(rowOf);
   const failures = source.rows.filter(r => intake.resultOf(r, passing) === "FAILED").map(rowOf);
+  /* No tab could be compared: the answer is the link alone, and it says so
+     instead of pretending every student is missing from a tab nobody read. */
+  if (!plan) {
+    plan = {
+      mode: body.mode === "all" ? "all" : "passers", passing,
+      file: { name: source.name, kind: source.kind, students: source.rows.length },
+      total: source.rows.length, passed: passers.length, failed: failures.length,
+      matched: [], failedByAbsence: [], noResult: [], unmatched: [], ambiguous: [],
+      tab: { rows: [], columns: {} }, inScope: [], sheet: null
+    };
+  }
   return {
     ...resultsAnswer(plan, true, 0),
+    ...(tabError ? { tabError } : {}),
     /* The numbers are the link's, not the tab's: a chip that says "0 passed"
        beside "27 with a cert number" is the screen contradicting itself. */
     passed: passers.length,

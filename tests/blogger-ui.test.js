@@ -1894,3 +1894,80 @@ test("tick all and untick all are buttons in the list of failures, not a switch"
   await settle();
   assert.deepEqual(Object.keys(t.state.failPicks), [], "untick all empties the list");
 });
+
+test("New Batch step 2: opening the phase reads the batch the tab holds, without a press", async () => {
+  /* The person who saved a batch comes back to look at it. The card used to
+     open empty with a button to press; now it opens on the list. */
+  const t = await load({
+    reply: (p) => {
+      if (p.action === "results_view") {
+        return {
+          ok: true, program: "CBLP", batch: "10", total: 2, passed: 1, failed: 1,
+          link: "https://docs.google.com/spreadsheets/d/abc/edit", savedAt: "Dec 12, 2026 9:00 AM", savedBy: "management@actinst.com",
+          passers: [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "CBLP", batch: "10", result: "PASSED", grade: "88.00%", certNumber: "26CP10D00300" }],
+          failures: [{ row: 4, fullName: "JOSHUA JOSEPH PUNO", email: "joshuajosephpuno@gmail.com", program: "CBLP", batch: "10", result: "FAILED", grade: "65.00%", certNumber: "" }],
+          scopes: []
+        };
+      }
+      return { ok: true };
+    }
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  /* The tab holds one batch: CBLP · Batch 10. */
+  t.state.intakeList = { exists: true, rows: [
+    { row: 2, program: "CBLP", batch: "10", fullName: "MABELLE PRINCESS CASTRO" },
+    { row: 4, program: "CBLP", batch: "10", fullName: "JOSHUA JOSEPH PUNO" }
+  ] };
+  const before = t.calls.length;
+  t.click({ "data-act": "phase", "data-phase": "2" });
+  await settle();
+  const actions = t.calls.slice(before).map(c => c.action);
+  /* One read, on opening: the list is there before anything is pressed. */
+  assert.deepEqual(actions, ["results_view"]);
+  assert.equal(t.calls[t.calls.length - 1].program, "CBLP");
+  assert.equal(t.calls[t.calls.length - 1].batch, "10");
+  const html = t.root.innerHTML;
+  assert.match(html, /The results of this batch/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /JOSHUA JOSEPH PUNO/);
+});
+
+test("New Batch step 2: a tab that cannot be read is said in the card, and the link's list stays", async () => {
+  const t = await load({
+    reply: (p) => {
+      if (p.action === "results_link_check") {
+        return {
+          ok: true, dryRun: true, ofLink: false, total: 2, passed: 1, failed: 1, withNumber: 2,
+          tabError: "The Control Center cannot open the ACTI workbook. Share the workbook with the connected Google account as Editor.",
+          source: { kind: "google-sheet", name: "CBLP 10", sheet: "PASSED", sheets: ["PASSED", "FAILED"] },
+          detected: { program: "CBLP", batch: "10", from: "the name of the file" },
+          passers: [{ line: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10", grade: "88.00%", certNumber: "26CP10D00300" }],
+          failures: [{ line: 3, email: "joshuajosephpuno@gmail.com", fullName: "JOSHUA JOSEPH PUNO", program: "CBLP", batch: "10", grade: "65.00%", certNumber: "" }],
+          matched: [], unmatched: [], ambiguous: [], noResult: [], failedByAbsence: [], file: { name: "CBLP 10" }
+        };
+      }
+      return { ok: true };
+    }
+  });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  await phase(t, 2);
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.click({ "data-act": "results-link-check" });
+  await settle();
+  const html = t.root.innerHTML;
+  /* The names are on the screen: the tab's problem never replaced them. */
+  assert.match(html, /PASSED \(1\)/);
+  assert.match(html, /FAILED \(1\)/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /JOSHUA JOSEPH PUNO/);
+  /* And the reason the tab could not be compared is in the same card. */
+  assert.match(html, /FOR POSTER \(THIS WEEK\)/);
+  assert.match(html, /could not be read/);
+  assert.match(html, /Share the workbook/);
+});
