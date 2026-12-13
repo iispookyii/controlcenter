@@ -2760,7 +2760,9 @@ test("phase 2: checking a link says who is not in the tab, before anything is sa
   assert.equal(res.status, 200);
   assert.equal(res.json.dryRun, true);
   assert.equal(res.json.total, 2, "two rows behind the link");
-  assert.equal(res.json.passed, 1, "the passer the tab knows");
+  /* The count is the link's (two passers behind it); the match onto the tab is
+     one, and it is the match that says what a save could write. */
+  assert.equal(res.json.passed, 2, "both passers behind the link");
   assert.equal(res.json.matched.length, 1, "only the student of the tab is matched");
   assert.equal(res.json.matched[0].email, "castro.mpe@gmail.com");
   assert.equal(res.json.rows.filter(r => r.result === "PASSED").length, 2, "both rows of the link passed");
@@ -3373,6 +3375,64 @@ test("phase 2: a link saves the list and its results in one press, on an empty t
   assert.equal(res.json.saved, 3, JSON.stringify({seeded:res.json.seeded, unmatched:res.json.unmatched}));
   assert.equal(res.json.passed, 2);
   assert.equal(res.json.failed, 1);
+});
+
+test("phase 2: the check shows the names of the link, even when the tab has nobody yet", async () => {
+  /* The case the owner hit: an empty tab, a link of 30 students, 27 of them
+     with a certificate number. The check said "27 with a cert number" and then
+     PASSED (0) FAILED (0), because the tables showed who could be matched
+     onto the tab and nobody could. A check is about the link. */
+  const m = await signedIn();
+  sheet[TAB] = [["SOURCE EMAIL", "FIRST NAME", "LAST NAME", "FULL NAME", "PROGRAM", "BATCH"]];
+  linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
+    ["1", "Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "26CP10D00300", "0.88", "PASSED"],
+    ["2", "Abo, Khatrisse Joy U.", "Abo", "Khatrisse Joy U.", "abo.khatrisse@gmail.com", "26CP10D00301", "0.90", "PASSED"]];
+  linkedBook["FAILED"] = [["No.", "Name", "Last name", "First name", "Email address", "GRADE", "REMARKS"],
+    ["1", "Puno, Joshua Joseph", "Puno", "Joshua Joseph", "joshuajosephpuno@gmail.com", "0.65", "FAILED"]];
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const res = await post(m, { action: "results_link_check", link });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.total, 3, "three students behind the link");
+  assert.equal(res.json.withNumber, 2);
+  assert.equal(res.json.passed, 2);
+  assert.equal(res.json.failed, 1);
+  assert.equal(res.json.ofLink, true, "the tables are the link's, not the tab's");
+  assert.deepEqual(res.json.passers.map(x => x.email), ["castro.mpe@gmail.com", "abo.khatrisse@gmail.com"]);
+  assert.deepEqual(res.json.failures.map(x => x.email), ["joshuajosephpuno@gmail.com"]);
+  assert.equal(res.json.passers[0].certNumber, "26CP10D00300");
+  assert.equal((sheet[TAB] || []).length, 1, "a check writes nothing");
+});
+
+test("phase 2: the program and the batch of a link are worked out, not typed", async () => {
+  /* "CBLP 10 (1).xlsx": the program is the one the workbook names and the
+     batch is the number in the name of the file. The save uses them, so a
+     scope nobody typed cannot be typed wrong. */
+  const m = await signedIn();
+  sheet[TAB] = [["SOURCE EMAIL", "FIRST NAME", "LAST NAME", "FULL NAME", "PROGRAM", "BATCH"]];
+  /* The workbook names the program, the way the real one does in EMAIL
+     PROGRAMS and in the tab of its exam list. */
+  sheet["CBLP-EXAMLIST"] = [["NAME", "EMAIL"], ["Castro, Mabelle", "castro.mpe@gmail.com"]];
+  linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
+    ["1", "Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "26CP10D00300", "0.88", "PASSED"]];
+  /* A link to a file in Drive: the name comes with the file, and it is the name
+     that says the batch ("CBLP 10 (1).xlsx" is CBLP Batch 10). */
+  driveFiles.push({
+    id: "1Cblp10File00000000000000", name: "CBLP 10 (1).xlsx", folder: "1Elsewhere0000000000000000",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    owner: "management@actinst.com", permissions: [{ type: "user", role: "owner" }],
+    csv: "EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\n"
+  });
+  const link = "https://drive.google.com/file/d/1Cblp10File00000000000000/view";
+  const check = await post(m, { action: "results_link_check", link, program: "CBLP" });
+  assert.equal(check.status, 200, JSON.stringify(check.json));
+  assert.equal(check.json.detected.batch, "10", "the batch number is in the name of the file");
+  assert.equal(check.json.detected.program, "CBLP", "the program on the screen, read against the name of the file");
+  assert.equal(check.json.detected.from, "the name of the file");
+
+  /* Nothing typed on the screen: the save still lands on CBLP Batch 10. */
+  const saved = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP" });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.deepEqual(saved.json.scope, { program: "CBLP", batch: "10", total: 1, passed: 1, failed: 0 });
 });
 
 test("phase 2: the link that saved a batch is kept, and the list is read back from the tab", async () => {

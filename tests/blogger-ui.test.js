@@ -1361,8 +1361,18 @@ test("New Batch step 2: a checked link shows the names of the PASSED and the FAI
   const t = await load({
     reply: (p) => (p.action === "results_link_check"
       ? {
-        ok: true, dryRun: true, source: { kind: "google-sheet", name: "EXAM RESULTS", sheet: "PASSED + FAILED", sheets: ["QUIZ 1", "PASSED", "FAILED"] },
+        ok: true, dryRun: true, ofLink: true, detected: { program: "CBLP", batch: "10", from: "the name of the file" },
+        source: { kind: "google-sheet", name: "EXAM RESULTS", sheet: "PASSED + FAILED", sheets: ["QUIZ 1", "PASSED", "FAILED"] },
         total: 3, passed: 2, failed: 1, withNumber: 2,
+        /* A check is about the link: the two tables are the students of the
+           link, whether or not the tab has a row to write them onto. */
+        passers: [
+          { line: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "CBLP", batch: "10", result: "PASSED", grade: "88.00%", certNumber: "26CP10D00300" },
+          { line: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", program: "CBLP", batch: "10", result: "PASSED", grade: "90.00%", certNumber: "26CP10D00301" }
+        ],
+        failures: [
+          { line: 4, fullName: "JOSHUA JOSEPH PUNO", email: "joshuajosephpuno@gmail.com", program: "CBLP", batch: "10", result: "FAILED", grade: "65.00%", certNumber: "" }
+        ],
         matched: [
           { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "CBLP", batch: "10", result: "PASSED", grade: "88.00%", certNumber: "26CP10D00300" },
           { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", program: "CBLP", batch: "10", result: "PASSED", grade: "90.00%", certNumber: "26CP10D00301" },
@@ -1381,14 +1391,19 @@ test("New Batch step 2: a checked link shows the names of the PASSED and the FAI
   t.click({ "data-act": "results-link-check" });
   await settle();
   const html = t.root.innerHTML;
+  /* The two tables are drawn once, not twice. */
+  assert.equal((html.match(/PASSED \(2\)/g) || []).length, 1, "one table of passers");
+  assert.equal((html.match(/FAILED \(1\)/g) || []).length, 1, "one table of failures");
   /* The count and the names, and the tab each half was read from. */
-  assert.match(html, /30|2 passed/);
-  assert.match(html, /PASSED \(2\)/);
-  assert.match(html, /FAILED \(1\)/);
+  assert.match(html, /3 row\(s\) behind the link/);
+  assert.match(html, /2 passed/);
   assert.match(html, /MABELLE PRINCESS CASTRO/);
   assert.match(html, /JOSHUA JOSEPH PUNO/);
   assert.match(html, /26CP10D00300/);
   assert.match(html, /Nothing has been written yet/);
+  /* The two boxes were filled from the link, and the screen says why. */
+  assert.equal(t.state.resultsProgram, "CBLP");
+  assert.equal(t.state.resultsBatch, "10");
   assert.match(html, /PASSED \+ FAILED/);
   /* A check is a read: one call, and no write is asked of the tab. */
   assert.deepEqual(t.calls.map(c => c.action), ["results_link_check"]);

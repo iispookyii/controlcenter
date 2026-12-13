@@ -3792,8 +3792,29 @@ async function resultsLinkCheck(body) {
   const source = await resultsFromLink(body);
   const plan = await resultsPlan(body, false, source);
   const passing = Number(body.passing) > 0 ? Number(body.passing) : intake.PASSING_GRADE;
+  /* A check is about the LINK, so the two tables are the students of the link,
+     not only the ones that could be written onto the tab. On empty tab every
+     student of the link is "not in the tab yet", and showing the match alone
+     said PASSED (0) next to "27 with a cert number". The match travels beside
+     the list, in its own words. */
+  const wanted = await guessScope(source.rows, source.name, body);
+  const passers = source.rows
+    .filter(r => intake.resultOf(r, passing) === "PASSED")
+    .map(r => ({ line: r.line, email: r.sourceEmail, fullName: r.fullName, program: lib.text(r.program), batch: lib.text(r.batch), grade: lib.text(r.grade), certNumber: lib.text(r.certNumber) }));
+  const failures = source.rows
+    .filter(r => intake.resultOf(r, passing) === "FAILED")
+    .map(r => ({ line: r.line, email: r.sourceEmail, fullName: r.fullName, program: lib.text(r.program), batch: lib.text(r.batch), grade: lib.text(r.grade), certNumber: lib.text(r.certNumber) }));
   return {
     ...resultsAnswer(plan, true, 0),
+    /* The numbers are the link's, not the tab's: a chip that says "0 passed"
+       beside "27 with a cert number" is the screen contradicting itself. */
+    passed: passers.length,
+    failed: failures.length,
+    /* What the screen should put in its two boxes, and where it came from. */
+    detected: { program: wanted.program, batch: wanted.batch, from: wanted.from },
+    /* The students behind the link, split by their result as the link says. */
+    passers, failures,
+    ofLink: plan.tab.rows.length === 0,
     /* Which tab of a workbook was read, and every tab it has: the screen says
        "read from PASSED" instead of leaving the staff to guess. */
     source: {
@@ -3818,6 +3839,15 @@ async function resultsLinkCheck(body) {
    and the check a moment before says exactly what the save will do. */
 async function resultsLinkSave(body, user) {
   const source = await resultsFromLink(body);
+  /* The batch is worked out from the link and the name of the file; what was
+     chosen on the screen is only the tie-break. A scope nobody had to type is
+     a scope nobody can type wrong. */
+  const wanted = await guessScope(source.rows, source.name, body);
+  body = {
+    ...body,
+    program: lib.text(body.program) || wanted.program,
+    batch: lib.text(body.batch) || wanted.batch
+  };
   /* A result is written onto a student who is already in the tab, and the tab
      of a batch whose list was never saved holds nobody. The link carries the
      names too, so the list is saved from the same link first — once, and only
@@ -3836,7 +3866,7 @@ async function resultsLinkSave(body, user) {
   }, user);
   /* `seeded: null` says out loud that nothing was written before the results:
      the tab already had its students. */
-  return { ...answer, seeded: seeded || null, linkSaved: Boolean(record), scope };
+  return { ...answer, seeded: seeded || null, linkSaved: Boolean(record), scope, detected: wanted };
 }
 
 /* The names of the link, written to the tab when the tab has nobody in it and
@@ -3953,6 +3983,57 @@ async function recordResultLink(info, user) {
        written is reported, never thrown in front of a save that worked. */
     return null;
   }
+}
+
+/* The program and the batch of the batch a link belongs to. Three sources, the
+   narrowest first: the program column of the link, then a program the workbook
+   names (EMAIL PROGRAMS, the program tabs of the exam lists), then the batch
+   number in the name of the file — "CBLP 10 (1).xlsx" is CBLP Batch 10. The
+   link is read, and what the staff chose is only the tie-break: a batch whose
+   scope they never had to type is the whole point. */
+async function guessScope(rows, name, chosen) {
+  /* The program is read first: a link whose rows name exactly one program
+     needs nothing else. */
+  const named = new Map();
+  for (const r of rows || []) {
+    const code = lib.text(r.program);
+    if (!code) continue;
+    named.set(lib.normProgram(code), code);
+  }
+  if (named.size === 1) return { program: [...named.values()][0], from: "the link" };
+  if (named.size > 1) return { program: "", from: "" };
+  /* The name of the file, with the noise taken out: the extension, a "(1)" of
+     a copy, the word COPY, and a year. What is left is read word by word, so
+     "CBLP 10" is a program and a batch and not a string of letters and digits. */
+  const words = lib.text(name)
+    .replace(/\.(xlsx|xls|csv)$/i, " ")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\bcopy\b/gi, " ")
+    .replace(/\b(19|20)\d{2}\b/g, " ")
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .filter(Boolean);
+  /* The programs the workbook names, the way Phase 4 offers them. What is on
+     the screen is one of them too: a program chosen by a person is not a guess. */
+  let known = [];
+  try { known = await knownPrograms(); } catch (_) { known = []; }
+  for (const code of [lib.text(chosen && chosen.program)]) if (code) known.push(code);
+  const hits = known
+    .filter(code => {
+      const token = lib.normProgram(code);
+      return token && words.includes(String(code).toUpperCase().replace(/[^A-Z0-9]+/g, ""));
+    })
+    .sort((a, b) => String(b).length - String(a).length);
+  /* A word that is only digits is the batch; "BATCH 10" and "CBLP 10" both
+     end the same way. A word with letters in it (QUIZ1, Q2) is not a batch. */
+  const number = words.find(w => /^\d{1,4}$/.test(w)) || "";
+  const chosenProgram = lib.text(chosen && chosen.program);
+  const chosenBatch = lib.text(chosen && chosen.batch);
+  return {
+    program: hits.length ? hits[0] : chosenProgram,
+    batch: number || chosenBatch,
+    from: hits.length || number ? "the name of the file" : ""
+  };
 }
 
 /* The program and the batch the saved results really landed in. The screen
