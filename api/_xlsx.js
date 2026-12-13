@@ -139,32 +139,48 @@ function sheetRows(xml, strings) {
 
 /* The first worksheet of the workbook: { sheetName, rows } with rows as arrays
    of text, one per row of the sheet. */
-function readXlsx(input) {
+/* Every sheet of the workbook, in the order they are shown, each with its
+   name and its rows. A workbook of the institute is not one table: the quizzes
+   are tabs, and the tab called PASSED is the one that carries the result. */
+function readSheets(input) {
   const files = entries(Buffer.isBuffer(input) ? input : Buffer.from(input));
   const part = (name) => {
     const found = files.get(name);
     if (found === undefined) throw new Error("The .xlsx file is damaged.");
-    if (found === null) throw new Error("A part of the .xlsx file cannot be opened (it is encrypted, damaged or too large). Save it again as .xlsx or export it as CSV.");
+    if (found === null) throw new Error("A part of the .xlsx file cannot be opened (it is encrypted, damaged or too large). Save it again as .xlsx or export as CSV.");
     return found.toString("utf8");
   };
   const workbook = part("xl/workbook.xml");
-  const first = /<sheet\b[^>]*?\/?>/.exec(workbook);
-  if (!first) throw new Error("The workbook has no sheet.");
-  const sheetName = attribute(first[0], "name");
-  const relId = attribute(first[0], "r:id");
-  let target = "";
-  if (relId && files.has("xl/_rels/workbook.xml.rels")) {
-    const rels = part("xl/_rels/workbook.xml.rels");
+  const tags = workbook.match(/<sheet\b[^>]*?\/?>/g) || [];
+  if (!tags.length) throw new Error("The workbook has no sheet.");
+  const rels = files.has("xl/_rels/workbook.xml.rels") ? part("xl/_rels/workbook.xml.rels") : "";
+  const targetOf = (relId) => {
+    if (!relId || !rels) return "";
     const rel = new RegExp(`<Relationship\\b[^>]*?\\bId="${relId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*?>`).exec(rels);
-    if (rel) target = attribute(rel[0], "Target");
-  }
-  if (!target) target = "worksheets/sheet1.xml";
-  const path = target.startsWith("/") ? target.slice(1) : "xl/" + target.replace(/^\.\//, "");
+    return rel ? attribute(rel[0], "Target") : "";
+  };
   const strings = files.has("xl/sharedStrings.xml") ? sharedStrings(part("xl/sharedStrings.xml")) : [];
-  return { sheetName, rows: sheetRows(part(path), strings) };
+  const sheets = [];
+  tags.forEach((tag, i) => {
+    const target = targetOf(attribute(tag, "r:id")) || `worksheets/sheet${i + 1}.xml`;
+    const path = target.startsWith("/") ? target.slice(1) : "xl/" + target.replace(/^\.\//, "");
+    let rows = [];
+    /* A sheet part that is missing is skipped, not fatal: the others are still
+       a workbook the staff can read. */
+    try { if (files.has(path) && files.get(path) !== null) rows = sheetRows(part(path), strings); }
+    catch (_) { rows = []; }
+    sheets.push({ sheetName: attribute(tag, "name") || `Sheet ${i + 1}`, rows });
+  });
+  return sheets;
 }
 
-module.exports = { readXlsx, entries, decode };
+/* The first sheet, which is what a file with one table means. */
+function readXlsx(input) {
+  const sheets = readSheets(input);
+  return { sheetName: sheets[0].sheetName, rows: sheets[0].rows };
+}
+
+
 
 /* ==========================================================================
    The other direction: a small .xlsx writer (no dependency)
@@ -334,4 +350,4 @@ function writeXlsx(sheets) {
   return zip(files);
 }
 
-module.exports = { readXlsx, writeXlsx, entries, decode, excelColumn };
+module.exports = { readXlsx, readSheets, writeXlsx, entries, decode, excelColumn };

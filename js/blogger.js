@@ -798,7 +798,14 @@ var ACTIBlogger = (function (global) {
       countBadge((r.unmatched || []).length, "not in the tab", "badge-warning") +
       countBadge((r.ambiguous || []).length, "ambiguous", "badge-warning") +
       "</div>" +
-      '<p class="hint">Read from ' + esc((r.source || {}).name || "the link") + ". Nothing has been written yet. " +
+      '<p class="hint">Read from ' + esc((r.source || {}).name || "the link") +
+      /* A workbook has tabs: say which one was read, so nobody is left
+         wondering why QUIZ 1's numbers are not the ones on the screen. */
+      (r.source && r.source.sheet ? " · the <strong>" + esc(r.source.sheet) + "</strong> tab" : "") +
+      ((r.source && r.source.sheets && r.source.sheets.length > 1)
+        ? " of " + r.source.sheets.map(function (n) { return "<code>" + esc(n) + "</code>"; }).join(", ")
+        : "") +
+      ". Nothing has been written yet. " +
       "The same comparison as a check of an uploaded file: who is in the tab, who is not, and who matches more than one student.</p>" +
       sayList(r.unmatched || [], "Not in the tab") +
       sayList(r.ambiguous || [], "More than one student matches") +
