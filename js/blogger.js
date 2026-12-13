@@ -583,7 +583,43 @@ var ACTIBlogger = (function (global) {
     state.phase = wanted;
     state.notice = null;
     paint();
-    return state.intakeList === null ? intakeLoad() : null;
+    if (state.intakeList === null) return intakeLoad();
+    /* Phase 2 opens on the batch that was saved, not on an empty card with a
+       button: the person who saved it comes back to look at it, and until now
+       had to press "View the results" before the screen said anything. It
+       reads; it never writes. */
+    if (wanted === 2) {
+      var scope = phaseTwoScope();
+      if (scope) return loadResultsView();
+    }
+    return null;
+  }
+
+  /* The program and the batch Phase 2 should read: the one already chosen, or
+     the one the tab holds. One combination on the tab is the answer; several
+     are a question only a person can answer, so nothing is guessed. */
+  function phaseTwoScope() {
+    var list = state.intakeList || {};
+    var program = state.viewProgram || state.resultsProgram;
+    var batch = state.viewBatch || state.resultsBatch;
+    if (!program && !batch) {
+      /* The tab itself is asked which batch it holds: one combination is the
+         answer, several are a question only a person can answer. */
+      var seen = {};
+      (list.rows || []).forEach(function (r) {
+        if (!r.program && !r.batch) return;
+        seen[(r.program || "") + "|" + (r.batch || "")] = { program: r.program || "", batch: r.batch || "" };
+      });
+      var only = Object.keys(seen);
+      if (only.length === 1) {
+        program = seen[only[0]].program;
+        batch = seen[only[0]].batch;
+      }
+    }
+    if (!program && !batch) return null;
+    state.viewProgram = program || "";
+    state.viewBatch = batch || "";
+    return { program: program || "", batch: batch || "" };
   }
 
   var countBadge = function (n, label, kind) {
@@ -861,6 +897,14 @@ var ACTIBlogger = (function (global) {
       countBadge((r.unmatched || []).length, "not in the tab yet", "badge-warning") +
       countBadge((r.ambiguous || []).length, "ambiguous", "badge-warning") +
       "</div>" +
+      /* The comparison with the tab failed, and the list of the link did not.
+         The reason is said here, in the card that is being read, instead of
+         only in the strip at the top of a page that scrolls away from it. */
+      (r.tabError
+        ? '<p class="hint" style="color:#92400e;">The students of the link are below. The ' +
+          '<code>FOR POSTER (THIS WEEK)</code> tab could not be read, so who is already in it is not known yet: ' +
+          esc(r.tabError) + " Fix that before <strong>Save result</strong>; the list below is still the link's.</p>"
+        : "") +
       '<p class="hint">Read from ' + esc((r.source || {}).name || "the link") +
       (r.source && r.source.sheet ? " · the <strong>" + esc(r.source.sheet) + "</strong> tab" : "") +
       ((r.source && r.source.sheets && r.source.sheets.length > 1)

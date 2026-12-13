@@ -166,6 +166,11 @@ function sheets(req, entry, url, pathname) {
   if (!other && !linked && id !== fx.SHEET_ID) return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
   if (modes.sheets === "forbidden") return { status: 403, body: { error: { code: 403, message: "The caller does not have permission." } } };
   if (modes.sheets === "missing") return { status: 404, body: { error: { code: 404, message: "Requested entity was not found." } } };
+  /* The ACTI workbook alone refuses: a workbook that is not shared shows up
+     this way while a linked sheet in another book is perfectly readable. */
+  if (modes.sheets === "acti-forbidden" && !other && !linked) {
+    return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
+  }
   if (modes.sheets === "user-forbidden" && entry.auth === "Bearer user-token") {
     return { status: 403, body: { error: { code: 403, message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } } };
   }
@@ -3563,4 +3568,45 @@ test("phase 2: a link does not duplicate a list that is already saved", async ()
   assert.equal(res.status, 200, JSON.stringify(res.json));
   assert.equal(res.json.seeded, null, "a tab that has students is not seeded again");
   assert.equal((sheet[TAB] || []).length, before, "no row was added");
+});
+
+test("phase 4: a check still lists the link when the tab behind it cannot be read", async () => {
+  /* The list of the link is the answer the staff pressed for. A tab in another
+     workbook that is not shared is a reason to fix the sharing, not a reason
+     for the screen to show nothing about 3 students who are perfectly
+     readable. */
+  const m = await withTab();
+  linkedBook["EXAM RESULTS"] = [["CERT. NO.", "EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "RESULT"],
+    ["26CP10D00300", "castro.mpe@gmail.com", "Mabelle Princess", "", "Castro", "PASSED"],
+    ["26CP10D00301", "abo.khatrisse@gmail.com", "Khatrisse Joy", "U.", "Abo", "PASSED"],
+    ["26CP10D00302", "nobody@gmail.com", "No", "", "Body", "FAILED"]];
+  /* The workbook of the tab refuses, while the linked book is fine. */
+  modes.sheets = "acti-forbidden";
+  const res = await post(m, { action: "results_link_check", link: "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit" });
+  modes.sheets = "ok";
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  /* The students are all there, split by their own result ... */
+  assert.equal(res.json.passed, 2);
+  assert.equal(res.json.failed, 1);
+  assert.deepEqual(res.json.passers.map(p => p.email), ["castro.mpe@gmail.com", "abo.khatrisse@gmail.com"]);
+  assert.deepEqual(res.json.failures.map(p => p.email), ["nobody@gmail.com"]);
+  assert.equal(res.json.total, 3);
+  /* ... the names are shown, not only counts ... */
+  assert.equal(res.json.passers[0].fullName, "Mabelle Princess Castro");
+  /* ... and the tab's own failure is said out loud, not swallowed. */
+  assert.ok(res.json.tabError, "the reason the tab could not be compared is said");
+});
+
+test("phase 4: a check on an empty tab reads only the link, and writes nothing", async () => {
+  /* No tab of the batch yet: the list can only be the link's. */
+  const m = await signedIn();
+  linkedBook["EXAM RESULTS"] = [["CERT. NO.", "EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "RESULT"],
+    ["26CP10D00300", "castro.mpe@gmail.com", "Mabelle Princess", "", "Castro", "PASSED"]];
+  const before = JSON.stringify(sheet[TAB] || []);
+  const res = await post(m, { action: "results_link_check", link: "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit" });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.ofLink, true, "the tab is empty, so the list is the link's");
+  assert.equal(res.json.passers.length, 1);
+  assert.equal(res.json.passers[0].fullName, "Mabelle Princess Castro");
+  assert.equal(JSON.stringify(sheet[TAB] || []), before, "a check writes nothing");
 });
