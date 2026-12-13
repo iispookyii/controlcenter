@@ -43,6 +43,16 @@ const SCOPES = {
   gmail: "https://www.googleapis.com/auth/gmail.send"
 };
 
+/* The Gmail scopes that allow READING the mailbox. gmail.send is deliberately
+   not among them: it can send, and nothing else. */
+const GMAIL_READ_SCOPES = [
+  "https://mail.google.com/",
+  "https://www.googleapis.com/auth/gmail.modify",
+  "https://www.googleapis.com/auth/gmail.compose",
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.metadata"
+];
+
 /* Warm instances reuse tokens until shortly before they expire */
 const tokens = new Map();
 
@@ -615,6 +625,7 @@ module.exports = {
   getAccessToken,
   getUserAccessToken,
   userTokenScopes,
+  GMAIL_READ_SCOPES,
   a1,
   encodeRange,
   colLetter,

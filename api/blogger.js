@@ -2918,18 +2918,41 @@ async function gmailState(token) {
   if (!hasSend) {
     return { ok: false, code: "gmail_forbidden", error: "The token has no gmail.send scope: open /api/google/connect?key=<CRON_SECRET>, sign in as management@actinst.com, then update GOOGLE_OAUTH_REFRESH_TOKEN in Vercel." };
   }
-  const sendOnly = granted.length === 1;
+  /* Whether the mailbox can be READ is a question about which read scope is
+     present, not about how many scopes there are. A four-scope token
+     (gmail.send + blogger + drive + spreadsheets — exactly what this project
+     asks for) carries no read scope at all, so /users/me/profile answers 403
+     insufficient permission. That is the expected shape of the token, and
+     sending works.
+     The earlier guard was `granted.length === 1`, true only for the OLD
+     send-only token: the new four-scope token is length 4, so its refusal fell
+     through and the E-mail row went red on a token that sends perfectly. */
+  const unknown = granted.length === 0;   // Google did not say: conclude nothing
+  const canRead = unknown || google.GMAIL_READ_SCOPES.some(s => granted.includes(s));
+  const sender = String(google.senderEmail() || "").trim();
+  if (!canRead) {
+    return {
+      ok: true,
+      email: "",
+      scope: "send-only",
+      note: sender
+        ? `The token sends as ${sender} (gmail.send) but carries no Gmail read scope, so the mailbox cannot be read — expected, and sending works.`
+        : "The token carries no Gmail read scope, so the mailbox cannot be read — expected, and sending works."
+    };
+  }
   try {
     const profile = await rawRequest(google.apiBase, "/gmail/v1/users/me/profile", { token });
-    return { ok: true, email: lib.text(profile.emailAddress) };
+    return { ok: true, email: lib.text(profile.emailAddress), scope: "read" };
   } catch (e) {
-    /* A send-only token is refused here BY DESIGN. Anything else is a fault. */
-    if (sendOnly && e && (e.status === 401 || e.status === 403)) {
+    /* Unknown scopes and a refusal is a fault: nothing can be concluded, and a
+       red row is the honest answer. A KNOWN read scope that is still refused is
+       not — sending is unaffected, so say so instead of failing the row. */
+    if (!unknown && e && (e.status === 401 || e.status === 403)) {
       return {
         ok: true,
         email: "",
         scope: "send-only",
-        note: "The token carries gmail.send only, so the mailbox cannot be read — that is expected, and sending still works."
+        note: "Gmail refused to show the mailbox even though the token carries a read scope. Sending is unaffected."
       };
     }
     throw e;

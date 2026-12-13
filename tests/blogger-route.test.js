@@ -392,7 +392,9 @@ function googleDefault(req, entry) {
     const SCOPES = {
       "send-only": "https://www.googleapis.com/auth/gmail.send",
       "all-scopes": "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/spreadsheets",
-      "no-gmail": "https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/spreadsheets"
+      "no-gmail": "https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/spreadsheets",
+      /* only relevant to the mailbox-reading branch of the check */
+      "with-read": "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly"
     };
     const granted = SCOPES[modes.scopes];
     const body = { access_token: entry.form.grant_type === "refresh_token" ? "user-token" : "sa-token", expires_in: 3600 };
@@ -2322,7 +2324,7 @@ test("the connection check reads one thing per Google product and writes nothing
   assert.deepEqual(res.json.sheets, { ok: true, identity: "user", fallback: false, rows: 10 });
   assert.deepEqual(res.json.drive, { ok: true, identity: "user", fallback: false, files: 0 });
   assert.deepEqual(res.json.blogger, { ok: true, name: "ACTI Passers", url: "https://www.acti-passers.com", pages: 7 });
-  assert.deepEqual(res.json.gmail, { ok: true, email: "management@actinst.com" });
+  assert.deepEqual(res.json.gmail, { ok: true, email: "management@actinst.com", scope: "read" });
   assert.deepEqual(sheet, before);
 
   modes.drive = "forbidden";
@@ -2356,6 +2358,38 @@ test("a token that carries gmail.send only is not reported as a broken e-mail: i
   assert.equal(res.json.gmail.error, undefined);
   assert.equal(res.json.gmail.email, "", "the mailbox genuinely cannot be read, and that is admitted");
 });
+
+test("the four-scope token the connect flow now issues is not reported as a broken e-mail", async () => {
+  /* THE REAL SHAPE OF THE NEW TOKEN. /api/google/connect asks for exactly
+     gmail.send + blogger + drive + spreadsheets. gmail.send is NOT one of the
+     five scopes that let Gmail read a mailbox, so /users/me/profile answers
+     403 insufficient permission — by design. Sending still works.
+     The earlier guard tested `granted.length === 1`, which is true only for the
+     OLD send-only token. A four-scope token is length 4, so the refusal fell
+     through and the E-mail row turned red on a token that sends perfectly. */
+  const m = await signedIn();
+  modes.scopes = "all-scopes";
+  modes.gmail = "profile-forbidden";
+  const res = await post(m, { action: "connection_check" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.gmail.ok, true, "the migration must not paint the E-mail row red");
+  assert.equal(res.json.gmail.scope, "send-only");
+  assert.equal(res.json.gmail.error, undefined);
+  assert.match(res.json.gmail.note, /cannot be read/);
+});
+
+test("a token that carries a Gmail read scope still names the mailbox", async () => {
+  /* The other side of the same branch: when a read scope IS present the
+     profile call is the right way to answer, and it must be used. */
+  const m = await signedIn();
+  modes.scopes = "with-read";
+  modes.gmail = "ok";
+  const res = await post(m, { action: "connection_check" });
+  assert.equal(res.json.gmail.ok, true);
+  assert.equal(res.json.gmail.email, "management@actinst.com");
+  assert.equal(res.json.gmail.scope, "read");
+});
+
 
 test("scopes Google reports win over a profile that happens to answer: a token without gmail.send is a fault", async () => {
   /* The discriminating case. Here the profile call SUCCEEDS (so a probe would

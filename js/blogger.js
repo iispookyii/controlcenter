@@ -860,7 +860,7 @@ var ACTIBlogger = (function (global) {
       row("QR folder", r.drive || {}, function (x) { return x.files + " file(s) in the folder, read as " + who(x); }) +
       row("Blog", r.blogger || {}, function (x) { return x.name + ", " + x.pages + " page(s)"; }) +
       row("E-mail", r.gmail || {}, function (x) {
-        if (x.scope === "send-only") return "sending works (gmail.send); the mailbox itself cannot be read";
+        if (x.scope === "send-only") return "sending works (gmail.send); the mailbox itself cannot be read"; // four-scope token: expected
         return "sending as " + (x.email || "the connected account");
       }) +
       "</tbody></table></div>";
