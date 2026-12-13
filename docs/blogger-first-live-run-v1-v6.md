@@ -188,6 +188,18 @@ The callback page prints the new refresh token **once**. Copy it.
 > environment that carries the new client id/secret, mint the token there, then
 > copy it to Production. Either way, production is never half-configured.
 
+### The Vercel environment picker (UI changed 2026-12)
+
+Add Environment Variable → the **Environments** field is a dropdown with two
+submenus, not a row of checkboxes:
+
+- **Environments** → Production / Preview / Development
+- **Preview Branches** → one named branch
+
+Use **Environments → Preview** and leave Production unticked. Note that
+**"Edit" on the existing `GOOGLE_OAUTH_CLIENT_ID` changes Production too** — a
+new variable is the only safe way to stage the new client.
+
 ### Step 4 — one redeploy, three values together
 
 Vercel → `controlcenter` → Settings → Environment Variables → Production:
