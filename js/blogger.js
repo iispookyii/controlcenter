@@ -534,22 +534,30 @@ var ACTIBlogger = (function (global) {
 
   /* ---------- New Batch: the three steps ---------- */
 
+  /* The four phases of a batch, in the owner's own words. Phase 1 is named for
+     what it really makes — the pages and the QR — because the pages are made
+     early on purpose: Blogger has a cool time and a ceiling of 300 pages, so a
+     batch of 300 made on exam day is a batch that misses its deadline. */
   var PHASES = [
-    { n: 1, label: "List and details" },
-    { n: 2, label: "Results and e-mail" },
-    { n: 3, label: "Blogger" },
-    { n: 4, label: "Certificate and ID lists" }
+    { n: 1, label: "Blogger and QR", hint: "the list, the titles, the QR pictures and the posters" },
+    { n: 2, label: "Results", hint: "the results of the exam, from a file or a link" },
+    { n: 3, label: "Update Blogger", hint: "the pages filled in, the posters, the publish" },
+    { n: 4, label: "Cert and ID list", hint: "the two lists downloaded from the saved results" }
   ];
   var FILE_ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
   function phaseBar() {
-    return '<div class="bl-phases" role="navigation" aria-label="The steps of a new batch">' +
+    return '<div class="bl-phases" role="navigation" aria-label="The four phases of a batch">' +
+      '<span class="bl-muted bl-phases-label">Phases</span>' +
       PHASES.map(function (p) {
         var cls = "bl-phase" + (p.n === state.phase ? " active" : p.n < state.phase ? " done" : "");
         return '<button class="' + cls + '" data-act="phase" data-phase="' + p.n + '"' + disabled() +
-          (p.n === state.phase ? ' aria-current="step"' : "") + ">" +
+          (p.n === state.phase ? ' aria-current="step"' : "") + ' title="' + esc(p.hint) + '">' +
           '<span class="bl-phase-n">' + p.n + "</span><span>" + esc(p.label) + "</span></button>";
-      }).join('<span class="bl-phase-arrow" aria-hidden="true">→</span>') + "</div>";
+      }).join('<span class="bl-phase-arrow" aria-hidden="true">→</span>') + "</div>" +
+      /* What the open phase is for, in one line under the bar, so the name does
+         not have to carry the whole explanation. */
+      (PHASES[state.phase - 1] ? '<p class="hint bl-phase-hint">' + esc(PHASES[state.phase - 1].hint) + "</p>" : "");
   }
 
   function phaseFoot() {
@@ -2251,12 +2259,12 @@ var ACTIBlogger = (function (global) {
        unless it says so here. */
     var go = '<div class="card"><div class="card-header"><h3>Where the work is</h3>' +
       '<div class="card-actions"><button class="btn-sm teal" data-act="tab" data-tab="intake"' + disabled() + ">Open the batch</button></div></div>" +
-      '<div class="card-body"><p class="hint">A batch is made of four steps, and they are all in the <strong>Batch</strong> tab:</p>' +
+      '<div class="card-body"><p class="hint">A batch is made of four phases, and they are all in the <strong>Batch</strong> tab:</p>' +
       '<ol class="bl-steps">' +
-      "<li><strong>1 · List and details</strong> — upload the list, the titles, the QR pictures and the posters.</li>" +
-      "<li><strong>2 · Results and e-mail</strong> — the results of the exam file or link, then the e-mail.</li>" +
-      "<li><strong>3 · Blogger</strong> — the posters from the Drive folder, the pages, the drafts and the publish.</li>" +
-      "<li><strong>4 · Certificate and ID lists</strong> — the two lists downloaded from the saved results.</li>" +
+      "<li><strong>Phase 1 · Blogger and QR</strong> — the list, the titles, the QR pictures and the posters. The pages are made here, early, because Blogger has a cool time.</li>" +
+      "<li><strong>Phase 2 · Results</strong> — the results of the exam, from a file or a link.</li>" +
+      "<li><strong>Phase 3 · Update Blogger</strong> — the pages filled in, the posters from Drive, the drafts and the publish.</li>" +
+      "<li><strong>Phase 4 · Cert and ID list</strong> — the two lists downloaded from the saved results.</li>" +
       "</ol></div></div>";
     return go + '<div class="kpi-row">' +
       '<div class="kpi"><div class="kpi-label">Pages in the sheet</div><div class="kpi-value">' + (c.pages || 0) + '</div><div class="kpi-delta neu">' + (c.students || 0) + " students in PROGRAM</div></div>" +

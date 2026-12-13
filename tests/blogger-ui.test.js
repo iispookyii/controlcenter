@@ -1008,35 +1008,41 @@ const idle = async (t) => {
   await settle();
 };
 
-test("New Batch: the four steps, and moving between them sends nothing", async () => {
+test("the batch: the four phases, and moving between them sends nothing", async () => {
   const t = await openIntake();
   const html = t.root.innerHTML;
+  /* The four phases, in the owner's words. */
   assert.match(html, /class="bl-phase active" data-act="phase" data-phase="1" aria-current="step"/);
-  assert.match(html, /<span class="bl-phase-n">2<\/span><span>Results and e-mail<\/span>/);
-  assert.match(html, /<span class="bl-phase-n">3<\/span><span>Blogger<\/span>/);
-  assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next 1 → 2\. Results and e-mail/);
+  assert.match(html, /bl-phases-label">Phases</);
+  assert.match(html, /<span class="bl-phase-n">1<\/span><span>Blogger and QR<\/span>/);
+  assert.match(html, /<span class="bl-phase-n">2<\/span><span>Results<\/span>/);
+  assert.match(html, /<span class="bl-phase-n">3<\/span><span>Update Blogger<\/span>/);
+  assert.match(html, /<span class="bl-phase-n">4<\/span><span>Cert and ID list<\/span>/);
+  /* And what the open phase is for, in one line under the bar. */
+  assert.match(html, /class="hint bl-phase-hint">the list, the titles, the QR pictures and the posters</);
+  assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next 1 → 2\. Results</);
   assert.doesNotMatch(html, /← 0\./);
   assert.match(html, /Upload the list of students/);
   assert.match(html, /Titles and QR pictures/);
   assert.match(html, /Posters/);
 
   await phase(t, 2);
-  assert.equal(t.calls.length, 0, "moving to step 2 sends nothing");
+  assert.equal(t.calls.length, 0, "moving to phase 2 sends nothing");
   assert.match(t.root.innerHTML, /Check the results/);
   assert.match(t.root.innerHTML, /Preview the e-mails/);
   assert.doesNotMatch(t.root.innerHTML, /Upload the list of students/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← 1\. List and details/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next 2 → 3\. Blogger/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← 1\. Blogger and QR/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next 2 → 3\. Update Blogger/);
 
   await phase(t, 3);
-  assert.equal(t.calls.length, 0, "moving to step 3 sends nothing");
+  assert.equal(t.calls.length, 0, "moving to phase 3 sends nothing");
   const three = t.root.innerHTML;
   assert.match(three, /Update Blogger/);
   assert.match(three, /delete the page of a student who failed/);
   assert.match(three, /publish the new pages right away/);
-  assert.doesNotMatch(three, /type="file"/, "step 3 has nothing to upload");
-  assert.match(three, /data-act="phase" data-phase="4"[^>]*>Next 3 → 4\. Certificate and ID lists/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← 2\. Results and e-mail/);
+  assert.doesNotMatch(three, /type="file"/, "phase 3 has nothing to upload");
+  assert.match(three, /data-act="phase" data-phase="4"[^>]*>Next 3 → 4\. Cert and ID list/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← 2\. Results/);
 
   await phase(t, 4);
   /* Step 4 asks the tab which programs and batches it has, so its two lists are
@@ -1631,7 +1637,7 @@ test("the batch is the page, and Overview is a tool under Setup", async () => {
   await settle();
   /* The page opens on the work, not on a page of numbers about it. */
   let html = t.root.innerHTML;
-  assert.match(html, /aria-label="The steps of a new batch"/);
+  assert.match(html, /aria-label="The four phases of a batch"/);
   assert.match(html, /data-phase="1"/);
   assert.match(html, /data-phase="4"/);
 
