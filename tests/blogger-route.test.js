@@ -3200,7 +3200,7 @@ test("a failure of the file is held back, and the passers go as they always did"
   /* 88 is a pass; 60 is a failure. The passer is ready, the failure is held. */
   assert.equal(byEmail["castro.mpe@gmail.com"].state, "ready");
   assert.equal(byEmail["abo.khatrisse@gmail.com"].state, "held");
-  assert.match(byEmail["abo.khatrisse@gmail.com"].reason, /held back until you choose/);
+  assert.match(byEmail["abo.khatrisse@gmail.com"].reason, /held back until you tick this student/);
   assert.equal(preview.json.held, 1);
   assert.equal(preview.json.passed, 1);
   assert.equal(preview.json.failed, 1);
@@ -3257,4 +3257,72 @@ test("a send that asks for the failures sends them, and only then", async () => 
     ["abo.khatrisse@gmail.com", "FAILED"],
     ["castro.mpe@gmail.com", "PASSED"]
   ].sort());
+});
+
+/* ---------- one failure at a time ---------- */
+
+const FAIL_TWO = "EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\nnobody@gmail.com,50\r\n";
+
+test("each failure is chosen on its own: one ticked, one held", async () => {
+  const m = await withTab(undefined, PHASE1);
+  sheet["EMAIL TEMPLATE"] = [
+    ["RESULT", "SUBJECT", "BODY"],
+    ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed with [Grade]."],
+    ["FAILED", "Exam Result — FAILED", "Dear [Name], your grade is [Grade]."]
+  ];
+  await post(m, { action: "results_save", mode: "passers", file: upload(FAIL_TWO) });
+  const preview = await post(m, { action: "results_email_preview" });
+  /* Three students: a passer and two failures. The failures are offered one
+     by one, with the row the server holds. */
+  const failures = preview.json.failures;
+  assert.equal(failures.length, 2);
+  assert.ok(failures.every(f => f.canSend), "both failures may be chosen");
+  assert.ok(failures.every(f => f.chosen === false), "nothing is pre-ticked");
+  assert.equal(preview.json.held, 2);
+
+  /* The staff tick ONE of them. */
+  const one = failures.find(f => f.email === "abo.khatrisse@gmail.com");
+  const withOne = await post(m, { action: "results_email_preview", sendFailedRows: [one.row] });
+  assert.equal(withOne.json.held, 1, "the other failure is still held");
+  assert.equal(withOne.json.ready, 2, "the passer and the chosen failure");
+  const chosen = withOne.json.students.find(s => s.row === one.row);
+  assert.equal(chosen.state, "ready");
+  const other = withOne.json.students.find(s => s.email === "nobody@gmail.com");
+  assert.equal(other.state, "held", "the failure nobody chose does not go");
+
+  /* And a send with that one row sends exactly the passer and that failure. */
+  const run = await post(m, { action: "results_email_send", sendFailedRows: [one.row], confirm: true });
+  assert.equal(run.status, 200);
+  assert.deepEqual(run.json.results.map(r => r.email).sort(), ["abo.khatrisse@gmail.com", "castro.mpe@gmail.com"].sort());
+  assert.equal(run.json.sent, 2);
+});
+
+test("a row number that is not a failure changes nothing", async () => {
+  const m = await withTab(undefined, PHASE1);
+  sheet["EMAIL TEMPLATE"] = [
+    ["RESULT", "SUBJECT", "BODY"],
+    ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed with [Grade]."],
+    ["FAILED", "Exam Result — FAILED", "Dear [Name], your grade is [Grade]."]
+  ];
+  await post(m, { action: "results_save", mode: "passers", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\n") });
+  /* A PASSED row is not made to wait by a tick, and a number that names no
+     student sends nothing extra. */
+  const preview = await post(m, { action: "results_email_preview", sendFailedRows: [2, 999, "x", -1] });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.json.passed, 1);
+  const passer = preview.json.students.find(s => s.result === "PASSED");
+  assert.equal(passer.state, "ready", "a tick never holds a passer back");
+});
+
+test("a failure that cannot be sent is not offered a tick", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* Only the PASSED template exists: the failure has no text to send, and a
+     tick would promise something that cannot happen. */
+  sheet["EMAIL TEMPLATE"] = [["RESULT", "SUBJECT", "BODY"], ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed."]];
+  await post(m, { action: "results_save", mode: "passers", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\n") });
+  const preview = await post(m, { action: "results_email_preview" });
+  const failure = preview.json.failures.find(f => f.email === "abo.khatrisse@gmail.com");
+  assert.equal(failure.canSend, false, "a failure with no template cannot be ticked");
+  assert.equal(failure.state, "blocked");
+  assert.match(failure.reason, /no FAILED template/);
 });

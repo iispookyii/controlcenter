@@ -917,11 +917,19 @@ const phaseReply = () => {
   }
   if (payload.action === "results_clear") return { ok: true, cleared: 2, rows: [] };
   if (payload.action === "results_email_preview") {
+    /* The failures are offered one by one. A ticked row (sendFailedRows) is
+       ready; a row nobody ticked is held; a row that cannot go is blocked. */
+    const picked = (payload.sendFailedRows || []).map(Number);
+    const failState = (row) => (picked.includes(row) ? "ready" : "held");
     return {
-      ok: true, total: 2, ready: 1, blocked: 1, sent: 0, from: { email: "management@actinst.com", name: "ACTI Board of Examination", replyTo: "examresults@acti.ph" },
+      ok: true, total: 2, ready: 1, blocked: 1, sent: 0, held: 1, passed: 1, failed: 1,
+      from: { email: "management@actinst.com", name: "ACTI Board of Examination", replyTo: "examresults@acti.ph" },
+      failures: [
+        { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", grade: "60.00%", state: failState(3), canSend: true, chosen: picked.includes(3), reason: "" }
+      ],
       students: [
         { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", state: "ready", reason: "", subject: "Exam Result — NCB (PASSED)", body: "Dear Mabelle Princess Castro,\n\nYou passed." },
-        { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", result: "FAILED", state: "blocked", reason: "the e-mail is missing: Grade", subject: "", body: "" }
+        { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", result: "FAILED", state: failState(3), reason: "", subject: "Exam Result — NCB (FAILED)", body: "Dear Khatrisse Joy U. Abo,\n\nYour grade is 60.00%." }
       ]
     };
   }
@@ -1152,7 +1160,7 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
 
   t.click({ "data-act": "mail-preview" });
   await settle();
-  assert.deepEqual(t.calls[3], { action: "results_email_preview", program: "NCB", batch: "153", resend: false, sendFailed: false });
+  assert.deepEqual(t.calls[3], { action: "results_email_preview", program: "NCB", batch: "153", resend: false, sendFailed: false, sendFailedRows: [] });
   html = t.root.innerHTML;
   assert.match(html, /2 with a result/);
   assert.match(html, /1 ready/);
@@ -1164,7 +1172,10 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
   assert.match(html, /never sent by a press of/);
   assert.match(html, /From ACTI Board of Examination &lt;management@actinst.com&gt;, replies to examresults@acti\.ph/);
   assert.match(html, /Exam Result — NCB \(PASSED\)/);
-  assert.match(html, /the e-mail is missing: Grade/);
+  /* The failure is not "cannot be sent": it is held, with its own tick. */
+  assert.match(html, /data-change="fail-pick" data-row="3"/);
+  assert.match(html, /HELD BACK/);
+  assert.match(html, /0 of 1 ticked/);
   assert.match(html, /Dear Mabelle Princess Castro,/);
 
   /* Sending asks twice, and nothing leaves before both answers. */
@@ -1191,8 +1202,8 @@ test("New Batch step 2: the results are checked, saved after a confirmation, and
 
   t.click({ "data-act": "mail-yes-bank" });
   await idle(t);
-  assert.deepEqual(t.calls[4], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailed: false, confirm: true });
-  assert.deepEqual(t.calls[5], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailed: false, confirm: true }, "the sending goes on until nothing is left");
+  assert.deepEqual(t.calls[4], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailed: false, sendFailedRows: [], confirm: true });
+  assert.deepEqual(t.calls[5], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailed: false, sendFailedRows: [], confirm: true }, "the sending goes on until nothing is left");
   assert.match(t.root.innerHTML, /2 e-mail\(s\) sent, 1 could not be sent\./, "the two batches are added up");
   assert.match(t.root.innerHTML, /Dec 8, 2026 4:15 PM/);
 
@@ -1667,4 +1678,35 @@ test("the batch is the page, and Overview is a tool under Setup", async () => {
   t.click({ "data-act": "tab", "data-tab": "setup" });
   await settle();
   assert.match(t.root.innerHTML, /The screens that used to be tabs of their own/);
+});
+
+test("a failure is ticked one student at a time, and only that student is sent", async () => {
+  const t = await openIntake();
+  await phase(t, 2);
+  t.api._test.CHANGES["mail-program"]({ value: "NCB" });
+  t.api._test.CHANGES["mail-batch"]({ value: "153" });
+  await settle();
+  t.click({ "data-act": "mail-preview" });
+  await settle();
+  /* The failure is offered with its own tick, and nothing is pre-ticked. */
+  assert.match(t.root.innerHTML, /data-change="fail-pick" data-row="3"(?! checked)/);
+  assert.match(t.root.innerHTML, /HELD BACK/);
+  assert.match(t.root.innerHTML, /0 of 1 ticked/);
+
+  /* Tick it: the preview is read again WITH that row, and the row is chosen. */
+  const before = t.calls.length;
+  t.api._test.CHANGES["fail-pick"]({ checked: true, getAttribute: (name) => (name === "data-row" ? "3" : null) });
+  assert.equal(t.state.failPicks["3"], true);
+  assert.equal(t.state.mail, null, "the answer is read again, because the choice changed it");
+  t.click({ "data-act": "mail-preview" });
+  await settle();
+  const call = t.calls[t.calls.length - 1];
+  assert.deepEqual(call.sendFailedRows, [3], "the row travels, not the e-mail");
+  assert.ok(t.calls.length > before);
+  assert.match(t.root.innerHTML, /CHOSEN/);
+  assert.match(t.root.innerHTML, /1 of 1 ticked/);
+
+  /* A row number that is not a tick is not sent: untick empties the list. */
+  t.api._test.CHANGES["fail-pick"]({ checked: false, getAttribute: (name) => (name === "data-row" ? "3" : null) });
+  assert.deepEqual(Object.keys(t.state.failPicks), []);
 });
