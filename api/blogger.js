@@ -3739,6 +3739,9 @@ async function bloggerPlan(body) {
         item.pageId = "";
         item.notes.push("the existing page could not be found; saved-photo override never creates a page");
       } else if (status === 404) {
+        /* A page whose row says it is Published but which the blog no longer
+           has is the owner's "hindi naupdate": it is made again, and the row
+           already carries the id so the new page takes its place. */
         item.action = "create";
         item.pageId = "";
         item.status = publish ? "Published" : "Draft";
@@ -4585,6 +4588,149 @@ async function bloggerDetails(body) {
       "PASSWORD", "PICTURE", "PAGE TITLE SIZE", "PICTURE DISPLAY SIZE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"
     ],
     note: "every field the run would write, with what the page says now; nothing is written here"
+  };
+}
+
+/* ---------- what is still missing on the pages of a whole program ----------
+
+   The question the owner actually asks is not "did the batch run?", it is
+   "which page still does not show the photo, the password, the grade?" — one
+   student at a time, for a whole program, across every batch of it. This reads
+   each page and says, per field, what the workbook wants and what the page
+   says now. It writes nothing and touches no page; the repair is the same
+   Preview-then-Update Blogger the staff already use.
+
+   The fields are the ones whose absence is visible to a passer: the picture,
+   the password they type, the grade, the number, the name, the dates. The two
+   layout fields (title size, picture size) are left out: a page written before
+   the style was added is not "not updated" in any way a passer can see, and
+   counting it would bury the ones that matter. */
+
+const SCAN_LIMIT = 40;   /* pages per press: Blogger is read one page at a time */
+const SCAN_FIELDS = ["picture", "password", "finalGrade", "membershipNo", "name", "since", "validUntil"];
+const SCAN_LABEL = {
+  picture: "PHOTO", password: "PASSWORD", finalGrade: "FINAL GRADE",
+  membershipNo: "MEMBERSHIP NUMBER", name: "NAME", since: "SINCE", validUntil: "VALID UNTIL"
+};
+
+/* A picture is the same picture when it is the same file, whatever size the
+   link asks for; a page that shows another poster is not updated, and a page
+   that shows the 2x2 has no poster on it at all. */
+function pictureMatches(nowUrl, wantedUrl) {
+  const nowId = intake.driveFileId(nowUrl);
+  const wantId = intake.driveFileId(wantedUrl);
+  return nowId === wantId;   /* both empty counts as the same: nothing to write */
+}
+
+/* The pages of a program (and, when given, of one batch), field by field.
+   `limit` pages per request, `from` where to start: a program is a thousand
+   passers, and Blogger is read one page at a time. */
+async function missingFields(body) {
+  const tab = await readIntakeTab();
+  const wb = await loadWorkbook();
+  const settings = wb.settings;
+  const program = lib.normProgram(body.program);
+  const batch = lib.normBatch(body.batch);
+  const all = scopeRows(tab.rows, { program: body.program, batch: body.batch })
+    /* A page only exists for a passer who is not held back, and a failure is
+       never on a public page: those rows answer for themselves and are not
+       asked of Blogger. */
+    .filter(row => !(row.warnings || []).some(w => w.code === "no_consent" || w.code === "dont_post"))
+    .filter(row => intake.resultOf(row, intake.PASSING_GRADE) === "PASSED");
+  const limit = Math.max(1, Math.min(SCAN_LIMIT, Number(body.limit) > 0 ? Number(body.limit) : SCAN_LIMIT));
+  const from = Math.max(0, Math.floor(Number(body.from) || 0));
+  const slice = all.slice(from, from + limit);
+  const remaining = Math.max(0, all.length - from - slice.length);
+
+  const rows = await runPages(slice, async (row) => {
+    const pageId = lib.text(row.pageId);
+    const base = {
+      row: row.row, fullName: row.displayName || row.fullName || "", email: row.sourceEmail || "",
+      program: lib.text(row.program), batch: lib.text(row.batch), pageId,
+      url: lib.text(row.liveUrl), missing: [], fields: [], status: ""
+    };
+    if (!pageId) return { ...base, status: "NO PAGE", missing: ["page"], note: "the row has no page id: the page was never made" };
+    let page;
+    try { page = await getPage(pageId); }
+    catch (e) {
+      if (e && e.fatal) throw e;
+      return { ...base, status: "UNREADABLE", missing: ["page"],
+        note: (driveError(e, "Reading the page failed").message || String(e && e.message || e)).slice(0, 200) };
+    }
+    const onPage = lib.readPageFields(page.content);
+    /* What the page should say, in the same words the Preview uses. */
+    const posterWanted = intake.driveFileId(row.posterUrl);
+    const photoWanted = lib.text(row.photoFileId);
+    const pictureWanted = posterWanted
+      ? lib.normalizePhoto(row.posterUrl, photoWidth()).url
+      : (photoWanted ? lib.normalizePhoto(row.photo, photoWidth()).url : "");
+    const pictureNote = !posterWanted && photoWanted ? "no poster: the page should show the 2x2 picture" : "";
+    const wanted = {
+      picture: pictureWanted, password: lib.text(settings.MEMBERSHIP_PASSWORD),
+      finalGrade: lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade),
+      membershipNo: lib.text(row.certNumber), name: row.displayName || "",
+      since: "", validUntil: ""
+    };
+    const dates = datesFor(lib.dateRowFor(row.program, row.batch, wb.dates.rows), settings);
+    wanted.since = dates.since;
+    wanted.validUntil = dates.until;
+    const now = {
+      picture: onPage.photo, password: onPage.password, finalGrade: onPage.finalGrade,
+      membershipNo: onPage.membershipNo, name: onPage.name, since: onPage.since, validUntil: onPage.validUntil
+    };
+    const fields = [];
+    for (const key of SCAN_FIELDS) {
+      const want = lib.text(wanted[key]);
+      if (!want) continue;   /* nothing to compare against is not a fault */
+      const same = key === "picture"
+        ? pictureMatches(now.picture, wanted.picture)
+        : lib.text(now[key]).trim() === want.trim();
+      fields.push({ key, label: SCAN_LABEL[key], wanted: want, now: lib.text(now[key]), ok: same });
+      if (!same) base.missing.push(key);
+    }
+    /* A page whose picture is the 2x2 while the workbook names a poster is the
+       owner's "hindi naupdate ang photo": said in its own words, not as a URL
+       difference nobody can read. */
+    if (base.missing.includes("picture") && posterWanted) base.pictureProblem = "the page does not show the poster of the workbook";
+    else if (base.missing.includes("picture") && !posterWanted) base.pictureProblem = "the page does not show the 2x2 picture";
+    else if (pictureNote) base.pictureProblem = pictureNote;
+    base.fields = fields;
+    base.checked = true;
+    base.status = base.missing.length ? "NOT UPDATED" : "UPDATED";
+    return base;
+  });
+
+  const clean = rows.filter(r => r && r.checked);
+  return {
+    program: lib.text(body.program), batch: lib.text(body.batch),
+    total: all.length, checked: clean.length, from, nextFrom: from + slice.length, remaining,
+    done: remaining === 0,
+    updated: clean.filter(r => r.status === "UPDATED").length,
+    notUpdated: clean.filter(r => r.status === "NOT UPDATED").length,
+    noPage: rows.filter(r => r && r.status === "NO PAGE").length,
+    unreadable: rows.filter(r => r && r.status === "UNREADABLE").length,
+    /* Which batch is behind: the owner runs Update Blogger a batch at a time,
+       so the answer has to say which batch to run. */
+    byBatch: [...clean.reduce((m, r) => {
+      const key = `${lib.text(r.program)}|${lib.text(r.batch)}`;
+      if (!m.has(key)) m.set(key, { program: r.program, batch: r.batch, pages: 0, updated: 0, notUpdated: 0, missing: {}, missingLabels: [] });
+      const g = m.get(key);
+      g.pages += 1;
+      if (r.status === "UPDATED") g.updated += 1; else g.notUpdated += 1;
+      for (const field of r.missing || []) {
+        g.missing[field] = (g.missing[field] || 0) + 1;
+        if (!g.missingLabels.includes(SCAN_LABEL[field] || field)) g.missingLabels.push(SCAN_LABEL[field] || field);
+      }
+      return m;
+    }, new Map()).values()].sort((a, b) =>
+      String(b.notUpdated - a.notUpdated) || String(a.batch).localeCompare(String(b.batch))),
+    /* how many pages are missing each thing, the way the owner counts it */
+    byField: SCAN_FIELDS.reduce((out, key) => {
+      out[key] = { label: SCAN_LABEL[key], count: clean.filter(r => (r.missing || []).includes(key)).length };
+      return out;
+    }, {}),
+    rows: rows.filter(Boolean),
+    note: "nothing was written and no page was touched: this is what each page still misses"
   };
 }
 
@@ -5733,6 +5879,7 @@ const ACTIONS = {
   blogger_preview: bloggerPreview,
   blogger_details: bloggerDetails,
   pictures_share: sharePictures,
+  missing_fields: missingFields,
   blogger_no_pages: bloggerNoPages,
   blogger_pages_view: bloggerPagesView,
   blogger_make_pages: bloggerMakePages,

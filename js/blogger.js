@@ -158,7 +158,8 @@ var ACTIBlogger = (function (global) {
     noPagesLoading: false,
     makePagesRun: null,      // the last press of "Make Blogger pages"
     posterBlanks: null,      // null = not read yet; the pane reads it when it opens
-    pictures: null,          // the pictures a reader cannot open (Phase 3)
+    pictures: null,
+    missing: null,          // the pictures a reader cannot open (Phase 3)
     posterBlanksLoaded: false,
     phaseThreeStep: 1,
     phaseThreeTransition: "",
@@ -2428,6 +2429,78 @@ var ACTIBlogger = (function (global) {
       : { deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish };
   }
 
+  /* What every page of a program still misses — the photo, the password, the
+     grade, the number, the name, the dates — read from the page itself, one
+     student at a time, across all the batches of that program. Nothing is
+     written here: the repair is the Preview-then-Update Blogger the staff
+     already use, and this says which batch to run. */
+  function missingCard() {
+    var r = state.missing;
+    var head = '<div class="card"><div class="card-header"><h3>What every page still misses</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="missing-check"' + disabled() + '>Check every page of this program</button>' +
+      '<button class="btn-sm" data-act="missing-all-batches"' + disabled() + '>All batches of ' +
+        esc(state.viewProgram || "the program") + '</button>' +
+      '</div></div><div class="card-body">' +
+      '<p class="hint">This reads the page of every passer — <strong>not just the batch on the screen</strong> when ' +
+      '<strong>All batches</strong> is pressed — and compares it with the workbook, field by field: ' +
+      '<code>PHOTO</code>, <code>PASSWORD</code>, <code>FINAL GRADE</code>, <code>MEMBERSHIP NUMBER</code>, ' +
+      '<code>NAME</code>, <code>SINCE</code> and <code>VALID UNTIL</code>. Nothing is written and no page is touched. ' +
+      'The repair for a page that is missing something is <strong>Update Blogger</strong> (Preview first) for its batch.</p>';
+    if (!r) return head + "</div></div>";
+    var rows = r.rows || [];
+    var bad = rows.filter(function (x) { return x.status === "NOT UPDATED"; });
+    var noPage = rows.filter(function (x) { return x.status === "NO PAGE"; });
+    var bad_ = rows.filter(function (x) { return x.status === "UNREADABLE"; });
+    var byField = r.byField || {};
+    var chips = Object.keys(byField).filter(function (k) { return byField[k].count; })
+      .map(function (k) { return '<span class="badge badge-warning">' + esc(byField[k].label) + ": " + byField[k].count + " page(s)</span>"; })
+      .join("");
+    var line = function (x) {
+      var miss = (x.fields || []).filter(function (f) { return !f.ok; }).map(function (f) {
+        return '<div class="bl-fline bl-fline-todo"><span class="bl-fname">' + esc(f.label) + '</span>' +
+          '<span class="bl-fval">' + esc(f.key === "picture" ? shortPicture(f.wanted) : (f.wanted || "—")) + '</span>' +
+          (f.now ? '<span class="bl-fnow">now: ' + esc(f.key === "picture" ? shortPicture(f.now) : f.now) + "</span>" : "") +
+          "</div>";
+      }).join("");
+      var note = x.note || x.pictureProblem || "";
+      return '<tr><td class="bl-who"><div class="bl-main">' + esc(x.fullName || ("row " + x.row)) + "</div>" +
+        '<div class="bl-sub">' + esc(x.email || "") + " · row " + x.row + "</div>" +
+        '<div class="bl-sub">' + esc(x.program || "—") + (x.batch ? " · Batch " + esc(x.batch) : "") +
+        (x.url ? ' · <a class="bl-link" href="' + esc(x.url) + '" target="_blank" rel="noopener noreferrer">the page</a>' : "") +
+        "</div></td><td>" + (miss || '<span class="bl-muted">—</span>') +
+        (note ? '<div class="bl-sub">' + esc(note) + "</div>" : "") + "</td></tr>";
+    };
+    var table = function (list) {
+      return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>What the page is missing</th></tr></thead><tbody>' +
+        list.map(line).join("") + "</tbody></table></div>";
+    };
+    return head +
+      '<div class="bl-kv">' +
+      '<span class="badge badge-info">' + (r.checked || 0) + " page(s) read" + (r.total > r.checked ? " of " + r.total : "") + "</span>" +
+      '<span class="badge badge-success">' + (r.updated || 0) + " up to date</span>" +
+      '<span class="badge ' + (r.notUpdated ? "badge-warning" : "badge-success") + '">' + (r.notUpdated || 0) + " missing something</span>" +
+      (r.noPage ? '<span class="badge badge-info">' + r.noPage + " without a page</span>" : "") +
+      (r.unreadable ? '<span class="badge badge-error">' + r.unreadable + " could not be read</span>" : "") +
+      "</div>" +
+      (chips ? '<div class="bl-kv">' + chips + "</div>" : "") +
+      '<p class="hint">' + esc(r.note || "") + "</p>" +
+      ((r.byBatch || []).filter(function (g) { return g.notUpdated; }).length
+        ? '<div class="bl-subhead"><h4>Which batch to run</h4></div>' +
+          '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Program / batch</th>' +
+          "<th>Missing something</th><th>What is missing</th></tr></thead><tbody>" +
+          r.byBatch.filter(function (g) { return g.notUpdated; }).map(function (g) {
+            return "<tr><td><div class=\"bl-main\">" + esc(g.program || "—") + '</div><div class="bl-sub">Batch ' + esc(g.batch || "—") + "</div></td>" +
+              "<td>" + g.notUpdated + " of " + g.pages + "</td><td>" + esc((g.missingLabels || []).join(", ") || "—") + "</td></tr>";
+          }).join("") + "</tbody></table></div>" +
+          '<p class="hint">Run <strong>Update Blogger</strong> (Preview first) with the program and batch above in the fields on the screen; the pages of a batch are written together.</p>'
+        : "") +
+      (bad.length ? '<div class="bl-subhead"><h4>Not updated (' + bad.length + ")</h4></div>" + table(bad) : "") +
+      (bad_.length ? '<details class="bl-help"><summary>Could not be read (' + bad_.length + ")</summary>" + table(bad_) + "</details>" : "") +
+      (noPage.length ? '<details class="bl-help"><summary>No page yet (' + noPage.length + ")</summary>" + table(noPage) + "</details>" : "") +
+      "</div></div>";
+  }
+
   /* The pages whose picture is a broken square: the poster is on the page, but
      the file lives where only the workshop can open it. Read first (nothing is
      written), then one press opens each picture to anyone with the link. The
@@ -2629,7 +2702,7 @@ var ACTIBlogger = (function (global) {
       var counts = state.blogger && state.blogger.counts;
       var summary = counts ? (counts.create + counts.update) + " page(s) to write" : "preview the changes, then update";
       content = slide("p3-update", "Preview and update Blogger", summary,
-        bloggerCard() + sharePicturesCard(), "", true);
+        bloggerCard() + missingCard() + sharePicturesCard(), "", true);
     }
     var motion = state.phaseThreeTransition ? " bl-page-enter-" + state.phaseThreeTransition : "";
     return '<div class="bl-phase3-content' + motion + '" data-substep="' + step + '">' + content + '</div>';
@@ -3109,6 +3182,103 @@ var ACTIBlogger = (function (global) {
         });
       };
       return step();
+    },
+    /* Every page of a program, field by field. The program is the one on the
+       screen; the batch is left out on purpose when every batch is asked for,
+       because the owner's question is about the whole program. */
+    "missing-run": function (allBatches) {
+      var rows = [];
+      var totals = { total: 0, checked: 0, updated: 0, notUpdated: 0, noPage: 0, unreadable: 0 };
+      var byField = {};
+      var byBatch = {};
+      var cursor = 0;
+      var step = function () {
+        var payload = { action: "missing_fields", program: state.viewProgram, from: cursor };
+        if (!allBatches && state.viewBatch) payload.batch = state.viewBatch;
+        return call(payload, { quiet: true }).then(function (res) {
+          if (!res) return null;
+          rows = rows.concat(res.rows || []);
+          totals.total = res.total || totals.total;
+          totals.checked += res.checked || 0;
+          totals.updated += res.updated || 0;
+          totals.notUpdated += res.notUpdated || 0;
+          totals.noPage += res.noPage || 0;
+          totals.unreadable += res.unreadable || 0;
+          Object.keys(res.byField || {}).forEach(function (k) {
+            var seen = byField[k] || { label: res.byField[k].label, count: 0 };
+            byField[k] = { label: seen.label, count: seen.count + (res.byField[k].count || 0) };
+          });
+          (res.byBatch || []).forEach(function (g) {
+            var key = (g.program || "") + "|" + (g.batch || "");
+            var merged = byBatch[key] || { program: g.program, batch: g.batch, pages: 0, updated: 0, notUpdated: 0, missingLabels: [] };
+            merged.pages += g.pages || 0;
+            merged.updated += g.updated || 0;
+            merged.notUpdated += g.notUpdated || 0;
+            (g.missingLabels || []).forEach(function (label) {
+              if (merged.missingLabels.indexOf(label) < 0) merged.missingLabels.push(label);
+            });
+            byBatch[key] = merged;
+          });
+          state.missing = {
+            program: res.program, batch: allBatches ? "" : res.batch,
+            allBatches: allBatches, total: totals.total, checked: Math.min(totals.total || totals.checked, totals.checked),
+            updated: totals.updated, notUpdated: totals.notUpdated, noPage: totals.noPage,
+            unreadable: totals.unreadable, byField: byField,
+            byBatch: Object.keys(byBatch).map(function (k) { return byBatch[k]; })
+              .sort(function (a, b) { return (b.notUpdated || 0) - (a.notUpdated || 0); }),
+            rows: rows,
+            remaining: res.remaining, done: res.done, note: res.note
+          };
+          paint();
+          if (!res.done && res.remaining > 0 && res.checked > 0 && res.nextFrom > cursor) {
+            cursor = res.nextFrom;
+            return step();
+          }
+          return state.missing;
+        });
+      };
+      return step();
+    },
+    "missing-check": function () {
+      if (!state.viewProgram) {
+        state.notice = { text: "Choose the program first: the check reads the pages of that program.", error: true };
+        paint();
+        return null;
+      }
+      return ACTIONS["missing-run"](false).then(function (r) {
+        if (!r) return null;
+        state.notice = {
+          text: r.notUpdated
+            ? r.notUpdated + " of " + r.checked + " page(s) are missing something. " +
+              Object.keys(r.byField).filter(function (k) { return r.byField[k].count; })
+                .map(function (k) { return r.byField[k].label + ": " + r.byField[k].count; }).join(", ") +
+              ". " + ((r.byBatch || []).filter(function (g) { return g.notUpdated; }).length === 1
+                ? "Run Update Blogger (Preview first) on Batch " + esc((r.byBatch.find(function (g) { return g.notUpdated; }) || {}).batch) + "."
+                : "Which batch is behind is in the list below: run Update Blogger (Preview first) for it.")
+            : "Every page of this program is up to date: the photo, the password, the grade, the number, the name and the dates are on it.",
+          error: false
+        };
+        paint();
+        return r;
+      });
+    },
+    "missing-all-batches": function () {
+      if (!state.viewProgram) {
+        state.notice = { text: "Choose the program first: the check reads the pages of that program.", error: true };
+        paint();
+        return null;
+      }
+      return ACTIONS["missing-run"](true).then(function (r) {
+        if (!r) return null;
+        state.notice = {
+          text: "Read " + r.checked + " page(s) of " + (r.program || "this program") +
+            ", every batch: " + r.notUpdated + " missing something, " + r.updated + " up to date" +
+            (r.noPage ? ", " + r.noPage + " without a page" : "") + ".",
+          error: false
+        };
+        paint();
+        return r;
+      });
     },
     "pictures-check": function () {
       return ACTIONS["pictures-run"](false).then(function (r) {

@@ -1176,6 +1176,15 @@ const phase3PosterTools = async (t) => {
 const PHASE3_READS = ["blogger_details", "posters_blanks", "blogger_no_pages"];
 const pressCalls = (t) => t.calls.filter(c => PHASE3_READS.indexOf(c.action) < 0);
 
+/* The program the phase works on is chosen on the results card; a press that
+   reads the pages of a program needs one. */
+const chooseProgram = async (t, program, batch) => {
+  t.state.viewProgram = program;
+  t.state.viewBatch = batch || "";
+  t.click({ "data-act": "phase3-step", "data-step": "3" });
+  await settle();
+};
+
 /* until the run that was started is over */
 const idle = async (t) => {
   for (let i = 0; i < 50 && t.state.busy; i++) await settle();
@@ -3122,6 +3131,74 @@ test("Phase 3: a page that does not show the poster yet is named as not updated,
   /* Opening the stale one would not help: the apply is offered only for the
      closed picture, so the count it names is 1 and not 2. */
   assert.match(html, /Open 1 picture\(s\) to anyone with the link/);
+});
+
+test("Phase 3: every page of the program can be checked, and a page missing its photo and password is named", async () => {
+  const t = await openIntake({ reply: (p) => {
+    if (p.action !== "missing_fields") return null;
+    const from = Number(p.from) || 0;
+    const second = from > 0;
+    const rows = second
+      ? [{ row: 5, fullName: "ROSE MAY DONAN", email: "donanrosemay@gmail.com", program: "NCB", batch: "152",
+        pageId: "9", url: "https://www.acti-passers.com/p/rose.html", status: "UPDATED", missing: [], fields: [] }]
+      : [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "NCB", batch: "153",
+        pageId: "7", url: "https://www.acti-passers.com/p/mabelle.html", status: "NOT UPDATED",
+        missing: ["picture", "password"],
+        pictureProblem: "the page does not show the poster of the workbook",
+        fields: [
+          { key: "picture", label: "PHOTO", wanted: "https://lh3.googleusercontent.com/d/1PosterABCDEFGH", now: "https://lh3.googleusercontent.com/d/12x2PhotoABCDEFGH", ok: false },
+          { key: "password", label: "PASSWORD", wanted: "castro123", now: "old-password", ok: false },
+          { key: "finalGrade", label: "FINAL GRADE", wanted: "88", now: "88", ok: true }
+        ] }];
+    return { ok: true, program: "NCB", batch: second ? "152" : "153", total: 2, checked: 1,
+      from, nextFrom: from + 1, remaining: second ? 0 : 1, done: second,
+      updated: second ? 1 : 0, notUpdated: second ? 0 : 1, noPage: 0, unreadable: 0,
+      byBatch: second
+        ? [{ program: "NCB", batch: "152", pages: 1, updated: 1, notUpdated: 0, missingLabels: [] }]
+        : [{ program: "NCB", batch: "153", pages: 1, updated: 0, notUpdated: 1, missingLabels: ["PHOTO", "PASSWORD"] }],
+      byField: { picture: { label: "PHOTO", count: second ? 0 : 1 }, password: { label: "PASSWORD", count: second ? 0 : 1 },
+        finalGrade: { label: "FINAL GRADE", count: 0 }, membershipNo: { label: "MEMBERSHIP NUMBER", count: 0 },
+        name: { label: "NAME", count: 0 }, since: { label: "SINCE", count: 0 }, validUntil: { label: "VALID UNTIL", count: 0 } },
+      rows };
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  await chooseProgram(t, "NCB", "153");
+  await phase3Step(t, 3);
+
+  let html = t.root.innerHTML;
+  assert.match(html, /What every page still misses/);
+  assert.match(html, /Check every page of this program/);
+  assert.match(html, /All batches of/);
+  assert.equal(t.calls.filter(c => c.action === "missing_fields").length, 0, "nothing is read until the press");
+
+  t.click({ "data-act": "missing-check" });
+  await settle();
+  const reads = t.calls.filter(c => c.action === "missing_fields");
+  assert.equal(reads.length, 2, "the walk asks for the next group by itself");
+  /* The batch on the screen is named in the press, which is the narrower
+     question; "All batches of CBLP" is the one that leaves it out. */
+  assert.equal(reads[0].batch, "153");
+  assert.equal(reads[0].program, "NCB");
+  assert.equal(reads[1].from, 1);
+
+  html = t.root.innerHTML;
+  /* The two things the owner asked about are named, per student. */
+  assert.match(html, /PHOTO: 1 page\(s\)/);
+  assert.match(html, /PASSWORD: 1 page\(s\)/);
+  assert.match(html, /does not show the poster of the workbook/);
+  assert.match(html, /now: old-password/);
+  assert.match(html, /1 missing something/);
+  assert.match(html, /1 up to date/);
+  assert.match(html, /2 page\(s\) read/);
+  /* And the press that repairs it is named, not another button invented. */
+  assert.match(html, /1 of 2 page\(s\) are missing something/);
+  /* The batch to run is named in the sentence itself, not only in a table. */
+  assert.match(html, /Run Update Blogger \(Preview first\) on Batch 153/);
+  /* The batch to run is named, because the run is a batch at a time. */
+  assert.match(html, /Which batch to run/);
+  assert.match(html, /Batch 153/);
+  assert.match(html, /PHOTO, PASSWORD/);
 });
 
 test("Results: a zero save on an empty cohort says why, and offers the press that adds them", async () => {

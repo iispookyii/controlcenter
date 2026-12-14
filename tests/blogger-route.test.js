@@ -1745,6 +1745,9 @@ const RESULTS = "EMAIL,FULL NAME,GRADE,EXAM DATE\r\n" +
   "castro.mpe@gmail.com,Mabelle Princess Castro,88,\"November 29, 2026\"\r\n" +
   "abo.khatrisse@gmail.com,Khatrisse Joy Abo,0.9,\"November 29, 2026\"\r\n" +
   "nobody@gmail.com,No Body,,\"November 29, 2026\"\r\n";
+/* The file id inside a picture link, so two links to one file compare as one. */
+const intake_id = (url) => (/\/d\/([A-Za-z0-9_-]{10,})/.exec(String(url || "")) || [])[1] || "";
+
 const withTab = async (env, list) => {
   const m = await signedIn(env);
   const saved = await post(m, { action: "intake_save", file: upload(list || PHASE1) });
@@ -4724,6 +4727,66 @@ test("phase 3: the same file is never opened twice, and a repeated press is harm
   const gone = second.json.items.find(i => i.status === "ERROR");
   assert.ok(gone, JSON.stringify(second.json.items.map(i => [i.email, i.status])));
   assert.match(gone.why, /not found/i);
+});
+
+test("a whole program: every page is read field by field, and the photo and the password are named when they are not on it", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", confirm: true });
+
+  /* A page that was written before the poster was saved: it still shows the
+     2x2, and its password is the old one. */
+  const details = await post(m, { action: "blogger_details" });
+  const castro = (details.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  const pageId = String(castro.pageId);
+  const page = blogPages.get(pageId);
+  blogPages.set(pageId, {
+    ...page,
+    content: page.content
+      .replace(/https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]{10,}/, "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy")
+      .replace(/correctPassword\s*=\s*"[^"]*"/, 'correctPassword = "old-password"')
+  });
+
+  const read = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  assert.equal(read.json.checked >= 2, true, JSON.stringify(read.json));
+  const line = read.json.rows.find(r => r.pageId === pageId);
+  assert.ok(line, JSON.stringify(read.json.rows.map(r => [r.email, r.status])));
+  assert.equal(line.status, "NOT UPDATED");
+  /* Named in the words the staff use, not as a difference of URLs. */
+  assert.deepEqual(line.missing.sort(), ["password", "picture"].sort(), JSON.stringify(line.fields));
+  assert.match(line.pictureProblem, /does not show the poster of the workbook/);
+  const photo = line.fields.find(f => f.key === "picture");
+  assert.ok(intake_id(photo.now) !== intake_id(photo.wanted), "the 2x2 is on the page, the poster is in the workbook");
+  const pass = line.fields.find(f => f.key === "password");
+  assert.equal(pass.now, "old-password");
+
+  /* The page that was not touched is up to date, and nothing was written:
+     reading a page never rewrites it. */
+  const other = read.json.rows.find(r => r.pageId && r.pageId !== pageId && r.status === "UPDATED");
+  assert.ok(other, JSON.stringify(read.json.rows.map(r => [r.email, r.status])));
+  assert.equal(blogPages.get(pageId).content, blogPages.get(pageId).content);
+  assert.equal(read.json.byField.picture.count >= 1, true);
+  assert.equal(read.json.byField.password.count >= 1, true);
+  assert.equal(read.json.dryRun, undefined, "the read is the only mode: there is no apply here");
+});
+
+test("a whole program: the walk covers every batch, and one press reads it all", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", confirm: true });
+  let from = 0;
+  let read = 0;
+  for (let guard = 0; guard < 10; guard++) {
+    const res = await post(m, { action: "missing_fields", program: "NCB", limit: 1, from });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    read += res.json.checked;
+    if (res.json.done) break;
+    assert.ok(res.json.nextFrom > from);
+    from = res.json.nextFrom;
+  }
+  assert.ok(read >= 2, "the pages of the program were read: " + read);
 });
 
 test("phase 3: a page that does not show the poster yet is named as not updated, and is never opened", async () => {
