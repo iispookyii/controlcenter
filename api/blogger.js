@@ -1371,6 +1371,23 @@ function readUpload(body) {
   return { name: parsed.name, kind: parsed.kind, sheetName: parsed.sheetName || "", rows: list.rows, missingColumns };
 }
 
+function omitPosterPreviewRows(upload, rawLines) {
+  if (rawLines === undefined) return;
+  if (!Array.isArray(rawLines) || rawLines.length > LIST_LIMIT) {
+    throw lib.fail("bad_omissions", "The deleted preview rows could not be read. Generate the poster-list preview again.", 400);
+  }
+  const existing = new Set((upload.rows || []).map(row => Number(row.line)));
+  const omitted = new Set();
+  for (const raw of rawLines) {
+    const line = Number(raw);
+    if (!Number.isInteger(line) || line < 2 || !existing.has(line) || omitted.has(line)) {
+      throw lib.fail("bad_omissions", "A deleted preview row no longer matches the uploaded list. Generate the preview again.", 400);
+    }
+    omitted.add(line);
+  }
+  upload.rows = upload.rows.filter(row => !omitted.has(Number(row.line)));
+}
+
 function intakeSummary(upload, id, index, merged) {
   return {
     file: { name: upload.name, kind: upload.kind, sheetName: upload.sheetName, students: merged.students.length, missingColumns: upload.missingColumns },
@@ -1476,6 +1493,8 @@ function applyIntakeEdits(rows, edits) {
    already there is left alone and reported. */
 async function intakeSave(body, user) {
   const upload = readUpload(body);
+  omitPosterPreviewRows(upload, body.omitLines);
+  if (!upload.rows.length) throw lib.fail("empty_list", "Keep at least one student in the preview before saving for Poster.", 400);
   applyIntakeEdits(upload.rows, body.edits);
   const id = registrationSheetId(body);
   const index = await loadRegistration(id);
@@ -1554,6 +1573,51 @@ async function intakeView() {
     publicHold: parsed.rows.filter(r => r.publicHold).length,
     rows
   };
+}
+
+function blankIntakeRowRange(row) {
+  const last = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
+  return {
+    range: intakeRange(`A${row}:${last}${row}`),
+    values: [new Array(intake.INTAKE_HEADERS.length).fill("")]
+  };
+}
+
+/* The admin may remove saved poster-list rows. This clears only the workbook
+   record; Blogger pages and Drive files are left untouched. */
+async function intakeDelete(body, user) {
+  const requested = body && body.rows;
+  if (!Array.isArray(requested) || !requested.length || requested.length > INTAKE_VIEW_LIMIT) {
+    throw lib.fail("bad_deletions", `Choose between 1 and ${INTAKE_VIEW_LIMIT} saved row(s) to delete.`, 400);
+  }
+  const parsed = await readIntakeTab();
+  const existing = new Set(parsed.rows.map(row => Number(row.row)));
+  const rows = [];
+  const seen = new Set();
+  for (const raw of requested) {
+    const row = Number(raw);
+    if (!Number.isInteger(row) || row < 2 || !existing.has(row) || seen.has(row)) {
+      throw lib.fail("bad_deletions", "A saved poster-list row could not be identified. Refresh the list and try again.", 400);
+    }
+    seen.add(row);
+    rows.push(row);
+  }
+  await writeCells({ raw: rows.map(blankIntakeRowRange) });
+  await appendLog(user, "DELETE POSTER LIST", `${rows.length} row(s) removed from ${intake.INTAKE_TAB}`);
+  return intakeView();
+}
+
+/* Clears every saved student record from the poster-list tab, preserving its
+   headers. The caller asks for an explicit confirmation before this action. */
+async function intakeClearSaved(body, user) {
+  const parsed = await readIntakeTab();
+  if (!parsed.rows.length) return intakeView();
+  const rows = parsed.rows.map(row => Number(row.row));
+  for (let start = 0; start < rows.length; start += 200) {
+    await writeCells({ raw: rows.slice(start, start + 200).map(blankIntakeRowRange) });
+  }
+  await appendLog(user, "CLEAR POSTER LIST", `${rows.length} row(s) removed from ${intake.INTAKE_TAB}`);
+  return intakeView();
 }
 
 /* The admin may correct a saved poster-list row. Only the student/list
@@ -5294,6 +5358,8 @@ const ACTIONS = {
   intake_check: intakeCheck,
   intake_save: intakeSave,
   intake_update: intakeUpdate,
+  intake_delete: intakeDelete,
+  intake_clear: intakeClearSaved,
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
   posters_scan: postersScan,

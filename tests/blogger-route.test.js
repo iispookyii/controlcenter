@@ -629,6 +629,21 @@ const registrationCalls = () => calls.filter(c => c.url.includes(batch.REG_ID));
 const TAB = intake.INTAKE_TAB;
 const ADDED_AT = /^\w{3} \d{1,2}, \d{4} \d{1,2}:\d{2} (AM|PM)$/;
 
+test("deleted rows in the poster-list preview are not saved to For Poster", async () => {
+  const m = await signedIn();
+  const res = await post(m, { action: "intake_save", file: upload(LIST), omitLines: [3] });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.saved, 2);
+  assert.deepEqual(res.json.students.map(student => student.line), [2, 4]);
+  assert.equal(sheet[TAB].length, 3);
+  assert.equal(sheet[TAB].some(row => row[0] === "abo.khatrisse@gmail.com"), false,
+    "the deleted student is not written to the poster-list worksheet");
+  assert.equal(cell(TAB, "E2"), "Mabelle Princess Castro");
+
+  const rejected = await post(await signedIn(), { action: "intake_save", file: upload(LIST), omitLines: [99] });
+  assert.equal(rejected.status, 400, "a stale or invented line cannot silently delete a different student");
+});
+
 test("checking a list looks every student up in the registration sheet and writes nothing", async () => {
   const m = await signedIn();
   const res = await post(m, { action: "intake_check", file: upload(LIST) });
@@ -763,6 +778,26 @@ test("saved poster-list details can be edited by an admin and are returned refre
   assert.equal(invalid.status, 400);
   assert.equal(cell(TAB, "A2"), "castro.mpe@gmail.com", "an invalid e-mail cannot break the saved row key");
   assert.equal(lastLog()[2], "EDIT POSTER LIST");
+});
+
+test("saved For Poster rows can be deleted individually or cleared without deleting Blogger pages", async () => {
+  const m = await signedIn();
+  await post(m, { action: "intake_save", file: upload(LIST) });
+
+  const removed = await post(m, { action: "intake_delete", rows: [3] });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.json.total, 2);
+  assert.equal(cell(TAB, "A3"), "", "the selected saved workbook row is cleared");
+  assert.ok(removed.json.rows.every(row => row.sourceEmail !== "abo.khatrisse@gmail.com"));
+  const invalid = await post(m, { action: "intake_delete", rows: [999] });
+  assert.equal(invalid.status, 400, "an unknown row cannot clear another record");
+
+  const cleared = await post(m, { action: "intake_clear" });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.json.total, 0);
+  assert.deepEqual(sheet[TAB][0], intake.INTAKE_HEADERS, "the list headers remain so a later list can be saved");
+  assert.equal(intake.parseIntake(sheet[TAB]).rows.length, 0);
+  assert.equal(lastLog()[2], "CLEAR POSTER LIST");
 });
 
 test("EXAM DATE and WEEK of the list are saved in the columns the tab already has", async () => {

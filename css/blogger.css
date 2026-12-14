@@ -193,6 +193,8 @@
   gap: 10px; flex-wrap: wrap; margin: 14px 0 6px;
 }
 .bl-subhead h4 { margin: 0; font-size: 0.82rem; }
+.bl-review-section .bl-subhead { margin-top: 0; }
+.bl-review-section + .bl-review-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 
 @media (max-width: 640px) {
   .bl-field, .bl-field-wide { flex: 1 1 100%; }
