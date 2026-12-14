@@ -2503,6 +2503,39 @@ async function postersLink(body, user) {
   };
 }
 
+/* A line of the standing list that is finished WITHOUT a poster link to paste:
+   the page already carries the poster, or the picture was found somewhere the
+   workbook cannot point at. Nothing is invented — no link, no file name — and
+   the page is not touched: the line is settled by hand, FOUND AT and FOUND ON
+   are the day it was said, and the note names who said it, so a closed wait
+   always has a person behind it. */
+async function postersDone(body, user) {
+  const line = Number(body.line);
+  if (!Number.isInteger(line) || line < 2) throw lib.fail("invalid_line", "Choose the student on the No poster list first.", 400);
+  if (body.confirm !== true) throw lib.fail("not_confirmed", "Say yes to mark that line done without a poster link.", 400);
+  const tab = await ensureBlankTab();
+  const blank = tab.rows.find(r => r.line === line);
+  if (!blank) throw lib.fail("invalid_line", "That line is no longer on the No poster tab. Press Read the list and try again.", 409);
+  const who = (user && user.email) ? ` by ${user.email}` : "";
+  if (blank.foundAt) {
+    /* Pressed twice, or on a line another press settled a moment ago: the day
+       that is already written is the truth, and nothing is written again. */
+    return {
+      line, email: blank.email, fullName: blank.student || blank.displayName || blank.fullName || "",
+      alreadyDone: true, foundAt: blank.foundAt, foundOn: blank.foundOn || blank.foundAt,
+      note: blank.note || "", settled: 0
+    };
+  }
+  const when = nowText();
+  const note = `marked done by hand${who}: no poster link was pasted`;
+  await writeCells({ raw: [{ range: blankRange(`H${line}:J${line}`), values: [[when, when, note]] }] }, intake.BLANK_TAB);
+  await appendLog(user, "POSTERS", `no poster line ${line} (${blank.fullName || blank.email}) marked done by hand`);
+  return {
+    line, email: blank.email, fullName: blank.student || blank.displayName || blank.fullName || "",
+    alreadyDone: false, foundAt: when, foundOn: when, note, settled: 1
+  };
+}
+
 /* FOUND AT on the standing list, for the people whose poster was just saved.
    Only a line that was waiting is touched: a line of another program with the
    same e-mail is a different wait, and its key says so. */
@@ -5382,6 +5415,7 @@ const ACTIONS = {
   posters_blanks: posterBlanks,
   posters_save: postersSave,
   posters_link: postersLink,
+  posters_done: postersDone,
   poster_decide: posterDecide,
   results_check: resultsCheck,
   results_save: resultsSave,
