@@ -3019,6 +3019,78 @@ test("No poster: a saved line says Updated and its button cannot be pressed twic
 });
 
 
+test("Results: a zero save on an empty cohort says why, and offers the press that adds them", async () => {
+  /* The owner's screen: 237 in the file, 0 written. The reason is the empty
+     cohort, and the way out is one press, not a hunt through Phase 1. */
+  let saved = false;
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "results_link_save") {
+      saved = true;
+      return { ok: true, dryRun: false, saved: 237, total: 237, passed: 200, failed: 37,
+        matched: [], failedByAbsence: [], noResult: [], unmatched: [], ambiguous: [],
+        seeded: { saved: 237, skipped: 0 },
+        scope: { program: "NCBI", batch: "153" } };
+    }
+    return null;
+  } });
+  await phase(t, 2);
+  /* The answer of a save that wrote nothing, because the cohort is empty. */
+  t.state.results = { dryRun: false, saved: 0, total: 237, passed: 0, failed: 0, mode: "passers",
+    matched: [], unmatched: [], ambiguous: [], failedByAbsence: [], noResult: [],
+    cohortEmpty: true, cohortRows: 0, scopeAsked: { program: "NCBI", batch: "153" },
+    readByGrade: 0, unreadableResults: [], file: { name: "NCBI 153 (2).xlsx" } };
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/1Link/edit";
+  t.state.resultsProgram = "NCBI";
+  t.state.resultsBatch = "153";
+  t.api._test.state.notice = null;
+  t.api._test && t.api._test.state && null;
+
+  /* The card is painted from the same state the press wrote. */
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  const html = t.root.innerHTML;
+  assert.match(html, /Nobody is in the tab under/);
+  assert.match(html, /NCBI/);
+  assert.match(html, /Batch 153/);
+  assert.match(html, /data-act="results-link-save-students"/);
+  assert.match(html, /data-act="phase" data-phase="1"/, "and the way to Phase 1 is a press, not a sentence");
+
+  /* The press asks first, sends the same link and cohort, and says what it did. */
+  t.click({ "data-act": "results-link-save-students" });
+  await settle();
+  assert.match(t.confirms[t.confirms.length - 1], /Add the students of this link to NCBI · Batch 153/);
+  const sent = t.calls.filter(c => c.action === "results_link_save");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].program, "NCBI");
+  assert.equal(sent[0].batch, "153");
+  assert.ok(saved);
+});
+
+test("Results: rows read by their grade are named, and a silent RESULT column is explained", async () => {
+  const t = await openIntake();
+  await phase(t, 2);
+  t.state.results = { dryRun: false, saved: 2, total: 2, passed: 1, failed: 1, mode: "passers",
+    matched: [], unmatched: [], ambiguous: [], failedByAbsence: [], noResult: [],
+    cohortEmpty: false, cohortRows: 3, scopeAsked: {}, readByGrade: 2, unreadableResults: [],
+    passing: 75, file: { name: "NCBI 153 (2).xlsx" } };
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  let html = t.root.innerHTML;
+  assert.match(html, /read by their <strong>grade<\/strong>/);
+  assert.match(html, /at or above 75 counts as PASSED/);
+
+  /* A row that says neither a result nor a grade repeats the words of the
+     column, so the staff know what to fix in the sheet. */
+  t.state.results = { ...t.state.results, saved: 0, readByGrade: 0,
+    noResult: [{ line: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", reason: "no result and no grade" }],
+    unreadableResults: ["FOR EVALUATION"] };
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  html = t.root.innerHTML;
+  assert.match(html, /<code>FOR EVALUATION<\/code>/);
+  assert.match(html, /say neither a result nor a grade/);
+});
+
 test("No poster: Done closes a line without a link, after a question, and says the page did not change", async () => {
   let saved = false;
   const t = await openIntake({ reply: (p) => {

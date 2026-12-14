@@ -2847,6 +2847,55 @@ function resultsFromLink(body) {
   }));
 }
 
+/* ---------- a results table whose RESULT column says nothing ----------
+
+   A sheet of results is not always finished: the names and the grades are
+   there, and the column headed REMARKS / RESULT / STATUS is still empty, or
+   says something no program can read ("for evaluation", "—"). The rows above
+   were then counted as "without a result", the save wrote nothing, and the
+   screen showed 0 passed of 237 rows in the file — a zero with no reason.
+
+   The grade is a result of its own: a grade at or above the passing mark is a
+   PASS, below it is a FAILURE. The owner asked for exactly this reading, so an
+   unreadable or empty RESULT column is judged by the grade instead of being
+   thrown away. Rows with neither a result nor a grade are still reported as
+   "without a result" — nothing is invented for them. */
+
+/* What the RESULT column of each row literally says, trimmed, when it is a
+   word that is not PASSED or FAILED. Kept short and de-duplicated: the screen
+   says "the RESULT column says: PENDING, FOR EVALUATION", which is what the
+   staff have to go and fix in the sheet. */
+function unreadableResults(rows) {
+  const seen = new Map();
+  for (const row of rows || []) {
+    if (intake.resultOf(row, PASS_MARK_FOR_REPORT) ) continue;
+    const said = lib.text(row.result);
+    if (!said) continue;
+    const key = said.toUpperCase().slice(0, 40);
+    if (!seen.has(key)) seen.set(key, said.slice(0, 60));
+  }
+  return [...seen.values()].slice(0, 6);
+}
+/* The mark the report above uses; the run's own passing mark is what decides
+   anything that is written. */
+const PASS_MARK_FOR_REPORT = 75;
+
+/* The same rows, judged by the grade when the RESULT column says nothing a
+   program can read. A row that keeps its own readable result is not touched:
+   "FAILED" beside a grade of 88 is still FAILED, because the sheet said so. */
+function readByGradeWhenTheResultIsSilent(rows, passing) {
+  let read = 0;
+  const out = (rows || []).map(row => {
+    const said = intake.normalizeResult(row.result);
+    if (said) return { ...row, result: said, source: row.source || "the RESULT column" };
+    const byGrade = intake.resultFromGrade(row.grade, passing, row.gradeScale);
+    if (!byGrade) return row;
+    read += 1;
+    return { ...row, result: byGrade, source: "the grade: the RESULT column is empty or says something else" };
+  });
+  return { rows: out, read };
+}
+
 /* The file against the tab: who passed, who failed, and who is not in the file. */
 async function resultsPlan(body, forWrite, source) {
   const upload = source || readResults(body);
@@ -2864,9 +2913,14 @@ async function resultsPlan(body, forWrite, source) {
   }
   const inScope = scopeRows(tab.rows, body);
   const passing = Number(body.passing) > 0 ? Number(body.passing) : intake.PASSING_GRADE;
+  /* A finished grade is a result even when the RESULT column was left empty:
+     the owner's file had 237 names and grades and a silent status column, and
+     every row of it was thrown away as "no result". */
+  const judged = readByGradeWhenTheResultIsSilent(upload.rows, passing);
+  const rows = judged.rows;
   const withResult = [];
   const noResult = [];
-  for (const r of upload.rows) {
+  for (const r of rows) {
     const result = intake.resultOf(r, passing);
     if (result) withResult.push(r);
     /* The reason names the column that was really read, so a staff member who
@@ -2881,6 +2935,7 @@ async function resultsPlan(body, forWrite, source) {
       noResult.push({ line: r.line, email: r.sourceEmail, fullName: r.fullName, reason: why });
     }
   }
+
   const found = intake.matchResults(withResult, inScope, { passing });
   const matched = found.matched.map(m => ({
     line: m.line, row: m.row, fullName: m.student.displayName || m.student.fullName, email: m.student.sourceEmail,
@@ -2903,8 +2958,19 @@ async function resultsPlan(body, forWrite, source) {
   const mode = body.mode === "all" ? "all" : "passers";
   return {
     tab, mode, passing, inScope, sheet,
+    /* What the screen asked to write ONTO, kept beside the rows it found: a
+       cohort that is empty tells the screen to add its students, and the
+       answer has to say which cohort that is. */
+    asked: { program: lib.text(body.program), batch: lib.text(body.batch) },
     file: { name: upload.name, kind: upload.kind, students: upload.rows.length },
     total: upload.rows.length, passed: passed.length, failed: failed.length,
+    /* How many rows were read by their grade because the RESULT column said
+       nothing: a number the screen says out loud, so a silent column is known
+       instead of guessed at. */
+    readByGrade: judged.read,
+    /* What the RESULT column literally says on the rows that could not be read
+       at all (no grade either): the staff fix the sheet, not a guess. */
+    unreadableResults: unreadableResults(judged.rows.filter(r => !intake.resultOf(r, passing))),
     matched, failedByAbsence, noResult, unmatched: found.unmatched, ambiguous: found.ambiguous,
     /* What is written to the tab. A FAILURE is written too, and it has to be:
        the failures are in the FAILED tab of the workbook, and a failure that
@@ -2925,6 +2991,14 @@ async function resultsPlan(body, forWrite, source) {
 
 const resultsAnswer = (plan, dryRun, saved) => ({
   dryRun, mode: plan.mode, file: plan.file, passing: plan.passing,
+  /* The cohort the save was for, and whether the tab has any student in it:
+     with an empty cohort the press saves nothing, and the screen says why and
+     what adds the students instead of leaving a zero with no reason. */
+  scopeAsked: plan.asked || { program: "", batch: "" },
+  cohortRows: (plan.inScope || []).length,
+  cohortEmpty: (plan.inScope || []).length === 0,
+  readByGrade: plan.readByGrade || 0,
+  unreadableResults: plan.unreadableResults || [],
   total: plan.total, passed: plan.passed, failed: plan.failed,
   matched: plan.matched, failedByAbsence: plan.failedByAbsence, noResult: plan.noResult,
   unmatched: plan.unmatched, ambiguous: plan.ambiguous,

@@ -4543,6 +4543,75 @@ test("step 3: a pasted link is cleaned, and a file Drive will not open is a ques
   assert.equal(after.json.waitingCount, 1, "the line that was already settled by the clean save stays settled");
 });
 
+/* ---------- the zero save the owner hit: 237 in the file, 0 written ----------
+
+   The results file had names, e-mails and grades, and its RESULT / REMARKS
+   column was empty. Every row was counted as "without a result", the tab got
+   nothing, and the screen said "0 result(s) written" with no reason. A grade is
+   a result; and when the cohort is empty, the answer says so. */
+
+test("phase 2: a grade is the result when the RESULT column says nothing", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* The file the owner used: names, e-mails and grades, and no verdict. */
+  const res = await post(m, {
+    action: "results_check",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,70\r\n")
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.total, 2);
+  assert.equal(res.json.passed, 1, "88 is a passer");
+  assert.equal(res.json.failed, 1, "70 is a failure");
+  assert.equal(res.json.readByGrade, 2, "and the screen is told the grade was read");
+  assert.deepEqual(res.json.noResult, [], "nothing is left 'without a result'");
+
+  /* A RESULT column that says something is believed over the grade: the sheet
+     said FAILED beside an 88, so the sheet decides. */
+  const said = await post(m, {
+    action: "results_check",
+    file: upload("EMAIL,GRADE,REMARKS\r\ncastro.mpe@gmail.com,88,FAILED\r\n")
+  });
+  assert.equal(said.json.passed, 0);
+  assert.equal(said.json.failed, 1);
+  assert.equal(said.json.readByGrade, 0, "a readable RESULT column is not second-guessed");
+});
+
+test("phase 2: a row with neither a result nor a grade says what the column held", async () => {
+  const m = await withTab(undefined, PHASE1);
+  const res = await post(m, {
+    action: "results_check",
+    file: upload("EMAIL,GRADE,REMARKS\r\ncastro.mpe@gmail.com,,FOR EVALUATION\r\n")
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.noResult.length, 1);
+  assert.deepEqual(res.json.unreadableResults, ["FOR EVALUATION"], "the words of the column are repeated, not guessed at");
+});
+
+test("phase 2: a save onto an empty cohort says the cohort is empty, and why nothing was written", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* A file for a batch the tab does not have, saved as an uploaded file: no
+     seeding path here, which is the case the screen has to explain. */
+  const res = await post(m, {
+    action: "results_save", program: "NCB", batch: "999",
+    file: upload("EMAIL,GRADE\r\noutsider@gmail.com,88\r\n")
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.saved, 0);
+  assert.equal(res.json.cohortEmpty, true, "the screen is told the cohort has no students");
+  assert.deepEqual(res.json.scopeAsked, { program: "NCB", batch: "999" });
+  assert.equal(res.json.scopeAsked.batch, "999", "and which cohort was asked for");
+});
+
+test("phase 2: a cohort that is empty is not confused with a batch that is only unread", async () => {
+  const m = await withTab(undefined, PHASE1);
+  const res = await post(m, {
+    action: "results_check", program: "NCB", batch: "153",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\n")
+  });
+  assert.equal(res.json.cohortEmpty, false, "the tab has students in this cohort");
+  assert.equal(res.json.cohortRows, 3);
+  assert.equal(res.json.matched.length, 2);
+});
+
 /* ---------- a wait that ends without a poster link ----------
 
    Two students already have their poster on the page, but no Drive link of it

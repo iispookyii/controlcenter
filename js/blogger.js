@@ -1401,14 +1401,34 @@ var ACTIBlogger = (function (global) {
         ? '<p class="hint" style="color:#065f46;"><strong>' + r.seeded.saved + "</strong> student(s) were saved to the tab from the same link first (it was empty), " +
           "then the results were written onto them.</p>"
         : "") +
+      (r.readByGrade
+        ? '<p class="hint" style="color:#065f46;"><strong>' + r.readByGrade + "</strong> row(s) were read by their <strong>grade</strong>: the RESULT (or REMARKS / STATUS) column of the file is empty or says something that is not PASSED or FAILED. A grade at or above " + (r.passing || 75) + " counts as PASSED, below it as FAILED.</p>"
+        : "") +
+      ((r.unreadableResults || []).length
+        ? '<p class="hint" style="color:#92400e;">These rows say neither a result nor a grade, so nothing is written for them. The RESULT column of the file says: ' +
+          r.unreadableResults.map(function (x) { return "<code>" + esc(x) + "</code>"; }).join(" · ") +
+          ". Fix that column (PASSED or FAILED), or add their grades, then check the link again.</p>"
+        : "") +
       (r.dryRun
         ? '<p class="hint">Nothing was written. “Save the results” writes ' + (r.mode === "all" ? "the passers, the failures and the students who are not in the file" : "the passers") + " to the tab.</p>"
         : '<p class="hint"><strong>' + r.saved + "</strong> result(s) written to the tab.</p>") +
       /* A save of zero is not a mystery. It happens for one reason, and the
-         reason has a way out: the tab holds no students, so there is nobody to
-         write a result onto. Said here, where the zero is. */
-      (!r.dryRun && !r.saved && matched.length === 0
-        ? '<p class="hint" style="color:#92400e;">No result matched this program and batch. Check the <strong>Program</strong> and <strong>Batch</strong>, then save again from the results link: missing students in that cohort can be added from the same link before their results are written. If the link does not include student names or e-mails, add the list in Phase 1 first.</p>'
+         reason has a way out: the tab holds no student of that program and
+         batch, so there is nobody to write a result onto. Said here, where the
+         zero is, with the press that adds them. */
+      (!r.dryRun && !r.saved && r.cohortEmpty
+        ? '<p class="hint" style="color:#92400e;">Nobody is in the tab under <strong>' +
+          esc((r.scopeAsked && r.scopeAsked.program) || "that program") +
+          (r.scopeAsked && r.scopeAsked.batch ? " · Batch " + esc(r.scopeAsked.batch) : "") +
+          "</strong> yet, so there was nobody to write a result onto. The file has " +
+          r.total + " student(s): add them from this same link with <strong>Save the students, then the results</strong>, " +
+          'or save the student list in <strong>Phase 1</strong> first.</p>' +
+          '<div class="bl-inline" style="margin:6px 0 0;">' +
+          '<button class="btn-sm teal" data-act="results-link-save-students"' + disabled() + '>Save the students, then the results</button>' +
+          '<button class="btn-sm" data-act="phase" data-phase="1"' + disabled() + '>Open Phase 1</button></div>'
+        : "") +
+      (!r.dryRun && !r.saved && !r.cohortEmpty && matched.length === 0
+        ? '<p class="hint" style="color:#92400e;">No result matched this program and batch, although the tab has students in it. Check the <strong>Program</strong> and <strong>Batch</strong> against the list, and that the e-mails of the file are the e-mails of the tab.</p>'
         : "") +
       (matched.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>E-mail</th><th>Program / batch</th><th>Result</th><th>Grade</th><th>Exam date</th><th>Found by</th></tr></thead><tbody>' +
         matched.map(function (x) {
@@ -1552,7 +1572,9 @@ var ACTIBlogger = (function (global) {
       'value="' + esc(state.resultsLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…"></label>' +
       '<div class="bl-inline" style="margin-top:8px;">' +
       '<button class="btn-sm teal" data-act="results-link-check"' + disabled() + ">Check the link</button>" +
-      '<button class="btn-sm" data-act="results-link-save"' + disabled() + ">Save result</button></div>" +
+      '<button class="btn-sm teal" data-act="results-link-save"' + disabled() + ">Save result</button>" +
+      '<button class="btn-sm" data-act="results-link-save-students"' + disabled() + '>Save result + add missing students</button>' +
+      "</div>" +
       '<p class="bl-muted" style="margin:6px 0 0;">No press here writes a file. <strong>Check the link</strong> shows the PASSED and the FAILED with their names and writes nothing; ' +
       "<strong>Save result</strong> writes them into the batch and keeps the link for Phase 3 and Phase 4.</p>" +
       helpMore("How the link is read, and what counts as PASSED", [
@@ -3246,6 +3268,38 @@ var ACTIBlogger = (function (global) {
         paint();
         return r;
       });
+    },
+    /* The zero save the owner hit: the tab has nobody in that program and
+       batch, so 237 results had nowhere to go. This press adds the students of
+       the same link to that cohort and saves their results in one go — the
+       same path as Save, with the seeding made explicit instead of hoped for. */
+    "results-link-save-students": function () {
+      if (!state.resultsLink) {
+        state.notice = { text: "Paste the Google Sheets or Drive link of the results first.", error: true };
+        paint();
+        return null;
+      }
+      if (!state.resultsProgram || !state.resultsBatch) {
+        state.notice = { text: "Choose one exact Program and Batch first, so the students are added under the right cohort.", error: true };
+        paint();
+        return null;
+      }
+      if (!ask("Add the students of this link to " + state.resultsProgram + " · Batch " + state.resultsBatch +
+        " if they are missing, then save their results?")) return null;
+      return call({ action: "results_link_save", link: state.resultsLink, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode },
+        { into: "results", toast: "The students were added and the results saved." }).then(function (res) {
+          state.linkCheck = null;
+          if (res && res.scope) {
+            state.viewProgram = res.scope.program || state.resultsProgram;
+            state.viewBatch = res.scope.batch || state.resultsBatch;
+            state.mailProgram = state.viewProgram;
+            state.mailBatch = state.viewBatch;
+            if (state.viewProgram) state.resultsProgram = state.viewProgram;
+            if (state.viewBatch) state.resultsBatch = state.viewBatch;
+          }
+          paint();
+          return afterIntake(res);
+        });
     },
     "results-link-save": function () {
       if (!state.resultsLink) {
