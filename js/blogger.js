@@ -525,7 +525,7 @@ var ACTIBlogger = (function (global) {
     if (!file) { state.intakeFile = null; paint(); return null; }
     return readFile(file).then(function (upload) {
       state.intakeFile = upload;
-      state.notice = { text: upload.filename + " is ready. Generate the poster-list preview next.", error: false };
+      state.notice = { text: upload.filename + " is ready. Press Upload and read the list to preview its rows.", error: false };
       paint();
     }).catch(function (e) {
       state.intakeFile = null;
@@ -556,7 +556,7 @@ var ACTIBlogger = (function (global) {
 
   function intakeCheck() {
     if (!state.intakeFile) {
-      state.notice = { text: "Choose the CSV or Excel file of the students first.", error: true };
+      state.notice = { text: "Choose the CSV or Excel file of the students first, then press Upload and read the list.", error: true };
       paint();
       return null;
     }
@@ -1251,7 +1251,7 @@ var ACTIBlogger = (function (global) {
     if (!d) {
       return head + '<div class="card-body"><p class="hint">' +
         (ready ? "Reading " + esc(scope.program) + " · Batch " + esc(scope.batch) + ". This shows each student, their current picture and page status. Reading writes nothing." :
-          "Save a single-batch list in New batch first. Then the students, pictures, page status and QR links will appear here.") +
+          "Save a single-batch list in <strong>Phase 1 → Upload list</strong> first. Then the students, pictures, page status and QR links will appear here.") +
         "</p>" + qrRootLine() + "</div></div>";
     }
     var batches = d.batches || [];
@@ -1295,13 +1295,15 @@ var ACTIBlogger = (function (global) {
 
   function genCard(scope) {
     var ready = Boolean(scope && scope.program && scope.batch);
-    var label = ready ? esc(scope.program + " · Batch " + scope.batch) : "Choose one program and batch in New batch first.";
+    /* Inside <strong>, so no markup is escaped into the sentence by accident. */
+    var label = ready ? "<strong>" + esc(scope.program + " · Batch " + scope.batch) + "</strong>"
+      : "Choose one program and batch in <strong>Phase 1 → Upload list</strong> first.";
     return '<div class="card"><div class="card-header"><h3>Titles and QR pictures</h3>' +
       '<div class="card-actions">' +
       '<button class="btn-sm teal" data-act="gen-run" data-force="0"' + (state.busy || !ready ? " disabled" : "") + ">Make the titles and QR pictures</button>" +
       '<button class="btn-sm" data-act="gen-run" data-force="1"' + (state.busy || !ready ? " disabled" : "") + ">Make them again</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">Batch: <strong>' + label + "</strong>. Only this batch is affected. Each eligible student gets the title of their page and its QR picture, saved to Drive.</p>" +
+      '<div class="card-body"><p class="hint">Batch: ' + label + ". Only this batch is affected. Each eligible student gets the title of their page and its QR picture, saved to Drive.</p>" +
       helpMore("What is written, and what is left alone", [
         "The name and the program go under the code.",
         "A student who already has both is left alone; <strong>Make them again</strong> writes over them.",
@@ -2566,10 +2568,13 @@ var ACTIBlogger = (function (global) {
       '<input class="bl-input" id="blIntakeProgram" data-input="intake-program" value="' + esc(state.intakeProgram) + '" placeholder="NCB"></label>' +
       '<label class="bl-field"><span>Batch <i>(if the list has none)</i></span>' +
       '<input class="bl-input" id="blIntakeBatch" data-input="intake-batch" value="' + esc(state.intakeBatch) + '" placeholder="10"></label>' +
-      '<button class="btn-sm teal" data-act="intake-check"' + disabled() + '>Generate for poster list</button>' +
+      '<button class="btn-sm teal" data-act="intake-check"' + disabled() + '>' +
+      (state.intakeLoading ? "Reading the list…" : "Upload and read the list") + "</button>" +
       '<button class="btn-sm" data-act="intake-clear"' + disabled() + '>Clear</button>' +
       "</div>" +
-      '<p class="bl-muted" style="margin:8px 0 0;">Program and batch are fallbacks when the file has no such columns. Generate previews the rows; Save writes them to <code>FOR POSTER (THIS WEEK)</code>.</p>' +
+      '<p class="bl-muted" style="margin:8px 0 0;">Program and batch are used only when the file has no such columns. ' +
+      "Reading the list writes nothing: it shows every row first, and <strong>Save for Poster</strong> is the press that writes them to " +
+      "<code>FOR POSTER (THIS WEEK)</code>.</p>" +
       helpMore("The columns the list needs", [
         "One student per row: <code>SOURCE EMAIL, FIRST NAME, MIDDLE NAME, LAST NAME, FULL NAME, ELIGIBILITY, COURSE, SCHOOL, School Address, 2X2, CONSENT, REMARKS, PROGRAM, BATCH</code>.",
         "Only the e-mail is required: every student is looked up in the registration sheet by e-mail, and what the list leaves blank is taken from there.",
@@ -2580,7 +2585,9 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseOneTabs() {
-    var keys = [["intake", "New batch"], ["list", "For Poster"], ["pages", "Blogger Pages"], ["titles", "QR"]];
+    /* Named after the work, not after a "new batch" that the phase already
+       knows: this tab is where the list is uploaded. */
+    var keys = [["intake", "Upload list"], ["list", "For Poster"], ["pages", "Blogger Pages"], ["titles", "QR"]];
     var saved = state.intakeList && Number(state.intakeList.total);
     return '<div class="bl-subtabs bl-phase1-tabs" role="tablist" aria-label="Phase 1 work">' + keys.map(function (item) {
       var badge = item[0] === "list" && saved ? '<span class="badge badge-info">' + saved + "</span>" : "";
@@ -2941,7 +2948,7 @@ var ACTIBlogger = (function (global) {
     "phase1-next-poster": function () {
       if (!state.intake || state.intake.dryRun) return null;
       state.phaseOnePane = "list";
-      /* Clear the completed upload preview from New batch after the explicit
+      /* Clear the completed upload preview from Upload list after the explicit
          Next press. The saved workbook rows remain in For Poster. */
       state.intake = null;
       state.intakeFile = null;

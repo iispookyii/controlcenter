@@ -1215,7 +1215,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.doesNotMatch(html, /class="bl-phase-foot"/, "Phase 1 uses the phase bar, not a footer Next button");
   assert.doesNotMatch(html, /← 0\./);
   assert.match(html, /Upload the list of students/);
-  assert.match(html, /Generate for poster list/);
+  assert.match(html, /Upload and read the list/);
   assert.doesNotMatch(html, /Titles and QR pictures/);
   assert.doesNotMatch(html, /Poster links from a file/);
 
@@ -1313,7 +1313,7 @@ test("Phase 1: edit and save the poster list, preview its download, confirm date
   await settle();
   t.click({ "data-act": "intake-check" });
   await settle();
-  assert.match(t.root.innerHTML, /Generate for poster list/);
+  assert.match(t.root.innerHTML, /Upload and read the list/);
   assert.match(t.root.innerHTML, /data-input="intake-row"/);
   t.click({ "data-act": "intake-save" });
   await settle();
@@ -2395,6 +2395,21 @@ test("Phase 2 hides completed Phase 3 rows from the checked-link preview", async
   assert.match(t.root.innerHTML, /1 successfully updated in Phase 3 hidden from this preview/);
 });
 
+test("Phase 1 names its first tab after the upload, and the upload press says what it reads", async () => {
+  const t = await openIntake();
+  const html = t.root.innerHTML;
+  /* The tab is the upload, so it is called the upload: "New batch" named a
+     batch nobody was making on that screen. */
+  assert.match(html, /data-pane="intake"[^>]*><span>Upload list<\/span>/);
+  assert.doesNotMatch(html, /<span>New batch<\/span>/, "the tab no longer says New batch");
+  assert.match(html, /<h3>Upload the list of students<\/h3>/);
+  assert.match(html, /data-act="intake-check"[^>]*>Upload and read the list</);
+  assert.doesNotMatch(html, /Generate for poster list/);
+  /* One sentence for what it does and what it does not do. */
+  assert.match(html, /Reading the list writes nothing/);
+  assert.match(html, /<strong>Save for Poster<\/strong> is the press that writes them/);
+});
+
 test("Phase 1 uses quiet, sentence-case text tabs in workflow order", async () => {
   const t = await openIntake();
   const html = t.root.innerHTML;
@@ -2402,7 +2417,7 @@ test("Phase 1 uses quiet, sentence-case text tabs in workflow order", async () =
   assert.match(html, /data-act="phase1-pane" data-pane="list"/);
   assert.match(html, /data-act="phase1-pane" data-pane="pages"/);
   assert.match(html, /data-act="phase1-pane" data-pane="titles"/);
-  const labels = ["New batch", "For Poster", "Blogger Pages", "QR"];
+  const labels = ["Upload list", "For Poster", "Blogger Pages", "QR"];
   assert.doesNotMatch(html, /data-pane="list"[^>]*><span>FOR POSTER<\/span>/);
   assert.match(CSS, /\.bl-batch-work \.bl-phase1-tabs \.bl-subtab\s*\{[^}]*background:\s*none;/s);
   assert.match(CSS, /\.bl-batch-work \.bl-phase1-tabs \.bl-subtab\.active\s*\{[^}]*font-weight:\s*700;/s);
