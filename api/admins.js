@@ -44,7 +44,7 @@ module.exports = async (req, res) => {
   const blockMatch = url.match(/^\/api\/admins\/([^\/]+)\/block$/);
 
   try {
-    const check = await requireAdmin(req);
+    const check = await requireAdmin(req, "admin");
     if (!check.ok) return json(res, check.status, { error: check.error, detail: check.detail });
     const user = check.user;
 

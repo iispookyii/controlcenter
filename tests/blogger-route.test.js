@@ -606,7 +606,7 @@ async function call(m, method, url, body, cookie = "cc_sid=s1") {
 
 async function signedIn(env) {
   const m = load(env);
-  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
+  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
   return m;
 }
 
@@ -1140,7 +1140,8 @@ test("only an admin who is signed in gets in", async () => {
   assert.equal((await get(m)).status, 401);
   assert.equal((await call(m, "POST", "/api/blogger", { action: "update_details" })).status, 401);
   await m.store.create("users", { id: "u9", email: "staff@gmail.com", name: "Staff", role: "staff", status: "active" });
-  await m.store.create("sessions", { id: "s9", userId: "u9", email: "staff@gmail.com" });
+  await m.store.create("employees", { id: "e9", email: "staff@gmail.com", name: "Staff", type: "staff", status: "Regular", enrolled: true });
+  await m.store.create("sessions", { id: "s9", userId: "u9", email: "staff@gmail.com" , authMethod: "google-oauth" });
   const staff = await call(m, "GET", "/api/blogger", undefined, "cc_sid=s9");
   assert.equal(staff.status, 403);
   assert.match(staff.json.error, /Admin access required/);

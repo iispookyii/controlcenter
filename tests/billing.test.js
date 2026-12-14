@@ -442,7 +442,7 @@ async function call(m, method, url, body, cookie = "cc_sid=s1") {
 
 async function signedIn(env) {
   const m = load(env);
-  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
+  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
   return m;
 }
 

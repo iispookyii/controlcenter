@@ -5397,7 +5397,7 @@ const ACTIONS = {
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, OPTIONS");
 
-  const check = await requireAdmin(req);
+  const check = await requireAdmin(req, "blogger");
   if (!check.ok) return json(res, check.status, { error: check.error, detail: check.detail });
 
   if (req.method === "GET") {

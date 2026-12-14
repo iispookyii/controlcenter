@@ -27,7 +27,10 @@
    ========================================================================== */
 
 const crypto = require("crypto");
-const { json } = require("./_lib");
+const store = require("./_store");
+const {
+  SUPER_ADMINS, json, uid, logAudit
+} = require("./_lib");
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = String(process.env.GOOGLE_TOKEN_URL || "https://oauth2.googleapis.com/token").trim();
@@ -186,21 +189,139 @@ function connect(req, res, url) {
   return res.end();
 }
 
+function safeLoginNext(value) {
+  const path = String(value || "");
+  return /^\/dashboard\.html(?:#\/[a-z0-9_-]+)?$/i.test(path) ? path : "/dashboard.html";
+}
+
+function oauthStateCookie(req) {
+  const match = /(?:^|;\s*)cc_oauth_state=([^;]*)/.exec(String(req.headers.cookie || ""));
+  if (!match) return "";
+  try { return decodeURIComponent(match[1]); } catch (_) { return ""; }
+}
+
+function clearOauthStateCookie(secure) {
+  return `cc_oauth_state=; Path=/api/google/callback; Max-Age=0; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
+}
+
+async function completeGoogleLogin(res, payload, code) {
+  const clientId = String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
+  const clientSecret = String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
+  if (!clientId || !clientSecret) {
+    return page(res, 503, "Google sign-in is unavailable", "<p>The Google sign-in client is not configured. Contact the system administrator.</p>");
+  }
+  const exchanged = await fetchJson(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code", code, client_id: clientId,
+      client_secret: clientSecret, redirect_uri: payload.r
+    }).toString()
+  });
+  const token = exchanged.data;
+  if (!exchanged.ok || !token.access_token) {
+    return page(res, 401, "Google sign-in did not complete", "<p>Google could not verify this sign-in. Please try again.</p>");
+  }
+
+  const profile = await fetchJson(`${API_BASE}/oauth2/v2/userinfo`, {
+    headers: { Authorization: `Bearer ${token.access_token}` }
+  });
+  const identity = profile.data || {};
+  const email = String(identity.email || "").trim().toLowerCase();
+  if (!profile.ok || identity.verified_email !== true || !email) {
+    return page(res, 401, "Google account could not be verified", "<p>Please try again and approve Google account verification.</p>");
+  }
+  let user = await store.find("users", item => String(item.email || "").trim().toLowerCase() === email);
+  const admin = await store.find("admins", item => String(item.email || "").trim().toLowerCase() === email);
+  let accountRole;
+  if (admin) {
+    if (!user || user.role !== "admin" || admin.role !== "admin" ||
+        user.status !== "active" || admin.status !== "active") {
+      return page(res, 403, "Account unavailable", "<p>This Google account is not an active admin account in ACTI Control Center.</p>");
+    }
+    accountRole = "admin";
+  } else {
+    const employee = await store.find("employees", item => String(item.email || "").trim().toLowerCase() === email);
+    const activeStatus = new Set(["regular", "probationary", "active"]);
+    const employeeActive = employee && employee.enrolled !== false && activeStatus.has(String(employee.status || "").trim().toLowerCase());
+    const removed = await store.find("removedStaff", item => String(item.email || "").trim().toLowerCase() === email);
+    if (!employeeActive || removed || (user && (user.status !== "active" || user.role !== "staff"))) {
+      return page(res, 403, "Access denied", "<p>This Google account does not belong to an active ACTI staff member or admin.</p>");
+    }
+    if (!user) {
+      const newUser = {
+        id: uid("u"), email, name: String(employee.name || identity.name || email.split("@")[0]),
+        role: "staff", status: "active", createdAt: new Date().toISOString()
+      };
+      try {
+        user = await store.create("users", newUser);
+        await logAudit(user, "user_created", email, "Registered from an active staff roster record");
+      } catch (createError) {
+        // A concurrent first sign-in may have inserted this unique e-mail first.
+        user = await store.find("users", item => String(item.email || "").trim().toLowerCase() === email);
+        if (!user || user.role !== "staff" || user.status !== "active") throw createError;
+      }
+    } else if (user.name !== employee.name) {
+      user = await store.update("users", user.id, { name: employee.name }) || { ...user, name: employee.name };
+    }
+    accountRole = "staff";
+  }
+  const session = {
+    id: crypto.randomBytes(32).toString("base64url"),
+    userId: user.id, email, authMethod: "google-oauth", accountRole,
+    loginAt: new Date().toISOString()
+  };
+  await store.create("sessions", session);
+  await logAudit(user, "login", email, "Signed in with verified Google OAuth");
+
+  const secure = /^(https)$/i.test(String(payload.r).split(":")[0]);
+  res.setHeader("Set-Cookie", [
+    `cc_sid=${encodeURIComponent(session.id)}; Path=/; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`,
+    clearOauthStateCookie(secure)
+  ]);
+  res.setHeader("Location", safeLoginNext(payload.next));
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.statusCode = 302;
+  return res.end();
+}
+
 /* ---------- GET /api/google/callback ---------- */
 
 async function callback(req, res, url) {
   const denied = url.searchParams.get("error");
-  if (denied) {
-    return page(res, 400, "Authorization was not completed",
-      `<p>Google returned: <code>${esc(denied)}</code>.</p>
-       <p>Start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code> and sign in as management@actinst.com.</p>`);
-  }
-
   const payload = verifyState(url.searchParams.get("state"));
   if (!payload) {
+    if (denied) {
+      return page(res, 400, "Authorization was not completed",
+        `<p>Google returned: <code>${esc(denied)}</code>.</p>
+         <p>Start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code> and sign in as management@actinst.com.</p>`);
+    }
     return page(res, 400, "This link is not valid anymore",
       `<p>The request could not be verified, or it is older than 15 minutes.</p>
        <p>Start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code>.</p>`);
+  }
+
+  if (payload.purpose === "login") {
+    const secure = String(payload.r).startsWith("https:");
+    if (!same(oauthStateCookie(req), payload.n)) {
+      res.setHeader("Set-Cookie", clearOauthStateCookie(secure));
+      return page(res, 400, "Sign-in could not be verified", "<p>This Google sign-in was not started in this browser. Please begin again.</p>");
+    }
+    res.setHeader("Set-Cookie", clearOauthStateCookie(secure));
+  }
+
+  if (denied) {
+    if (payload.purpose === "login") {
+      res.statusCode = 302;
+      res.setHeader("Location", `/index.html?auth_error=${encodeURIComponent(denied === "access_denied" ? "denied" : "failed")}`);
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      return res.end();
+    }
+    return page(res, 400, "Authorization was not completed",
+      `<p>Google returned: <code>${esc(denied)}</code>.</p>
+       <p>Start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code> and sign in as management@actinst.com.</p>`);
   }
 
   const code = url.searchParams.get("code") || "";
@@ -208,6 +329,8 @@ async function callback(req, res, url) {
     return page(res, 400, "Missing authorization code",
       `<p>Start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code>.</p>`);
   }
+
+  if (payload.purpose === "login") return await completeGoogleLogin(res, payload, code);
 
   const exchanged = await fetchJson(TOKEN_URL, {
     method: "POST",

@@ -443,7 +443,7 @@ function subjectOf(mime) {
 
 /* A signed-in super admin (u0 = actinst.admin@gmail.com is in the seed) */
 async function staffRequest(m, body) {
-  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
+  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
   const req = Readable.from([Buffer.from(JSON.stringify(body), "utf8")]);
   req.method = "POST";
   req.url = "/api/concerns";
@@ -455,7 +455,7 @@ async function staffRequest(m, body) {
 
 /* The dashboard of a signed-in super admin (u0 = actinst.admin@gmail.com) */
 async function dashboardRequest(m) {
-  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
+  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
   const res = makeRes();
   await m.concerns({ method: "GET", url: "/api/concerns?refresh=1", headers: { cookie: "cc_sid=s1", host: "controlcenter.acti.ph" } }, res);
   return res;
