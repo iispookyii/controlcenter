@@ -1342,7 +1342,7 @@ var ACTIBlogger = (function (global) {
      tab has a blank line in it. Saving a link does not change the page. */
   function blankLinkCell(r) {
     /* A line that was saved in this visit keeps its link in the box, with the
-       button saying Saved and not pressable: pressing it again would write the
+       button saying Updated and not pressable: pressing it again would write the
        same link a second time and say nothing new. The link in the box is the
        one that was written, so pasting a different poster over it is a new
        save — which is the only way to correct a wrong one. */
@@ -1350,10 +1350,10 @@ var ACTIBlogger = (function (global) {
     var refused = (state.blankUnreadable || {})[r.line];
     return "<td>" +
       '<div class="bl-inline"><input class="bl-input bl-wide" id="blBlank' + r.line + '" data-input="blank-link" ' +
-      'data-saved="' + esc(saved ? saved.posterUrl || "" : "") + '" data-line="' + r.line + '" ' +
+      'data-saved="' + esc(saved ? saved.posterUrl || "" : "") + '" data-saved-status="' + esc(saved ? saved.posterStatus || "" : "") + '" data-line="' + r.line + '" ' +
       'value="' + esc(saved ? saved.posterUrl || "" : "") + '" placeholder="Paste the Drive link of the poster">' +
       '<button class="btn-sm' + (refused ? " teal" : "") + '" id="blBlankBtn' + r.line + '" data-act="blank-link" data-line="' + r.line + '"' +
-      (saved ? " disabled>Saved</button>" : disabled() + ">" + (refused ? "Save anyway" : "Save") + "</button>") +
+      (saved ? " disabled>" + (saved.posterStatus === "CHECK LINK" ? "Check link" : "Updated") + "</button>" : disabled() + ">" + (refused ? "Save anyway" : "Save") + "</button>") +
       "</div>" +
       (saved
         ? '<div class="bl-sub">' + (saved.posterFileName || saved.posterStatus === "CHECK LINK" ? esc(saved.posterFileName || "CHECK LINK") + " · " : "") +
@@ -3809,19 +3809,20 @@ var ACTIBlogger = (function (global) {
     "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); },
     "intake-date-since": function (el) { state.intakeDateSince = String(el.value || ""); state.intakeDatesConfirmedRow = 0; },
     "intake-date-until": function (el) { state.intakeDateUntil = String(el.value || ""); state.intakeDatesConfirmedRow = 0; },
-    /* A saved line comes alive again the moment its link is changed: the
+    /* An updated line comes alive again the moment its link is changed: the
        button goes back to Save, and the line says it will be written again.
        No repaint on the way, so the cursor stays where it is. */
     "blank-link": function (el) {
       var url = String(el.value || "").trim();
       var was = String(el.getAttribute("data-saved") || "");
+      var savedStatus = String(el.getAttribute("data-saved-status") || "");
       var line = el.getAttribute("data-line");
       var btn = root && root.querySelector ? root.querySelector("#blBlankBtn" + line) : null;
       if (!btn) return;
       var changed = url !== was;
       if (changed) btn.removeAttribute("disabled");
       else btn.setAttribute("disabled", "disabled");
-      btn.textContent = !changed && was ? "Saved" : "Save";
+      btn.textContent = !changed && was ? (savedStatus === "CHECK LINK" ? "Check link" : "Updated") : "Save";
     },
     "poster-program": function (el) { state.posterProgram = String(el.value || ""); state.posterScan = null; },
     "poster-batch": function (el) { state.posterBatch = String(el.value || ""); state.posterScan = null; },

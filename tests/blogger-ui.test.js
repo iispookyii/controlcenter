@@ -2969,7 +2969,7 @@ test("Find the posters: the picture opens big, and a press puts it away", async 
   assert.doesNotMatch(t.root.innerHTML, /class="bl-zoom"/);
 });
 
-test("No poster: a saved line says Saved and its button cannot be pressed twice", async () => {
+test("No poster: a saved line says Updated and its button cannot be pressed twice", async () => {
   const t = await openIntake({ reply: (p) => {
     if (p.action === "posters_blanks") {
       return {
@@ -2996,26 +2996,26 @@ test("No poster: a saved line says Saved and its button cannot be pressed twice"
   t.click({ "data-act": "blank-link", "data-line": "3" });
   await idle(t);
 
-  /* Saved: the link stays in the box, the button says Saved, and it is shut. */
+  /* Updated: the link stays in the box, the button changes to Updated, and it is shut. */
   let html = t.root.innerHTML;
   assert.match(html, new RegExp('value="' + url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + '"'), "the pasted link is still in the box");
-  assert.match(html, /id="blBlankBtn3" data-act="blank-link" data-line="3" disabled>Saved</);
+  assert.match(html, /id="blBlankBtn3" data-act="blank-link" data-line="3" disabled>Updated</);
   assert.match(html, /CASTRO, MABELLE\.jpg · press <strong>Update Blogger<\/strong>/);
-  assert.doesNotMatch(html, /id="blBlankBtn3" data-act="blank-link" data-line="3">Save</, "Saved is not a Save button");
+  assert.doesNotMatch(html, /id="blBlankBtn3" data-act="blank-link" data-line="3">Save</, "Updated is not a Save button");
 
   /* A wrong poster is corrected by pasting over it: the button opens again,
      without a repaint, so the cursor stays in the box. */
   const box = t.node("blBlank3");
   const btn = t.node("blBlankBtn3");
   btn.disabled = true;
-  btn.textContent = "Saved";
+  btn.textContent = "Updated";
   box.value = "https://drive.google.com/file/d/1AnotherPoster0000000000/view";
   t.api._test.INPUTS["blank-link"]({ value: box.value, getAttribute: (k) => (k === "data-saved" ? url : k === "data-line" ? "3" : null) });
   assert.equal(btn.textContent, "Save", "a changed link is a new save");
   assert.equal(btn.disabled, false, "and the button can be pressed");
   /* Putting the same link back shuts it again. */
   t.api._test.INPUTS["blank-link"]({ value: url, getAttribute: (k) => (k === "data-saved" ? url : k === "data-line" ? "3" : null) });
-  assert.equal(btn.textContent, "Saved");
+  assert.equal(btn.textContent, "Updated");
 });
 
 
@@ -3152,5 +3152,6 @@ test("No poster: a link Drive will not open asks, and Save anyway writes it as C
   html = t.root.innerHTML;
   assert.match(html, /CHECK LINK/);
   assert.match(html, /Drive has not opened this file yet/);
-  assert.match(html, /Saved/);
+  assert.match(html, /id="blBlankBtn3" data-act="blank-link" data-line="3" disabled>Check link</);
+  assert.match(html, /saved as CHECK LINK/);
 });
