@@ -734,8 +734,17 @@ function wantedPhoto(row) {
    state.posters remembers the files that were checked in this run and
    state.shared the files that were opened to anyone with the link, so that
    the page shows the picture to every visitor of the blog. */
-async function pagePicture(row, state) {
+async function pagePicture(row, state, options) {
+  const opts = options || {};
   const photo = wantedPhoto(row);
+  if (opts.savedPhotoOverride) {
+    return {
+      url: photo.url,
+      note: photo.note || (photo.url ? "the saved workbook 2x2 photo overrides the existing page picture" : "no saved Drive photo is available to override the page picture"),
+      from: photo.url ? "saved workbook photo" : "",
+      facts: null
+    };
+  }
   const id = intake.driveFileId(row.posterUrl);
   if (!id) {
     const note = row.posterUrl && photo.url ? "the 2x2 picture is used: the poster link is not a Google Drive link" : "";
@@ -1362,6 +1371,23 @@ function readUpload(body) {
   return { name: parsed.name, kind: parsed.kind, sheetName: parsed.sheetName || "", rows: list.rows, missingColumns };
 }
 
+function omitPosterPreviewRows(upload, rawLines) {
+  if (rawLines === undefined) return;
+  if (!Array.isArray(rawLines) || rawLines.length > LIST_LIMIT) {
+    throw lib.fail("bad_omissions", "The deleted preview rows could not be read. Generate the poster-list preview again.", 400);
+  }
+  const existing = new Set((upload.rows || []).map(row => Number(row.line)));
+  const omitted = new Set();
+  for (const raw of rawLines) {
+    const line = Number(raw);
+    if (!Number.isInteger(line) || line < 2 || !existing.has(line) || omitted.has(line)) {
+      throw lib.fail("bad_omissions", "A deleted preview row no longer matches the uploaded list. Generate the preview again.", 400);
+    }
+    omitted.add(line);
+  }
+  upload.rows = upload.rows.filter(row => !omitted.has(Number(row.line)));
+}
+
 function intakeSummary(upload, id, index, merged) {
   return {
     file: { name: upload.name, kind: upload.kind, sheetName: upload.sheetName, students: merged.students.length, missingColumns: upload.missingColumns },
@@ -1467,6 +1493,8 @@ function applyIntakeEdits(rows, edits) {
    already there is left alone and reported. */
 async function intakeSave(body, user) {
   const upload = readUpload(body);
+  omitPosterPreviewRows(upload, body.omitLines);
+  if (!upload.rows.length) throw lib.fail("empty_list", "Keep at least one student in the preview before saving for Poster.", 400);
   applyIntakeEdits(upload.rows, body.edits);
   const id = registrationSheetId(body);
   const index = await loadRegistration(id);
@@ -1545,6 +1573,51 @@ async function intakeView() {
     publicHold: parsed.rows.filter(r => r.publicHold).length,
     rows
   };
+}
+
+function blankIntakeRowRange(row) {
+  const last = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
+  return {
+    range: intakeRange(`A${row}:${last}${row}`),
+    values: [new Array(intake.INTAKE_HEADERS.length).fill("")]
+  };
+}
+
+/* The admin may remove saved poster-list rows. This clears only the workbook
+   record; Blogger pages and Drive files are left untouched. */
+async function intakeDelete(body, user) {
+  const requested = body && body.rows;
+  if (!Array.isArray(requested) || !requested.length || requested.length > INTAKE_VIEW_LIMIT) {
+    throw lib.fail("bad_deletions", `Choose between 1 and ${INTAKE_VIEW_LIMIT} saved row(s) to delete.`, 400);
+  }
+  const parsed = await readIntakeTab();
+  const existing = new Set(parsed.rows.map(row => Number(row.row)));
+  const rows = [];
+  const seen = new Set();
+  for (const raw of requested) {
+    const row = Number(raw);
+    if (!Number.isInteger(row) || row < 2 || !existing.has(row) || seen.has(row)) {
+      throw lib.fail("bad_deletions", "A saved poster-list row could not be identified. Refresh the list and try again.", 400);
+    }
+    seen.add(row);
+    rows.push(row);
+  }
+  await writeCells({ raw: rows.map(blankIntakeRowRange) });
+  await appendLog(user, "DELETE POSTER LIST", `${rows.length} row(s) removed from ${intake.INTAKE_TAB}`);
+  return intakeView();
+}
+
+/* Clears every saved student record from the poster-list tab, preserving its
+   headers. The caller asks for an explicit confirmation before this action. */
+async function intakeClearSaved(body, user) {
+  const parsed = await readIntakeTab();
+  if (!parsed.rows.length) return intakeView();
+  const rows = parsed.rows.map(row => Number(row.row));
+  for (let start = 0; start < rows.length; start += 200) {
+    await writeCells({ raw: rows.slice(start, start + 200).map(blankIntakeRowRange) });
+  }
+  await appendLog(user, "CLEAR POSTER LIST", `${rows.length} row(s) removed from ${intake.INTAKE_TAB}`);
+  return intakeView();
 }
 
 /* The admin may correct a saved poster-list row. Only the student/list
@@ -3373,6 +3446,10 @@ async function bloggerPlan(body) {
   const settings = wb.settings;
   const template = await templateContent();
   const publish = body.publish === true;
+  const savedPhotoOverride = body.savedPhotoOverride === true;
+  if (savedPhotoOverride && (lib.normProgram(body.program) !== "CBLP" || lib.batchNumber(body.batch) !== "10")) {
+    throw lib.fail("invalid_photo_override_scope", "Saved-photo override is reserved for CBLP Batch 10.", 400);
+  }
   const items = [];
   for (const row of scopeRows(tab.rows, body)) {
     const result = lib.text(row.result).toUpperCase();
@@ -3417,6 +3494,10 @@ async function bloggerPlan(body) {
     if (found.ambiguous) { item.notes.push("more than one page has this e-mail and program"); continue; }
     item.pageId = found.pageId;
     item.foundFrom = found.from;
+    if (savedPhotoOverride && !found.pageId) {
+      item.notes.push("saved-photo override only updates existing CBLP Batch 10 pages; no new page is made");
+      continue;
+    }
     if (preparing) {
       /* A row that says a page was being made, or that its making is in doubt,
          is not made again by a machine. The owner's script stops on those too:
@@ -3450,8 +3531,13 @@ async function bloggerPlan(body) {
   }
   /* The picture every page would get: the poster when it can be opened */
   await runPages(items, async (item) => {
-    item.picture = await pagePicture(item.student, null);
+    item.picture = await pagePicture(item.student, null, { savedPhotoOverride });
     item.pictureFrom = item.picture.from;
+    if (savedPhotoOverride && item.action !== "skip") {
+      item.notes.push(item.picture.url
+        ? "will override the current page picture with the saved workbook 2x2 photo"
+        : "no saved Drive 2x2 photo is available; the current page picture will be left as-is");
+    }
   });
   /* What would change on the pages that are already there */
   const updates = items.filter(i => i.action === "update");
@@ -3463,7 +3549,11 @@ async function bloggerPlan(body) {
     const page = pages[index];
     if (!page || page.error) {
       const status = page && page.error && page.error.status;
-      if (status === 404) {
+      if (status === 404 && savedPhotoOverride) {
+        item.action = "skip";
+        item.pageId = "";
+        item.notes.push("the existing page could not be found; saved-photo override never creates a page");
+      } else if (status === 404) {
         item.action = "create";
         item.pageId = "";
         item.status = publish ? "Published" : "Draft";
@@ -3480,7 +3570,7 @@ async function bloggerPlan(body) {
   });
   const counts = { create: 0, update: 0, delete: 0, skip: 0 };
   for (const item of items) counts[item.action]++;
-  return { tab, wb, settings, template: template.content, publish, items, counts };
+  return { tab, wb, settings, template: template.content, publish, savedPhotoOverride, items, counts };
 }
 
 const bloggerItem = (item) => {
@@ -3529,7 +3619,7 @@ async function bloggerRun(body, user) {
     const raw = [];
     try {
       /* the picture is checked again, and opened to anyone with the link */
-      const photo = item.action === "delete" ? null : await pagePicture(row, state);
+      const photo = item.action === "delete" ? null : await pagePicture(row, state, { savedPhotoOverride: plan.savedPhotoOverride });
       /* Which picture the page ends up with is the question this phase is
          really asked, so it is answered per student and kept: "poster" is the
          poster itself, "2x2" is the stand-in that says the poster is missing. */
@@ -4190,6 +4280,8 @@ function pageFieldsOf(row, item, page, settings) {
   const grade = lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade);
   const number = lib.text(item.student && item.student.certNumber) || lib.text(row.certNumber);
   const password = pagePassword(row, item.update, settings);
+  const titleSizeReady = Boolean(page && lib.hasPageDisplayStyle(page.content));
+  const pictureSizeReady = Boolean(page && lib.hasCompactStudentImage(page.content));
   const wanted = {
     name: row.displayName || "",
     program: heading,
@@ -4197,6 +4289,8 @@ function pageFieldsOf(row, item, page, settings) {
     finalGrade: grade,
     password,
     picture: item.picture ? item.picture.url : "",
+    pageTitleSize: "20–24 px",
+    pictureDisplaySize: "max 240 px",
     since: item.since || "",
     validUntil: item.until || "",
     dateOfMembership: item.since || ""
@@ -4210,6 +4304,8 @@ function pageFieldsOf(row, item, page, settings) {
     finalGrade: onPage ? onPage.finalGrade : "",
     password: onPage ? onPage.password : "",
     picture: onPage ? onPage.photo : "",
+    pageTitleSize: titleSizeReady ? "20–24 px" : "current theme size",
+    pictureDisplaySize: pictureSizeReady ? "max 240 px" : "current display size",
     since: onPage ? onPage.since : "",
     validUntil: onPage ? onPage.validUntil : "",
     dateOfMembership: onPage ? onPage.dateOfMembership : ""
@@ -4240,6 +4336,8 @@ function pageFieldsOf(row, item, page, settings) {
     { key: "finalGrade", label: "FINAL GRADE", value: wanted.finalGrade, now: now.finalGrade, changed: !same("finalGrade") },
     { key: "password", label: "PASSWORD", value: wanted.password, now: now.password, changed: !same("password") },
     { key: "picture", label: "PICTURE", value: wanted.picture, now: now.picture, changed: !same("picture") },
+    { key: "pageTitleSize", label: "PAGE TITLE SIZE", value: wanted.pageTitleSize, now: now.pageTitleSize, changed: !titleSizeReady },
+    { key: "pictureDisplaySize", label: "PICTURE DISPLAY SIZE", value: wanted.pictureDisplaySize, now: now.pictureDisplaySize, changed: !pictureSizeReady },
     { key: "since", label: "SINCE", value: wanted.since, now: now.since, changed: !same("since") },
     { key: "validUntil", label: "VALID UNTIL", value: wanted.validUntil, now: now.validUntil, changed: !same("validUntil") },
     { key: "dateOfMembership", label: "DATE OF MEMBERSHIP", value: wanted.dateOfMembership, now: now.dateOfMembership, changed: !same("dateOfMembership") }
@@ -4299,7 +4397,7 @@ async function bloggerDetails(body) {
     ready: rows.length - dirty.length,
     fields: [
       "NAME", "CERTIFICATION PROGRAM", "MEMBERSHIP NUMBER", "FINAL GRADE",
-      "PASSWORD", "PICTURE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"
+      "PASSWORD", "PICTURE", "PAGE TITLE SIZE", "PICTURE DISPLAY SIZE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"
     ],
     note: "every field the run would write, with what the page says now; nothing is written here"
   };
@@ -4992,11 +5090,9 @@ async function resultsLinkSave(body, user) {
     program: lib.text(body.program) || wanted.program,
     batch: lib.text(body.batch) || wanted.batch
   };
-  /* A result is written onto a student who is already in the tab, and the tab
-     of a batch whose list was never saved holds nobody. The link carries the
-     names too, so the list is saved from the same link first — once, and only
-     when the tab is empty. Nobody has to go back to Phase 1 to make Phase 2
-     work. */
+  /* A result is written onto a student in this program and batch. If Phase 1
+     was skipped, missing students in this cohort are added from the same link
+     first; rows of other cohorts stay untouched. */
   const seeded = await seedListFromSource(source, body, user);
   /* One save, after the list is in the tab: resultsPlan reads the tab it is
      about to write to, so seeding first is what makes the match see them. */
@@ -5013,25 +5109,33 @@ async function resultsLinkSave(body, user) {
   return { ...answer, seeded: seeded || null, linkSaved: Boolean(record), scope, detected: wanted };
 }
 
-/* The names of the link, written to the tab when the tab has nobody in it and
-   the link is the whole answer (PASSED + FAILED). A list with a scope that is
-   already saved is left alone: this never duplicates a student. */
+/* The names in a results link also form a batch list. When Phase 1 was
+   skipped, add only the missing students in the selected program and batch;
+   other cohorts already in the workbook are left untouched. */
 async function seedListFromSource(source, body, user) {
   const tab = await readIntakeTab();
-  if (tab.rows.length) return null;
-  /* source.rows is already parsed by resultsFromRows: one student per row,
-     with a name and an e-mail. The raw cells of the link are not read again
-     here, so nothing has to agree with a second reading. */
+  const program = lib.text(body.program);
+  const batch = lib.text(body.batch);
+  const wantedProgram = lib.normProgram(program);
+  const wantedBatch = lib.normBatch(batch);
+  /* A link can start a new cohort even when the workbook already holds other
+     cohorts. Scope is required so an unrelated result file cannot quietly add
+     students to the wrong batch. */
+  if (!wantedProgram || !wantedBatch) {
+    return { refused: "the program and batch could not both be determined" };
+  }
+  /* source.rows is already parsed from the link: one student per row, with a
+     name and/or e-mail. Fill only absent scope cells, then add rows for this
+     cohort that are not already in the tab. The list's other batches are not
+     imported by this save. */
   const students = (source.rows || []).filter(r => r.sourceEmail || r.fullName)
-    /* The program and the batch are the ones the staff chose on the screen:
-       the FAILED tab of a workbook does not repeat them in every row, and a
-       student saved without a batch is a student no scope can find again. */
     .map(r => ({
       ...r,
-      program: lib.text(r.program) || lib.text(body.program),
-      batch: lib.text(r.batch) || lib.text(body.batch)
-    }));
-  if (!students.length) return { refused: "the link has no column that names a student" };
+      program: lib.text(r.program) || program,
+      batch: lib.text(r.batch) || batch
+    }))
+    .filter(r => lib.normProgram(r.program) === wantedProgram && lib.normBatch(r.batch) === wantedBatch);
+  if (!students.length) return { refused: "the link has no named students in the selected program and batch" };
   const id = registrationSheetId(body);
   const index = await loadRegistration(id);
   const merged = intake.mergeList(students, index);
@@ -5045,7 +5149,7 @@ async function seedListFromSource(source, body, user) {
     seen.add(key);
     values.push(intake.intakeRowValues(target.heads, student, addedAt, user && user.email));
   }
-  if (!values.length) return { saved: 0, skipped: merged.students.length };
+  if (!values.length) return null;
   const width = Math.max(...values.map(r => r.length));
   const last = lib.colLetter(width - 1);
   const padded = values.map(r => (r.length === width ? r : [...r, ...new Array(width - r.length).fill("")]));
@@ -5260,6 +5364,8 @@ const ACTIONS = {
   intake_check: intakeCheck,
   intake_save: intakeSave,
   intake_update: intakeUpdate,
+  intake_delete: intakeDelete,
+  intake_clear: intakeClearSaved,
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
   posters_scan: postersScan,
@@ -5297,7 +5403,7 @@ const ACTIONS = {
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, OPTIONS");
 
-  const check = await requireAdmin(req);
+  const check = await requireAdmin(req, "blogger");
   if (!check.ok) return json(res, check.status, { error: check.error, detail: check.detail });
 
   if (req.method === "GET") {

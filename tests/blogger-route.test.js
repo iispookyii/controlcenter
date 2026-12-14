@@ -606,7 +606,7 @@ async function call(m, method, url, body, cookie = "cc_sid=s1") {
 
 async function signedIn(env) {
   const m = load(env);
-  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
+  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
   return m;
 }
 
@@ -628,6 +628,21 @@ const upload = (text, filename) => batch.upload(text, filename);
 const registrationCalls = () => calls.filter(c => c.url.includes(batch.REG_ID));
 const TAB = intake.INTAKE_TAB;
 const ADDED_AT = /^\w{3} \d{1,2}, \d{4} \d{1,2}:\d{2} (AM|PM)$/;
+
+test("deleted rows in the poster-list preview are not saved to For Poster", async () => {
+  const m = await signedIn();
+  const res = await post(m, { action: "intake_save", file: upload(LIST), omitLines: [3] });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.saved, 2);
+  assert.deepEqual(res.json.students.map(student => student.line), [2, 4]);
+  assert.equal(sheet[TAB].length, 3);
+  assert.equal(sheet[TAB].some(row => row[0] === "abo.khatrisse@gmail.com"), false,
+    "the deleted student is not written to the poster-list worksheet");
+  assert.equal(cell(TAB, "E2"), "Mabelle Princess Castro");
+
+  const rejected = await post(await signedIn(), { action: "intake_save", file: upload(LIST), omitLines: [99] });
+  assert.equal(rejected.status, 400, "a stale or invented line cannot silently delete a different student");
+});
 
 test("checking a list looks every student up in the registration sheet and writes nothing", async () => {
   const m = await signedIn();
@@ -763,6 +778,26 @@ test("saved poster-list details can be edited by an admin and are returned refre
   assert.equal(invalid.status, 400);
   assert.equal(cell(TAB, "A2"), "castro.mpe@gmail.com", "an invalid e-mail cannot break the saved row key");
   assert.equal(lastLog()[2], "EDIT POSTER LIST");
+});
+
+test("saved For Poster rows can be deleted individually or cleared without deleting Blogger pages", async () => {
+  const m = await signedIn();
+  await post(m, { action: "intake_save", file: upload(LIST) });
+
+  const removed = await post(m, { action: "intake_delete", rows: [3] });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.json.total, 2);
+  assert.equal(cell(TAB, "A3"), "", "the selected saved workbook row is cleared");
+  assert.ok(removed.json.rows.every(row => row.sourceEmail !== "abo.khatrisse@gmail.com"));
+  const invalid = await post(m, { action: "intake_delete", rows: [999] });
+  assert.equal(invalid.status, 400, "an unknown row cannot clear another record");
+
+  const cleared = await post(m, { action: "intake_clear" });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.json.total, 0);
+  assert.deepEqual(sheet[TAB][0], intake.INTAKE_HEADERS, "the list headers remain so a later list can be saved");
+  assert.equal(intake.parseIntake(sheet[TAB]).rows.length, 0);
+  assert.equal(lastLog()[2], "CLEAR POSTER LIST");
 });
 
 test("EXAM DATE and WEEK of the list are saved in the columns the tab already has", async () => {
@@ -1105,7 +1140,8 @@ test("only an admin who is signed in gets in", async () => {
   assert.equal((await get(m)).status, 401);
   assert.equal((await call(m, "POST", "/api/blogger", { action: "update_details" })).status, 401);
   await m.store.create("users", { id: "u9", email: "staff@gmail.com", name: "Staff", role: "staff", status: "active" });
-  await m.store.create("sessions", { id: "s9", userId: "u9", email: "staff@gmail.com" });
+  await m.store.create("employees", { id: "e9", email: "staff@gmail.com", name: "Staff", type: "staff", status: "Regular", enrolled: true });
+  await m.store.create("sessions", { id: "s9", userId: "u9", email: "staff@gmail.com" , authMethod: "google-oauth" });
   const staff = await call(m, "GET", "/api/blogger", undefined, "cc_sid=s9");
   assert.equal(staff.status, 403);
   assert.match(staff.json.error, /Admin access required/);
@@ -3839,6 +3875,23 @@ test("completed Phase 3 page writes are marked in Phase 1 and Phase 2 views with
   assert.equal(sheet[TAB].length, before, "hiding a completed row never deletes the source record");
 });
 
+test("phase 2: a results link adds a missing batch without Phase 1, even when other batches are already in the tab", async () => {
+  const m = await withTab(); // NCB Batch 153 is already saved
+  const before = (sheet[TAB] || []).length;
+  linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
+    ["1", "Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "26CP10D00300", "0.88", "PASSED"]];
+  linkedBook["FAILED"] = [["No.", "Name", "Last name", "First name", "Email address", "GRADE", "REMARKS"]];
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const res = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10" });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.seeded.saved, 1, "the CBLP student is added from the link; NCB rows are kept");
+  assert.equal(res.json.saved, 1, "the result is written after the student is added");
+  assert.deepEqual(res.json.scope, { program: "CBLP", batch: "10", total: 1, passed: 1, failed: 0 });
+  assert.equal(sheet[TAB].length, before + 1);
+  assert.equal(cell(TAB, "AF" + sheet[TAB].length), "PASSED");
+  assert.equal(cell(TAB, "AG" + sheet[TAB].length), "88.00%");
+});
+
 test("phase 2: a link does not duplicate a list that is already saved", async () => {
   const m = await withTab();
   const before = (sheet[TAB] || []).length;
@@ -3901,6 +3954,41 @@ test("step 3: the scan says which names it looked for, so a poster can be named 
   assert.ok(castro, "the passer with no file is named");
   /* The shape a hand types: LASTNAME, FIRSTNAME, then the name whole. */
   assert.deepEqual(castro.lookedFor, ["CASTRO, MABELLE PRINCESS", "MABELLE PRINCESS", "MABELLE PRINCESS CASTRO", "CASTRO"]);
+});
+
+test("CBLP Batch 10 saved-photo override previews and writes the saved 2x2 photo without publishing or making pages", async () => {
+  const m = await withTab(undefined, batch.csv([
+    { "SOURCE EMAIL": "abo.khatrisse@gmail.com", "2X2": "https://drive.google.com/file/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm/view", CONSENT: "YES", PROGRAM: "CBLP", BATCH: "10" }
+  ]));
+  await post(m, { action: "results_save", mode: "all", file: upload("EMAIL,GRADE,CERT. NO.\r\nabo.khatrisse@gmail.com,90,26CP10D00301\r\n") });
+  const header = sheet[TAB][0].map(String);
+  const row = sheet[TAB][1];
+  const pageIdColumn = header.findIndex(name => /PAGE ID/i.test(name));
+  row[pageIdColumn] = "3876164650486634502";
+
+  const invalid = await post(m, { action: "blogger_preview", program: "NCB", batch: "153", savedPhotoOverride: true });
+  assert.equal(invalid.status, 400, "the override cannot escape its CBLP Batch 10 scope");
+
+  const preview = await post(m, { action: "blogger_preview", program: "CBLP", batch: "10", savedPhotoOverride: true });
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  assert.equal(preview.json.counts.update, 1);
+  assert.equal(preview.json.counts.create, 0, "override never creates missing pages");
+  assert.equal(preview.json.counts.delete, 0, "override never deletes pages");
+  assert.equal(preview.json.items[0].pictureKind, "saved workbook photo");
+  assert.equal(preview.json.items[0].pictureUrl, "https://lh3.googleusercontent.com/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm=w220");
+  assert.equal(puts.length, 0, "preview writes nothing");
+
+  const run = await post(m, { action: "blogger_run", program: "CBLP", batch: "10", savedPhotoOverride: true, confirm: true });
+  assert.equal(run.status, 200, JSON.stringify(run.json));
+  assert.equal(run.json.summary.updated, 1);
+  assert.equal(run.json.summary.created, 0);
+  assert.equal(run.json.summary.published || 0, 0);
+  assert.deepEqual(puts, ["3876164650486634502"]);
+  const updated = blogPages.get("3876164650486634502");
+  assert.equal(lib.readPageFields(updated.content).photo, "https://lh3.googleusercontent.com/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm=w1200");
+  assert.equal(lib.hasCompactStudentImage(updated.content), true);
+  assert.equal(lib.hasPageDisplayStyle(updated.content), true);
+  assert.equal(row[pageIdColumn], "3876164650486634502");
 });
 
 test("step 3: the preview says what would be written on each page, not only how many", async () => {
@@ -4029,7 +4117,7 @@ test("step 3: every field the run would write is read for every passer, not only
 
   /* The nine fields the run touches, named once, in the order of the page. */
   assert.deepEqual(res.json.fields, ["NAME", "CERTIFICATION PROGRAM", "MEMBERSHIP NUMBER", "FINAL GRADE",
-    "PASSWORD", "PICTURE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
+    "PASSWORD", "PICTURE", "PAGE TITLE SIZE", "PICTURE DISPLAY SIZE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
   const castro = res.json.rows.find(r => r.email === "castro.mpe@gmail.com");
   assert.deepEqual(castro.fields.map(f => f.label), res.json.fields, "every row carries every field");
   const byKey = {};
