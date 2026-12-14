@@ -912,7 +912,10 @@ test("Pictures takes the folder id out of a Drive link and pairs what the server
   assert.deepEqual(t.calls[0], { action: "scan_photos", folderId: "1FolderFromLink00000000", all: false });
   const html = t.root.innerHTML;
   assert.match(html, /AGUILA HANNY JOY\.png/);
-  assert.match(html, /data-act="photos-public" data-file="1MZI"/);
+  /* One press at the top of the card, not one per row: the row says the
+     answer, and the same answer is given per student in Update Blogger. */
+  assert.doesNotMatch(html, /data-act="photos-public"/, "no press on every row");
+  assert.match(html, /data-act="photos-public-all"/);
   assert.match(html, /Write 1 picture link\(s\) to the sheet/);
   assert.match(html, /somebody-else\.jpg/);
   assert.match(html, /3 files in 2 sub-folder\(s\)/);
@@ -1925,10 +1928,33 @@ test("New Batch step 4: the programs and the batches are lists, not free text, a
   await phase(t, 4);
   /* Opening step 4 asks the tab for its program and batch combinations. */
   assert.ok(t.calls.some(c => c.action === "certificates_scopes"), "step 4 asks who is in the tab");
-  assert.match(t.root.innerHTML, /— choose program —/);
-  assert.match(t.root.innerHTML, /— choose batch —/);
+  /* One pair of dropdowns for the whole phase, not two: the program and the
+     batch are chosen once, above the certificate card, and both the results
+     and the two downloads use that choice. */
+  assert.equal((t.root.innerHTML.match(/<span>Program<\/span>/g) || []).length, 1,
+    "the program is chosen once on the phase");
+  assert.match(t.root.innerHTML, /<option value="NCB">NCB<\/option>/);
+  assert.match(t.root.innerHTML, /<option value="153">153<\/option>/);
   assert.match(t.root.innerHTML, /Get the details from step 2/);
   assert.doesNotMatch(t.root.innerHTML, /placeholder="Program"/, "the program is chosen, not typed");
+  assert.doesNotMatch(t.root.innerHTML, /data-change="cert-program"/,
+    "the second pair of dropdowns for the same two answers is gone");
+});
+
+test("New Batch step 4: the download follows the one program and batch chosen on the phase", async () => {
+  const t = await openIntake({
+    reply: (p) => (p.action === "certificates_export"
+      ? { ok: true, fileName: "memb_ID_NCB_153.xlsx", mimeType: "application/vnd.ms-excel", base64: Buffer.from("PK").toString("base64"), rows: 1 }
+      : { ok: true, scopes: [{ program: "NCB", batch: "153", total: 1, passed: 1, withNumber: 1 }], programs: ["NCB"], batches: ["153"] })
+  });
+  await phase(t, 4);
+  /* The phase opens with the single program and batch already chosen, so the
+     two downloads and the list above them cannot disagree. */
+  t.click({ "data-act": "cert-membership" });
+  await settle();
+  assert.deepEqual(t.calls[t.calls.length - 1], { action: "certificates_export", kind: "membership", program: "NCB", batch: "153" });
+  assert.doesNotMatch(t.root.innerHTML, /data-act="cert-scopes"/,
+    "the third press that read the same programs and batches is gone");
 });
 
 /* ---------- New Batch step 3, before the exam ---------- */
@@ -3363,8 +3389,14 @@ test("Phase 3 groups batch results and page changes in one review card with sepa
   assert.match(html, /Review this batch/);
   assert.match(html, /The results of this batch/);
   assert.match(html, /What will change on the pages/);
-  assert.match(html, /data-act="view-scopes"/);
-  assert.match(html, /data-act="results-view"/);
+  /* The batch's programs are read on the way in, so the card offers one press
+     for them while nothing is chosen — and the pages are read on the way in
+     too, so their "read again" is not there before there is something to read. */
+  assert.match(html, /data-act="results-scopes"/);
+  assert.doesNotMatch(html, /data-act="view-scopes"/,
+    "the third button that read the same programs and batches is gone");
+  /* And once they are on the screen, reading them again is one press that
+     sits beside them — not the only way to get them. */
   assert.match(html, /data-act="blogger-details"/);
   assert.equal((html.match(/class="bl-review-section"/g) || []).length, 2,
     "results and page changes remain distinct sections inside the shared parent card");

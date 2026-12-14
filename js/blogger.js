@@ -158,7 +158,6 @@ var ACTIBlogger = (function (global) {
     noPagesLoading: false,
     makePagesRun: null,      // the last press of "Make Blogger pages"
     posterBlanks: null,      // null = not read yet; the pane reads it when it opens
-    pictures: null,
     missing: null,          // the pictures a reader cannot open (Phase 3)
     posterBlanksLoaded: false,
     phaseThreeStep: 1,
@@ -892,7 +891,9 @@ var ACTIBlogger = (function (global) {
     var datePanel = dateRow
       ? '<div class="card bl-date-gate"><div class="card-header"><h4>Confirm membership validity dates</h4><span class="badge ' + (datesConfirmed ? "badge-success" : "badge-warning") + '">' +
         (datesConfirmed ? "DATES SAVED" : "REQUIRED BEFORE BLOGGER PAGES") + '</span></div><div class="card-body">' +
-        '<p class="hint">' + esc(dateRow.program) + " · " + esc(dateRow.batch) + ". These dates are written to BLOG DATES before page creation.</p>" +
+        /* The same two dates Setup → Update Dates writes. Said once here, in the
+            one press that also gates the pages, so nobody saves them twice. */
+        '<p class="hint">' + esc(dateRow.program) + " · " + esc(dateRow.batch) + ". These are the batch's SINCE and VALID UNTIL in BLOG DATES (the same two Setup → Update Dates writes); saving them here is also what lets the pages be made.</p>" +
         '<div class="bl-row"><label class="bl-field"><span>SINCE</span><input class="bl-input" id="blIntakeDateSince" type="date" data-input="intake-date-since" value="' + esc(since) + '"></label>' +
         '<label class="bl-field"><span>VALID UNTIL <i>(optional; defaults to SINCE + 2 years)</i></span><input class="bl-input" id="blIntakeDateUntil" type="date" data-input="intake-date-until" value="' + esc(until) + '"></label>' +
         '<button class="btn-sm teal" data-act="intake-save-dates" data-row="' + rowId + '"' + (since ? "" : " disabled") + '>Save/confirm dates</button></div>' +
@@ -1330,13 +1331,6 @@ var ACTIBlogger = (function (global) {
       posterView(state.posters);
   }
 
-  function posterCell(s) {
-    var state_ = s.posterStatus ? ' <span class="badge ' + (s.posterStatus === "READY" ? "badge-success" : "badge-warning") + '">' + esc(s.posterStatus) + "</span>" : "";
-    return "<td>" + (s.posterUrl ? link(s.posterUrl, s.posterFileName || "poster") + state_ : "") +
-      '<div class="bl-inline"><input class="bl-input bl-wide" id="blPoster' + s.row + '" value="' + esc(s.posterUrl || "") + '" placeholder="Google Drive link of the poster">' +
-      '<button class="btn-sm" data-act="poster-row" data-row="' + s.row + '"' + disabled() + ">Save</button></div></td>";
-  }
-
   /* The box on a waiting line of the No poster tab: the poster is found in
      Drive, its link is pasted here, and Save writes it to that student's row of
      the list. The line of the tab is what is sent — never the ROW column, which
@@ -1534,8 +1528,13 @@ var ACTIBlogger = (function (global) {
     var bodyClose = embedded ? "</section>" : "</div></div>";
     return head +
       '<div class="card-actions">' +
-      '<button class="btn-sm teal" data-act="view-scopes"' + disabled() + ">Load the programs and batches</button>" +
-      '<button class="btn-sm" data-act="results-view"' + disabled() + ">View the results</button>" +
+      /* The programs and batches are read on the way in (Phase 4 reads them the
+         moment it opens), so the press that read them again is gone: what is
+         left is the press that reads the chosen batch. With nothing chosen yet
+         it is the read that is offered, not an empty View. */
+      (state.resultsScopes
+        ? '<button class="btn-sm teal" data-act="results-view"' + disabled() + '>View the results</button>'
+        : '<button class="btn-sm teal" data-act="results-scopes"' + disabled() + '>Load the programs and batches</button>') +
       "</div>" + (embedded ? "</div>" : "</div>") +
       bodyOpen + '<p class="hint">' + blurb + "</p>" +
       '<div class="bl-row">' +
@@ -1650,39 +1649,38 @@ var ACTIBlogger = (function (global) {
         rows.map(certRow).join("") + "</tbody></table></div>" : "");
   }
 
+  /* One choice for the phase: the program and batch picked in the results card
+     above. The certificate card only says what that batch holds, and the two
+     downloads read it — the staff never choose the same batch twice, and never
+     wonder which of two dropdowns the download used. */
+  function certProgram() { return state.viewProgram || state.certProgram || ""; }
+  function certBatch() { return state.viewBatch || state.certBatch || ""; }
+
   function certScopeView() {
     var list = state.certScopes || [];
     if (!list.length) return '<p class="hint">The tab has no program and batch yet. Save a list first (step 1), then bring the passers in (step 2).</p>';
-    var programs = [];
-    var batches = [];
-    list.forEach(function (s) {
-      if (s.program && programs.indexOf(s.program) < 0) programs.push(s.program);
-      if (s.batch && batches.indexOf(s.batch) < 0) batches.push(s.batch);
-    });
+    var program = certProgram();
+    var batch = certBatch();
     var chosen = list.filter(function (s) {
-      return (!state.certProgram || s.program === state.certProgram) && (!state.certBatch || s.batch === state.certBatch);
+      return (!program || s.program === program) && (!batch || s.batch === batch);
     });
-    return '<div class="bl-row">' +
-      '<label class="bl-field"><span>Program</span>' +
-      '<select class="bl-input" data-change="cert-program">' + scopeOptions(programs.map(function (p) { return { program: p }; }), state.certProgram, "program") + "</select></label>" +
-      '<label class="bl-field"><span>Batch</span>' +
-      '<select class="bl-input" data-change="cert-batch">' + scopeOptions(batches.map(function (b) { return { batch: b }; }), state.certBatch, "batch") + "</select></label>" +
-      "</div>" +
-      '<p class="hint" style="margin-top:8px;">' + chosen.map(function (s) {
-        return esc(s.program || "—") + " · Batch " + esc(s.batch || "—") + ": " + s.total + " student(s), " + s.passed + " passed, " + s.withNumber + " with a number.";
-      }).join("<br>") + "</p>";
+    if (!chosen.length) return '<p class="hint">The program and the batch are chosen in the card above; this list has no such batch.</p>';
+    return '<p class="hint" style="margin-top:8px;">' + chosen.map(function (s) {
+      return esc(s.program || "—") + " · Batch " + esc(s.batch || "—") + ": " + s.total + " student(s), " + s.passed + " passed, " + s.withNumber + " with a number.";
+    }).join("<br>") + "</p>";
   }
 
   function certCard() {
     return '<div class="card"><div class="card-header"><h3>Certificate and membership ID</h3>' +
       '<div class="card-actions">' +
-      '<button class="btn-sm" data-act="cert-scopes"' + disabled() + ">Load the programs and batches</button>" +
+      /* The programs and batches are read when the phase opens, so the press
+         that read them again is gone: three buttons did one read. */
       '<button class="btn-sm teal" data-act="cert-check"' + disabled() + ">Get the details from step 2</button>" +
       '<button class="btn-sm" data-act="cert-certificate"' + disabled() + ">Download the certificate list</button>" +
       '<button class="btn-sm" data-act="cert-membership"' + disabled() + ">Download the membership ID list</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">Choose the program and the batch, then press <strong>Get the details from step 2</strong>. ' +
-      "It reads the results saved there, and compares each name with the registration sheet.</p>" +
+      '<div class="card-body"><p class="hint">The program and the batch are the ones chosen above; <strong>Get the details from step 2</strong> ' +
+      "reads the results saved there and compares each name with the registration sheet. The two downloads use the same choice.</p>" +
       certScopeView() +
       helpMore("What comes out of the two downloads", [
         "The results saved in step 2 carry the CERT. NO. with them; nothing is typed again here.",
@@ -2521,64 +2519,6 @@ var ACTIBlogger = (function (global) {
       "</div></div>";
   }
 
-  /* The pages whose picture is a broken square: the poster is on the page, but
-     the file lives where only the workshop can open it. Read first (nothing is
-     written), then one press opens each picture to anyone with the link. The
-     page itself is not rewritten. */
-  function sharePicturesCard() {
-    var r = state.pictures;
-    var head = '<div class="card"><div class="card-header"><h3>Pictures a reader cannot open</h3>' +
-      '<div class="card-actions">' +
-      '<button class="btn-sm teal" data-act="pictures-check"' + disabled() + '>Check the pictures of this batch</button>' +
-      (r && r.dryRun && r.broken
-        ? '<button class="btn-sm" data-act="pictures-apply"' + disabled() + '>Open ' + r.broken + ' picture(s) to anyone with the link</button>'
-        : "") +
-      '</div></div><div class="card-body">' +
-      '<p class="hint">A page is only right when it shows <strong>the poster the workbook names</strong> and <strong>anybody may open that file</strong>. ' +
-      "<strong>Check the pictures</strong> reads the page of every passer of this batch and says, student by student, which of the two is missing. It writes nothing. " +
-      "The press that follows adds “anyone with the link” to the pictures a reader cannot open — the page is left exactly as it is. " +
-      "A page that does not show the poster yet is not opened; it is rewritten by <strong>Update Blogger</strong>, and it is said so.</p>";
-    if (!r) return head + "</div></div>";
-    var items = r.items || [];
-    var stale = items.filter(function (x) { return x.needsUpdate; });
-    var bad = items.filter(function (x) { return !x.needsUpdate && !x.shared && x.status !== "NO PICTURE"; });
-    var ok = items.filter(function (x) { return !x.needsUpdate && x.shared; });
-    var pages = items.filter(function (x) { return x.status === "NO PICTURE"; });
-    var row = function (x) {
-      return "<tr><td>" + (x.pictureUrl ? zoomFace(x.pictureUrl, x.fullName || "Student picture") : "") +
-        '<div class="bl-main">' + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email || "") + "</div></td>" +
-        "<td>" + esc(x.status || "") + (x.why ? '<div class="bl-sub">' + esc(x.why) + "</div>" : "") + "</td>" +
-        "<td>" + (x.url ? link(x.url, "the page") : '<span class="bl-muted">—</span>') + "</td></tr>";
-    };
-    var table = function (list) {
-      return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Who may open the picture</th><th>Page</th></tr></thead><tbody>' +
-        list.map(row).join("") + "</tbody></table></div>";
-    };
-    return head +
-      '<div class="bl-kv">' +
-      '<span class="badge badge-info">' + (r.checked || 0) + " page(s) read" +
-        (r.total > r.checked ? " of " + r.total : "") + "</span>" +
-      '<span class="badge badge-success">' + ((r.updated == null ? r.open : r.updated) || 0) + " updated: the poster is on the page</span>" +
-      ((r.needsUpdate || 0)
-        ? '<span class="badge badge-warning">' + r.needsUpdate + " not updated yet</span>"
-        : "") +
-      (r.dryRun
-        ? '<span class="badge badge-warning">' + (r.broken || 0) + " need opening</span>"
-        : '<span class="badge badge-success">' + (r.fixed || 0) + " opened now</span>" +
-          (r.broken ? '<span class="badge badge-error">' + r.broken + " still closed</span>" : "")) +
-      "</div>" +
-      '<p class="hint">' + esc(r.note || "") + "</p>" +
-      (stale.length
-        ? '<div class="bl-subhead"><h4>Not updated yet — the page does not show the poster of the workbook (' + stale.length + ")</h4></div>" +
-          '<p class="hint">These say READY in the workbook and still show another picture: the poster link was saved after the page was last written, or the page still has the 2×2. ' +
-          "The repair is <strong>Update Blogger</strong> (Preview first) for this batch; opening a file does not put a face on a page.</p>" + table(stale)
-        : "") +
-      (bad.length ? '<div class="bl-subhead"><h4>' + (r.dryRun ? "The poster is on the page, but a reader gets a broken picture (" + bad.length + ")" : "Still closed (" + bad.length + ")") + "</h4></div>" + table(bad) : "") +
-      (ok.length ? '<details class="bl-help"><summary>Already open (' + ok.length + ")</summary><div class=\"bl-help-body\">" + table(ok) + "</div></details>" : "") +
-      (pages.length ? '<details class="bl-help"><summary>No picture of its own (' + pages.length + ")</summary><div class=\"bl-help-body\">" + table(pages) + "</div></details>" : "") +
-      "</div></div>";
-  }
-
   function bloggerCard() {
     /* Two buttons where the work happens, and the three that are pressed once
        a batch — a strip of five equal buttons made nobody read any of them. */
@@ -2699,7 +2639,7 @@ var ACTIBlogger = (function (global) {
     return '<div class="card"><div class="card-header"><h3>Review this batch</h3></div>' +
       '<div class="card-body">' +
       resultsViewCard("The results of this batch",
-        "Load the correct programs and batches, then view the saved results for this batch. Nothing is written here.", true) +
+        "The program and the batch are read from the tab; choose one, then press <strong>View the results</strong>. Nothing is written here.", true) +
       bloggerDetailsCard(true) +
       "</div></div>";
   }
@@ -3165,47 +3105,6 @@ var ACTIBlogger = (function (global) {
         });
       });
     },
-    /* The pictures a reader cannot open: read first, then one press. The scope
-       is the batch the phase already works on, so nobody types a program.
-       A batch is hundreds of passers and Drive is asked one file at a time, so
-       the pages are read a group at a time and the answer is joined here. */
-    "pictures-run": function (apply) {
-      var all = [];
-      var totals = { total: 0, checked: 0, open: 0, fixed: 0, broken: 0, needsUpdate: 0, updated: 0 };
-      var cursor = 0;
-      var step = function () {
-        var payload = { action: "pictures_share", program: state.viewProgram, batch: state.viewBatch, from: cursor };
-        if (apply) payload.apply = true;
-        return call(payload, { quiet: true }).then(function (res) {
-          if (!res) return null;
-          all = all.concat(res.items || []);
-          totals.total = res.total || totals.total;
-          totals.checked += res.checked || 0;
-          if (totals.total) totals.checked = Math.min(totals.total, totals.checked);
-          totals.open += res.open || 0;
-          totals.fixed += res.fixed || 0;
-          totals.broken += res.broken || 0;
-          totals.needsUpdate += res.needsUpdate || 0;
-          totals.updated += res.updated || 0;
-          state.pictures = {
-            dryRun: res.dryRun, program: res.program, batch: res.batch,
-            total: totals.total, checked: totals.checked, open: totals.open,
-            fixed: totals.fixed, broken: totals.broken,
-            needsUpdate: totals.needsUpdate, updated: totals.updated,
-            remaining: res.remaining, done: res.done, items: all, note: res.note
-          };
-          paint();
-          /* Another group only when the last one moved the cursor: a page that
-             cannot be read is reported once, never asked again and again. */
-          if (!res.done && res.remaining > 0 && res.checked > 0 && res.nextFrom > cursor) {
-            cursor = res.nextFrom;
-            return step();
-          }
-          return state.pictures;
-        });
-      };
-      return step();
-    },
     /* Every page of a program, field by field. The program is the one on the
        screen; the batch is left out on purpose when every batch is asked for,
        because the owner's question is about the whole program. */
@@ -3344,36 +3243,6 @@ var ACTIBlogger = (function (global) {
         return res;
       });
     },
-    "pictures-check": function () {
-      return ACTIONS["pictures-run"](false).then(function (r) {
-        if (!r) return null;
-        var said = [];
-        if (r.updated) said.push(r.updated + " page(s) show the poster of the workbook and anyone may open it.");
-        if (r.needsUpdate) said.push(r.needsUpdate + " page(s) do not show the poster yet: press Update Blogger (Preview first) to put it there.");
-        if (r.broken) said.push(r.broken + " page(s) show the poster, but a reader cannot open it: press \u201cOpen " + r.broken + " picture(s) to anyone with the link\u201d; no page is rewritten.");
-        state.notice = {
-          text: said.length ? said.join(" ") : "Every page of this batch shows the poster of the workbook, open to anyone with the link.",
-          error: false
-        };
-        paint();
-        return r;
-      });
-    },
-    "pictures-apply": function () {
-      var r = state.pictures || {};
-      if (!r.broken) return null;
-      if (!ask("Open " + r.broken + " picture(s) to anyone with the link? The pages themselves are not changed.")) return null;
-      return ACTIONS["pictures-run"](true).then(function (res) {
-        if (!res) return null;
-        state.notice = {
-          text: res.fixed + " picture(s) were opened" + (res.broken ? ", " + res.broken + " still closed" : "") +
-            ". Open a page and press Ctrl+F5: the picture is the same file, so the page does not have to be updated again.",
-          error: Boolean(res.broken)
-        };
-        paint();
-        return res;
-      });
-    },
     "posters-blanks-clear": function () {
       state.posterBlanks = null;
       state.posterBlanksLoaded = false;
@@ -3445,16 +3314,6 @@ var ACTIBlogger = (function (global) {
         return null;
       }
       return call({ action: "batch_posters", file: state.posterFile }, { into: "posters", toast: "The poster links were saved." }).then(afterIntake);
-    },
-    "poster-row": function (el) {
-      var row = Number(el.getAttribute("data-row"));
-      var posterUrl = val("blPoster" + row).trim();
-      if (!posterUrl) {
-        state.notice = { text: "Paste the Google Drive link of the poster first.", error: true };
-        paint();
-        return null;
-      }
-      return call({ action: "batch_posters", rows: [{ row: row, posterUrl: posterUrl }] }, { into: "posters", toast: "The poster link was saved." }).then(afterIntake);
     },
     /* Sliding a long card open or shut. It reads nothing and writes nothing;
        what the card shows is what the phase already read. */
@@ -3580,24 +3439,28 @@ var ACTIBlogger = (function (global) {
     "cert-scopes": function () {
       return call({ action: "certificates_scopes" }, { into: "certScopes", quiet: true }).then(function (res) {
         state.certScopes = (res && res.scopes) || [];
+        /* One read answers three cards: the certificate list, the results of
+           the batch and the two dropdowns that choose it. */
+        var scopes_ = (res && res.scopes) || [];
+        var programs_ = (res && res.programs) || [];
+        var batches_ = (res && res.batches) || [];
+        /* A list that came back without its two plain lists still names them. */
+        scopes_.forEach(function (s) {
+          if (s.program && programs_.indexOf(s.program) < 0) programs_.push(s.program);
+          if (s.batch && batches_.indexOf(s.batch) < 0) batches_.push(s.batch);
+        });
+        state.resultsScopes = { programs: programs_, batches: batches_ };
+        if (!state.viewProgram && state.resultsScopes.programs.length === 1) state.viewProgram = state.resultsScopes.programs[0];
+        if (!state.viewBatch && state.resultsScopes.batches.length === 1) state.viewBatch = state.resultsScopes.batches[0];
         paint();
         return res;
       });
     },
-    "cert-check": function () {
-      return call({ action: "certificates_check", program: state.certProgram, batch: state.certBatch },
-        { into: "cert", toast: "The details were read from step 2. Nothing was written." });
-    },
     /* The list of a batch, read from the tab: nothing is written, and the
        link the results came from is shown with them. */
-    "view-scopes": function () {
-      return call({ action: "certificates_scopes" }, { quiet: true }).then(function (r) {
-        state.resultsScopes = { programs: r.programs || [], batches: r.batches || [] };
-        if (!state.viewProgram && r.programs && r.programs.length === 1) state.viewProgram = r.programs[0];
-        if (!state.viewBatch && r.batches && r.batches.length === 1) state.viewBatch = r.batches[0];
-        paint();
-        return r;
-      });
+    "cert-check": function () {
+      return call({ action: "certificates_check", program: certProgram(), batch: certBatch() },
+        { into: "cert", toast: "The details were read from step 2. Nothing was written." });
     },
     "results-view": function () {
       state.viewProgram = state.resultsProgram || state.viewProgram;
@@ -3708,11 +3571,11 @@ var ACTIBlogger = (function (global) {
         });
     },
     "cert-certificate": function () {
-      return call({ action: "certificates_export", kind: "certificate", program: state.certProgram, batch: state.certBatch },
+      return call({ action: "certificates_export", kind: "certificate", program: certProgram(), batch: certBatch() },
         { quiet: true }).then(function (res) { saveWorkbook(res); state.cert = res; toast("The certificate list was downloaded.", "success"); paint(); return res; });
     },
     "cert-membership": function () {
-      return call({ action: "certificates_export", kind: "membership", program: state.certProgram, batch: state.certBatch },
+      return call({ action: "certificates_export", kind: "membership", program: certProgram(), batch: certBatch() },
         { quiet: true }).then(function (res) { saveWorkbook(res); state.cert = res; toast("The membership ID list was downloaded.", "success"); paint(); return res; });
     },
     "mail-scopes": function () {
@@ -4025,13 +3888,6 @@ var ACTIBlogger = (function (global) {
         return res ? load(false).then(function () { return photosScan(); }) : null;
       });
     },
-    "photos-public": function (el) {
-      var fileId = el.getAttribute("data-file") || "";
-      if (!ask("Make this picture visible to anyone with the link? It will show on the public page.")) return null;
-      return call({ action: "make_photo_public", fileId: fileId }, { toast: "The picture is public." }).then(function (res) {
-        return res ? photosScan() : null;
-      });
-    },
     "photos-public-all": function () {
       var seen = {};
       var list = ((state.photos && state.photos.matches) || []).filter(function (m) { return !m.public && !seen[m.fileId] && (seen[m.fileId] = true); })
@@ -4282,8 +4138,6 @@ var ACTIBlogger = (function (global) {
     "poster-folder": function (el) { state.posterFolder = String(el.value || ""); state.posterScan = null; },
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
-    "cert-program": function (el) { state.certProgram = String(el.value || ""); state.cert = null; },
-    "cert-batch": function (el) { state.certBatch = String(el.value || ""); state.cert = null; },
     "results-link": function (el) { state.resultsLink = String(el.value || ""); state.linkCheck = null; },
     "view-program": function (el) { state.viewProgram = String(el.value || ""); state.resultsView = null; },
     "view-batch": function (el) { state.viewBatch = String(el.value || ""); state.resultsView = null; },
@@ -4809,8 +4663,11 @@ var ACTIBlogger = (function (global) {
             return "<tr><td>" + m.row + '</td><td><div class="bl-main">' + esc(m.fullName) + '</div><div class="bl-sub">' + esc(m.program) + "</div></td>" +
               '<td><a class="bl-link" href="https://drive.google.com/file/d/' + esc(m.fileId) + '/view" target="_blank" rel="noopener noreferrer">' + esc(m.fileName) + "</a>" + where(m) + "</td>" +
               '<td><span class="bl-chip">' + esc(m.how) + "</span></td>" +
+              /* The answer, not a press: one press at the top of the card opens
+                 every closed picture of this scan, and the same answer is
+                 given per student in Update Blogger → No poster. */
               "<td>" + (m.public ? '<span class="badge badge-success">yes</span>'
-                : '<span class="badge badge-warning">no</span> <button class="btn-sm" data-act="photos-public" data-file="' + esc(m.fileId) + '"' + disabled() + ">Make public</button>") + "</td></tr>";
+                : '<span class="badge badge-warning">no</span>') + "</td></tr>";
           }).join("") + "</tbody></table></div>"
         : '<p class="hint">No file could be paired without doubt.</p>') +
       (notPublic ? '<p class="hint">A picture that is not shared with “anyone with the link” will not show on the public page. Make those ' + notPublic + " file(s) public, or ask the owner of the folder to do it.</p>" : "") +
