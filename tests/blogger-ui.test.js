@@ -3019,6 +3019,58 @@ test("No poster: a saved line says Updated and its button cannot be pressed twic
 });
 
 
+test("Phase 3: the pictures a reader cannot open are read first, then opened on a press, and no page is rewritten", async () => {
+  let applied = false;
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "pictures_share") {
+      const dryRun = p.apply !== true;
+      if (!dryRun) applied = true;
+      const items = [
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", pageId: "7000000000000000001",
+          url: "https://www.acti-passers.com/p/castro.html", fileId: "1Pic", pictureUrl: "https://lh3.googleusercontent.com/d/1Pic=s220",
+          status: applied ? "SHARED" : "NOT SHARED", shared: applied,
+          why: applied ? "" : "the picture is in a Drive folder only the workshop can open" }
+      ];
+      return { ok: true, dryRun, program: "NCB", batch: "153", total: 1, checked: 1,
+        fixed: applied ? 1 : 0, broken: applied ? 0 : 1, open: applied ? 1 : 0, items,
+        note: dryRun ? "nothing was written and no page was touched" : "the pictures are open" };
+    }
+    return null;
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+
+  /* The card is there, and nothing was read until it was pressed. */
+  let html = t.root.innerHTML;
+  assert.match(html, /Pictures a reader cannot open/);
+  assert.match(html, /data-act="pictures-check"/);
+  assert.equal(t.calls.filter(c => c.action === "pictures_share").length, 0);
+
+  /* Check: a read, and the reason of each picture, with a press to fix them. */
+  t.click({ "data-act": "pictures-check" });
+  await settle();
+  const reads = t.calls.filter(c => c.action === "pictures_share");
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].apply, undefined, "the check writes nothing");
+  html = t.root.innerHTML;
+  assert.match(html, /only the workshop can open/);
+  assert.match(html, /data-act="pictures-apply"/);
+  assert.match(html, /Open 1 picture\(s\) to anyone with the link/);
+
+  /* The repair asks first, sends apply, and says the page is not rewritten. */
+  t.click({ "data-act": "pictures-apply" });
+  await settle();
+  assert.match(t.confirms[t.confirms.length - 1], /Open 1 picture\(s\) to anyone with the link\?/);
+  const writes = t.calls.filter(c => c.action === "pictures_share" && c.apply === true);
+  assert.equal(writes.length, 1);
+  assert.ok(applied);
+  html = t.root.innerHTML;
+  assert.match(html, /1 picture\(s\) were opened/);
+  assert.match(html, /the page does not have to be updated again/);
+  assert.equal(t.calls.filter(c => c.action === "blogger_run").length, 0,
+    "no page is written by the repair");
+});
+
 test("Results: a zero save on an empty cohort says why, and offers the press that adds them", async () => {
   /* The owner's screen: 237 in the file, 0 written. The reason is the empty
      cohort, and the way out is one press, not a hunt through Phase 1. */

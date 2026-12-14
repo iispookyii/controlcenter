@@ -374,6 +374,11 @@ function drive(req, entry, url, pathname) {
   if (rest[0] === "files" && rest[2] === "permissions") {
     const file = driveFiles.find(f => f.id === rest[1]);
     if (!file) return { status: 404, body: { error: { code: 404, message: "File not found." } } };
+    /* Who may open the file: the read the "Pictures a reader cannot open"
+       card makes before it opens anything. */
+    if (req.method === "GET") {
+      return { body: { permissions: (file.permissions || []).map((p, i) => ({ id: "perm-" + i, ...p })) } };
+    }
     if (modes.share === "forbidden") return { status: 403, body: { error: { code: 403, message: "Insufficient Permission" } } };
     assert.deepEqual(entry.json, { type: "anyone", role: "reader" });
     file.permissions.push({ type: "anyone", role: "reader" });
@@ -4610,6 +4615,77 @@ test("phase 2: a cohort that is empty is not confused with a batch that is only 
   assert.equal(res.json.cohortEmpty, false, "the tab has students in this cohort");
   assert.equal(res.json.cohortRows, 3);
   assert.equal(res.json.matched.length, 2);
+});
+
+/* ---------- the pages whose picture a reader cannot open ----------
+
+   The poster is on the page and READY in the workbook, and the page still shows
+   a broken square, because the file lives in a folder only the workshop can
+   open. The repair asks Drive who may open the picture the page already shows,
+   and opens that file — without rewriting a page. */
+
+test("phase 3: a picture a reader cannot open is found, and opened without touching the page", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
+  });
+  await post(m, { action: "blogger_run", confirm: true });
+
+  /* The file behind the picture of a page, closed again: this is what the
+     owner's blog shows as a broken square. */
+  const poster = driveFiles.find(f => f.id === "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF");
+  poster.permissions.length = 0;
+  const details = await post(m, { action: "blogger_details" });
+  const castroPage = (details.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  assert.ok(castroPage && castroPage.pageId, JSON.stringify(details.json.rows || []));
+  const pageId = castroPage.pageId;
+
+  const read = await post(m, { action: "pictures_share" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  assert.equal(read.json.dryRun, true, "reading writes nothing");
+  const castro = read.json.items.find(i => i.pageId === pageId);
+  assert.ok(castro, JSON.stringify(read.json.items.map(i => [i.pageId, i.status])));
+  assert.equal(castro.status, "NOT SHARED");
+  assert.equal(castro.shared, false);
+  assert.match(castro.why, /only the workshop can open/);
+  assert.deepEqual(poster.permissions, [], "the read opened nothing");
+
+  /* The repair: the same file, opened to anyone with the link. */
+  const fixed = await post(m, { action: "pictures_share", apply: true });
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.json));
+  assert.equal(fixed.json.dryRun, false);
+  assert.ok(fixed.json.fixed >= 1);
+  assert.deepEqual(poster.permissions, [{ type: "anyone", role: "reader" }]);
+  assert.equal(fixed.json.items.find(i => i.pageId === pageId).status, "SHARED");
+
+  /* The page itself was not written: the picture is the same file. */
+  const after = await post(m, { action: "pictures_share" });
+  assert.equal(after.json.items.find(i => i.pageId === pageId).shared, true,
+    "the page that was just fixed is open, and a second read says so");
+  /* Another student of the same batch still shows the 2×2 stand-in, whose file
+     is not public either: it is listed as open-able by nobody, and opening it
+     is a separate decision — a 2x2 is not a poster. */
+  const still = after.json.items.filter(i => !i.shared && i.status === "NOT SHARED");
+  assert.ok(still.length >= 1, JSON.stringify(after.json.items.map(i => [i.email, i.status])));
+});
+
+test("phase 3: a page with no picture of its own is said so, not opened", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const listed = await post(m, { action: "blogger_details" });
+  const castroPage = (listed.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  assert.ok(castroPage && castroPage.pageId, JSON.stringify(listed.json.rows || []));
+  const pageId = castroPage.pageId;
+  blogPages.set(String(pageId), { ...blogPages.get(String(pageId)), content: "<div class='no-photo'>nothing</div>" });
+  const read = await post(m, { action: "pictures_share" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  const one = read.json.items.find(i => i.pageId === pageId);
+  assert.ok(one);
+  assert.equal(one.status, "NO PICTURE");
+  assert.match(one.why, /no picture/);
 });
 
 /* ---------- a wait that ends without a poster link ----------

@@ -307,6 +307,13 @@ function driveOps(token) {
       `/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`,
       { method: "POST", body: { type: "anyone", role: "reader" } }
     ),
+    /* Who can already open the file, and whether "anyone with the link" is one
+       of them. A page shows a picture only when the browser of a stranger can
+       fetch it, so this is the fact a broken image is made of. */
+    permissions: (fileId) => call(
+      `/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true` +
+        `&fields=${encodeURIComponent("permissions(id,type,role)")}`
+    ),
     list: (query, fields) => call(
       `/drive/v3/files?q=${encodeURIComponent(query)}&fields=${encodeURIComponent("nextPageToken," + (fields || "files(id,name)"))}` +
       "&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true"
@@ -769,6 +776,77 @@ async function pagePicture(row, state, options) {
     catch (_) { note = "the poster could not be opened to everyone with the link; it may not show on the page"; }
   }
   return { url: lib.normalizePhoto(row.posterUrl, photoWidth()).url, note, from: "poster", facts };
+}
+
+/* ---------- a picture on a page that nobody else can see ----------
+
+   The page of a student is read by strangers, and a poster is a file in a Drive
+   folder that is not public. A page that carries a picture whose file is only
+   open to the workshop shows a broken image — the little icon in a square the
+   owner sent — while the workbook says the poster is READY, because READY only
+   ever said "the workshop can open it".
+
+   This is the repair, per student, on press: the id in the page's <img> is
+   asked who may open it, and "anyone with the link" is added when the answer is
+   no. Nothing else on the page is touched, so a page that already works is not
+   rewritten. */
+
+const PICTURE_IN_PAGE = /lh3\.googleusercontent\.com\/d\/([A-Za-z0-9_-]{10,})/;
+
+/* What a page shows, and whether a stranger can load it. */
+async function pictureOfPage(content) {
+  const html = String(content || "");
+  const found = PICTURE_IN_PAGE.exec(html);
+  if (!found) return { fileId: "", url: "", open: false, why: "the page has no picture of a student on it" };
+  const fileId = found[1];
+  const url = `https://lh3.googleusercontent.com/d/${fileId}`;
+  let who = [];
+  try {
+    const list = await via("drive", "permissions", fileId);
+    who = (list && Array.isArray(list.permissions) ? list.permissions : []);
+  } catch (e) {
+    /* A file this account cannot even ask about is not a file it can open to
+       anybody: said as it is, never guessed as public. */
+    const mapped = driveError(e, "Reading who may open the picture failed");
+    return { fileId, url, open: false, why: mapped.message, unknown: true };
+  }
+  const anyone = who.some(p => p.type === "anyone" && /reader|writer|commenter/.test(String(p.role || "")));
+  return { fileId, url, open: anyone, why: anyone ? "" : "the picture is in a Drive folder only the workshop can open", who };
+}
+
+/* The runs before this fix marked a picture READY when the workshop could open
+   it. This says so, in one line, beside the list of who has no poster. */
+async function posterSharedReport(rows, limit) {
+  const out = [];
+  const seen = new Set();
+  for (const row of (rows || [])) {
+    if (out.length >= (limit || 30)) break;
+    const id = intake.driveFileId(row.posterUrl);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    try {
+      const facts = await posterFacts(row.posterUrl);
+      if (facts.posterStatus !== "READY") {
+        out.push({ row: row.row, fullName: row.fullName || row.displayName || "", email: row.sourceEmail || "",
+          pageId: lib.text(row.pageId), status: facts.posterStatus, shared: false,
+          why: "the file could not be opened by the workshop either" });
+        continue;
+      }
+      const who = await via("drive", "permissions", id);
+      const anyone = (who && Array.isArray(who.permissions) ? who.permissions : [])
+        .some(p => p.type === "anyone");
+      if (!anyone) {
+        out.push({ row: row.row, fullName: row.fullName || row.displayName || "", email: row.sourceEmail || "",
+          pageId: lib.text(row.pageId), status: "READY", shared: false,
+          why: "the poster is saved, but only the workshop can open it: the page shows a broken picture" });
+      }
+    } catch (e) {
+      out.push({ row: row.row, fullName: row.fullName || row.displayName || "", email: row.sourceEmail || "",
+        pageId: lib.text(row.pageId), status: "CHECK LINK", shared: false,
+        why: (driveError(e, "Reading the poster failed").message || "").slice(0, 200) });
+    }
+  }
+  return out;
 }
 
 async function updateOneRow(row, dryRun) {
@@ -4510,6 +4588,92 @@ async function bloggerDetails(body) {
   };
 }
 
+/* ---------- the pictures of a batch that a reader cannot open ----------
+
+   The owner's report: pages whose picture is a broken square. The page carries
+   the poster, the workbook says READY, and a stranger's browser gets nothing,
+   because the file lives in a folder only the workshop can open. READY always
+   meant "the workshop can open it" — this says the second thing, per student,
+   and opens the file when the staff press the repair.
+
+   Reading writes nothing and touches no page: it asks Drive who may open the
+   picture that is already on the page. The repair adds "anyone with the link"
+   and leaves the page exactly as it is — no HTML is rewritten, no picture is
+   swapped, so a page that already works cannot be broken by it. */
+
+const SHARE_LIMIT = 40;   /* pictures per press: Drive asks one file at a time */
+
+async function sharePictures(body, user) {
+  const dryRun = body.apply !== true;
+  const plan = await bloggerPlan({ ...body, prepare: true, publish: false });
+  const passers = plan.items.filter(i => i.action !== "skip" || i.pageId);
+  const limit = Math.max(1, Math.min(SHARE_LIMIT, Number(body.limit) > 0 ? Number(body.limit) : SHARE_LIMIT));
+  const items = [];
+  let fixed = 0;
+  let broken = 0;
+  for (const item of passers.slice(0, limit)) {
+    const row = item.student;
+    const pageId = lib.text(item.pageId || row.pageId);
+    if (!pageId) continue;
+    let page;
+    try { page = item.page || await getPage(pageId); }
+    catch (e) {
+      if (e && e.fatal) throw e;
+      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
+        pageId, url: item.url || "", status: "ERROR", shared: false,
+        why: `the page could not be read: ${String(e && e.message || e).slice(0, 160)}` });
+      broken += 1;
+      continue;
+    }
+    const picture = await pictureOfPage(page.content);
+    if (!picture.fileId) {
+      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
+        pageId, url: lib.text(page.url) || item.url || "", status: "NO PICTURE", shared: false, why: picture.why });
+      continue;
+    }
+    if (picture.open) {
+      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
+        pageId, url: lib.text(page.url) || item.url || "", fileId: picture.fileId, pictureUrl: smallPicture(picture.url),
+        status: "OPEN", shared: true, why: "" });
+      continue;
+    }
+    if (dryRun) {
+      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
+        pageId, url: lib.text(page.url) || item.url || "", fileId: picture.fileId, pictureUrl: smallPicture(picture.url),
+        status: "NOT SHARED", shared: false, why: picture.why });
+      broken += 1;
+      continue;
+    }
+    try {
+      await via("drive", "share", picture.fileId);
+      fixed += 1;
+      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
+        pageId, url: lib.text(page.url) || item.url || "", fileId: picture.fileId, pictureUrl: smallPicture(picture.url),
+        status: "SHARED", shared: true, why: "" });
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      broken += 1;
+      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
+        pageId, url: lib.text(page.url) || item.url || "", fileId: picture.fileId, pictureUrl: smallPicture(picture.url),
+        status: "FAILED", shared: false,
+        why: (driveError(e, "Opening the picture to anyone with the link failed").message || "").slice(0, 200) });
+    }
+  }
+  if (!dryRun) {
+    await appendLog(user, "PICTURES", `${fixed} picture(s) opened to anyone with the link` +
+      (broken ? `; ${broken} still closed` : ""));
+  }
+  return {
+    dryRun, program: lib.text(body.program), batch: lib.text(body.batch),
+    total: items.length, checked: items.length, fixed, broken,
+    open: items.filter(i => i.shared).length,
+    items,
+    note: dryRun
+      ? "nothing was written and no page was touched: this is who would be opened to anyone with the link"
+      : "the pictures are open; the pages were not rewritten, so open a page and press Ctrl+F5 to see it"
+  };
+}
+
 /* ---------- page copies (backup and restore) ---------- */
 
 /* A copy of a page is kept in the Control Center database before the page is
@@ -5504,6 +5668,7 @@ const ACTIONS = {
   results_email_send: resultsEmailSend,
   blogger_preview: bloggerPreview,
   blogger_details: bloggerDetails,
+  pictures_share: sharePictures,
   blogger_no_pages: bloggerNoPages,
   blogger_pages_view: bloggerPagesView,
   blogger_make_pages: bloggerMakePages,

@@ -158,6 +158,7 @@ var ACTIBlogger = (function (global) {
     noPagesLoading: false,
     makePagesRun: null,      // the last press of "Make Blogger pages"
     posterBlanks: null,      // null = not read yet; the pane reads it when it opens
+    pictures: null,          // the pictures a reader cannot open (Phase 3)
     posterBlanksLoaded: false,
     phaseThreeStep: 1,
     phaseThreeTransition: "",
@@ -2427,6 +2428,51 @@ var ACTIBlogger = (function (global) {
       : { deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish };
   }
 
+  /* The pages whose picture is a broken square: the poster is on the page, but
+     the file lives where only the workshop can open it. Read first (nothing is
+     written), then one press opens each picture to anyone with the link. The
+     page itself is not rewritten. */
+  function sharePicturesCard() {
+    var r = state.pictures;
+    var head = '<div class="card"><div class="card-header"><h3>Pictures a reader cannot open</h3>' +
+      '<div class="card-actions">' +
+      '<button class="btn-sm teal" data-act="pictures-check"' + disabled() + '>Check the pictures</button>' +
+      (r && r.dryRun && r.broken
+        ? '<button class="btn-sm" data-act="pictures-apply"' + disabled() + '>Open ' + r.broken + ' picture(s) to anyone with the link</button>'
+        : "") +
+      '</div></div><div class="card-body">' +
+      '<p class="hint">A page shows its picture only when anybody may open the file. ' +
+      "<strong>Check the pictures</strong> reads the page of every passer of this batch, asks Drive who may open the picture it shows, and writes nothing. " +
+      "The press that follows adds “anyone with the link” to the files that need it — the page is left exactly as it is.</p>";
+    if (!r) return head + "</div></div>";
+    var items = r.items || [];
+    var bad = items.filter(function (x) { return !x.shared && x.status !== "NO PICTURE"; });
+    var ok = items.filter(function (x) { return x.shared; });
+    var row = function (x) {
+      return "<tr><td>" + (x.pictureUrl ? zoomFace(x.pictureUrl, x.fullName || "Student picture") : "") +
+        '<div class="bl-main">' + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email || "") + "</div></td>" +
+        "<td>" + esc(x.status || "") + (x.why ? '<div class="bl-sub">' + esc(x.why) + "</div>" : "") + "</td>" +
+        "<td>" + (x.url ? link(x.url, "the page") : '<span class="bl-muted">—</span>') + "</td></tr>";
+    };
+    var table = function (list) {
+      return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Who may open the picture</th><th>Page</th></tr></thead><tbody>' +
+        list.map(row).join("") + "</tbody></table></div>";
+    };
+    return head +
+      '<div class="bl-kv">' +
+      '<span class="badge badge-info">' + (r.checked || 0) + " page(s) read</span>" +
+      '<span class="badge badge-success">' + (r.open || 0) + " can be opened by anyone</span>" +
+      (r.dryRun
+        ? '<span class="badge badge-warning">' + (r.broken || 0) + " need opening</span>"
+        : '<span class="badge badge-success">' + (r.fixed || 0) + " opened now</span>" +
+          (r.broken ? '<span class="badge badge-error">' + r.broken + " still closed</span>" : "")) +
+      "</div>" +
+      '<p class="hint">' + esc(r.note || "") + "</p>" +
+      (bad.length ? '<div class="bl-subhead"><h4>' + (r.dryRun ? "A reader gets a broken picture (" + bad.length + ")" : "Still closed (" + bad.length + ")") + "</h4></div>" + table(bad) : "") +
+      (ok.length ? '<details class="bl-help"><summary>Already open (' + ok.length + ")</summary><div class=\"bl-help-body\">" + table(ok) + "</div></details>" : "") +
+      "</div></div>";
+  }
+
   function bloggerCard() {
     /* Two buttons where the work happens, and the three that are pressed once
        a batch — a strip of five equal buttons made nobody read any of them. */
@@ -2570,7 +2616,7 @@ var ACTIBlogger = (function (global) {
       var counts = state.blogger && state.blogger.counts;
       var summary = counts ? (counts.create + counts.update) + " page(s) to write" : "preview the changes, then update";
       content = slide("p3-update", "Preview and update Blogger", summary,
-        bloggerCard(), "", true);
+        bloggerCard() + sharePicturesCard(), "", true);
     }
     var motion = state.phaseThreeTransition ? " bl-page-enter-" + state.phaseThreeTransition : "";
     return '<div class="bl-phase3-content' + motion + '" data-substep="' + step + '">' + content + '</div>';
@@ -3008,6 +3054,41 @@ var ACTIBlogger = (function (global) {
         }).then(function () {
           return ACTIONS["posters-blanks"]();
         });
+      });
+    },
+    /* The pictures a reader cannot open: read first, then one press. The scope
+       is the batch the phase already works on, so nobody types a program. */
+    "pictures-check": function () {
+      return call({ action: "pictures_share", program: state.viewProgram, batch: state.viewBatch },
+        { into: "pictures", quiet: true }).then(function (res) {
+        paint();
+        if (res) {
+          state.notice = {
+            text: res.broken
+              ? res.broken + " page(s) of this batch show a picture a reader cannot open. Press “Open the pictures to anyone with the link” to fix them; no page is rewritten."
+              : "Every picture of this batch can be opened by anyone with the link.",
+            error: false
+          };
+          paint();
+        }
+        return res;
+      });
+    },
+    "pictures-apply": function () {
+      var r = state.pictures || {};
+      if (!r.broken) return null;
+      if (!ask("Open " + r.broken + " picture(s) to anyone with the link? The pages themselves are not changed.")) return null;
+      return call({ action: "pictures_share", apply: true, program: state.viewProgram, batch: state.viewBatch },
+        { into: "pictures", toast: "The pictures were opened to anyone with the link." }).then(function (res) {
+        paint();
+        if (res) {
+          state.notice = {
+            text: res.fixed + " picture(s) were opened. Open a page and press Ctrl+F5: the picture is the same file, so the page does not have to be updated again.",
+            error: Boolean(res.broken)
+          };
+          paint();
+        }
+        return res;
       });
     },
     "posters-blanks-clear": function () {
