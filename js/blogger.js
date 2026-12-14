@@ -1571,8 +1571,7 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm" data-act="results-scopes"' + disabled() + ">Load batches</button>" +
       '<button class="btn-sm teal" data-act="results-view"' + (state.busy || state.viewLoading ? " disabled" : "") + ">View saved results</button>" +
       "</div>" +
-      '<p class="hint" style="margin:4px 0 0;">Check the link fills these two for you: the program of the link (or the one the workbook knows), ' +
-      "and the batch number in the name of the file. Change them only when they are wrong.</p>" +
+      '<p class="hint" style="margin:4px 0 0;">Check the link may fill these in. Before saving, choose one exact Program and Batch—not “all”. If the file name says an institute such as <strong>NCBI</strong>, choose the exam program itself (for example, NCB or CJB).</p>' +
       '<div class="bl-row" style="margin-top:8px;">' +
       '<label class="bl-field bl-field-wide"><span>What to save</span>' +
       '<select class="bl-input" data-change="results-mode">' +
@@ -3216,6 +3215,11 @@ var ACTIBlogger = (function (global) {
     "results-link-save": function () {
       if (!state.resultsLink) {
         state.notice = { text: "Paste the Google Sheets or Drive link of the results first.", error: true };
+        paint();
+        return null;
+      }
+      if (!state.resultsProgram || !state.resultsBatch) {
+        state.notice = { text: "Choose one exact Program and Batch first. “All” is not enough to safely add or save a batch. Check the link again if you expect those two values to be detected automatically.", error: true };
         paint();
         return null;
       }

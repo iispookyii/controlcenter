@@ -2944,7 +2944,7 @@ test("phase 4: the same results can be saved from the link instead of an upload"
     ["26CP10D00300", "castro.mpe@gmail.com", "Mabelle Princess", "", "Castro", "PASSED"],
     ["26CP10D00301", "abo.khatrisse@gmail.com", "Khatrisse Joy", "U.", "Abo", "PASSED"]];
   const res = await post(m, {
-    action: "results_link_save", mode: "passers",
+    action: "results_link_save", mode: "passers", program: "NCB", batch: "153",
     link: "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit"
   });
   assert.equal(res.status, 200);

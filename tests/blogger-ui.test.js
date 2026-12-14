@@ -1786,6 +1786,8 @@ test("New Batch step 2: after Save result the batch is shown as the tab holds it
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 2);
+  t.state.resultsProgram = "CBLP";
+  t.state.resultsBatch = "10";
   t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
   t.click({ "data-act": "results-link-save" });
   await settle();
@@ -1878,6 +1880,8 @@ test("New Batch step 2: saving from the link asks first and saves with the chose
   const t = await openIntake({ reply: () => ({ ok: true, saved: 27 }) });
   await phase(t, 2);
   t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.state.resultsProgram = "CBLP";
+  t.state.resultsBatch = "10";
   t.click({ "data-act": "results-link-save" });
   await settle();
   assert.match(t.confirms[0], /^Save this batch's students from the link if they are missing, then save their results\?$/);
@@ -1885,8 +1889,19 @@ test("New Batch step 2: saving from the link asks first and saves with the chose
   assert.doesNotMatch(t.confirms[0], /FOR POSTER/);
   assert.deepEqual(t.calls[0], {
     action: "results_link_save", link: "https://docs.google.com/spreadsheets/d/abc/edit",
-    program: "", batch: "", mode: "passers"
+    program: "CBLP", batch: "10", mode: "passers"
   });
+});
+
+test("New Batch step 2: results cannot be saved while Program or Batch is still all", async () => {
+  const t = await openIntake({ reply: () => ({ ok: true, saved: 27 }) });
+  await phase(t, 2);
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.click({ "data-act": "results-link-save" });
+  await settle();
+  assert.equal(t.calls.length, 0);
+  assert.equal(t.confirms.length, 0);
+  assert.match(t.state.notice.text, /exact Program and Batch/);
 });
 
 test("New Batch step 4: the programs and the batches are lists, not free text, and chosen from the tab", async () => {

@@ -5094,6 +5094,10 @@ async function resultsLinkSave(body, user) {
      was skipped, missing students in this cohort are added from the same link
      first; rows of other cohorts stay untouched. */
   const seeded = await seedListFromSource(source, body, user);
+  if (seeded && seeded.refused) {
+    throw lib.fail("scope_required",
+      `Could not safely save this new cohort: ${seeded.refused}. Choose the exact Program and Batch for this results file, then save again.`, 400);
+  }
   /* One save, after the list is in the tab: resultsPlan reads the tab it is
      about to write to, so seeding first is what makes the match see them. */
   /* One plan for the save and for the record: the link is read once, and the
@@ -5118,23 +5122,30 @@ async function seedListFromSource(source, body, user) {
   const batch = lib.text(body.batch);
   const wantedProgram = lib.normProgram(program);
   const wantedBatch = lib.normBatch(batch);
-  /* A link can start a new cohort even when the workbook already holds other
-     cohorts. Scope is required so an unrelated result file cannot quietly add
-     students to the wrong batch. */
-  if (!wantedProgram || !wantedBatch) {
-    return { refused: "the program and batch could not both be determined" };
-  }
   /* source.rows is already parsed from the link: one student per row, with a
      name and/or e-mail. Fill only absent scope cells, then add rows for this
      cohort that are not already in the tab. The list's other batches are not
      imported by this save. */
-  const students = (source.rows || []).filter(r => r.sourceEmail || r.fullName)
+  const sourceStudents = (source.rows || []).filter(r => r.sourceEmail || r.fullName)
     .map(r => ({
       ...r,
       program: lib.text(r.program) || program,
       batch: lib.text(r.batch) || batch
-    }))
-    .filter(r => lib.normProgram(r.program) === wantedProgram && lib.normBatch(r.batch) === wantedBatch);
+    }));
+  /* If the batch already exists and every result student is already present,
+     Phase 1 is unnecessary and no scope is needed to seed anything. Otherwise
+     refuse to create rows until both values are clear. */
+  if (!wantedProgram || !wantedBatch) {
+    const alreadyPresent = sourceStudents.length > 0 && sourceStudents.every(student => {
+      const email = lib.normEmail(student.sourceEmail);
+      return email && tab.rows.some(row => lib.normEmail(row.sourceEmail) === email &&
+        (!lib.text(student.program) || lib.normProgram(row.program) === lib.normProgram(student.program)) &&
+        (!lib.text(student.batch) || lib.sameBatch(row.batch, student.batch)));
+    });
+    if (alreadyPresent) return null;
+    return { refused: "the exact program and batch could not both be determined" };
+  }
+  const students = sourceStudents.filter(r => lib.normProgram(r.program) === wantedProgram && lib.normBatch(r.batch) === wantedBatch);
   if (!students.length) return { refused: "the link has no named students in the selected program and batch" };
   const id = registrationSheetId(body);
   const index = await loadRegistration(id);
@@ -5233,26 +5244,23 @@ async function recordResultLink(info, user) {
   }
 }
 
-/* The program and the batch of the batch a link belongs to. Three sources, the
-   narrowest first: the program column of the link, then a program the workbook
-   names (EMAIL PROGRAMS, the program tabs of the exam lists), then the batch
-   number in the name of the file — "CBLP 10 (1).xlsx" is CBLP Batch 10. The
-   link is read, and what the staff chose is only the tie-break: a batch whose
-   scope they never had to type is the whole point. */
+/* Determine the cohort without throwing away one half of the scope when the
+   other half came from a different source. Program and batch columns, the
+   workbook's known program codes, the file name, and the person's choice all
+   contribute; ambiguous values are left for the person to choose. */
 async function guessScope(rows, name, chosen) {
-  /* The program is read first: a link whose rows name exactly one program
-     needs nothing else. */
-  const named = new Map();
-  for (const r of rows || []) {
-    const code = lib.text(r.program);
-    if (!code) continue;
-    named.set(lib.normProgram(code), code);
-  }
-  if (named.size === 1) return { program: [...named.values()][0], from: "the link" };
-  if (named.size > 1) return { program: "", from: "" };
-  /* The name of the file, with the noise taken out: the extension, a "(1)" of
-     a copy, the word COPY, and a year. What is left is read word by word, so
-     "CBLP 10" is a program and a batch and not a string of letters and digits. */
+  const uniqueValues = (key) => {
+    const values = new Map();
+    for (const row of rows || []) {
+      const value = lib.text(row[key]);
+      if (value) values.set(key === "program" ? lib.normProgram(value) : lib.normBatch(value), value);
+    }
+    return [...values.values()];
+  };
+  const rowPrograms = uniqueValues("program");
+  const rowBatches = uniqueValues("batch");
+  const chosenProgram = lib.text(chosen && chosen.program);
+  const chosenBatch = lib.text(chosen && chosen.batch);
   const words = lib.text(name)
     .replace(/\.(xlsx|xls|csv)$/i, " ")
     .replace(/\([^)]*\)/g, " ")
@@ -5261,27 +5269,29 @@ async function guessScope(rows, name, chosen) {
     .toUpperCase()
     .split(/[^A-Z0-9]+/)
     .filter(Boolean);
-  /* The programs the workbook names, the way Phase 4 offers them. What is on
-     the screen is one of them too: a program chosen by a person is not a guess. */
   let known = [];
   try { known = await knownPrograms(); } catch (_) { known = []; }
-  for (const code of [lib.text(chosen && chosen.program)]) if (code) known.push(code);
-  const hits = known
-    .filter(code => {
-      const token = lib.normProgram(code);
-      return token && words.includes(String(code).toUpperCase().replace(/[^A-Z0-9]+/g, ""));
-    })
+  if (chosenProgram) known.push(chosenProgram);
+  const hits = [...new Map(known.map(code => [lib.normProgram(code), lib.text(code)]).filter(([key]) => key))]
+    .map(([, code]) => code)
+    .filter(code => words.includes(code.toUpperCase().replace(/[^A-Z0-9]+/g, "")))
     .sort((a, b) => String(b).length - String(a).length);
-  /* A word that is only digits is the batch; "BATCH 10" and "CBLP 10" both
-     end the same way. A word with letters in it (QUIZ1, Q2) is not a batch. */
-  const number = words.find(w => /^\d{1,4}$/.test(w)) || "";
-  const chosenProgram = lib.text(chosen && chosen.program);
-  const chosenBatch = lib.text(chosen && chosen.batch);
-  return {
-    program: hits.length ? hits[0] : chosenProgram,
-    batch: number || chosenBatch,
-    from: hits.length || number ? "the name of the file" : ""
-  };
+  const filenameProgram = hits[0] || "";
+  const filenameBatch = words.find(word => /^\d{1,4}$/.test(word)) || "";
+  const program = rowPrograms.length === 1
+    ? rowPrograms[0]
+    : rowPrograms.length > 1
+      ? (rowPrograms.find(value => lib.normProgram(value) === lib.normProgram(chosenProgram)) || "")
+      : (filenameProgram || chosenProgram);
+  const batch = rowBatches.length === 1
+    ? rowBatches[0]
+    : rowBatches.length > 1
+      ? (rowBatches.find(value => lib.normBatch(value) === lib.normBatch(chosenBatch)) || "")
+      : (filenameBatch || chosenBatch);
+  const from = rowPrograms.length === 1 || rowBatches.length === 1
+    ? "the link"
+    : (filenameProgram || filenameBatch ? "the name of the file" : "");
+  return { program, batch, from };
 }
 
 /* The program and the batch the saved results really landed in. The screen
