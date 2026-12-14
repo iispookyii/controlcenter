@@ -71,7 +71,7 @@ function makeRes() {
 
 /* A signed-in super admin (u0 = actinst.admin@gmail.com is in the seed) */
 async function signIn(m) {
-  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
+  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
 }
 
 async function call(m, method, url, body, cookie = "cc_sid=s1") {
@@ -481,7 +481,7 @@ test("templates need a session and Student Concerns access", async () => {
   // an admin whose permissions do not include Student Concerns
   await m.store.create("users", { id: "u8", email: "other@gmail.com", name: "Other", role: "admin", status: "active" });
   await m.store.create("admins", { id: "a8", email: "other@gmail.com", name: "Other", permissions: ["dashboard"] });
-  await m.store.create("sessions", { id: "s8", userId: "u8" });
+  await m.store.create("sessions", { id: "s8", userId: "u8" , authMethod: "google-oauth" });
   const denied = await call(m, "GET", "/api/concerns/templates", undefined, "cc_sid=s8");
   assert.equal(denied.status, 403);
 
@@ -491,7 +491,8 @@ test("templates need a session and Student Concerns access", async () => {
 
   // a signed-in staff member
   await m.store.create("users", { id: "u9", email: "staff@example.com", name: "Staff", role: "staff", status: "active" });
-  await m.store.create("sessions", { id: "s9", userId: "u9" });
+  await m.store.create("employees", { id: "e9", email: "staff@example.com", name: "Staff", type: "staff", status: "Regular", enrolled: true });
+  await m.store.create("sessions", { id: "s9", userId: "u9" , authMethod: "google-oauth" });
   const staff = await call(m, "PUT", "/api/concerns/templates", { id: "resolved", template: m.mailer.DEFAULT_TEMPLATES.resolved }, "cc_sid=s9");
   assert.equal(staff.status, 403);
   assert.equal(await m.store.get("concerns_templates", "resolved"), null, "nothing was saved");

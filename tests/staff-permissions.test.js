@@ -61,8 +61,8 @@ async function call(handler, method, url, sid, body) {
 async function setup() {
   const m = load();
   await m.store.create("users", { id: "u2", email: "angie@gmail.com", name: "Angelina A. Aquino", role: "admin", status: "active" });
-  await m.store.create("sessions", { id: SUPER, userId: "u0", email: "actinst.admin@gmail.com" });
-  await m.store.create("sessions", { id: OTHER, userId: "u2", email: "angie@gmail.com" });
+  await m.store.create("sessions", { id: SUPER, userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
+  await m.store.create("sessions", { id: OTHER, userId: "u2", email: "angie@gmail.com" , authMethod: "google-oauth" });
   return m;
 }
 
@@ -113,7 +113,8 @@ test("anyone else may read and enroll, but not edit or delete a staff member", a
   const m = await setup();
   const list = await call(m.data, "GET", "/api/data/employees", OTHER);
   assert.equal(list.status, 200);
-  assert.equal(list.body.items.length, 2); // the two built-in admin accounts
+  assert.equal(list.body.items.length, m.store.SEED.employees.length); // built-ins plus the shared active staff roster
+  assert.ok(list.body.items.some(employee => employee.email === "actianj@gmail.com"));
 
   const created = await call(m.data, "POST", "/api/data/employees", OTHER, { ...STAFF });
   assert.equal(created.status, 200);

@@ -3,12 +3,14 @@
 Office management system with **backend API + database** (Vercel serverless functions), teal theme, lamp-login, and full admin controls.
 
 ## Access
-1. Open `index.html` — **Lamp Login** (lamp shown first, then login card).
-2. Sign in with Google: **dcchamie25@gmail.com** (only the main admin can access).
+1. Open the site and choose **Sign in with Google**.
+2. Google verifies the identity server-side. Access is granted to an existing active account in **Admins & Permissions**, or to a current active employee on the **Staff List**. Staff get Dashboard, Leave, Overtime, Tasks, and Invoices; manager/supervisor workflows follow the roster role. Admin accounts follow their saved module permissions. Typing an e-mail address is not a login method.
 3. Dashboard opens with all modules in the teal sidebar.
 
+Google sign-in requires `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `CRON_SECRET` (or `CONCERNS_CRON_SECRET`) in the deployment environment. Register the exact callback `https://controlcenter.acti.ph/api/google/callback` in the OAuth web client and set `GOOGLE_OAUTH_REDIRECT_URI` to the same URI. Keep Vercel Deployment Protection enabled until the deployed OAuth flow has been confirmed end-to-end; then disable Vercel SSO separately.
+
 ## Main Admin
-- Email: `dcchamie25@gmail.com` (owner — cannot be blocked or deleted)
+- The two allowlisted owners are `actinst.admin@gmail.com` and `dcchamie25@gmail.com` (the latter cannot be blocked or deleted).
 - Can add, edit, block/unblock, and delete other admins
 
 ## Backend (Vercel Serverless)
@@ -16,7 +18,7 @@ Office management system with **backend API + database** (Vercel serverless func
 |------|---------|
 | `api/_store.js` | Database layer: Supabase when configured, `db.json` on localhost, in-memory fallback on serverless |
 | `api/_supabase.js` | Zero-dependency Supabase (PostgREST) client |
-| `api/auth.js` | Google-only login / session / logout (main admin restricted) |
+| `api/auth.js` | Google OAuth start, verified sessions, logout, active-staff checks |
 | `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
 | `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, leaves, overtime, tasks, audit |
 | `api/billing.js` | Reads and writes the REFUND AND INVOICE REQUEST sheet (Student Invoices & Refunds) |
@@ -28,7 +30,7 @@ Office management system with **backend API + database** (Vercel serverless func
 | `api/concerns-templates.js` | Student Concerns: lists, saves, resets and previews the e-mail templates (`/api/concerns/templates`) |
 | `api/_concerns.js` | Shared helpers for the three endpoints: dates, ticket numbers, the category table (processing time, assigned staff), upload tokens |
 | `api/_google.js` | Google client (no dependencies): Sheets and Drive with the service account, Gmail with the OAuth refresh token (legacy: service account) |
-| `api/google.js` | One-time Gmail OAuth connect flow: mints the refresh token that sends the Student Concerns e-mail |
+| `api/google.js` | OAuth callback for verified login plus the one-time Gmail/Blogger connect flow |
 | `api/_mailer.js` | E-mail: MIME builder and the layout of the six notices; their text is data, edited in the E-mail Templates tab of Student Concerns |
 | `api/_lock.js` | Short-lived lease, so two requests never create the same ticket twice |
 | `api/_lib.js` | Shared helpers (sessions, JSON body, audit log) |

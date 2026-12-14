@@ -394,7 +394,7 @@ async function call(m, method, url, body) {
 
 async function signedIn() {
   const m = load();
-  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
+  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
   return m;
 }
 

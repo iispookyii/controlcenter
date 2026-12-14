@@ -1,109 +1,136 @@
 /* ==========================================================================
-   CONTROL CENTER — Auth API (Google-only, admin restricted)
-   Endpoints:
-     POST  /api/auth/login    { email }  -> sign in (Gmail only, main admin)
-     GET   /api/auth/session              -> current session user
-     POST  /api/auth/logout               -> clear session
-   Sessions are stored in the database (Supabase when configured), so they
-   survive serverless restarts and work across instances.
+   CONTROL CENTER — Google OAuth sign-in and server sessions
+
+   GET  /api/auth/google/start?next=/dashboard.html#/blogger
+      Starts a real Google authorization-code flow. Google returns to the
+      already-registered /api/google/callback URI, which validates identity.
+   GET  /api/auth/session   -> current verified admin or active staff session
+   POST /api/auth/logout    -> clear session
+
+   Email-only sign-in is deliberately disabled: an e-mail address by itself
+   is not proof of identity. Sessions are stored server-side.
    ========================================================================== */
 
+const crypto = require("crypto");
 const store = require("./_store");
 const {
-  SUPER_ADMINS,
-  SUPER_ADMIN_NAMES,
   json,
   preflight,
-  uid,
   getSessionId,
-  readJson,
-  getSessionUser,
-  logAudit
+  getSessionUser
 } = require("./_lib");
+
+const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const OAUTH_SCOPES = "openid email profile";
+
+function cookieSecure(req) {
+  const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  return proto === "https" || process.env.VERCEL === "1";
+}
+
+function safeNext(value) {
+  const path = String(value || "");
+  return /^\/dashboard\.html(?:#\/[a-z0-9_-]+)?$/i.test(path) ? path : "/dashboard.html";
+}
+
+function signState(payload, key) {
+  const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", key).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+
+function googleCallbackUri(req) {
+  const fixed = String(process.env.GOOGLE_OAUTH_REDIRECT_URI || "").trim();
+  if (fixed) {
+    try {
+      const parsed = new URL(fixed);
+      const local = /^(localhost|127\.0\.0\.1)$/.test(parsed.hostname);
+      if ((!local && parsed.protocol !== "https:") || (local && !["http:", "https:"].includes(parsed.protocol))) return "";
+      if (parsed.username || parsed.password || parsed.search || parsed.hash) return "";
+      return parsed.pathname.replace(/\/+$/, "") === "/api/google/callback" ? fixed : "";
+    } catch (_) { return ""; }
+  }
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+  const allowed = new Set([
+    "controlcenter.acti.ph",
+    "controlcenter-iispookyii.vercel.app",
+    "controlcenter-kappa.vercel.app",
+    "controlcenter-git-arena-62641af7-controlcenter-iispookyii.vercel.app"
+  ]);
+  if (!allowed.has(host)) return "";
+  return `https://${host}/api/google/callback`;
+}
+
+function startGoogle(req, res, requestUrl) {
+  const secret = String(process.env.CRON_SECRET || process.env.CONCERNS_CRON_SECRET || "").trim();
+  const clientId = String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
+  if (!secret || !clientId || !String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim()) {
+    return json(res, 503, { error: "Google sign-in is not configured for this site." });
+  }
+  const redirect = googleCallbackUri(req);
+  if (!redirect) return json(res, 400, { error: "This sign-in address is not configured for Google OAuth." });
+  const now = Date.now();
+  const nonce = crypto.randomBytes(32).toString("hex");
+  const state = signState({
+    n: nonce,
+    t: now,
+    r: redirect,
+    purpose: "login",
+    next: safeNext(requestUrl.searchParams.get("next"))
+  }, secret);
+  const authUrl = new URL(AUTH_URL);
+  authUrl.search = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirect,
+    response_type: "code",
+    scope: OAUTH_SCOPES,
+    state,
+    prompt: "select_account",
+    access_type: "online"
+  }).toString();
+  const secure = redirect.startsWith("https:") ? "; Secure" : "";
+  res.setHeader("Set-Cookie", `cc_oauth_state=${encodeURIComponent(nonce)}; Path=/api/google/callback; Max-Age=900; HttpOnly; SameSite=Lax${secure}`);
+  res.statusCode = 302;
+  res.setHeader("Location", authUrl.toString());
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  return res.end();
+}
 
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, OPTIONS");
 
-  const url = (req.url || "").split("?")[0];
-  const method = req.method;
+  let url;
+  try { url = new URL(req.url || "/api/auth", "http://localhost"); }
+  catch (_) { return json(res, 400, { error: "Bad request" }); }
+  const path = url.pathname.replace(/\/+$/, "");
 
   try {
-    // ---- POST /api/auth/login ----
-    if (method === "POST" && url === "/api/auth/login") {
-      let body;
-      try { body = await readJson(req); }
-      catch (e) { return json(res, e.status || 400, { error: e.message }); }
+    if (req.method === "GET" && path === "/api/auth/google/start") return startGoogle(req, res, url);
 
-      const gmail = String(body.email || "").trim().toLowerCase();
-      if (!gmail.endsWith("@gmail.com")) {
-        return json(res, 400, { error: "Only Gmail accounts are allowed." });
-      }
-      if (!SUPER_ADMINS.includes(gmail)) {
-        return json(res, 403, { error: "Access denied. Only super admins (" + SUPER_ADMINS.join(" or ") + ") can sign in." });
-      }
-
-      let user = await store.find("users", u => String(u.email || "").toLowerCase() === gmail);
-      if (!user) {
-        user = {
-          id: uid("u"),
-          email: gmail,
-          name: SUPER_ADMIN_NAMES[gmail] || gmail.split("@")[0],
-          role: "admin",
-          status: "active",
-          createdAt: new Date().toISOString()
-        };
-        await store.create("users", user);
-        await logAudit(user, "user_created", user.email, "Auto-registered on Google login");
-      }
-      if (user.status === "blocked") {
-        return json(res, 403, { error: "Your account is blocked. Contact the main admin." });
-      }
-
-      // Super admins always get an admin record so the Admins module lists them
-      const admin = await store.find("admins", a => String(a.email || "").toLowerCase() === gmail);
-      if (!admin) {
-        await store.create("admins", {
-          id: uid("a"),
-          email: gmail,
-          name: user.name,
-          role: "admin",
-          status: "active",
-          permissions: ["*"],
-          createdAt: new Date().toISOString()
-        });
-      }
-
-      const session = { id: uid("s"), userId: user.id, email: user.email, loginAt: new Date().toISOString() };
-      await store.create("sessions", session);
-      await logAudit(user, "login", user.email, "Signed in with Google");
-
-      res.setHeader("Set-Cookie", `cc_sid=${session.id}; Path=/; SameSite=Lax`);
-      return json(res, 200, { ok: true, user, sessionId: session.id });
+    /* A browser-supplied address is not a Google authentication proof. */
+    if (req.method === "POST" && path === "/api/auth/login") {
+      return json(res, 410, { error: "Email-only login is disabled. Sign in with Google instead." });
     }
 
-    // ---- GET /api/auth/session ----
-    if (method === "GET" && url === "/api/auth/session") {
-      const sid = getSessionId(req);
-      if (!sid) return json(res, 401, { error: "Not signed in" });
-      const session = await store.get("sessions", sid);
-      if (!session) return json(res, 401, { error: "Not signed in" });
-      const user = await store.get("users", session.userId);
-      if (!user || user.status === "blocked") return json(res, 403, { error: "Account blocked or not found" });
-      return json(res, 200, { ok: true, user });
+    if (req.method === "GET" && path === "/api/auth/session") {
+      const found = await getSessionUser(req);
+      if (!found) return json(res, 401, { error: "Not signed in" });
+      return json(res, 200, { ok: true, user: found.user });
     }
 
-    // ---- POST /api/auth/logout ----
-    if (method === "POST" && url === "/api/auth/logout") {
+    if (req.method === "POST" && path === "/api/auth/logout") {
       const sid = getSessionId(req);
       if (sid) {
         try { await store.remove("sessions", sid); } catch (_) { /* already gone */ }
       }
-      res.setHeader("Set-Cookie", "cc_sid=; Path=/; Max-Age=0");
+      const secure = cookieSecure(req) ? "; Secure" : "";
+      res.setHeader("Set-Cookie", `cc_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`);
       return json(res, 200, { ok: true });
     }
   } catch (e) {
     return json(res, 500, { error: "Request failed", detail: String(e && e.message || e) });
   }
 
-  json(res, 404, { error: "Not found" });
+  return json(res, 404, { error: "Not found" });
 };

@@ -98,7 +98,64 @@
    open phase is for. */
 .bl-phases-label { margin-right: 2px; letter-spacing: 0.06em; text-transform: uppercase; font-size: 0.62rem; font-weight: 700; }
 .bl-phase-hint { margin: -6px 0 14px; }
-.bl-phase-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; }
+.bl-phase-foot {
+  position: sticky; bottom: 0; z-index: 29; display: flex; justify-content: space-between; align-items: center;
+  gap: 6px; margin: 10px -8px -8px; padding: 4px 8px; border-top: 1px solid var(--line, #dbe3ec);
+  background: rgba(255, 255, 255, 0.97); backdrop-filter: blur(10px);
+  box-shadow: 0 -4px 9px rgba(15, 23, 42, 0.045);
+}
+.bl-phase-foot .btn-sm { min-height: 27px; padding: 3px 8px; font-size: 0.66rem; line-height: 1.2; }
+.bl-phase-guide {
+  position: sticky; top: 52px; z-index: 29;
+  display: flex; align-items: flex-start; flex-wrap: wrap; gap: 7px 12px;
+  margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--line, #dbe3ec);
+  border-radius: 8px; background: rgba(255, 255, 255, 0.97); backdrop-filter: blur(8px);
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.04);
+}
+.bl-phase-guide-title {
+  flex: none; padding-top: 2px; color: var(--ink-dim, #64748b);
+  font-size: 0.62rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+}
+.bl-phase-step-list {
+  display: flex; flex: 1 1 420px; flex-wrap: wrap; gap: 6px 12px;
+  margin: 0; padding: 0; list-style: none;
+}
+.bl-phase-step-list li { display: inline-flex; align-items: center; gap: 5px; color: var(--ink, #334155); font-size: 0.67rem; line-height: 1.35; }
+.bl-phase-step-n {
+  display: inline-flex; flex: none; width: 17px; height: 17px; align-items: center; justify-content: center;
+  border-radius: 50%; background: #eef2f6; color: #64748b; font-size: 0.58rem; font-weight: 700;
+}
+.bl-phase-page { transform-origin: center center; backface-visibility: hidden; }
+.bl-phase3-guide { scroll-margin-top: 54px; }
+.bl-phase3-guide .bl-phase3-step.active { color: var(--ink, #1f2937); font-weight: 700; }
+.bl-phase3-guide .bl-phase3-step.visited { color: var(--ink, #334155); }
+.bl-phase3-guide .bl-phase3-step.active .bl-phase-step-n { background: #dfe8ee; color: #334155; }
+.bl-phase3-content { transform-origin: center center; backface-visibility: hidden; }
+.bl-phase3-options { margin-top: 10px; }
+.bl-phase3-options-body { margin-top: 8px; }
+.bl-page-enter-forward { animation: bl-page-turn-forward 260ms cubic-bezier(.2, .7, .2, 1) both; }
+.bl-page-enter-back { animation: bl-page-turn-back 260ms cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes bl-page-turn-forward {
+  from { opacity: 0.45; transform: perspective(1000px) translateX(18px) rotateY(-1deg); }
+  to { opacity: 1; transform: perspective(1000px) translateX(0) rotateY(0); }
+}
+@keyframes bl-page-turn-back {
+  from { opacity: 0.45; transform: perspective(1000px) translateX(-18px) rotateY(1deg); }
+  to { opacity: 1; transform: perspective(1000px) translateX(0) rotateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bl-page-enter-forward, .bl-page-enter-back { animation: none; }
+}
+@media (max-width: 480px) {
+  .bl-phases { gap: 4px; }
+  .bl-phase { flex: 1 1 calc(50% - 6px); justify-content: flex-start; font-size: 0.68rem; }
+  .bl-phase-arrow { display: none; }
+  .bl-phase-foot { margin-left: -4px; margin-right: -4px; }
+  .bl-phase-foot .btn-sm { padding: 3px 6px; font-size: 0.62rem; }
+  .bl-phase-guide { top: 88px; }
+  .bl-phase-step-list { flex-basis: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; }
+  .bl-phase-step-list li { align-items: flex-start; }
+}
 .bl-mail-body { margin-top: 2px; min-width: 160px; }
 .bl-mail-body summary { cursor: pointer; color: var(--teal-dark); font-size: 0.68rem; font-weight: 600; }
 .bl-mail-body .bl-email { margin-top: 6px; max-height: 260px; }
@@ -136,6 +193,8 @@
   gap: 10px; flex-wrap: wrap; margin: 14px 0 6px;
 }
 .bl-subhead h4 { margin: 0; font-size: 0.82rem; }
+.bl-review-section .bl-subhead { margin-top: 0; }
+.bl-review-section + .bl-review-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 
 @media (max-width: 640px) {
   .bl-field, .bl-field-wide { flex: 1 1 100%; }
@@ -197,21 +256,35 @@
 .bl-subtab:hover { color: var(--ink, #111827); }
 .bl-subtab.active { color: var(--ink, #111827); border-bottom-color: var(--teal, #0f766e); }
 .bl-phase1-tabs { flex-wrap: wrap; }
-/* Keep the batch workflow legible at every phase: section titles use the same
-   teal-and-white treatment as the main navigation, while their card bodies
-   stay white and calm for reading. */
-.bl-batch-work .card-header { background: var(--teal, #0e90a2); border-bottom-color: var(--teal-dark, #087184); }
+/* Calm teal section headers: a soft tint like the reference screenshot keeps
+   headings distinct without the high-saturation band competing with the text. */
+.bl-batch-work .card-header {
+  background: #edf6f6; border-bottom-color: #dceaea; border-left: 3px solid #b9d9da;
+}
 .bl-batch-work .card-header h3,
 .bl-batch-work .card-header h4,
-.bl-batch-work .card-header > span:not(.badge) { color: #fff; }
-.bl-batch-work .bl-phase1-tabs { gap: 6px; border-bottom: 0; }
+.bl-batch-work .card-header > span:not(.badge) { color: #31484b; }
+.bl-batch-work .card-header h3 { font-size: 0.78rem; font-weight: 600; }
+.bl-batch-work .card-header h4 { font-size: 0.74rem; font-weight: 600; }
+.bl-batch-work .bl-phases {
+  position: sticky; top: 0; z-index: 30; padding: 7px 0; margin-top: -4px; scroll-margin-top: 76px;
+  background: rgba(241, 245, 249, 0.96); backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line, #dbe3ec); box-shadow: 0 4px 10px rgba(15, 23, 42, 0.05);
+}
+.bl-photo-override { display: flex; margin: 10px 0 4px; padding: 9px 11px; border: 1px solid #f2c56d; border-radius: 8px; background: #fffbeb; color: #78350f; }
+.bl-photo-override-note { margin: 5px 0 10px; }
+.bl-batch-work .bl-phase1-tabs { gap: 6px; border-bottom: 1px solid var(--line, #e5e7eb); }
 .bl-batch-work .bl-phase1-tabs .bl-subtab {
-  background: var(--teal, #0e90a2); color: #fff; border: 1px solid var(--teal, #0e90a2);
-  border-radius: 8px 8px 0 0; margin-bottom: 0;
+  background: none; color: var(--ink-dim, #6b7280); border: 0;
+  border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px;
 }
 .bl-batch-work .bl-phase1-tabs .bl-subtab:hover,
 .bl-batch-work .bl-phase1-tabs .bl-subtab.active {
-  background: var(--teal-dark, #087184); color: #fff; border-color: var(--teal-dark, #087184);
+  background: none; color: var(--ink, #111827); border-color: transparent;
+}
+.bl-batch-work .bl-phase1-tabs .bl-subtab.active { border-bottom-color: var(--line, #e5e7eb); font-weight: 700; }
+.bl-batch-work .bl-phase1-tabs .badge-info {
+  background: none; color: var(--ink-dim, #6b7280); padding: 0; border-radius: 0; font-weight: 500;
 }
 @media (max-width: 540px) {
   .bl-phase1-tabs .bl-subtab { flex: 1 1 calc(50% - 6px); justify-content: flex-start; }
