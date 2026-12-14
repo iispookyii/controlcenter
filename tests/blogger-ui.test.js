@@ -1929,6 +1929,22 @@ test("Phase 1 shows the date gate and page-preparation button in Blogger Pages a
   assert.match(t.root.innerHTML, /data-act="intake-prepare-pages" disabled/);
 });
 
+test("Phase 1 hides consent-hold wording without making held rows eligible for pages", async () => {
+  const t = await openIntake();
+  t.state.intakeList = {
+    ok: true, exists: true, total: 1,
+    rows: [{ row: 2, program: "CBLP", batch: "CBLP BATCH", publicHold: true }],
+    batches: [{ program: "CBLP", batch: "CBLP BATCH", total: 1, withPage: 0, withoutPage: 1, withQr: 0, publicHold: 1, heldWithoutPage: 1 }]
+  };
+  t.click({ "data-act": "phase1-pane", "data-pane": "pages" });
+  t.api._test.paint();
+  const html = t.root.innerHTML;
+  assert.match(html, /No eligible pages remaining/);
+  assert.match(html, /0 eligible pages remaining/);
+  assert.match(html, /data-act="intake-prepare-pages" disabled/);
+  assert.doesNotMatch(html, /Consent holds|held for consent|consent hold/i);
+});
+
 test("New Batch step 3: publishing the drafts is its own button, with its own question", async () => {
   const t = await openIntake();
   await phase(t, 3);

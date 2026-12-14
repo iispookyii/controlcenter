@@ -899,11 +899,11 @@ var ACTIBlogger = (function (global) {
         ". Add the batch’s membership dates under Setup → Update Dates first.</div>";
     return datePanel + '<div class="card bl-confirm"><div class="card-header"><h3>Blogger pages and QR codes</h3>' +
       '<div class="card-actions"><button class="btn-sm teal" data-act="intake-prepare-pages"' + (canPrepare ? "" : " disabled") + '>' +
-      (remaining ? "Make Blogger pages + QR" : (held ? "Consent holds" : "All pages made")) + "</button></div></div>" +
+      (remaining ? "Make Blogger pages + QR" : (held ? "No eligible pages remaining" : "All pages made")) + "</button></div></div>" +
       '<div class="card-body"><div class="bl-kv"><span class="badge badge-info">' + total + " students in this batch</span>" +
       '<span class="badge badge-success">' + made + " pages made</span>" +
       '<span class="badge ' + (remaining ? "badge-warning" : "badge-success") + '">' + remaining + " eligible pages remaining</span>" +
-      (held ? '<span class="badge badge-info">' + held + " held for consent</span>" : "") + "</div>" +
+      "</div>" +
       '<p class="hint">The system continues through the batch while each run makes progress. Every new draft page gets its QR saved to Drive immediately; rows held for privacy are not made, and nothing is published.</p>' +
       (state.prepareIntakeRun ? bloggerView(state.prepareIntakeRun) : "") + "</div></div>";
   }
@@ -1261,11 +1261,9 @@ var ACTIBlogger = (function (global) {
         "<td>" + (b.folderUrl ? '<a class="bl-link" href="' + esc(b.folderUrl) + '" target="_blank" rel="noopener noreferrer">open the QR folder</a>' : '<span class="bl-muted">—</span>') + "</td></tr>";
     }).join("");
     var body = pages.map(function (p) {
-      var pageStatus = p.publicHold
-        ? '<span class="badge badge-warning">not made: consent hold</span>'
-        : p.pageId
-          ? '<span class="badge badge-success">' + esc(p.pageStatus || "page exists") + "</span>"
-          : '<span class="badge badge-info">No Blogger page yet</span>';
+      var pageStatus = p.pageId
+        ? '<span class="badge badge-success">' + esc(p.pageStatus || "page exists") + "</span>"
+        : '<span class="badge badge-info">No Blogger page yet</span>';
       return '<tr><td><div class="bl-main">' + esc(p.fullName || ("row " + p.row)) + "</div>" +
         '<div class="bl-sub">' + esc(p.email) + " · row " + p.row + "</div></td>" +
         "<td>" + (p.pictureUrl ? zoomFace(p.pictureUrl, p.fullName || "Student picture") : '<span class="bl-muted">No picture</span>') +
@@ -1280,9 +1278,8 @@ var ACTIBlogger = (function (global) {
       '<span class="badge badge-info">' + (d.total || 0) + " student(s) in this batch</span>" +
       '<span class="badge badge-success">' + (d.withPage || 0) + " with a page</span>" +
       (d.withoutPage ? '<span class="badge badge-warning">' + d.withoutPage + " without a page yet</span>" : "") +
-      (d.publicHold ? '<span class="badge badge-info">' + d.publicHold + " held for consent</span>" : "") +
       "</div>" +
-      '<p class="hint" style="margin:6px 0 10px;">The students and pictures are shown even when their Blogger page is not made yet. Consent holds stay blocked.</p>' +
+      '<p class="hint" style="margin:6px 0 10px;">The students and pictures are shown whether or not their Blogger page is ready.</p>' +
       (batches.length
         ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Batch</th><th>Pages made</th><th>QR pictures</th><th>Folder</th></tr></thead><tbody>' + folderRows + "</tbody></table></div>"
         : "") +
