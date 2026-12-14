@@ -4664,11 +4664,61 @@ test("phase 3: a picture a reader cannot open is found, and opened without touch
   const after = await post(m, { action: "pictures_share" });
   assert.equal(after.json.items.find(i => i.pageId === pageId).shared, true,
     "the page that was just fixed is open, and a second read says so");
-  /* Another student of the same batch still shows the 2×2 stand-in, whose file
-     is not public either: it is listed as open-able by nobody, and opening it
-     is a separate decision — a 2x2 is not a poster. */
-  const still = after.json.items.filter(i => !i.shared && i.status === "NOT SHARED");
+  /* Another student of the same batch still shows a picture a reader cannot
+     open, and is still listed with its reason — fixing one page does not make
+     the report pretend the others are fine. */
+  const still = after.json.items.filter(i => !i.shared);
   assert.ok(still.length >= 1, JSON.stringify(after.json.items.map(i => [i.email, i.status])));
+  assert.ok(still.every(i => i.why), JSON.stringify(still));
+});
+
+test("phase 3: a batch bigger than one press is walked to the end, and the walk stops", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
+  });
+  await post(m, { action: "blogger_run", confirm: true });
+
+  /* Two pages at a time, the way the card asks for a batch of three hundred. */
+  let from = 0;
+  let pages = 0;
+  for (let guard = 0; guard < 10; guard++) {
+    const res = await post(m, { action: "pictures_share", limit: 2, from });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.ok(res.json.checked <= 2, "no more pages than the press asked for");
+    pages += res.json.checked;
+    if (res.json.done) break;
+    assert.ok(res.json.nextFrom > from, "the walk moves forward, so it cannot loop");
+    from = res.json.nextFrom;
+  }
+  /* The batch in this fixture has three pages with a page id; each was read
+     exactly once, and no page was read twice by the walk. */
+  assert.equal(pages, 3, "every page of the batch was read once: " + pages);
+});
+
+test("phase 3: the same file is never opened twice, and a repeated press is harmless", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nnobody@gmail.com,70\r\n")
+  });
+  await post(m, { action: "blogger_run", confirm: true });
+  const poster = driveFiles.find(f => f.id === "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF");
+  poster.permissions.length = 0;
+  const first = await post(m, { action: "pictures_share", apply: true });
+  const sharedOnce = poster.permissions.length;
+  const second = await post(m, { action: "pictures_share", apply: true });
+  assert.equal(poster.permissions.length, sharedOnce, "the second press adds nothing to a file that is already open");
+  assert.ok(second.json.fixed <= first.json.fixed);
+  assert.equal(second.json.broken, second.json.items.filter(i => !i.shared && i.status !== "NO PICTURE").length);
+  /* The page whose picture file no longer exists is reported with the reason
+     Drive gave, and is never attempted again. */
+  const gone = second.json.items.find(i => i.status === "ERROR");
+  assert.ok(gone, JSON.stringify(second.json.items.map(i => [i.email, i.status])));
+  assert.match(gone.why, /not found/i);
 });
 
 test("phase 3: a page with no picture of its own is said so, not opened", async () => {

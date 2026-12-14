@@ -2448,6 +2448,7 @@ var ACTIBlogger = (function (global) {
     var items = r.items || [];
     var bad = items.filter(function (x) { return !x.shared && x.status !== "NO PICTURE"; });
     var ok = items.filter(function (x) { return x.shared; });
+    var pages = items.filter(function (x) { return x.status === "NO PICTURE"; });
     var row = function (x) {
       return "<tr><td>" + (x.pictureUrl ? zoomFace(x.pictureUrl, x.fullName || "Student picture") : "") +
         '<div class="bl-main">' + esc(x.fullName || "—") + '</div><div class="bl-sub">' + esc(x.email || "") + "</div></td>" +
@@ -2460,7 +2461,8 @@ var ACTIBlogger = (function (global) {
     };
     return head +
       '<div class="bl-kv">' +
-      '<span class="badge badge-info">' + (r.checked || 0) + " page(s) read</span>" +
+      '<span class="badge badge-info">' + (r.checked || 0) + " page(s) read" +
+        (r.total > r.checked ? " of " + r.total : "") + "</span>" +
       '<span class="badge badge-success">' + (r.open || 0) + " can be opened by anyone</span>" +
       (r.dryRun
         ? '<span class="badge badge-warning">' + (r.broken || 0) + " need opening</span>"
@@ -2470,6 +2472,7 @@ var ACTIBlogger = (function (global) {
       '<p class="hint">' + esc(r.note || "") + "</p>" +
       (bad.length ? '<div class="bl-subhead"><h4>' + (r.dryRun ? "A reader gets a broken picture (" + bad.length + ")" : "Still closed (" + bad.length + ")") + "</h4></div>" + table(bad) : "") +
       (ok.length ? '<details class="bl-help"><summary>Already open (' + ok.length + ")</summary><div class=\"bl-help-body\">" + table(ok) + "</div></details>" : "") +
+      (pages.length ? '<details class="bl-help"><summary>No picture of its own (' + pages.length + ")</summary><div class=\"bl-help-body\">" + table(pages) + "</div></details>" : "") +
       "</div></div>";
   }
 
@@ -3057,37 +3060,68 @@ var ACTIBlogger = (function (global) {
       });
     },
     /* The pictures a reader cannot open: read first, then one press. The scope
-       is the batch the phase already works on, so nobody types a program. */
-    "pictures-check": function () {
-      return call({ action: "pictures_share", program: state.viewProgram, batch: state.viewBatch },
-        { into: "pictures", quiet: true }).then(function (res) {
-        paint();
-        if (res) {
-          state.notice = {
-            text: res.broken
-              ? res.broken + " page(s) of this batch show a picture a reader cannot open. Press “Open the pictures to anyone with the link” to fix them; no page is rewritten."
-              : "Every picture of this batch can be opened by anyone with the link.",
-            error: false
+       is the batch the phase already works on, so nobody types a program.
+       A batch is hundreds of passers and Drive is asked one file at a time, so
+       the pages are read a group at a time and the answer is joined here. */
+    "pictures-run": function (apply) {
+      var all = [];
+      var totals = { total: 0, checked: 0, open: 0, fixed: 0, broken: 0 };
+      var cursor = 0;
+      var step = function () {
+        var payload = { action: "pictures_share", program: state.viewProgram, batch: state.viewBatch, from: cursor };
+        if (apply) payload.apply = true;
+        return call(payload, { quiet: true }).then(function (res) {
+          if (!res) return null;
+          all = all.concat(res.items || []);
+          totals.total = res.total || totals.total;
+          totals.checked += res.checked || 0;
+          if (totals.total) totals.checked = Math.min(totals.total, totals.checked);
+          totals.open += res.open || 0;
+          totals.fixed += res.fixed || 0;
+          totals.broken += res.broken || 0;
+          state.pictures = {
+            dryRun: res.dryRun, program: res.program, batch: res.batch,
+            total: totals.total, checked: totals.checked, open: totals.open,
+            fixed: totals.fixed, broken: totals.broken,
+            remaining: res.remaining, done: res.done, items: all, note: res.note
           };
           paint();
-        }
-        return res;
+          /* Another group only when the last one moved the cursor: a page that
+             cannot be read is reported once, never asked again and again. */
+          if (!res.done && res.remaining > 0 && res.checked > 0 && res.nextFrom > cursor) {
+            cursor = res.nextFrom;
+            return step();
+          }
+          return state.pictures;
+        });
+      };
+      return step();
+    },
+    "pictures-check": function () {
+      return ACTIONS["pictures-run"](false).then(function (r) {
+        if (!r) return null;
+        state.notice = {
+          text: r.broken
+            ? r.broken + " page(s)" + (r.batch ? " of " + r.batch : "") + " show a picture a reader cannot open. Press \u201cOpen " + r.broken + " picture(s) to anyone with the link\u201d; no page is rewritten."
+            : "Every picture of " + (r.checked || 0) + " page(s) can be opened by anyone with the link.",
+          error: false
+        };
+        paint();
+        return r;
       });
     },
     "pictures-apply": function () {
       var r = state.pictures || {};
       if (!r.broken) return null;
       if (!ask("Open " + r.broken + " picture(s) to anyone with the link? The pages themselves are not changed.")) return null;
-      return call({ action: "pictures_share", apply: true, program: state.viewProgram, batch: state.viewBatch },
-        { into: "pictures", toast: "The pictures were opened to anyone with the link." }).then(function (res) {
+      return ACTIONS["pictures-run"](true).then(function (res) {
+        if (!res) return null;
+        state.notice = {
+          text: res.fixed + " picture(s) were opened" + (res.broken ? ", " + res.broken + " still closed" : "") +
+            ". Open a page and press Ctrl+F5: the picture is the same file, so the page does not have to be updated again.",
+          error: Boolean(res.broken)
+        };
         paint();
-        if (res) {
-          state.notice = {
-            text: res.fixed + " picture(s) were opened. Open a page and press Ctrl+F5: the picture is the same file, so the page does not have to be updated again.",
-            error: Boolean(res.broken)
-          };
-          paint();
-        }
         return res;
       });
     },

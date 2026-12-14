@@ -4603,69 +4603,110 @@ async function bloggerDetails(body) {
 
 const SHARE_LIMIT = 40;   /* pictures per press: Drive asks one file at a time */
 
+/* One line of the report, so the four places that push one cannot drift. */
+function pictureLine(row, pageId, extra) {
+  return {
+    row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
+    pageId: lib.text(pageId), url: "", status: "", shared: false, why: "",
+    ...extra
+  };
+}
+
+/* A batch is three hundred passers, so the press walks it a page at a time:
+   `from` says where this request starts, and the answer says what is left.
+   Reading is done together for the whole page before anything is opened, so
+   the slow part (Drive asked one file at a time) costs one round per picture. */
 async function sharePictures(body, user) {
   const dryRun = body.apply !== true;
   const plan = await bloggerPlan({ ...body, prepare: true, publish: false });
-  const passers = plan.items.filter(i => i.action !== "skip" || i.pageId);
+  /* Who has a page, and so who has a picture that may be broken: the row of the
+     tab may name it, and a page found on the blog counts too. */
+  const passers = plan.items.filter(i => lib.text(i.pageId || (i.student && i.student.pageId)));
   const limit = Math.max(1, Math.min(SHARE_LIMIT, Number(body.limit) > 0 ? Number(body.limit) : SHARE_LIMIT));
-  const items = [];
-  let fixed = 0;
-  let broken = 0;
-  for (const item of passers.slice(0, limit)) {
-    const row = item.student;
-    const pageId = lib.text(item.pageId || row.pageId);
-    if (!pageId) continue;
-    let page;
-    try { page = item.page || await getPage(pageId); }
-    catch (e) {
-      if (e && e.fatal) throw e;
-      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
-        pageId, url: item.url || "", status: "ERROR", shared: false,
-        why: `the page could not be read: ${String(e && e.message || e).slice(0, 160)}` });
-      broken += 1;
-      continue;
-    }
-    const picture = await pictureOfPage(page.content);
-    if (!picture.fileId) {
-      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
-        pageId, url: lib.text(page.url) || item.url || "", status: "NO PICTURE", shared: false, why: picture.why });
-      continue;
-    }
-    if (picture.open) {
-      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
-        pageId, url: lib.text(page.url) || item.url || "", fileId: picture.fileId, pictureUrl: smallPicture(picture.url),
-        status: "OPEN", shared: true, why: "" });
-      continue;
-    }
-    if (dryRun) {
-      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
-        pageId, url: lib.text(page.url) || item.url || "", fileId: picture.fileId, pictureUrl: smallPicture(picture.url),
-        status: "NOT SHARED", shared: false, why: picture.why });
-      broken += 1;
-      continue;
-    }
+  const from = Math.max(0, Math.floor(Number(body.from) || 0));
+  const slice = passers.slice(from, from + limit);
+  const remaining = Math.max(0, passers.length - from - slice.length);
+
+  /* What each page of this slice shows. A page that cannot be read is reported,
+     never counted as fine. */
+  const read = await runPages(slice, async (item) => {
+    const pageId = lib.text(item.pageId || item.student.pageId);
+    if (!pageId) return { item, pageId: "", picture: null };
     try {
-      await via("drive", "share", picture.fileId);
-      fixed += 1;
-      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
-        pageId, url: lib.text(page.url) || item.url || "", fileId: picture.fileId, pictureUrl: smallPicture(picture.url),
-        status: "SHARED", shared: true, why: "" });
+      const page = item.page || await getPage(pageId);
+      return { item, pageId, page, picture: await pictureOfPage(page.content) };
     } catch (e) {
       if (e && e.fatal) throw e;
-      broken += 1;
-      items.push({ row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
-        pageId, url: lib.text(page.url) || item.url || "", fileId: picture.fileId, pictureUrl: smallPicture(picture.url),
-        status: "FAILED", shared: false,
-        why: (driveError(e, "Opening the picture to anyone with the link failed").message || "").slice(0, 200) });
+      return { item, pageId, error: e };
     }
+  });
+
+  const items = [];
+  /* Reading is finished for the whole slice before the first file is opened:
+     a half-read batch must not leave a half-fixed one behind. */
+  for (const entry of read) {
+    const row = entry.item.student;
+    const url = (entry.page && lib.text(entry.page.url)) || entry.item.url || "";
+    if (entry.error) {
+      items.push(pictureLine(row, entry.pageId, { url, status: "ERROR",
+        why: `the page could not be read: ${String(entry.error && entry.error.message || entry.error).slice(0, 160)}` }));
+      continue;
+    }
+    if (!entry.pageId) continue;
+    const picture = entry.picture || {};
+    if (!picture.fileId) {
+      items.push(pictureLine(row, entry.pageId, { url, status: "NO PICTURE", why: picture.why }));
+      continue;
+    }
+    /* A picture whose owner cannot even be read is not something to try to
+       open: Drive would refuse the share for the same reason it refused the
+       read, and a file that is gone cannot be made public. Said as it is. */
+    if (picture.unknown) {
+      items.push(pictureLine(row, entry.pageId, { url, fileId: picture.fileId, status: "ERROR", why: picture.why }));
+      continue;
+    }
+    /* A picture anyone may already open is left alone by an apply: only the
+       closed ones are opened, so a second press writes nothing. */
+    items.push(pictureLine(row, entry.pageId, { url, fileId: picture.fileId,
+      pictureUrl: smallPicture(picture.url),
+      status: picture.open ? "OPEN" : (dryRun ? "NOT SHARED" : "PENDING"),
+      shared: Boolean(picture.open), why: picture.why }));
   }
+
+  let fixed = 0;
+  if (!dryRun) {
+    const closed = items.filter(i => i.status === "PENDING" && i.fileId);
+    await runPages(closed, async (line) => {
+      try {
+        await via("drive", "share", line.fileId);
+        line.status = "SHARED";
+        line.shared = true;
+        line.why = "";
+        fixed += 1;
+      } catch (e) {
+        if (e && e.fatal) throw e;
+        line.status = "FAILED";
+        line.shared = false;
+        line.why = (driveError(e, "Opening the picture to anyone with the link failed").message || "").slice(0, 200);
+      }
+    });
+  }
+  /* A picture that was already open is OPEN; one that was just opened says so. */
+  for (const line of items) {
+    if (line.status === "PENDING") line.status = line.shared ? "SHARED" : "FAILED";
+    else if (line.status === "NOT SHARED" && line.shared) line.status = "OPEN";
+  }
+
+  const broken = items.filter(i => !i.shared && i.status !== "NO PICTURE").length;
   if (!dryRun) {
     await appendLog(user, "PICTURES", `${fixed} picture(s) opened to anyone with the link` +
       (broken ? `; ${broken} still closed` : ""));
   }
   return {
     dryRun, program: lib.text(body.program), batch: lib.text(body.batch),
-    total: items.length, checked: items.length, fixed, broken,
+    total: passers.length, checked: items.length, from, nextFrom: from + slice.length,
+    remaining, done: remaining === 0,
+    fixed, broken,
     open: items.filter(i => i.shared).length,
     items,
     note: dryRun
