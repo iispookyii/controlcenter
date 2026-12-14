@@ -4694,6 +4694,15 @@ async function missingFields(body) {
     if (base.missing.includes("picture") && posterWanted) base.pictureProblem = "the page does not show the poster of the workbook";
     else if (base.missing.includes("picture") && !posterWanted) base.pictureProblem = "the page does not show the 2x2 picture";
     else if (pictureNote) base.pictureProblem = pictureNote;
+    /* The same read answers the second half of the question: a poster that is
+       on the page but that nobody else may open is a broken square, and a file
+       that cannot even be asked about is not something to try to open. Only a
+       picture that is the right one and closed is worth pressing "Open". */
+    const onPagePic = await pictureOfPage(page.content);
+    base.pictureFile = onPagePic.fileId || "";
+    base.pictureOpen = onPagePic.unknown ? null : Boolean(onPagePic.open);
+    base.pictureWhy = onPagePic.why || "";
+    base.pictureClosed = Boolean(onPagePic.fileId) && base.pictureOpen === false && !base.missing.includes("picture");
     base.fields = fields;
     base.checked = true;
     base.status = base.missing.length ? "NOT UPDATED" : "UPDATED";
@@ -4709,6 +4718,10 @@ async function missingFields(body) {
     notUpdated: clean.filter(r => r.status === "NOT UPDATED").length,
     noPage: rows.filter(r => r && r.status === "NO PAGE").length,
     unreadable: rows.filter(r => r && r.status === "UNREADABLE").length,
+    /* The pictures a reader cannot open: the right picture on the page, and a
+       file only the workshop may open. One read answers both questions. */
+    closed: clean.filter(r => r.pictureClosed).length,
+    closedFiles: [...new Set(clean.filter(r => r.pictureClosed).map(r => r.pictureFile))],
     /* Which batch is behind: the owner runs Update Blogger a batch at a time,
        so the answer has to say which batch to run. */
     byBatch: [...clean.reduce((m, r) => {
@@ -4717,6 +4730,7 @@ async function missingFields(body) {
       const g = m.get(key);
       g.pages += 1;
       if (r.status === "UPDATED") g.updated += 1; else g.notUpdated += 1;
+      if (r.pictureClosed) g.closed = (g.closed || 0) + 1;
       for (const field of r.missing || []) {
         g.missing[field] = (g.missing[field] || 0) + 1;
         if (!g.missingLabels.includes(SCAN_LABEL[field] || field)) g.missingLabels.push(SCAN_LABEL[field] || field);
@@ -4731,6 +4745,31 @@ async function missingFields(body) {
     }, {}),
     rows: rows.filter(Boolean),
     note: "nothing was written and no page was touched: this is what each page still misses"
+  };
+}
+
+/* Opening the pictures a read already found closed: the file ids, and nothing
+   else. No page is read and no page is written, so a second press on the same
+   files does the work once and says so. */
+async function picturesOpen(body, user) {
+  const ids = (Array.isArray(body.fileIds) ? body.fileIds : [])
+    .map(id => lib.text(id)).filter(id => /^[A-Za-z0-9_-]{10,}$/.test(id)).slice(0, 40);
+  if (!ids.length) throw lib.fail("no_files", "No picture was named: press Check first, then open the pictures it found.", 400);
+  const opened = [];
+  const failed = [];
+  await runPages(ids, async (id) => {
+    try {
+      await via("drive", "share", id);
+      opened.push(id);
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      failed.push({ fileId: id, why: (driveError(e, "Opening the picture to anyone with the link failed").message || "").slice(0, 200) });
+    }
+  });
+  await appendLog(user, "PICTURES", `${opened.length} picture(s) opened to anyone with the link` + (failed.length ? `; ${failed.length} failed` : ""));
+  return {
+    opened, failed,
+    note: "the pictures are open; the pages were not rewritten, so open a page and press Ctrl+F5 to see it"
   };
 }
 
@@ -5880,6 +5919,7 @@ const ACTIONS = {
   blogger_details: bloggerDetails,
   pictures_share: sharePictures,
   missing_fields: missingFields,
+  pictures_open: picturesOpen,
   blogger_no_pages: bloggerNoPages,
   blogger_pages_view: bloggerPagesView,
   blogger_make_pages: bloggerMakePages,

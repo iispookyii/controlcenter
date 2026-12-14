@@ -28,6 +28,9 @@
 .bl-pic .bl-face { margin-bottom: 0; }
 .bl-facewrap { display: inline-flex; flex-direction: column; align-items: center; margin-right: 8px; }
 .bl-stale { margin: 0 0 8px; }
+/* The one line that says the run is waiting for the read: not another block of
+   prose beside the two buttons, a single line that can be seen at a glance. */
+.bl-waiting { margin: 0 0 10px; padding: 7px 10px; border-left: 3px solid #f59e0b; background: #fffbeb; border-radius: 0 6px 6px 0; }
 .bl-chips { margin-top: 4px; }
 .bl-chip {
   display: inline-block; padding: 1px 6px; margin: 1px 2px 1px 0; border-radius: 10px;

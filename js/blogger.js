@@ -2396,9 +2396,10 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm quiet" data-act="connection-check"' + disabled() + ">Check the Google connection</button>" +
       "</div>" +
       helpMore("What Update Blogger does", [
-        "Preview reads the pages and shows the exact changes before anything is written.",
-        "Update Blogger then writes the grade, certificate number, password, picture and dates onto the pages.",
-        "The result and saved consent determine which pages may be made public."
+        "Preview reads each page and shows the grade, number, password, picture and dates beside what the page says now. Nothing is written.",
+        "Update Blogger writes only the pages whose preview named a change; a page that is already right is left alone and counted as unchanged.",
+        "The result and the saved consent decide which pages may be made public; publishing is a separate press.",
+        "A picture that is on the page but closed to strangers is not a page update: the card below opens it."
       ]);
   }
 
@@ -2436,22 +2437,30 @@ var ACTIBlogger = (function (global) {
      already use, and this says which batch to run. */
   function missingCard() {
     var r = state.missing;
+    /* One card answers the whole question the screen is about: is the page
+       right, and can a stranger load its picture? Two separate reads of the
+       same pages with two sets of buttons was one question asked twice. */
     var head = '<div class="card"><div class="card-header"><h3>What every page still misses</h3>' +
       '<div class="card-actions">' +
-      '<button class="btn-sm teal" data-act="missing-check"' + disabled() + '>Check every page of this program</button>' +
-      '<button class="btn-sm" data-act="missing-all-batches"' + disabled() + '>All batches of ' +
+      '<button class="btn-sm teal" data-act="missing-check"' + disabled() + '>Check this batch</button>' +
+      '<button class="btn-sm" data-act="missing-all-batches"' + disabled() + '>Check all batches of ' +
         esc(state.viewProgram || "the program") + '</button>' +
+      (r && r.closed
+        ? '<button class="btn-sm" data-act="missing-open"' + disabled() + '>Open ' + r.closed + ' picture(s) to anyone with the link</button>'
+        : "") +
       '</div></div><div class="card-body">' +
-      '<p class="hint">This reads the page of every passer — <strong>not just the batch on the screen</strong> when ' +
-      '<strong>All batches</strong> is pressed — and compares it with the workbook, field by field: ' +
+      '<p class="hint">One read of the pages, two answers. <strong>What the page says</strong>: ' +
       '<code>PHOTO</code>, <code>PASSWORD</code>, <code>FINAL GRADE</code>, <code>MEMBERSHIP NUMBER</code>, ' +
-      '<code>NAME</code>, <code>SINCE</code> and <code>VALID UNTIL</code>. Nothing is written and no page is touched. ' +
-      'The repair for a page that is missing something is <strong>Update Blogger</strong> (Preview first) for its batch.</p>';
+      '<code>NAME</code>, <code>SINCE</code>, <code>VALID UNTIL</code>, compared with the workbook. ' +
+      '<strong>Who may open its picture</strong>: a poster that is on the page but closed to strangers is the broken square. ' +
+      'Nothing is written here and no page is touched: a page that is missing something is repaired by ' +
+      '<strong>Update Blogger</strong> (Preview first) for its batch, and a picture that is only closed is opened by the press above.</p>';
     if (!r) return head + "</div></div>";
     var rows = r.rows || [];
     var bad = rows.filter(function (x) { return x.status === "NOT UPDATED"; });
     var noPage = rows.filter(function (x) { return x.status === "NO PAGE"; });
     var bad_ = rows.filter(function (x) { return x.status === "UNREADABLE"; });
+    var closed = rows.filter(function (x) { return x.pictureClosed; });
     var byField = r.byField || {};
     var chips = Object.keys(byField).filter(function (k) { return byField[k].count; })
       .map(function (k) { return '<span class="badge badge-warning">' + esc(byField[k].label) + ": " + byField[k].count + " page(s)</span>"; })
@@ -2480,6 +2489,7 @@ var ACTIBlogger = (function (global) {
       '<span class="badge badge-info">' + (r.checked || 0) + " page(s) read" + (r.total > r.checked ? " of " + r.total : "") + "</span>" +
       '<span class="badge badge-success">' + (r.updated || 0) + " up to date</span>" +
       '<span class="badge ' + (r.notUpdated ? "badge-warning" : "badge-success") + '">' + (r.notUpdated || 0) + " missing something</span>" +
+      (r.closed ? '<span class="badge badge-error">' + r.closed + " picture(s) a reader cannot open</span>" : "") +
       (r.noPage ? '<span class="badge badge-info">' + r.noPage + " without a page</span>" : "") +
       (r.unreadable ? '<span class="badge badge-error">' + r.unreadable + " could not be read</span>" : "") +
       "</div>" +
@@ -2491,11 +2501,21 @@ var ACTIBlogger = (function (global) {
           "<th>Missing something</th><th>What is missing</th></tr></thead><tbody>" +
           r.byBatch.filter(function (g) { return g.notUpdated; }).map(function (g) {
             return "<tr><td><div class=\"bl-main\">" + esc(g.program || "—") + '</div><div class="bl-sub">Batch ' + esc(g.batch || "—") + "</div></td>" +
-              "<td>" + g.notUpdated + " of " + g.pages + "</td><td>" + esc((g.missingLabels || []).join(", ") || "—") + "</td></tr>";
+              "<td>" + g.notUpdated + " of " + g.pages + "</td><td>" + esc((g.missingLabels || []).join(", ") || "—") +
+              (g.closed ? '<div class="bl-sub">' + g.closed + " picture(s) closed to readers</div>" : "") + "</td></tr>";
           }).join("") + "</tbody></table></div>" +
           '<p class="hint">Run <strong>Update Blogger</strong> (Preview first) with the program and batch above in the fields on the screen; the pages of a batch are written together.</p>'
         : "") +
       (bad.length ? '<div class="bl-subhead"><h4>Not updated (' + bad.length + ")</h4></div>" + table(bad) : "") +
+      (closed.length
+        ? '<div class="bl-subhead"><h4>A reader gets a broken picture (' + closed.length + ")</h4></div>" +
+          '<p class="hint">The right poster is on these pages; only the file is closed. The press at the top of this card opens them to anyone with the link, and the page is not rewritten.</p>' +
+          '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page</th></tr></thead><tbody>' +
+          closed.map(function (x) {
+            return "<tr><td><div class=\"bl-main\">" + esc(x.fullName || ("row " + x.row)) + '</div><div class="bl-sub">' + esc(x.email || "") + "</div></td>" +
+              "<td>" + (x.url ? link(x.url, "the page") : '<span class="bl-muted">—</span>') + "</td></tr>";
+          }).join("") + "</tbody></table></div>"
+        : "") +
       (bad_.length ? '<details class="bl-help"><summary>Could not be read (' + bad_.length + ")</summary>" + table(bad_) + "</details>" : "") +
       (noPage.length ? '<details class="bl-help"><summary>No page yet (' + noPage.length + ")</summary>" + table(noPage) + "</details>" : "") +
       "</div></div>";
@@ -2575,12 +2595,15 @@ var ACTIBlogger = (function (global) {
         : ' title="Write the grade, the number, the password, the picture and the dates of the pages the preview named."') +
       ">Update Blogger</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint"><strong>Preview</strong> first: it reads the pages, says what would change and how many, and changes nothing. ' +
-      "<strong>Update Blogger</strong> then writes the grade, the number, the password, the picture and the dates. " +
-      (state.bloggerPreviewStale ? "<strong>Update Blogger is waiting for a Preview.</strong>" : "The Preview above is the list this run writes.") + "</p>" +
+      '<div class="card-body">' +
+      /* Said once. The two buttons say what they do; this says only the order,
+         and — when it is true — that the run is waiting for the read. */
+      (state.bloggerPreviewStale
+        ? '<p class="hint bl-waiting">Read the pages first: <strong>Preview</strong> writes nothing and says what would change. A tick below also needs a fresh Preview.</p>'
+        : '<p class="hint">The list below is what the run will write.</p>') +
       '<label class="bl-check bl-photo-override"><input type="checkbox" data-change="blogger-saved-photo-override"' +
-      (state.bloggerSavedPhotoOverride ? " checked" : "") + '> CBLP Batch 10 only: override existing page pictures with the saved workbook 2×2 photo, even when a poster is saved. This will not create, publish or delete pages.</label>' +
-      (state.bloggerSavedPhotoOverride ? '<p class="hint bl-photo-override-note">The preview and update are limited to existing CBLP Batch 10 pages. Rows without a saved Drive photo are left unchanged. Check the picture list in Preview before confirming.</p>' : "") +
+      (state.bloggerSavedPhotoOverride ? " checked" : "") + '> CBLP Batch 10 only: put the saved 2×2 photo on the page even when a poster is saved (never creates, publishes or deletes).</label>' +
+      (state.bloggerSavedPhotoOverride ? '<p class="hint bl-photo-override-note">Limited to existing CBLP Batch 10 pages; rows without a saved Drive photo are left unchanged.</p>' : "") +
       /* The screen opens on what the preview says, not on a row of controls
          that belong to the run: a tick above a disabled button is a question
          that looks answerable before the list it belongs to has been read. */
@@ -2702,7 +2725,7 @@ var ACTIBlogger = (function (global) {
       var counts = state.blogger && state.blogger.counts;
       var summary = counts ? (counts.create + counts.update) + " page(s) to write" : "preview the changes, then update";
       content = slide("p3-update", "Preview and update Blogger", summary,
-        bloggerCard() + missingCard() + sharePicturesCard(), "", true);
+        bloggerCard() + missingCard(), "", true);
     }
     var motion = state.phaseThreeTransition ? " bl-page-enter-" + state.phaseThreeTransition : "";
     return '<div class="bl-phase3-content' + motion + '" data-substep="' + step + '">' + content + '</div>';
@@ -3191,6 +3214,7 @@ var ACTIBlogger = (function (global) {
       var totals = { total: 0, checked: 0, updated: 0, notUpdated: 0, noPage: 0, unreadable: 0 };
       var byField = {};
       var byBatch = {};
+      var closedFiles = [];
       var cursor = 0;
       var step = function () {
         var payload = { action: "missing_fields", program: state.viewProgram, from: cursor };
@@ -3207,6 +3231,9 @@ var ACTIBlogger = (function (global) {
           Object.keys(res.byField || {}).forEach(function (k) {
             var seen = byField[k] || { label: res.byField[k].label, count: 0 };
             byField[k] = { label: seen.label, count: seen.count + (res.byField[k].count || 0) };
+          });
+          (res.closedFiles || []).forEach(function (id) {
+            if (id && closedFiles.indexOf(id) < 0) closedFiles.push(id);
           });
           (res.byBatch || []).forEach(function (g) {
             var key = (g.program || "") + "|" + (g.batch || "");
@@ -3226,6 +3253,9 @@ var ACTIBlogger = (function (global) {
             unreadable: totals.unreadable, byField: byField,
             byBatch: Object.keys(byBatch).map(function (k) { return byBatch[k]; })
               .sort(function (a, b) { return (b.notUpdated || 0) - (a.notUpdated || 0); }),
+            closed: (state.missing && state.missing.closed ? 0 : 0) +
+              rows.filter(function (x) { return x.pictureClosed; }).length,
+            closedFiles: closedFiles,
             rows: rows,
             remaining: res.remaining, done: res.done, note: res.note
           };
@@ -3278,6 +3308,40 @@ var ACTIBlogger = (function (global) {
         };
         paint();
         return r;
+      });
+    },
+    /* The second half of the same read: the pictures on the pages are the
+       right ones and only the file is closed, so nothing is rewritten — each
+       file is opened to anyone with the link. */
+    "missing-open": function () {
+      var r = state.missing || {};
+      var files = (r.closedFiles || []).slice();
+      if (!files.length) return null;
+      if (!ask("Open " + files.length + " picture(s) to anyone with the link? The pages themselves are not changed.")) return null;
+      var opened = 0;
+      var failed = [];
+      var step = function () {
+        return call({ action: "pictures_open", fileIds: files.slice(opened, opened + 20) }, { quiet: true })
+          .then(function (res) {
+            if (!res) return null;
+            opened += (res.opened || []).length;
+            failed = failed.concat(res.failed || []);
+            if (opened < files.length && res.opened && res.opened.length) return step();
+            return { opened: opened, failed: failed };
+          });
+      };
+      return step().then(function (res) {
+        if (!res) return null;
+        state.notice = {
+          text: res.opened + " picture(s) were opened" + (res.failed.length ? ", " + res.failed.length + " could not be: " + res.failed[0].why : "") +
+            ". Open a page and press Ctrl+F5: the picture is the same file, so the page does not have to be updated again.",
+          error: Boolean(res.failed.length)
+        };
+        /* The answer on the screen is now older than the files: what is
+           closed is read again, by the staff, not guessed here. */
+        state.missing = null;
+        paint();
+        return res;
       });
     },
     "pictures-check": function () {

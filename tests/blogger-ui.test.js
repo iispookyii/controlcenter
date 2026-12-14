@@ -1578,9 +1578,9 @@ test("CBLP Batch 10 saved-photo override is explicitly scoped, previewed, and up
   const t = await openIntake();
   await phase(t, 3);
   await phase3Step(t, 3);
-  assert.match(t.root.innerHTML, /CBLP Batch 10 only: override existing page pictures with the saved workbook 2×2 photo/);
+  assert.match(t.root.innerHTML, /CBLP Batch 10 only: put the saved 2×2 photo on the page even when a poster is saved/);
   t.api._test.CHANGES["blogger-saved-photo-override"]({ checked: true });
-  assert.match(t.root.innerHTML, /limited to existing CBLP Batch 10 pages/);
+  assert.match(t.root.innerHTML, /Limited to existing CBLP Batch 10 pages/);
   t.click({ "data-act": "blogger-preview" });
   await settle();
   assert.deepEqual(t.calls.find(c => c.action === "blogger_preview"), {
@@ -3028,109 +3028,118 @@ test("No poster: a saved line says Updated and its button cannot be pressed twic
 });
 
 
-test("Phase 3: the pictures a reader cannot open are read first, then opened on a press, and no page is rewritten", async () => {
-  let applied = false;
+test("Phase 3: one read answers both questions, and the closed pictures are opened on a press without rewriting a page", async () => {
   /* Two groups of one page each, the way a batch of three hundred answers:
-     the card has to ask for the second group by itself. */
+     the card asks for the second group by itself. */
   const t = await openIntake({ reply: (p) => {
-    if (p.action === "pictures_share") {
-      const dryRun = p.apply !== true;
+    if (p.action === "missing_fields") {
       const from = Number(p.from) || 0;
       const second = from > 0;
-      if (!dryRun && !second) applied = true;
-      const items = second
-        ? [{ row: 3, fullName: "NO POSTER", email: "noposter@example.com", pageId: "7000000000000000002",
-          url: "https://www.acti-passers.com/p/noposter.html", status: "NO PICTURE", shared: false,
-          why: "the page has no picture of a student on it" }]
-        : [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", pageId: "7000000000000000001",
-          url: "https://www.acti-passers.com/p/castro.html", fileId: "1Pic", pictureUrl: "https://lh3.googleusercontent.com/d/1Pic=s220",
-          status: dryRun ? "NOT SHARED" : (applied ? "SHARED" : "NOT SHARED"), shared: applied,
-          why: dryRun ? "the picture is in a Drive folder only the workshop can open" : "" }];
-      return { ok: true, dryRun, program: "NCB", batch: "153", total: 2, checked: 1,
-        from, nextFrom: from + 1, remaining: second ? 0 : 1, done: second,
-        fixed: !dryRun && !second ? 1 : 0, broken: second ? 0 : (dryRun ? 1 : 0),
-        open: !dryRun && !second ? 1 : 0, items,
-        note: dryRun ? "nothing was written and no page was touched" : "the pictures are open" };
+      const rows = [
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "NCB", batch: "153",
+          pageId: "7", url: "https://www.acti-passers.com/p/mabelle.html", status: "UPDATED", missing: [],
+          pictureClosed: !second, pictureOpen: second, pictureFile: "1Pic", fields: [] }
+      ];
+      return { ok: true, program: "NCB", batch: "153", total: 2, checked: 1, from, nextFrom: from + 1,
+        remaining: second ? 0 : 1, done: second, updated: second ? 1 : 0,
+        notUpdated: 0, noPage: 0, unreadable: 0,
+        closed: second ? 0 : 1, closedFiles: second ? [] : ["1Pic"],
+        byField: { picture: { label: "PHOTO", count: 0 }, password: { label: "PASSWORD", count: 0 } },
+        byBatch: [{ program: "NCB", batch: "153", pages: 1, updated: 1, notUpdated: 0, closed: second ? 0 : 1, missingLabels: [] }],
+        rows, note: "nothing was written and no page was touched" };
+    }
+    if (p.action === "pictures_open") {
+      return { ok: true, opened: p.fileIds, failed: [], note: "the pictures are open" };
     }
     return null;
   } });
   await phase(t, 3);
   await phase3Step(t, 3);
+  t.state.viewProgram = "NCB";
+  t.state.viewBatch = "153";
+  await phase3Step(t, 3);
 
-  /* The card is there, and nothing was read until it was pressed. */
+  /* One card, and nothing was read until it was pressed. */
   let html = t.root.innerHTML;
-  assert.match(html, /Pictures a reader cannot open/);
-  assert.match(html, /data-act="pictures-check"/);
-  assert.equal(t.calls.filter(c => c.action === "pictures_share").length, 0);
+  assert.match(html, /What every page still misses/);
+  assert.match(html, /Check this batch/);
+  assert.match(html, /One read of the pages, two answers/);
+  assert.doesNotMatch(html, /Pictures a reader cannot open/,
+    "the second card that asked the same question is gone");
+  assert.equal(t.calls.filter(c => c.action === "missing_fields").length, 0);
+  assert.equal(t.calls.filter(c => c.action === "pictures_share").length, 0, "no second read at all");
 
-  /* Check: a read, and the reason of each picture, with a press to fix them.
-     Both groups are read, one after the other. */
-  t.click({ "data-act": "pictures-check" });
+  /* One press: both groups are read, and the closed picture is listed. */
+  t.click({ "data-act": "missing-check" });
   await settle();
-  const reads = t.calls.filter(c => c.action === "pictures_share");
+  const reads = t.calls.filter(c => c.action === "missing_fields");
   assert.equal(reads.length, 2, "the second group is asked for by the card itself");
-  assert.equal(reads[0].apply, undefined, "the check writes nothing");
   assert.equal(reads[1].from, 1, "the walk starts where the last group stopped");
   html = t.root.innerHTML;
-  assert.match(html, /only the workshop can open/);
-  assert.match(html, /data-act="pictures-apply"/);
-  assert.match(html, /Open 1 picture\(s\) to anyone with the link/);
+  assert.match(html, /A reader gets a broken picture \(1\)/);
+  assert.match(html, /1 picture\(s\) a reader cannot open/);
 
-  /* The repair asks first, sends apply, and says the page is not rewritten. */
-  t.click({ "data-act": "pictures-apply" });
+  /* The repair asks first, opens only the named files, and says the page is
+     not rewritten. */
+  t.click({ "data-act": "missing-open" });
   await settle();
   assert.match(t.confirms[t.confirms.length - 1], /Open 1 picture\(s\) to anyone with the link\?/);
-  const writes = t.calls.filter(c => c.action === "pictures_share" && c.apply === true);
-  assert.equal(writes.length, 2, "the apply walks every group too");
-  assert.ok(applied);
+  const opens = t.calls.filter(c => c.action === "pictures_open");
+  assert.equal(opens.length, 1);
+  assert.deepEqual(opens[0].fileIds, ["1Pic"]);
   html = t.root.innerHTML;
   assert.match(html, /1 picture\(s\) were opened/);
   assert.match(html, /the page does not have to be updated again/);
   assert.equal(t.calls.filter(c => c.action === "blogger_run").length, 0,
     "no page is written by the repair");
+  assert.equal(t.state.missing, null, "the answer is read again rather than left stale");
 });
 
-test("Phase 3: a page that does not show the poster yet is named as not updated, and points at Update Blogger", async () => {
+test("Phase 3: a page that shows another picture is named as not updated, and a closed one is opened — told apart", async () => {
   const t = await openIntake({ reply: (p) => {
-    if (p.action !== "pictures_share") return null;
+    if (p.action !== "missing_fields") return null;
     return {
-      ok: true, dryRun: p.apply !== true, program: "CBLP", batch: "09",
-      total: 3, checked: 3, from: 0, nextFrom: 3, remaining: 0, done: true,
-      fixed: 0, broken: 1, needsUpdate: 1, updated: 1, open: 1,
-      items: [
-        { row: 2, fullName: "ONE UPDATED", email: "one@example.com", pageId: "1", url: "https://www.acti-passers.com/p/one.html",
-          fileId: "1Poster", pictureUrl: "https://lh3.googleusercontent.com/d/1Poster=w220", status: "OPEN", shared: true, why: "" },
-        { row: 3, fullName: "TWO STALE", email: "two@example.com", pageId: "2", url: "https://www.acti-passers.com/p/two.html",
-          fileId: "1Old", pictureUrl: "https://lh3.googleusercontent.com/d/1Old=w220", status: "NEEDS UPDATE",
-          shared: true, needsUpdate: true,
-          why: "the page does not show the poster saved in the workbook yet: press Update Blogger (Preview first) to put it there" },
-        { row: 4, fullName: "THREE CLOSED", email: "three@example.com", pageId: "3", url: "https://www.acti-passers.com/p/three.html",
-          fileId: "1Shared", pictureUrl: "https://lh3.googleusercontent.com/d/1Shared=w220", status: "NOT SHARED",
-          shared: false, why: "the picture is in a Drive folder only the workshop can open" }
+      ok: true, program: "CBLP", batch: "09", total: 3, checked: 3, from: 0, nextFrom: 3,
+      remaining: 0, done: true, updated: 1, notUpdated: 1, noPage: 0, unreadable: 0,
+      closed: 1, closedFiles: ["1Shared"],
+      byField: { picture: { label: "PHOTO", count: 1 }, password: { label: "PASSWORD", count: 0 } },
+      byBatch: [{ program: "CBLP", batch: "09", pages: 3, updated: 1, notUpdated: 1, closed: 1, missingLabels: ["PHOTO"] }],
+      rows: [
+        { row: 2, fullName: "ONE UPDATED", email: "one@example.com", program: "CBLP", batch: "09", pageId: "1",
+          url: "https://www.acti-passers.com/p/one.html", status: "UPDATED", missing: [], fields: [] },
+        { row: 3, fullName: "TWO STALE", email: "two@example.com", program: "CBLP", batch: "09", pageId: "2",
+          url: "https://www.acti-passers.com/p/two.html", status: "NOT UPDATED", missing: ["picture"],
+          pictureProblem: "the page does not show the poster of the workbook",
+          fields: [{ key: "picture", label: "PHOTO", wanted: "https://lh3.googleusercontent.com/d/1PosterABCDEFGH",
+            now: "https://lh3.googleusercontent.com/d/1OldPictureABCDEFG", ok: false }] },
+        { row: 4, fullName: "THREE CLOSED", email: "three@example.com", program: "CBLP", batch: "09", pageId: "3",
+          url: "https://www.acti-passers.com/p/three.html", status: "UPDATED", missing: [], fields: [],
+          pictureClosed: true, pictureOpen: false, pictureFile: "1Shared" }
       ],
       note: "nothing was written and no page was touched"
     };
   } });
   await phase(t, 3);
   await phase3Step(t, 3);
-  t.click({ "data-act": "pictures-check" });
+  t.state.viewProgram = "CBLP";
+  await phase3Step(t, 3);
+  t.click({ "data-act": "missing-check" });
   await settle();
 
   const html = t.root.innerHTML;
   /* The three answers are told apart, instead of "fine" and "broken". */
-  assert.match(html, /1 updated: the poster is on the page/);
-  assert.match(html, /1 not updated yet/);
-  assert.match(html, /Not updated yet — the page does not show the poster of the workbook/);
-  assert.match(html, /The repair is <strong>Update Blogger<\/strong>/);
-  assert.match(html, /does not show the poster saved in the workbook yet/);
-  /* The notice says the same three things in one sentence, and names the press
-     that fixes each. */
-  assert.match(html, /1 page\(s\) show the poster of the workbook and anyone may open it/);
-  assert.match(html, /1 page\(s\) do not show the poster yet: press Update Blogger/);
-  assert.match(html, /1 page\(s\) show the poster, but a reader cannot open it/);
-  /* Opening the stale one would not help: the apply is offered only for the
-     closed picture, so the count it names is 1 and not 2. */
+  assert.match(html, /1 up to date/);
+  assert.match(html, /1 missing something/);
+  assert.match(html, /1 picture\(s\) a reader cannot open/);
+  /* The stale page is under "Not updated" and names Update Blogger as the
+     repair; the closed one is under "broken picture" and is a file, not a page. */
+  assert.match(html, /Not updated \(1\)/);
+  assert.match(html, /does not show the poster of the workbook/);
+  assert.match(html, /A reader gets a broken picture \(1\)/);
+  assert.match(html, /The right poster is on these pages; only the file is closed/);
+  /* The press opens one file — the closed one — not the stale page. */
   assert.match(html, /Open 1 picture\(s\) to anyone with the link/);
+  assert.doesNotMatch(html, /Two cards asked the same questions/);
 });
 
 test("Phase 3: every page of the program can be checked, and a page missing its photo and password is named", async () => {
@@ -3168,8 +3177,9 @@ test("Phase 3: every page of the program can be checked, and a page missing its 
 
   let html = t.root.innerHTML;
   assert.match(html, /What every page still misses/);
-  assert.match(html, /Check every page of this program/);
-  assert.match(html, /All batches of/);
+  assert.match(html, /Check this batch/);
+  assert.match(html, /Check all batches of/i);
+  assert.match(html, /Check all batches of/i);
   assert.equal(t.calls.filter(c => c.action === "missing_fields").length, 0, "nothing is read until the press");
 
   t.click({ "data-act": "missing-check" });
@@ -3189,6 +3199,10 @@ test("Phase 3: every page of the program can be checked, and a page missing its 
   assert.match(html, /does not show the poster of the workbook/);
   assert.match(html, /now: old-password/);
   assert.match(html, /1 missing something/);
+  /* One card, not two: the pictures a reader cannot open are answered by the
+     same read, so the second read-and-two-buttons card is gone. */
+  assert.doesNotMatch(html, /Pictures a reader cannot open/);
+  assert.doesNotMatch(html, /Check the pictures of this batch/);
   assert.match(html, /1 up to date/);
   assert.match(html, /2 page\(s\) read/);
   /* And the press that repairs it is named, not another button invented. */

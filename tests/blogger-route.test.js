@@ -4825,6 +4825,47 @@ test("phase 3: a page that does not show the poster yet is named as not updated,
   assert.equal(blogPages.get(pageId).content, before, "the page was not rewritten by the repair");
 });
 
+test("the pictures a read found closed are opened by their file id, and a second press adds nothing", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", confirm: true });
+
+  const poster = driveFiles.find(f => f.id === "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF");
+  poster.permissions.length = 0;
+
+  /* The one read the card makes says which file is closed... */
+  const read = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  assert.equal(read.json.closed, 1, JSON.stringify(read.json.rows.map(r => [r.email, r.pictureOpen, r.missing])));
+  assert.deepEqual(read.json.closedFiles, [poster.id]);
+  const line = read.json.rows.find(r => r.pictureFile === poster.id);
+  assert.equal(line.status, "UPDATED", "the page itself is right: only the file is closed");
+
+  /* ...and the press opens exactly that file, without reading a page or
+     writing one. */
+  const pagesBefore = puts.length;
+  const opened = await post(m, { action: "pictures_open", fileIds: read.json.closedFiles });
+  assert.equal(opened.status, 200, JSON.stringify(opened.json));
+  assert.deepEqual(opened.json.opened, [poster.id]);
+  assert.deepEqual(poster.permissions, [{ type: "anyone", role: "reader" }]);
+  assert.equal(puts.length, pagesBefore, "no page was written by opening a file");
+
+  /* A second press on the same file does the work once: the read says it is
+     open, so there is nothing left to press. */
+  const again = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(again.json.closed, 0);
+  assert.deepEqual(again.json.closedFiles, []);
+  assert.equal(poster.permissions.length, 1);
+});
+
+test("opening pictures with no file named is refused, not guessed", async () => {
+  const m = await signedIn();
+  const none = await post(m, { action: "pictures_open", fileIds: [] });
+  assert.equal(none.status, 400);
+  assert.equal(none.json.code, "no_files");
+});
+
 test("phase 3: a page with no picture of its own is said so, not opened", async () => {
   const m = await withTab(undefined, PHASE1);
   await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
