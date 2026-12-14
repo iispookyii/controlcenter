@@ -2398,7 +2398,11 @@ test("phase 3: the preview says what would be done, and the run makes the pages,
   assert.deepEqual(kept.json.items[1].notes, ["the poster link is not a Google Drive link", 'the dates of the BLOG DATES row "NCB BATCH" are used']);
   assert.deepEqual(kept.json.items[2].notes, ["no poster", "no 2x2 picture", 'the dates of the BLOG DATES row "NCB BATCH" are used', "failed; the page is kept (delete is off)"]);
   assert.equal(kept.json.items[3].foundFrom, "FOR BLOGGER (e-mail)");
-  assert.deepEqual(kept.json.items[3].fields, ["picture", "final grade", "name", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
+  /* The password is on the list because the run really writes it now: the page
+     of this student still carries the batch password, and the Del-rule password
+     of her number is what belongs there. */
+  assert.deepEqual(kept.json.items[3].fields,
+    ["picture", "final grade", "password", "name", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
   assert.deepEqual(kept.json.items[3].notes, ["no poster", 'the dates of the BLOG DATES row "NCB BATCH" are used']);
   assert.equal(puts.length, 0, "a preview writes nothing");
 
@@ -4837,6 +4841,71 @@ test("a page the workbook calls UPDATED and is not: the read names it, and one p
   const pending = await post(m, { action: "update_details", dryRun: true });
   assert.ok(pending.json.results.some(r => String(r.pageId) === pageId),
     "the page is named by the next run again: " + JSON.stringify(pending.json.results.map(r => r.pageId)));
+});
+
+/* The two answers that used to disagree about one page, and left a student in
+   a loop: the check said what was still missing, and the press that was meant
+   to fix it answered NO CHANGE for ever.
+
+   It happened two ways. The run read the password from a column the tab does
+   not have, so the password on every page stayed the batch password while the
+   check compared it with the Del-rule password and reported it missing. And the
+   check demanded the poster the workbook names even when its Drive file could
+   not be opened — while the run, on purpose, writes the 2x2 picture instead. */
+
+test("the page the check describes is the page the press can write: a password that was never written, and a poster that cannot be opened", async () => {
+  const m = await withTab(undefined, PHASE3);
+  /* A poster link is in the tab, but the file behind it is not in Drive: the
+     run can only ever write the 2x2 picture. */
+  const gone = "https://drive.google.com/file/d/1GonePosterFile0000000/view";
+  const header = sheet[TAB][0].map(String);
+  const posterColumn = header.findIndex(name => /POSTER LINK/i.test(name));
+  sheet[TAB][1][posterColumn] = gone;
+  sheet[TAB][2][posterColumn] = gone;
+
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const made = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(made.status, 200, JSON.stringify(made.json));
+
+  /* One read, and every page it names can be repaired by the press. */
+  const read = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  assert.equal(read.json.notUpdated, 0,
+    "a page that was just made is not 'not updated': " + JSON.stringify(read.json.rows.map(r => [r.email, r.status, r.missing])));
+
+  /* The password on the page is the Del-rule password of the student, which is
+     the one the check and the preview compare against — for a page that was
+     made and for a page that was updated. */
+  const details = await post(m, { action: "blogger_details", program: "NCB", batch: "153" });
+  const castro = (details.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  const pass = (castro.fields || []).find(f => f.key === "password");
+  assert.equal(pass.value, "Cas300", "the first three letters of the surname and the last three of the number");
+  const page = blogPages.get(String(castro.pageId));
+  assert.equal(lib.readPageFields(page.content).password, "Cas300");
+
+  /* A page that goes wrong later: the press names it, writes it, and the next
+     read agrees that there is nothing left. */
+  blogPages.set(String(castro.pageId), {
+    ...page,
+    content: page.content.replace(/correctPassword\s*=\s*"[^"]*"/, 'correctPassword = "old-password"')
+  });
+  const before = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  const line = before.json.rows.find(r => r.pageId === String(castro.pageId));
+  assert.deepEqual(line.missing, ["password"]);
+  const run = await post(m, { action: "blogger_run", confirm: true });
+  const repaired = (run.json.results || []).find(r => String(r.pageId) === String(castro.pageId));
+  assert.ok(repaired, JSON.stringify(run.json.results || []));
+  assert.notEqual(repaired.status, "NO CHANGE", "the press that wrote nothing is the bug being fixed");
+  const after = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(after.json.notUpdated, 0,
+    "the read and the press agree: " + JSON.stringify(after.json.rows.map(r => [r.email, r.status, r.missing])));
+
+  /* And the picture: the poster the tab names cannot be opened, so both the
+     check and the run speak about the 2x2, and neither promises the poster. */
+  assert.equal(line.missing.includes("picture"), false,
+    "the picture the run wrote is the picture the check wanted");
+  const again = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(again.json.summary.updated, 0, "a second press writes nothing");
 });
 
 test("clearing marks with no page named is refused, not guessed", async () => {

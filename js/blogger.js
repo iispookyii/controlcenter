@@ -2484,6 +2484,15 @@ var ACTIBlogger = (function (global) {
           "</div>";
       }).join("");
       var note = x.note || x.pictureProblem || "";
+      /* What to press, on the line itself: a field the run writes is work for
+         the Preview-then-Update Blogger of its batch, and a field it cannot
+         write is a page to look at — never a button to press again. */
+      var writable = (x.fields || []).some(function (f) { return !f.ok && f.wanted; });
+      var press = miss
+        ? (writable
+          ? '<div class="bl-sub">Preview, then Update Blogger for this batch: the run writes it.</div>'
+          : '<div class="bl-sub"><strong>nothing left to write</strong> — the run cannot put this value on the page; look at the page.</div>')
+        : "";
       return '<tr><td class="bl-who"><div class="bl-main">' + esc(x.fullName || ("row " + x.row)) + "</div>" +
         '<div class="bl-sub">' + esc(x.email || "") + " · row " + x.row + "</div>" +
         '<div class="bl-sub">' + esc(x.program || "—") + (x.batch ? " · Batch " + esc(x.batch) : "") +
@@ -2492,7 +2501,7 @@ var ACTIBlogger = (function (global) {
         (x.recorded ? ' · workbook says <code>' + esc(x.recorded) + "</code>" +
           (x.recordedAt ? " since " + esc(x.recordedAt) : "") : "") +
         "</div></td><td>" + (miss || '<span class="bl-muted">—</span>') +
-        (note ? '<div class="bl-sub">' + esc(note) + "</div>" : "") + "</td></tr>";
+        (note ? '<div class="bl-sub">' + esc(note) + "</div>" : "") + press + "</td></tr>";
     };
     var table = function (list) {
       return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>What the page is missing</th></tr></thead><tbody>' +
@@ -2512,13 +2521,21 @@ var ACTIBlogger = (function (global) {
       ((r.byBatch || []).filter(function (g) { return g.notUpdated; }).length
         ? '<div class="bl-subhead"><h4>Which batch to run</h4></div>' +
           '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Program / batch</th>' +
-          "<th>Missing something</th><th>What is missing</th></tr></thead><tbody>" +
+          "<th>Missing something</th><th>What is missing</th><th>Can Update Blogger write it?</th></tr></thead><tbody>" +
           r.byBatch.filter(function (g) { return g.notUpdated; }).map(function (g) {
+            var waiting = (g.missingLabels || []).length;
             return "<tr><td><div class=\"bl-main\">" + esc(g.program || "—") + '</div><div class="bl-sub">Batch ' + esc(g.batch || "—") + "</div></td>" +
               "<td>" + g.notUpdated + " of " + g.pages + "</td><td>" + esc((g.missingLabels || []).join(", ") || "—") +
-              (g.closed ? '<div class="bl-sub">' + g.closed + " picture(s) closed to readers</div>" : "") + "</td></tr>";
+              (g.closed ? '<div class="bl-sub">' + g.closed + " picture(s) closed to readers</div>" : "") + "</td>" +
+              "<td>" + (waiting
+                ? '<span class="badge badge-success">yes, press it</span>'
+                : '<span class="badge badge-warning">nothing left to write</span>' +
+                  '<div class="bl-sub">the page shows what the run can write; the next press repeats the same answer</div>') +
+              "</td></tr>";
           }).join("") + "</tbody></table></div>" +
-          '<p class="hint">Run <strong>Update Blogger</strong> (Preview first) with the program and batch above in the fields on the screen; the pages of a batch are written together.</p>'
+          '<p class="hint">Run <strong>Update Blogger</strong> (Preview first) with the program and batch above in the fields on the screen; the pages of a batch are written together. ' +
+          "A row that says <strong>nothing left to write</strong> is not a page the run can improve: pressing it again answers the same. " +
+          "It is a value the workbook asks for but the run cannot put there — an empty picture, a name the page no longer matches — and the field is named beside the count.</p>"
         : "") +
       (marked.length
         ? '<div class="bl-subhead"><h4>Marked UPDATED in the workbook, but the page is not (' + marked.length + ")</h4></div>" +
@@ -2526,7 +2543,13 @@ var ACTIBlogger = (function (global) {
           'Clear their marks above, then Preview and Update Blogger for the batch.</p>' +
           table(marked)
         : "") +
-      (bad.length ? '<div class="bl-subhead"><h4>Not updated (' + bad.length + ")</h4></div>" + table(bad) : "") +
+      (bad.length
+        ? '<div class="bl-subhead"><h4>Not updated (' + bad.length + ")</h4></div>" +
+          '<p class="hint">Every line names the field the page is missing. A page whose line says ' +
+          "<strong>nothing left to write</strong> shows what the run can write, so pressing Update Blogger again repeats the same answer: " +
+          "the value the workbook asks for is one the run cannot put there, and the page has to be looked at.</p>" +
+          table(bad)
+        : "") +
       (closed.length
         ? '<div class="bl-subhead"><h4>A reader gets a broken picture (' + closed.length + ")</h4></div>" +
           '<p class="hint">The right poster is on these pages; only the file is closed. The press at the top of this card opens them to anyone with the link, and the page is not rewritten.</p>' +

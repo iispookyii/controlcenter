@@ -3122,6 +3122,49 @@ test("Phase 3: a page the workbook calls done and is not is named, and one press
   assert.equal(t.state.missing, null, "the answer on the screen is older than the workbook, so it is not kept");
 });
 
+test("Phase 3: the card says which page the press can fix, and which page it can only report", async () => {
+  const t = await openIntake({ reply: (p) => {
+    if (p.action !== "missing_fields") return null;
+    return { ok: true, program: "CBLP", batch: "10", total: 2, checked: 2, from: 0, nextFrom: 2, remaining: 0, done: true,
+      updated: 0, notUpdated: 2, noPage: 0, unreadable: 0, closed: 0, closedFiles: [], recordedWrong: 0, recordedPageIds: [],
+      byField: { password: { label: "PASSWORD", count: 1 }, picture: { label: "PHOTO", count: 1 } },
+      byBatch: [
+        { program: "CBLP", batch: "10", pages: 1, updated: 0, notUpdated: 1, missingLabels: ["PASSWORD"] },
+        { program: "CBLP", batch: "09", pages: 1, updated: 0, notUpdated: 1, missingLabels: [] }
+      ],
+      rows: [
+        /* A page the run can repair: the password is a value it writes. */
+        { row: 2, fullName: "GUILING, ANA", email: "guiling@example.com", program: "CBLP", batch: "10",
+          pageId: "701", url: "https://www.acti-passers.com/p/guiling.html", status: "NOT UPDATED",
+          missing: ["password"], fields: [{ key: "password", label: "PASSWORD", wanted: "Gui123", now: "123123", ok: false }],
+          pictureClosed: false },
+        /* A page the run cannot repair: the workbook wants a picture the page
+           has no place for, so a press answers the same thing again. */
+        { row: 3, fullName: "ESTERNON, JUAN", email: "esternon@example.com", program: "CBLP", batch: "09",
+          pageId: "702", url: "https://www.acti-passers.com/p/esternon.html", status: "NOT UPDATED",
+          missing: ["picture"], fields: [{ key: "picture", label: "PHOTO", wanted: "", now: "", ok: false }],
+          pictureClosed: false }
+      ],
+      note: "nothing was written and no page was touched" };
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  t.state.viewProgram = "CBLP";
+  t.state.viewBatch = "10";
+  await phase3Step(t, 3);
+
+  t.click({ "data-act": "missing-check" });
+  await settle();
+  const html = t.root.innerHTML;
+  /* The batch table answers the question the staff really ask: can I press it? */
+  assert.match(html, /Can Update Blogger write it\?/);
+  assert.match(html, /yes, press it/);
+  assert.match(html, /nothing left to write/);
+  /* And on the person's own line, what to do next. */
+  assert.match(html, /Preview, then Update Blogger for this batch: the run writes it\./);
+  assert.match(html, /the run cannot put this value on the page; look at the page/);
+});
+
 test("Phase 3: one read answers both questions, and the closed pictures are opened on a press without rewriting a page", async () => {
   /* Two groups of one page each, the way a batch of three hundred answers:
      the card asks for the second group by itself. */

@@ -3204,9 +3204,36 @@ function mailFrom(settings) {
 /* SETTINGS EMAIL_APPEND_PASSWORD = ON adds the password of the page to the
    e-mail: the one in BLOG UPDATES, the one the rule makes from the last name
    and the membership number, or the membership password of SETTINGS. */
+/* The surname of a student of the tab. The row carries LAST NAME when the list
+   had the column; when it did not, the name the page shows ends in the surname,
+   and the surname is what the password is made of. */
+function surnameOf(row) {
+  const explicit = lib.text(row && row.lastName);
+  if (explicit) return explicit;
+  const shown = lib.text(row && (row.displayName || row.fullName));
+  const words = shown.split(/\s+/).filter(Boolean);
+  if (words.length < 2) return "";
+  const last = words[words.length - 1];
+  /* An initial is not a surname: "JUAN D." has one word before it. */
+  return /\.$/.test(last) && words.length < 3 ? "" : last;
+}
+
+/* The password of a page: the Del-rule password the staff already use — the
+   first three letters of the surname and the last three characters of the
+   certificate number ("Del123").
+
+   This is one answer, in one place. The page run wrote nothing at all when the
+   row carried no password of its own, while the check and the preview both
+   said a batch password was wanted: a page that was told "PASSWORD" stayed
+   told "PASSWORD", press after press, with NO CHANGE in between. The password
+   is never guessed: a row without a number has no password, and the page keeps
+   the one it has until the number arrives. */
 function pagePassword(row, update, settings) {
-  if (update && update.password) return lib.sanitizePassword(update.password);
-  if (update && update.membershipNo) return lib.sanitizePassword(lib.generatePassword(row.lastName, update.membershipNo));
+  const saved = lib.sanitizePassword(update && update.password);
+  if (saved) return saved;
+  const number = lib.text((update && update.membershipNo) || (row && row.certNumber));
+  const del = lib.sanitizePassword(lib.generatePassword(surnameOf(row), number));
+  if (del) return del;
   return lib.sanitizePassword(settings.MEMBERSHIP_PASSWORD || "");
 }
 
@@ -3593,7 +3620,8 @@ async function templateContent() {
    name, the program, the grade and the dates of the batch. The membership
    number and the password are left as they are: they come from the
    membership application, not from the list. */
-function updateContent(content, row, item, picture) {
+function updateContent(content, row, item, picture, opts) {
+  const options = opts || {};
   const notes = [];
   const fields = [];
   let out = String(content || "");
@@ -3601,11 +3629,16 @@ function updateContent(content, row, item, picture) {
   /* What step 3 fills in once the results are known: the certificate number,
      the grade and the password. A row without a result still reports what it
      holds; only a page whose result exists gets a number. */
+  /* The same password the preview and the check compare against: the Del-rule
+     password of the number, or the one the row keeps. It used to be read from a
+     column the tab does not have, so the run wrote the picture and the grade
+     around a password that stayed wrong. */
+  const password = pagePassword(row, item.update, options.settings);
   const details = lib.replaceDetails(out, {
     photo: photo.url,
     finalGrade: lib.formatGrade(row.grade),
     membershipNo: lib.text(row.certNumber),
-    password: lib.text(row.pagePassword)
+    password
   }, { logoUrl: logoUrl() });
   out = details.content;
   fields.push(...details.fields);
@@ -3752,7 +3785,7 @@ async function bloggerPlan(body) {
     item.page = page;
     item.url = lib.text(page.url) || item.url;
     item.status = pageStatusLabel(page.status);
-    const next = updateContent(page.content, item.student, item, item.picture);
+    const next = updateContent(page.content, item.student, item, item.picture, { settings });
     item.fields = next.fields;
     item.notes.push(...next.notes);
   });
@@ -3837,7 +3870,11 @@ async function bloggerRun(body, user) {
              guessed, because a wrong membership number is printed on a card. */
           membershipNo: lib.text(row.certNumber) || MEMBERSHIP_PLACEHOLDER,
           finalGrade: lib.formatGrade(row.grade),
-          password: settings.MEMBERSHIP_PASSWORD || "",
+          /* The password the check will look for on this page once it exists:
+             a page born with another password is "not updated" the moment it is
+             made. No number, no password: the page keeps the batch password
+             until the number arrives. */
+          password: pagePassword(row, null, settings),
           since: item.since,
           until: item.until
         }, { logoUrl: logoUrl(), template: plan.template });
@@ -3923,7 +3960,7 @@ async function bloggerRun(body, user) {
       } else if (item.action === "update") {
         const page = item.page;
         const full = !!row.pageId;
-        const nextContent = updateContent(page.content, row, item, photo);
+        const nextContent = updateContent(page.content, row, item, photo, { settings });
         result.fields = nextContent.fields;
         result.notes.push(...nextContent.notes);
         const title = full ? item.title : lib.text(page.title);
@@ -4227,7 +4264,7 @@ async function bloggerMakePages(body, user) {
         programName: item.programName,
         membershipNo: lib.text(row.certNumber) || MEMBERSHIP_PLACEHOLDER,
         finalGrade: lib.formatGrade(row.grade),
-        password: settings.MEMBERSHIP_PASSWORD || "",
+        password: pagePassword(row, null, settings),
         since: item.since,
         until: item.until
       }, { logoUrl: logoUrl(), template: plan.template });
@@ -4649,6 +4686,11 @@ async function missingFields(body) {
   const marks = new Map(wb.updates.rows
     .filter(u => lib.text(u.pageId))
     .map(u => [String(lib.text(u.pageId)), u]));
+  /* The Drive files this read has already asked about: a poster checked for one
+     page is not asked again for the next, and the picture the read names is the
+     one the press will write. There is no `shared` here on purpose: this read
+     asks who may open a file and never opens one. */
+  const scanState = { posters: new Map() };
   const rows = await runPages(slice, async (row) => {
     const pageId = lib.text(row.pageId);
     const base = {
@@ -4665,15 +4707,35 @@ async function missingFields(body) {
         note: (driveError(e, "Reading the page failed").message || String(e && e.message || e)).slice(0, 200) };
     }
     const onPage = lib.readPageFields(page.content);
-    /* What the page should say, in the same words the Preview uses. */
+    /* What the page should say, and it has to be the picture the run can really
+       put there. A poster whose Drive file is gone or was never shared cannot
+       be opened by the run, so the run writes the 2x2 picture instead — and a
+       check that kept naming the poster said "NOT UPDATED" about a page the
+       press cannot improve: running it again answered NO CHANGE, for ever.
+       The same question the run asks (the file, and whether it opens) is asked
+       here, from the same cache, so the two answers cannot disagree. */
     const posterWanted = intake.driveFileId(row.posterUrl);
     const photoWanted = lib.text(row.photoFileId);
-    const pictureWanted = posterWanted
-      ? lib.normalizePhoto(row.posterUrl, photoWidth()).url
-      : (photoWanted ? lib.normalizePhoto(row.photo, photoWidth()).url : "");
-    const pictureNote = !posterWanted && photoWanted ? "no poster: the page should show the 2x2 picture" : "";
+    let pictureWanted = "";
+    let pictureNote = "";
+    if (posterWanted) {
+      const look = await pagePicture(row, scanState, {});
+      pictureWanted = look.url;
+      if (look.from === "poster" && look.note) pictureNote = look.note;
+      else if (look.from !== "poster") {
+        pictureNote = photoWanted
+          ? "the poster cannot be opened, so the page should show the 2x2 picture"
+          : "the poster cannot be opened, and there is no 2x2 picture to use instead";
+      }
+    } else if (photoWanted) {
+      pictureWanted = lib.normalizePhoto(row.photo, photoWidth()).url;
+      pictureNote = "no poster: the page should show the 2x2 picture";
+    }
     const wanted = {
-      picture: pictureWanted, password: lib.text(settings.MEMBERSHIP_PASSWORD),
+      /* The password the run would write, not another one: the Del-rule
+         password of this student, and the batch password only when there is no
+         number to make it from. */
+      picture: pictureWanted, password: pagePassword(row, null, settings),
       finalGrade: lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade),
       membershipNo: lib.text(row.certNumber), name: row.displayName || "",
       since: "", validUntil: ""
@@ -4698,8 +4760,10 @@ async function missingFields(body) {
     /* A page whose picture is the 2x2 while the workbook names a poster is the
        owner's "hindi naupdate ang photo": said in its own words, not as a URL
        difference nobody can read. */
-    if (base.missing.includes("picture") && posterWanted) base.pictureProblem = "the page does not show the poster of the workbook";
-    else if (base.missing.includes("picture") && !posterWanted) base.pictureProblem = "the page does not show the 2x2 picture";
+    if (base.missing.includes("picture") && posterWanted && pictureWanted && /the 2x2 picture/.test(pictureNote)) {
+      base.pictureProblem = "the page does not show the 2x2 picture the run will use: the poster link cannot be opened";
+    } else if (base.missing.includes("picture") && posterWanted) base.pictureProblem = "the page does not show the poster of the workbook";
+    else if (base.missing.includes("picture")) base.pictureProblem = "the page does not show the 2x2 picture";
     else if (pictureNote) base.pictureProblem = pictureNote;
     /* The same read answers the second half of the question: a poster that is
        on the page but that nobody else may open is a broken square, and a file
