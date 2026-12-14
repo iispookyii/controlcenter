@@ -4631,13 +4631,18 @@ async function sharePictures(body, user) {
      never counted as fine. */
   const read = await runPages(slice, async (item) => {
     const pageId = lib.text(item.pageId || item.student.pageId);
-    if (!pageId) return { item, pageId: "", picture: null };
+    /* The poster the workbook names for this student: the page is "updated"
+       when this file is the one it shows. Without this, an open picture of an
+       old poster or of the 2x2 stand-in looked exactly like a finished page. */
+    const wanted = lib.text(item.student && item.student.posterUrl);
+    const posterId = intake.driveFileId(wanted);
+    if (!pageId) return { item, pageId: "", picture: null, posterId, wanted };
     try {
       const page = item.page || await getPage(pageId);
-      return { item, pageId, page, picture: await pictureOfPage(page.content) };
+      return { item, pageId, page, picture: await pictureOfPage(page.content), posterId, wanted };
     } catch (e) {
       if (e && e.fatal) throw e;
-      return { item, pageId, error: e };
+      return { item, pageId, error: e, posterId, wanted };
     }
   });
 
@@ -4662,7 +4667,23 @@ async function sharePictures(body, user) {
        open: Drive would refuse the share for the same reason it refused the
        read, and a file that is gone cannot be made public. Said as it is. */
     if (picture.unknown) {
-      items.push(pictureLine(row, entry.pageId, { url, fileId: picture.fileId, status: "ERROR", why: picture.why }));
+      items.push(pictureLine(row, entry.pageId, { url, fileId: picture.fileId, status: "ERROR",
+        why: picture.why, needsUpdate: true }));
+      continue;
+    }
+    /* Is the picture on the page the poster this student has in the workbook?
+       A page that still shows the 2x2 stand-in, or an older poster, is not
+       updated — and opening that file to anyone would not put the right face on
+       the page. It is said plainly, and the repair for it is Delete-and-Update
+       Blogger, which rewrites the page. */
+    const showsPoster = !entry.posterId || picture.fileId === entry.posterId;
+    if (!showsPoster) {
+      items.push(pictureLine(row, entry.pageId, { url, fileId: picture.fileId,
+        pictureUrl: smallPicture(picture.url), status: "NEEDS UPDATE", shared: Boolean(picture.open),
+        needsUpdate: true,
+        why: entry.posterId
+          ? "the page does not show the poster saved in the workbook yet: press Update Blogger (Preview first) to put it there"
+          : "the workbook has no poster link for this student, so the page shows the 2x2 picture: save the poster on No poster, then Update Blogger" }));
       continue;
     }
     /* A picture anyone may already open is left alone by an apply: only the
@@ -4697,7 +4718,9 @@ async function sharePictures(body, user) {
     else if (line.status === "NOT SHARED" && line.shared) line.status = "OPEN";
   }
 
-  const broken = items.filter(i => !i.shared && i.status !== "NO PICTURE").length;
+  const broken = items.filter(i => !i.shared && i.status !== "NO PICTURE" && !i.needsUpdate).length;
+  const needsUpdate = items.filter(i => i.needsUpdate).length;
+  const updated = items.filter(i => i.status === "OPEN" || i.status === "SHARED" || (i.shared && !i.needsUpdate)).length;
   if (!dryRun) {
     await appendLog(user, "PICTURES", `${fixed} picture(s) opened to anyone with the link` +
       (broken ? `; ${broken} still closed` : ""));
@@ -4706,12 +4729,12 @@ async function sharePictures(body, user) {
     dryRun, program: lib.text(body.program), batch: lib.text(body.batch),
     total: passers.length, checked: items.length, from, nextFrom: from + slice.length,
     remaining, done: remaining === 0,
-    fixed, broken,
+    fixed, broken, needsUpdate, updated,
     open: items.filter(i => i.shared).length,
     items,
     note: dryRun
-      ? "nothing was written and no page was touched: this is who would be opened to anyone with the link"
-      : "the pictures are open; the pages were not rewritten, so open a page and press Ctrl+F5 to see it"
+      ? "nothing was written and no page was touched: this says, per student, whether the page shows the poster and who may open it"
+      : "the pictures that were closed are open; the pages were not rewritten, so open a page and press Ctrl+F5 to see it"
   };
 }
 

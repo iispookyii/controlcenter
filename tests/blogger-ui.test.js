@@ -3081,6 +3081,49 @@ test("Phase 3: the pictures a reader cannot open are read first, then opened on 
     "no page is written by the repair");
 });
 
+test("Phase 3: a page that does not show the poster yet is named as not updated, and points at Update Blogger", async () => {
+  const t = await openIntake({ reply: (p) => {
+    if (p.action !== "pictures_share") return null;
+    return {
+      ok: true, dryRun: p.apply !== true, program: "CBLP", batch: "09",
+      total: 3, checked: 3, from: 0, nextFrom: 3, remaining: 0, done: true,
+      fixed: 0, broken: 1, needsUpdate: 1, updated: 1, open: 1,
+      items: [
+        { row: 2, fullName: "ONE UPDATED", email: "one@example.com", pageId: "1", url: "https://www.acti-passers.com/p/one.html",
+          fileId: "1Poster", pictureUrl: "https://lh3.googleusercontent.com/d/1Poster=w220", status: "OPEN", shared: true, why: "" },
+        { row: 3, fullName: "TWO STALE", email: "two@example.com", pageId: "2", url: "https://www.acti-passers.com/p/two.html",
+          fileId: "1Old", pictureUrl: "https://lh3.googleusercontent.com/d/1Old=w220", status: "NEEDS UPDATE",
+          shared: true, needsUpdate: true,
+          why: "the page does not show the poster saved in the workbook yet: press Update Blogger (Preview first) to put it there" },
+        { row: 4, fullName: "THREE CLOSED", email: "three@example.com", pageId: "3", url: "https://www.acti-passers.com/p/three.html",
+          fileId: "1Shared", pictureUrl: "https://lh3.googleusercontent.com/d/1Shared=w220", status: "NOT SHARED",
+          shared: false, why: "the picture is in a Drive folder only the workshop can open" }
+      ],
+      note: "nothing was written and no page was touched"
+    };
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  t.click({ "data-act": "pictures-check" });
+  await settle();
+
+  const html = t.root.innerHTML;
+  /* The three answers are told apart, instead of "fine" and "broken". */
+  assert.match(html, /1 updated: the poster is on the page/);
+  assert.match(html, /1 not updated yet/);
+  assert.match(html, /Not updated yet — the page does not show the poster of the workbook/);
+  assert.match(html, /The repair is <strong>Update Blogger<\/strong>/);
+  assert.match(html, /does not show the poster saved in the workbook yet/);
+  /* The notice says the same three things in one sentence, and names the press
+     that fixes each. */
+  assert.match(html, /1 page\(s\) show the poster of the workbook and anyone may open it/);
+  assert.match(html, /1 page\(s\) do not show the poster yet: press Update Blogger/);
+  assert.match(html, /1 page\(s\) show the poster, but a reader cannot open it/);
+  /* Opening the stale one would not help: the apply is offered only for the
+     closed picture, so the count it names is 1 and not 2. */
+  assert.match(html, /Open 1 picture\(s\) to anyone with the link/);
+});
+
 test("Results: a zero save on an empty cohort says why, and offers the press that adds them", async () => {
   /* The owner's screen: 237 in the file, 0 written. The reason is the empty
      cohort, and the way out is one press, not a hunt through Phase 1. */

@@ -2436,18 +2436,20 @@ var ACTIBlogger = (function (global) {
     var r = state.pictures;
     var head = '<div class="card"><div class="card-header"><h3>Pictures a reader cannot open</h3>' +
       '<div class="card-actions">' +
-      '<button class="btn-sm teal" data-act="pictures-check"' + disabled() + '>Check the pictures</button>' +
+      '<button class="btn-sm teal" data-act="pictures-check"' + disabled() + '>Check the pictures of this batch</button>' +
       (r && r.dryRun && r.broken
         ? '<button class="btn-sm" data-act="pictures-apply"' + disabled() + '>Open ' + r.broken + ' picture(s) to anyone with the link</button>'
         : "") +
       '</div></div><div class="card-body">' +
-      '<p class="hint">A page shows its picture only when anybody may open the file. ' +
-      "<strong>Check the pictures</strong> reads the page of every passer of this batch, asks Drive who may open the picture it shows, and writes nothing. " +
-      "The press that follows adds “anyone with the link” to the files that need it — the page is left exactly as it is.</p>";
+      '<p class="hint">A page is only right when it shows <strong>the poster the workbook names</strong> and <strong>anybody may open that file</strong>. ' +
+      "<strong>Check the pictures</strong> reads the page of every passer of this batch and says, student by student, which of the two is missing. It writes nothing. " +
+      "The press that follows adds “anyone with the link” to the pictures a reader cannot open — the page is left exactly as it is. " +
+      "A page that does not show the poster yet is not opened; it is rewritten by <strong>Update Blogger</strong>, and it is said so.</p>";
     if (!r) return head + "</div></div>";
     var items = r.items || [];
-    var bad = items.filter(function (x) { return !x.shared && x.status !== "NO PICTURE"; });
-    var ok = items.filter(function (x) { return x.shared; });
+    var stale = items.filter(function (x) { return x.needsUpdate; });
+    var bad = items.filter(function (x) { return !x.needsUpdate && !x.shared && x.status !== "NO PICTURE"; });
+    var ok = items.filter(function (x) { return !x.needsUpdate && x.shared; });
     var pages = items.filter(function (x) { return x.status === "NO PICTURE"; });
     var row = function (x) {
       return "<tr><td>" + (x.pictureUrl ? zoomFace(x.pictureUrl, x.fullName || "Student picture") : "") +
@@ -2463,14 +2465,22 @@ var ACTIBlogger = (function (global) {
       '<div class="bl-kv">' +
       '<span class="badge badge-info">' + (r.checked || 0) + " page(s) read" +
         (r.total > r.checked ? " of " + r.total : "") + "</span>" +
-      '<span class="badge badge-success">' + (r.open || 0) + " can be opened by anyone</span>" +
+      '<span class="badge badge-success">' + ((r.updated == null ? r.open : r.updated) || 0) + " updated: the poster is on the page</span>" +
+      ((r.needsUpdate || 0)
+        ? '<span class="badge badge-warning">' + r.needsUpdate + " not updated yet</span>"
+        : "") +
       (r.dryRun
         ? '<span class="badge badge-warning">' + (r.broken || 0) + " need opening</span>"
         : '<span class="badge badge-success">' + (r.fixed || 0) + " opened now</span>" +
           (r.broken ? '<span class="badge badge-error">' + r.broken + " still closed</span>" : "")) +
       "</div>" +
       '<p class="hint">' + esc(r.note || "") + "</p>" +
-      (bad.length ? '<div class="bl-subhead"><h4>' + (r.dryRun ? "A reader gets a broken picture (" + bad.length + ")" : "Still closed (" + bad.length + ")") + "</h4></div>" + table(bad) : "") +
+      (stale.length
+        ? '<div class="bl-subhead"><h4>Not updated yet — the page does not show the poster of the workbook (' + stale.length + ")</h4></div>" +
+          '<p class="hint">These say READY in the workbook and still show another picture: the poster link was saved after the page was last written, or the page still has the 2×2. ' +
+          "The repair is <strong>Update Blogger</strong> (Preview first) for this batch; opening a file does not put a face on a page.</p>" + table(stale)
+        : "") +
+      (bad.length ? '<div class="bl-subhead"><h4>' + (r.dryRun ? "The poster is on the page, but a reader gets a broken picture (" + bad.length + ")" : "Still closed (" + bad.length + ")") + "</h4></div>" + table(bad) : "") +
       (ok.length ? '<details class="bl-help"><summary>Already open (' + ok.length + ")</summary><div class=\"bl-help-body\">" + table(ok) + "</div></details>" : "") +
       (pages.length ? '<details class="bl-help"><summary>No picture of its own (' + pages.length + ")</summary><div class=\"bl-help-body\">" + table(pages) + "</div></details>" : "") +
       "</div></div>";
@@ -3065,7 +3075,7 @@ var ACTIBlogger = (function (global) {
        the pages are read a group at a time and the answer is joined here. */
     "pictures-run": function (apply) {
       var all = [];
-      var totals = { total: 0, checked: 0, open: 0, fixed: 0, broken: 0 };
+      var totals = { total: 0, checked: 0, open: 0, fixed: 0, broken: 0, needsUpdate: 0, updated: 0 };
       var cursor = 0;
       var step = function () {
         var payload = { action: "pictures_share", program: state.viewProgram, batch: state.viewBatch, from: cursor };
@@ -3079,10 +3089,13 @@ var ACTIBlogger = (function (global) {
           totals.open += res.open || 0;
           totals.fixed += res.fixed || 0;
           totals.broken += res.broken || 0;
+          totals.needsUpdate += res.needsUpdate || 0;
+          totals.updated += res.updated || 0;
           state.pictures = {
             dryRun: res.dryRun, program: res.program, batch: res.batch,
             total: totals.total, checked: totals.checked, open: totals.open,
             fixed: totals.fixed, broken: totals.broken,
+            needsUpdate: totals.needsUpdate, updated: totals.updated,
             remaining: res.remaining, done: res.done, items: all, note: res.note
           };
           paint();
@@ -3100,10 +3113,12 @@ var ACTIBlogger = (function (global) {
     "pictures-check": function () {
       return ACTIONS["pictures-run"](false).then(function (r) {
         if (!r) return null;
+        var said = [];
+        if (r.updated) said.push(r.updated + " page(s) show the poster of the workbook and anyone may open it.");
+        if (r.needsUpdate) said.push(r.needsUpdate + " page(s) do not show the poster yet: press Update Blogger (Preview first) to put it there.");
+        if (r.broken) said.push(r.broken + " page(s) show the poster, but a reader cannot open it: press \u201cOpen " + r.broken + " picture(s) to anyone with the link\u201d; no page is rewritten.");
         state.notice = {
-          text: r.broken
-            ? r.broken + " page(s)" + (r.batch ? " of " + r.batch : "") + " show a picture a reader cannot open. Press \u201cOpen " + r.broken + " picture(s) to anyone with the link\u201d; no page is rewritten."
-            : "Every picture of " + (r.checked || 0) + " page(s) can be opened by anyone with the link.",
+          text: said.length ? said.join(" ") : "Every page of this batch shows the poster of the workbook, open to anyone with the link.",
           error: false
         };
         paint();

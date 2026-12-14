@@ -4712,13 +4712,54 @@ test("phase 3: the same file is never opened twice, and a repeated press is harm
   const sharedOnce = poster.permissions.length;
   const second = await post(m, { action: "pictures_share", apply: true });
   assert.equal(poster.permissions.length, sharedOnce, "the second press adds nothing to a file that is already open");
+  /* The page this test fixed is the page of the student with a poster, and
+     the second read says so: the poster is on the page and anyone may open it. */
+  const fixedPage = second.json.items.find(i => i.fileId === poster.id);
+  assert.ok(fixedPage, JSON.stringify(second.json.items.map(i => [i.email, i.status])));
+  assert.equal(fixedPage.status, "OPEN");
   assert.ok(second.json.fixed <= first.json.fixed);
-  assert.equal(second.json.broken, second.json.items.filter(i => !i.shared && i.status !== "NO PICTURE").length);
+  assert.equal(second.json.broken, second.json.items.filter(i => !i.shared && i.status !== "NO PICTURE" && !i.needsUpdate).length);
   /* The page whose picture file no longer exists is reported with the reason
      Drive gave, and is never attempted again. */
   const gone = second.json.items.find(i => i.status === "ERROR");
   assert.ok(gone, JSON.stringify(second.json.items.map(i => [i.email, i.status])));
   assert.match(gone.why, /not found/i);
+});
+
+test("phase 3: a page that does not show the poster yet is named as not updated, and is never opened", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nnobody@gmail.com,70\r\n")
+  });
+  /* The page was written before this poster was saved: it still shows the old
+     picture, and the workbook now names a different file. */
+  await post(m, { action: "blogger_run", confirm: true });
+  const details = await post(m, { action: "blogger_details" });
+  const castro = (details.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  const pageId = String(castro.pageId);
+  /* The older poster is still on Drive, and it is even public: what makes the
+     page wrong is that it is not the poster the workbook names now. */
+  const oldId = "1OldPosterXXXXXXXXXXXX";
+  driveFiles.push({ id: oldId, name: "old-poster.jpg", folder: "1Posters", mimeType: "image/jpeg",
+    permissions: [{ type: "anyone", role: "reader" }] });
+  const oldPicture = "https://lh3.googleusercontent.com/d/" + oldId;
+  blogPages.set(pageId, { ...blogPages.get(pageId), content: blogPages.get(pageId).content.replace(/https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]{10,}/, oldPicture) });
+  const before = blogPages.get(pageId).content;
+
+  const read = await post(m, { action: "pictures_share" });
+  const line = read.json.items.find(i => i.pageId === pageId);
+  assert.equal(line.status, "NEEDS UPDATE", JSON.stringify(line));
+  assert.equal(line.shared, true, "the old picture is public, and still the wrong picture");
+  assert.match(line.why, /does not show the poster saved in the workbook/);
+  assert.ok(read.json.needsUpdate >= 1);
+
+  /* Opening it would not put the right face on the page, so the apply does not
+     try: the repair for this one is Update Blogger. */
+  const applied = await post(m, { action: "pictures_share", apply: true });
+  assert.equal(applied.json.items.find(i => i.pageId === pageId).status, "NEEDS UPDATE");
+  assert.equal(blogPages.get(pageId).content, before, "the page was not rewritten by the repair");
 });
 
 test("phase 3: a page with no picture of its own is said so, not opened", async () => {
