@@ -4642,6 +4642,13 @@ async function missingFields(body) {
   const slice = all.slice(from, from + limit);
   const remaining = Math.max(0, all.length - from - slice.length);
 
+  /* What BLOG UPDATES claims about each page. A row that says UPDATED is
+     skipped by the pending run and hidden from the previews, so a page that is
+     marked done and is not right is invisible work: this is the second half of
+     the answer, and it is why the staff ask "hindi naupdate, hindi malinaw". */
+  const marks = new Map(wb.updates.rows
+    .filter(u => lib.text(u.pageId))
+    .map(u => [String(lib.text(u.pageId)), u]));
   const rows = await runPages(slice, async (row) => {
     const pageId = lib.text(row.pageId);
     const base = {
@@ -4706,6 +4713,14 @@ async function missingFields(body) {
     base.fields = fields;
     base.checked = true;
     base.status = base.missing.length ? "NOT UPDATED" : "UPDATED";
+    /* The record and the page are two different things. When the record says
+       done and the page says otherwise, that is said here, with the row of
+       BLOG UPDATES that says it, so it can be cleared. */
+    const mark = marks.get(String(pageId)) || null;
+    base.recorded = mark ? lib.text(mark.status) : "";
+    base.recordedAt = mark ? lib.text(mark.updatedAt) : "";
+    base.recordedDone = Boolean(mark) && PHASE3_DONE_STATUSES.has(base.recorded.toUpperCase());
+    base.recordedWrong = base.recordedDone && base.status === "NOT UPDATED";
     return base;
   });
 
@@ -4721,6 +4736,9 @@ async function missingFields(body) {
     /* The pictures a reader cannot open: the right picture on the page, and a
        file only the workshop may open. One read answers both questions. */
     closed: clean.filter(r => r.pictureClosed).length,
+    /* Pages the workbook calls done that are not done: the record to clear. */
+    recordedWrong: clean.filter(r => r.recordedWrong).length,
+    recordedPageIds: [...new Set(clean.filter(r => r.recordedWrong).map(r => r.pageId))],
     closedFiles: [...new Set(clean.filter(r => r.pictureClosed).map(r => r.pictureFile))],
     /* Which batch is behind: the owner runs Update Blogger a batch at a time,
        so the answer has to say which batch to run. */
@@ -4745,6 +4763,39 @@ async function missingFields(body) {
     }, {}),
     rows: rows.filter(Boolean),
     note: "nothing was written and no page was touched: this is what each page still misses"
+  };
+}
+
+/* Clearing a "done" mark the page itself contradicts.
+
+   The staff's report — "may mga hindi naupdate pero hindi malinaw" — is this:
+   BLOG UPDATES says UPDATED for a page that still misses the grade, the number
+   or the picture. A pending run skips an UPDATED row and the previews hide it,
+   so the work becomes invisible and a press of Update Blogger writes nothing.
+   The repair is not a guess: the page was read, field by field, and it says
+   what is missing. The mark is set back to "NOT RUN" — never "UPDATED" — so the
+   next Preview names the page and the next run writes it. No page is touched.
+   The mark of a page the read found right is left exactly as it is. */
+async function recordsClear(body, user) {
+  const pageIds = (Array.isArray(body.pageIds) ? body.pageIds : []).map(id => lib.text(id)).filter(Boolean);
+  if (!pageIds.length) {
+    throw lib.fail("no_pages", "No page was named: press Check first, then clear the marks it found wrong.", 400);
+  }
+  const wb = await loadWorkbook();
+  const wanted = new Set(pageIds.map(String));
+  const rows = wb.updates.rows.filter(u => wanted.has(String(lib.text(u.pageId))));
+  const raw = [];
+  for (const u of rows) {
+    raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, u.row, { status: "NOT RUN", updatedAt: "" }));
+  }
+  if (raw.length) {
+    await writeCells({ raw, typed: [] });
+    await appendLog(user, "RECORDS", `${rows.length} page(s) were marked done by the workbook and cleared to NOT RUN`);
+  }
+  return {
+    cleared: rows.length,
+    pages: rows.map(u => ({ pageId: lib.text(u.pageId), email: lib.text(u.email), was: lib.text(u.status) })),
+    note: "the rows are marked NOT RUN again, so the next Preview names them; no page was written"
   };
 }
 
@@ -5920,6 +5971,7 @@ const ACTIONS = {
   pictures_share: sharePictures,
   missing_fields: missingFields,
   pictures_open: picturesOpen,
+  records_clear: recordsClear,
   blogger_no_pages: bloggerNoPages,
   blogger_pages_view: bloggerPagesView,
   blogger_make_pages: bloggerMakePages,

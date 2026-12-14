@@ -4772,6 +4772,80 @@ test("a whole program: every page is read field by field, and the photo and the 
   assert.equal(read.json.dryRun, undefined, "the read is the only mode: there is no apply here");
 });
 
+test("a page the workbook calls UPDATED and is not: the read names it, and one press makes it visible again", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  /* The first run makes the pages; the second brings them up to date, and that
+     is the run that marks the rows UPDATED in BLOG UPDATES. */
+  await post(m, { action: "blogger_run", confirm: true });
+  await post(m, { action: "blogger_run", confirm: true });
+
+  /* The page is written, and the workbook says UPDATED. Then it goes wrong: the
+     picture on it is no longer the one the workbook names. A pending run now
+     skips the row, and the previews hide it — the staff's "hindi naupdate pero
+     hindi malinaw". */
+  const details = await post(m, { action: "blogger_details" });
+  const castro = (details.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  const pageId = String(castro.pageId);
+  /* The record is READ from the sheet here, not through the API's own reader:
+     the point of the test is what the sheet says beside what the page says. */
+  const updateRow = sheet["BLOG UPDATES"].findIndex(row => row.some(c => String(c) === pageId));
+  assert.ok(updateRow > 0, JSON.stringify(sheet["BLOG UPDATES"].map(r => r.join("|"))));
+  const statusColumn = sheet["BLOG UPDATES"][0].indexOf("STATUS");
+  sheet["BLOG UPDATES"][updateRow][statusColumn] = "UPDATED";
+  /* And the page goes wrong: the picture on it is not the one the workbook names. */
+  const page = blogPages.get(pageId);
+  blogPages.set(pageId, {
+    ...page,
+    content: page.content.replace(/https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]{10,}/,
+      "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy")
+  });
+
+  const read = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  const line = read.json.rows.find(r => r.pageId === pageId);
+  assert.ok(line, JSON.stringify(read.json.rows.map(r => [r.email, r.status])));
+  assert.equal(line.status, "NOT UPDATED");
+  /* The two answers, side by side: the page says what it misses, the workbook
+     says it was done. */
+  assert.equal(line.recorded, "UPDATED", JSON.stringify(line));
+  assert.equal(line.recordedDone, true);
+  assert.equal(line.recordedWrong, true);
+  assert.ok(read.json.recordedWrong >= 1);
+  assert.deepEqual(read.json.recordedPageIds, [pageId]);
+
+  /* Only a mark the page contradicts is offered: a page the read found right is
+     left alone, whatever its row says. */
+  assert.equal(read.json.rows.filter(r => r.recordedWrong).length, 1,
+    "only the page whose mark the page contradicts is offered");
+
+  const pageWritesBefore = puts.length;
+  const cleared = await post(m, { action: "records_clear", pageIds: [pageId] });
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.json));
+  assert.equal(cleared.json.cleared, 1);
+  assert.equal(cleared.json.pages[0].was, "UPDATED");
+  assert.match(cleared.json.note, /no page was written/);
+  /* Only the workbook changed: the page was not rewritten by a reset. */
+  assert.equal(puts.length, pageWritesBefore, "clearing a mark never writes a page");
+
+  /* The row is work again: the pending run now names it, and writes it. */
+  const again = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  const back = again.json.rows.find(r => r.pageId === pageId);
+  assert.equal(back.recordedWrong, false, "the mark is gone");
+  assert.equal(again.json.recordedWrong, 0);
+
+  const pending = await post(m, { action: "update_details", dryRun: true });
+  assert.ok(pending.json.results.some(r => String(r.pageId) === pageId),
+    "the page is named by the next run again: " + JSON.stringify(pending.json.results.map(r => r.pageId)));
+});
+
+test("clearing marks with no page named is refused, not guessed", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const res = await post(m, { action: "records_clear", pageIds: [] });
+  assert.equal(res.status, 400);
+  assert.match(String(res.json.error), /No page was named/);
+});
+
 test("a whole program: the walk covers every batch, and one press reads it all", async () => {
   const m = await withTab(undefined, PHASE3);
   await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });

@@ -2448,16 +2448,27 @@ var ACTIBlogger = (function (global) {
       (r && r.closed
         ? '<button class="btn-sm" data-act="missing-open"' + disabled() + '>Open ' + r.closed + ' picture(s) to anyone with the link</button>'
         : "") +
+      /* The record and the page can disagree. The workbook's own "UPDATED" is
+         what hides a page from the next run, so this is the press that makes
+         the work visible again — offered only when a page was read and found
+         wrong while the workbook says done. */
+      (r && r.recordedWrong
+        ? '<button class="btn-sm" data-act="missing-clear-marks"' + disabled() + '>Clear ' + r.recordedWrong + ' wrong UPDATED mark(s)</button>'
+        : "") +
       '</div></div><div class="card-body">' +
       '<p class="hint">One read of the pages, two answers. <strong>What the page says</strong>: ' +
       '<code>PHOTO</code>, <code>PASSWORD</code>, <code>FINAL GRADE</code>, <code>MEMBERSHIP NUMBER</code>, ' +
       '<code>NAME</code>, <code>SINCE</code>, <code>VALID UNTIL</code>, compared with the workbook. ' +
       '<strong>Who may open its picture</strong>: a poster that is on the page but closed to strangers is the broken square. ' +
       'Nothing is written here and no page is touched: a page that is missing something is repaired by ' +
-      '<strong>Update Blogger</strong> (Preview first) for its batch, and a picture that is only closed is opened by the press above.</p>';
+      '<strong>Update Blogger</strong> (Preview first) for its batch, and a picture that is only closed is opened by the press above. ' +
+      'A row that says <code>UPDATED</code> in the workbook while its page still misses something is a page the next run skips: ' +
+      '<strong>Clear the wrong UPDATED marks</strong> sets those rows back to <code>NOT RUN</code> so the next Preview names them. ' +
+      'Only that cell changes; no page is rewritten.</p>';
     if (!r) return head + "</div></div>";
     var rows = r.rows || [];
-    var bad = rows.filter(function (x) { return x.status === "NOT UPDATED"; });
+    var marked = rows.filter(function (x) { return x.recordedWrong; });
+    var bad = rows.filter(function (x) { return x.status === "NOT UPDATED" && !x.recordedWrong; });
     var noPage = rows.filter(function (x) { return x.status === "NO PAGE"; });
     var bad_ = rows.filter(function (x) { return x.status === "UNREADABLE"; });
     var closed = rows.filter(function (x) { return x.pictureClosed; });
@@ -2477,6 +2488,9 @@ var ACTIBlogger = (function (global) {
         '<div class="bl-sub">' + esc(x.email || "") + " · row " + x.row + "</div>" +
         '<div class="bl-sub">' + esc(x.program || "—") + (x.batch ? " · Batch " + esc(x.batch) : "") +
         (x.url ? ' · <a class="bl-link" href="' + esc(x.url) + '" target="_blank" rel="noopener noreferrer">the page</a>' : "") +
+        /* The sheet's claim, beside the page's answer. */
+        (x.recorded ? ' · workbook says <code>' + esc(x.recorded) + "</code>" +
+          (x.recordedAt ? " since " + esc(x.recordedAt) : "") : "") +
         "</div></td><td>" + (miss || '<span class="bl-muted">—</span>') +
         (note ? '<div class="bl-sub">' + esc(note) + "</div>" : "") + "</td></tr>";
     };
@@ -2505,6 +2519,12 @@ var ACTIBlogger = (function (global) {
               (g.closed ? '<div class="bl-sub">' + g.closed + " picture(s) closed to readers</div>" : "") + "</td></tr>";
           }).join("") + "</tbody></table></div>" +
           '<p class="hint">Run <strong>Update Blogger</strong> (Preview first) with the program and batch above in the fields on the screen; the pages of a batch are written together.</p>'
+        : "") +
+      (marked.length
+        ? '<div class="bl-subhead"><h4>Marked UPDATED in the workbook, but the page is not (' + marked.length + ")</h4></div>" +
+          '<p class="hint">A pending run skips these rows, and the previews hide them: that is why "may hindi naupdate" and nothing happens. ' +
+          'Clear their marks above, then Preview and Update Blogger for the batch.</p>' +
+          table(marked)
         : "") +
       (bad.length ? '<div class="bl-subhead"><h4>Not updated (' + bad.length + ")</h4></div>" + table(bad) : "") +
       (closed.length
@@ -3121,6 +3141,9 @@ var ACTIBlogger = (function (global) {
       var byField = {};
       var byBatch = {};
       var closedFiles = [];
+      /* The pages the workbook calls done and are not: their records have to
+         travel with the answer, because the press that clears them names them. */
+      var recordedPageIds = [];
       var cursor = 0;
       var step = function () {
         var payload = { action: "missing_fields", program: state.viewProgram, from: cursor };
@@ -3140,6 +3163,9 @@ var ACTIBlogger = (function (global) {
           });
           (res.closedFiles || []).forEach(function (id) {
             if (id && closedFiles.indexOf(id) < 0) closedFiles.push(id);
+          });
+          (res.recordedPageIds || []).forEach(function (id) {
+            if (id && recordedPageIds.indexOf(id) < 0) recordedPageIds.push(id);
           });
           (res.byBatch || []).forEach(function (g) {
             var key = (g.program || "") + "|" + (g.batch || "");
@@ -3162,6 +3188,8 @@ var ACTIBlogger = (function (global) {
             closed: (state.missing && state.missing.closed ? 0 : 0) +
               rows.filter(function (x) { return x.pictureClosed; }).length,
             closedFiles: closedFiles,
+            recordedPageIds: recordedPageIds,
+            recordedWrong: recordedPageIds.length,
             rows: rows,
             remaining: res.remaining, done: res.done, note: res.note
           };
@@ -3219,6 +3247,30 @@ var ACTIBlogger = (function (global) {
     /* The second half of the same read: the pictures on the pages are the
        right ones and only the file is closed, so nothing is rewritten — each
        file is opened to anyone with the link. */
+    /* The sheet's "UPDATED" is what makes a page invisible to the next run.
+       The pages were already read and each one said what it is missing, so
+       this press does not guess: it names those pages, and only their rows. */
+    "missing-clear-marks": function () {
+      var r = state.missing || {};
+      var ids = (r.recordedPageIds || []).slice();
+      if (!ids.length) return null;
+      if (!ask("Clear the UPDATED mark of " + ids.length + " page(s) whose page still misses something? " +
+        "The rows are set back to NOT RUN so the next Preview names them; no page is rewritten.")) return null;
+      return call({ action: "records_clear", pageIds: ids }, { quiet: true }).then(function (res) {
+        if (!res) return null;
+        state.notice = {
+          text: res.cleared + " row(s) are marked NOT RUN again" +
+            (ids.length > res.cleared ? " (" + (ids.length - res.cleared) + " had no row in the workbook)" : "") +
+            ". Press Preview, then Update Blogger, for this batch — their pages will be written.",
+          error: res.cleared ? false : true
+        };
+        /* The answer on the screen is now older than the workbook: the read is
+           repeated by the staff, not guessed here. */
+        state.missing = null;
+        paint();
+        return res;
+      });
+    },
     "missing-open": function () {
       var r = state.missing || {};
       var files = (r.closedFiles || []).slice();

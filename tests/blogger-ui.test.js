@@ -3069,6 +3069,59 @@ test("No poster: a saved line says Updated and its button cannot be pressed twic
 });
 
 
+test("Phase 3: a page the workbook calls done and is not is named, and one press clears only its mark", async () => {
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "missing_fields") {
+      return { ok: true, program: "CBLP", batch: "10", total: 2, checked: 2, from: 0, nextFrom: 2, remaining: 0, done: true,
+        updated: 1, notUpdated: 1, noPage: 0, unreadable: 0, closed: 0, closedFiles: [], recordedWrong: 1, recordedPageIds: ["700"],
+        byField: { picture: { label: "PHOTO", count: 1 } },
+        byBatch: [{ program: "CBLP", batch: "10", pages: 2, updated: 1, notUpdated: 1, missingLabels: ["PHOTO"] }],
+        rows: [
+          { row: 2, fullName: "ESTERNON, JUAN", email: "esternon@example.com", program: "CBLP", batch: "10",
+            pageId: "700", url: "https://www.acti-passers.com/p/esternon.html", status: "NOT UPDATED",
+            recorded: "UPDATED", recordedAt: "Dec 1, 2026 9:00 AM", recordedDone: true, recordedWrong: true,
+            missing: ["picture"], pictureClosed: false, fields: [] },
+          { row: 3, fullName: "GUILING, ANA", email: "guiling@example.com", program: "CBLP", batch: "10",
+            pageId: "701", url: "https://www.acti-passers.com/p/guiling.html", status: "UPDATED",
+            recorded: "UPDATED", recordedAt: "Dec 1, 2026 9:00 AM", recordedDone: true, recordedWrong: false,
+            missing: [], pictureClosed: false, fields: [] }
+        ],
+        note: "nothing was written and no page was touched" };
+    }
+    if (p.action === "records_clear") {
+      return { ok: true, cleared: (p.pageIds || []).length, pages: [{ pageId: "700", email: "esternon@example.com", was: "UPDATED" }],
+        note: "the rows are marked NOT RUN again, so the next Preview names them; no page was written" };
+    }
+    return null;
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  t.state.viewProgram = "CBLP";
+  t.state.viewBatch = "10";
+  await phase3Step(t, 3);
+
+  t.click({ "data-act": "missing-check" });
+  await settle();
+  let html = t.root.innerHTML;
+  /* The reason the staff's question exists: the sheet hides the page. */
+  assert.match(html, /Marked UPDATED in the workbook, but the page is not \(1\)/);
+  assert.match(html, /ESTERNON, JUAN/);
+  assert.match(html, /workbook says <code>UPDATED<\/code> since Dec 1, 2026 9:00 AM/);
+  assert.match(html, /Clear 1 wrong UPDATED mark\(s\)/);
+  /* The page that is right is not in that list. */
+  const markedBlock = html.split("Marked UPDATED in the workbook, but the page is not")[1] || "";
+  assert.doesNotMatch(markedBlock.split("Not updated")[0], /GUILING, ANA/);
+
+  t.click({ "data-act": "missing-clear-marks" });
+  await settle();
+  assert.deepEqual(t.calls.filter(c => c.action === "records_clear").map(c => c.pageIds), [["700"]],
+    "only the page whose mark the page contradicts is cleared");
+  assert.match(t.state.notice.text, /row\(s\) are marked NOT RUN again/);
+  assert.match(t.state.notice.text, /Press Preview, then Update Blogger/);
+  assert.match(t.confirms[t.confirms.length - 1], /no page is rewritten/);
+  assert.equal(t.state.missing, null, "the answer on the screen is older than the workbook, so it is not kept");
+});
+
 test("Phase 3: one read answers both questions, and the closed pictures are opened on a press without rewriting a page", async () => {
   /* Two groups of one page each, the way a batch of three hundred answers:
      the card asks for the second group by itself. */
