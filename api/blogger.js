@@ -1636,7 +1636,7 @@ async function beginRunHistory(kind, body, before, user) {
   };
   try {
     await store.create(RUN_HISTORY, record);
-    if (kind === "failed page deletion") {
+    if (kind === "failed page deletion" || kind === "interrupted page review") {
       const saved = await store.get(RUN_HISTORY, record.id);
       if (!saved || saved.state !== record.state || saved.kind !== kind) throw new Error("history read-back failed");
     }
@@ -1647,7 +1647,7 @@ async function finishRunHistory(id, outcome) {
   try {
     const saved = await store.update(RUN_HISTORY, id, { state: "finished", finishedAt: new Date().toISOString(), outcome });
     if (!saved) throw new Error("missing history record");
-    if (saved.kind === "failed page deletion") {
+    if (saved.kind === "failed page deletion" || saved.kind === "interrupted page review") {
       const verified = await store.get(RUN_HISTORY, id);
       if (!verified || verified.state !== "finished" || !require("node:util").isDeepStrictEqual(verified.outcome, outcome)) {
         throw new Error("history outcome read-back failed");
@@ -4814,7 +4814,7 @@ async function pageLinkPlan(body, options = {}) {
 
 /* Read-only investigation of an interrupted update. A match is evidence of
    the current page, not proof of which request wrote it; REVIEW stays set. */
-async function interruptedPageInspect(body) {
+async function interruptedPagePlan(body) {
   const plan = await pageLinkPlan(body, { interrupted: true });
   const [wb, view] = await Promise.all([loadWorkbook(), emailView()]);
   const row = plan.row;
@@ -4836,10 +4836,77 @@ async function interruptedPageInspect(body) {
     poster: !posterId || !poster || poster.from !== "poster" || poster.note ? "unavailable" :
       (posterId === intake.driveFileId(fields.photo) ? "match" : "different")
   };
-  return { scope: { program: lib.text(body.program), batch: lib.text(body.batch) }, student: studentBase(row),
+  const eligible = /^REVIEW - Blogger update in progress$/i.test(lib.text(row.pageStatus)) &&
+    !phase3PrivacyHold(row) && /^(LIVE|DRAFT)$/i.test(lib.text(plan.page.status)) &&
+    Object.values(checks).every(v => v === "match");
+  const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ link: plan.fingerprint, checks,
+    marker: row.pageStatus, savedPageId: row.pageId, savedUrl: row.liveUrl, grade: row.grade,
+    posterUrl: row.posterUrl, consent: row.consent, privacyHold: Boolean(phase3PrivacyHold(row)),
+    since: dates.since, until: dates.until })).digest("hex");
+  return { plan, preview: { scope: { program: lib.text(body.program), batch: lib.text(body.batch) }, student: studentBase(row),
     page: { id: plan.page.id, title: plan.page.title, url: plan.page.url, status: plan.page.status }, checks,
-    allCheckedFieldsMatch: Object.values(checks).every(v => v === "match"), reviewCleared: false,
-    note: "Read-only inspection of the current authenticated page. The REVIEW marker and historical outcome remain unchanged; this cannot prove which request wrote the page." };
+    allCheckedFieldsMatch: Object.values(checks).every(v => v === "match"), eligibleForResolution: eligible,
+    fingerprint: eligible ? fingerprint : "", reviewCleared: false,
+    note: "Read-only inspection of the current authenticated page. The REVIEW marker and historical outcome remain unchanged; this cannot prove which request wrote the page." } };
+}
+
+async function interruptedPageInspect(body) {
+  return (await interruptedPagePlan(body)).preview;
+}
+
+async function interruptedPageResolve(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail("preview_required", "Inspect and confirm the current page before resolving REVIEW.", 400);
+  const { plan, preview } = await interruptedPagePlan(body);
+  if (!preview.eligibleForResolution || body.fingerprint !== preview.fingerprint) {
+    throw lib.fail("review_not_resolvable", "The page, student or checks changed or are incomplete. Inspect again; REVIEW was not cleared.", 409);
+  }
+  const historyId = await beginRunHistory("interrupted page review", body, {
+    student: studentBase(plan.row), pageId: String(plan.page.id), title: plan.page.title, url: plan.page.url,
+    checks: preview.checks, previousMarker: plan.row.pageStatus
+  }, user);
+  try {
+    const recorded = await store.get(RUN_HISTORY, historyId);
+    if (!recorded || recorded.kind !== "interrupted page review" || !recorded.before || recorded.before.pageId !== String(plan.page.id)) {
+      throw new Error("review intent could not be verified");
+    }
+  } catch (_) { throw lib.fail("history_unavailable", "The review intent could not be verified; REVIEW was not cleared.", 503); }
+  const latest = await interruptedPagePlan(body);
+  if (!latest.preview.eligibleForResolution || latest.preview.fingerprint !== body.fingerprint) {
+    await finishRunHistory(historyId, { status: "skipped", reason: "Page or student changed after inspection" });
+    throw lib.fail("review_not_resolvable", "The page or student changed; REVIEW was not cleared.", 409);
+  }
+  const p = latest.plan, status = pageStatusLabel(p.page.status);
+  try {
+    await writeCells({ raw: intakeCells(p.tab.columns, p.row.row, { pageId: String(p.page.id), titleName: p.page.title,
+      pageStatus: status, liveUrl: p.page.url }), typed: [] });
+    const saved = (await readIntakeTab()).rows.find(r => r.row === p.row.row);
+    if (!saved || String(saved.pageId) !== String(p.page.id) || lib.text(saved.liveUrl) !== lib.text(p.page.url) ||
+        lib.text(saved.pageStatus) !== status || lib.text(saved.titleName) !== lib.text(p.page.title) ||
+        lib.normEmail(saved.sourceEmail) !== lib.normEmail(p.row.sourceEmail) || lib.normProgram(saved.program) !== lib.normProgram(p.row.program) ||
+        !lib.sameBatch(saved.batch, p.row.batch)) throw new Error("Review resolution could not be verified on read-back");
+    const current = await getPage(p.page.id);
+    if (String(current.id || "") !== String(p.page.id) || current.title !== p.page.title || current.url !== p.page.url ||
+        current.status !== p.page.status || current.content !== p.page.content) {
+      throw new Error("Page changed during resolution; the REVIEW hold requires reconciliation");
+    }
+  } catch (e) {
+    // If the roster write or Blogger read-back failed, try to re-establish the
+    // hold only if the row still identifies this student and page. Never
+    // assume that the compensating write succeeded.
+    try {
+      const saved = (await readIntakeTab()).rows.find(r => r.row === p.row.row);
+      if (saved && String(saved.pageId) === String(p.page.id) && lib.normEmail(saved.sourceEmail) === lib.normEmail(p.row.sourceEmail) &&
+          lib.normProgram(saved.program) === lib.normProgram(p.row.program) && lib.sameBatch(saved.batch, p.row.batch)) {
+        await writeCells({ raw: intakeCells(p.tab.columns, p.row.row, { pageStatus: "REVIEW - Blogger update in progress" }), typed: [] });
+      }
+    } catch (_) { /* manual reconciliation required */ }
+    await finishRunHistory(historyId, { status: "uncertain", reason: shortSaid(e), pageId: String(p.page.id) });
+    throw lib.fail("review_resolution_uncertain", "The review resolution may have been saved. Check the workbook before retrying.", 503);
+  }
+  await finishRunHistory(historyId, { status: "resolved", pageId: String(p.page.id), qrChanged: false,
+    priorRequestOutcome: "unknown" });
+  return { resolved: true, student: studentBase(p.row), page: preview.page, qrChanged: false,
+    note: "Current page was verified and the roster REVIEW marker was cleared. The interrupted request's historical outcome remains unknown." };
 }
 
 async function pageLinkPreview(body) {
@@ -6645,7 +6712,7 @@ async function runRosterWriter(run, body, user) {
 // updates/deletions as well as direct Blogger writes. Manual Sheets/Blogger
 // edits and other external clients cannot participate in this lease.
 const PAGE_WRITE_ACTIONS = new Set([
-  "update_details", "set_password", "update_dates", "apply_photos", "blogger_make_pages", "page_restore", "page_link_confirm", "failed_page_delete",
+  "update_details", "set_password", "update_dates", "apply_photos", "blogger_make_pages", "page_restore", "page_link_confirm", "interrupted_page_resolve", "failed_page_delete",
   "intake_save", "intake_update", "intake_delete", "intake_clear", "results_save", "results_clear", "results_link_save",
   "batch_generate", "batch_posters", "posters_save", "posters_link", "posters_done", "poster_decide",
   "save_dates", "generate_passwords", "sync_pages", "records_clear", "pictures_share", "pictures_open", "email_setup", "email_program_save"
@@ -6700,6 +6767,7 @@ const ACTIONS = {
   page_link_preview: pageLinkPreview,
   page_link_confirm: pageLinkConfirm,
   interrupted_page_inspect: interruptedPageInspect,
+  interrupted_page_resolve: interruptedPageResolve,
   failed_pages_review: failedPagesReview,
   failed_page_delete: failedPageDelete,
   blogger_preview: bloggerPreview,

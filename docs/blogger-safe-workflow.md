@@ -34,11 +34,14 @@ uncertain leaves the row in **REVIEW** and is not automatically retried. In
 Review and Fix, select an interrupted row and inspect its authenticated Blogger
 page using its URL. The read-only check requires a unique matching student,
 program and certificate; it compares current fields without showing the password.
-A match does not prove which request changed the page, and the check does not
-clear REVIEW or finish the historical run. Investigate any differences and
-resolve the uncertain outcome before clearing PAGE STATUS manually. A read-back
-error can mean the page was changed even though the operation reports an error.
-Do not blindly repeat it.
+A match does not prove which request changed the page, and inspection does not
+clear REVIEW or finish the historical run. For an interrupted Blogger update
+only, when all required checks match, staff may explicitly confirm clearing
+REVIEW. The app rechecks the page and identity under the shared lock, records
+the decision and verifies the roster and page again; QR and the historical run
+are not changed. If a check differs, keep REVIEW and investigate. A read-back
+error may leave the outcome uncertain: check the workbook and Blogger before
+retrying. External edits are not fenced by the app's lease.
 
 ## Before CBLP Batch 10
 

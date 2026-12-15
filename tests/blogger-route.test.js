@@ -5981,10 +5981,81 @@ test('interrupted page inspection is read-only, requires unique identity and nev
   assert.equal(out.json.checks.certificate, 'match');
   assert.equal(out.json.checks.grade, 'different');
   assert.equal(out.json.allCheckedFieldsMatch, false);
+  assert.equal(out.json.eligibleForResolution, false);
+  const blocked = await post(m, {...req, action:'interrupted_page_resolve', fingerprint:'forged', confirm:true});
+  assert.equal(blocked.json.code, 'review_not_resolvable');
   assert.equal(row[h.indexOf('PAGE STATUS')], 'REVIEW - Blogger update in progress');
   assert.deepEqual(page, before);
   row[h.indexOf('PAGE ID')] = 'another-page-id';
   assert.equal((await post(m, req)).json.code, 'page_link_conflict');
   row[h.indexOf('PAGE STATUS')] = 'Published';
   assert.equal((await post(m, req)).json.code, 'review_status_required');
+});
+
+test('interrupted review resolution requires current verified fields and confirmation, preserving QR and original history', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2, posterUrl:POSTER}]});
+  const scope = {program:'NCB', batch:'153', rows:[2]};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  const item = preview.json.items[0];
+  const update = await post(m, {action:'blogger_run', ...scope, approved:{[item.row]:item.previewFingerprint}, confirm:true});
+  assert.equal(update.json.summary.updated, 1);
+  const h = sheet[TAB][0], row = sheet[TAB][1];
+  const page = blogPages.get(String(row[h.indexOf('PAGE ID')]));
+  row[h.indexOf('PAGE STATUS')] = 'REVIEW - Blogger update in progress';
+  const qr = ['QR LINK','QR FILE ID','QR STATUS','QR PAGE URL'].map(x => row[h.indexOf(x)]);
+  const req = {program:'NCB', batch:'153', row:2, url:page.url};
+  const first = await post(m, {action:'interrupted_page_inspect', ...req});
+  assert.equal(first.json.eligibleForResolution, true, JSON.stringify(first.json));
+  assert.ok(first.json.fingerprint);
+  assert.equal((await post(m, {action:'interrupted_page_resolve', ...req, fingerprint:first.json.fingerprint})).json.code, 'preview_required');
+  page.content += ' ';
+  const stale = await post(m, {action:'interrupted_page_resolve', ...req, fingerprint:first.json.fingerprint, confirm:true});
+  assert.equal(stale.json.code, 'review_not_resolvable');
+  assert.match(row[h.indexOf('PAGE STATUS')], /^REVIEW/);
+  const next = await post(m, {action:'interrupted_page_inspect', ...req});
+  const res = await post(m, {action:'interrupted_page_resolve', ...req, fingerprint:next.json.fingerprint, confirm:true});
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.resolved, true);
+  assert.match(res.json.note, /historical outcome remains unknown/);
+  assert.equal(row[h.indexOf('PAGE STATUS')], 'Draft');
+  assert.deepEqual(['QR LINK','QR FILE ID','QR STATUS','QR PAGE URL'].map(x => row[h.indexOf(x)]), qr);
+  assert.ok((await m.store.list('blogger_run_history')).some(x => x.kind === 'interrupted page review' && x.outcome.status === 'resolved' && x.outcome.priorRequestOutcome === 'unknown'));
+});
+
+test('interrupted resolution restores REVIEW when the page changes during roster write', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2, posterUrl:POSTER}]});
+  const scope = {program:'NCB', batch:'153', rows:[2]};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  const item = preview.json.items[0];
+  await post(m, {action:'blogger_run', ...scope, approved:{[item.row]:item.previewFingerprint}, confirm:true});
+  const h = sheet[TAB][0], row = sheet[TAB][1];
+  row[h.indexOf('PAGE STATUS')] = 'REVIEW - Blogger update in progress';
+  const page = blogPages.get(String(row[h.indexOf('PAGE ID')]));
+  const req = {program:'NCB', batch:'153', row:2, url:page.url};
+  const inspected = await post(m, {action:'interrupted_page_inspect', ...req});
+  assert.equal(inspected.json.eligibleForResolution, true);
+  const normal = respond;
+  let changed = false;
+  respond = (request, entry) => {
+    const out = normal(request, entry);
+    if (!changed && entry.url.includes('values:batchUpdate') && JSON.stringify(entry.json).includes('"Draft"')) {
+      changed = true;
+      page.content += ' external edit';
+    }
+    return out;
+  };
+  try {
+    const res = await post(m, {action:'interrupted_page_resolve', ...req, fingerprint:inspected.json.fingerprint, confirm:true});
+    assert.equal(res.json.code, 'review_resolution_uncertain', JSON.stringify(res.json));
+    assert.equal(changed, true);
+    assert.match(row[h.indexOf('PAGE STATUS')], /^REVIEW/);
+    const log = await m.store.list('blogger_run_history');
+    assert.ok(log.some(x => x.kind === 'interrupted page review' && x.outcome.status === 'uncertain'));
+  } finally { respond = normal; }
 });

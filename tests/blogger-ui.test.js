@@ -3777,3 +3777,29 @@ test('interrupted inspection is scoped and read-only, and warns REVIEW stays set
   assert.match(t.root.innerHTML, /REVIEW remains unchanged/);
   assert.equal(t.calls.filter(x => x.action === 'page_link_confirm' || x.action === 'blogger_run').length, 0);
 });
+
+test('interrupted review resolution requires eligible inspection and explicit confirmation', async () => {
+  const scope = {program:'NCB', batch:'153'}, url = 'https://example.com/student';
+  const t = await openIntake({reply:p => p.action === 'interrupted_page_inspect'
+    ? {scope, student:{row:2, fullName:'Test Student'}, page:{title:'Test Student, NCB', url}, checks:{grade:'match'}, eligibleForResolution:true, fingerprint:'preview-123', note:'Review unchanged'}
+    : p.action === 'interrupted_page_resolve' ? {resolved:true} : {ok:true}});
+  await phase(t, 3.5);
+  t.state.blogger = {dryRun:true, scope, items:[{row:2, fullName:'Test Student', action:'skip', issues:['interrupted'], notes:[]}]};
+  t.state.bloggerPreviewStale = false;
+  t.click({'data-act':'review-pane','data-pane':'interrupted'});
+  t.click({'data-act':'interrupted-select','data-row':'2'});
+  t.state.interruptedUrl = url;
+  t.click({'data-act':'interrupted-resolve'});
+  assert.equal(t.calls.filter(x => x.action === 'interrupted_page_resolve').length, 0);
+  t.click({'data-act':'interrupted-inspect'});
+  await settle();
+  assert.match(t.root.innerHTML, /Confirm verified page and clear REVIEW/);
+  t.click({'data-act':'interrupted-resolve'});
+  await settle();
+  const sent = t.calls.filter(x => x.action === 'interrupted_page_resolve');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].fingerprint, 'preview-123');
+  assert.equal(sent[0].confirm, true);
+  assert.match(t.confirms.at(-1), /does not prove the earlier request completed/);
+  assert.equal(t.state.bloggerPreviewStale, true);
+});

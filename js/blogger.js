@@ -2801,12 +2801,16 @@ var ACTIBlogger = (function (global) {
     return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Started / scope</th><th>Before</th><th>Outcome</th><th>Exceptions to review</th></tr></thead><tbody>' +
       history.map(function (r) {
         var b = r.before || {}, o = r.outcome || {}, c = b.counts || {};
-        var before = r.kind === 'failed page deletion'
+        var before = r.kind === 'interrupted page review'
+          ? ((b.student && (b.student.fullName || b.student.email)) || 'Student') + ' · ' + (b.title || '')
+          : r.kind === 'failed page deletion'
           ? ((b.student && b.student.name) || 'Student') + ' · ' + (b.result || '') + ' · ' + (b.title || '')
           : r.kind === 'result email chunk'
             ? 'Ready ' + (b.ready || 0) + ' · held ' + (b.held || 0) + ' · blocked ' + (b.blocked || 0) + ' · selected ' + (b.selected || 0)
             : 'Ready ' + ((c.update || 0) + (c.create || 0)) + ' · skipped ' + (c.skip || 0) + ' · selected ' + (b.selected || 0);
-        var after = !r.outcome ? 'Outcome unknown: check Gmail / Blogger and workbook before retrying.' : r.kind === 'failed page deletion'
+        var after = !r.outcome ? 'Outcome unknown: check Gmail / Blogger and workbook before retrying.' : r.kind === 'interrupted page review'
+          ? (o.status || 'unknown') + (o.reason ? ' · ' + o.reason : '') + ' · earlier request outcome remains unknown'
+          : r.kind === 'failed page deletion'
           ? (o.status || 'unknown') + (o.reason ? ' · ' + o.reason : '') + (o.backupId ? ' · backup saved' : '')
           : r.kind === 'result email chunk'
             ? 'Sent ' + (o.sent || 0) + ' · failed ' + (o.failed || 0) + ' · remaining ' + (o.remaining || 0) + (o.finalStatusSaved === false ? ' · workbook status not saved: check Sent folder before retry' : '')
@@ -2896,8 +2900,9 @@ var ACTIBlogger = (function (global) {
     return '<div class="card bl-confirm"><div class="card-header"><h4>Inspect interrupted page · ' + esc(selected.fullName || selected.email) + '</h4></div><div class="card-body">' +
       '<label class="bl-field bl-field-wide"><span>Existing Blogger page URL</span><input class="bl-input" data-input="interrupted-url" value="' + esc(state.interruptedUrl) + '" placeholder="https://www.acti-passers.com/p/..."></label>' +
       '<button class="btn-sm" data-act="interrupted-inspect"' + disabled() + '>Inspect authenticated page</button>' +
-      (result ? '<p>' + esc(result.page.title) + ' · ' + link(result.page.url, 'View page') + '</p><ul>' + checks + '</ul><p>' + esc(result.note) + '</p>' : '') +
-      '<p class="hint">Read only. Matching fields do not prove the interrupted request completed. REVIEW and history are not changed; no QR is changed.</p></div></div>';
+      (result ? '<p>' + esc(result.page.title) + ' · ' + link(result.page.url, 'View page') + '</p><ul>' + checks + '</ul><p>' + esc(result.note) + '</p>' +
+        (result.eligibleForResolution && result.fingerprint ? '<button class="btn-sm teal" data-act="interrupted-resolve"' + disabled() + '>Confirm verified page and clear REVIEW</button>' : '<p>REVIEW cannot be cleared through this check while fields or identity need attention.</p>') : '') +
+      '<p class="hint">Inspection is read only. Resolution requires all checks and confirmation; it changes the roster marker only. The earlier request outcome remains unknown, and no QR is changed.</p></div></div>';
   }
 
   /* Review categories show the most recent scoped preview only. This is not
@@ -3182,6 +3187,20 @@ var ACTIBlogger = (function (global) {
       state.interruptedInspection = null;
       return call({ action: "interrupted_page_inspect", program: scope.program, batch: scope.batch, row: state.interruptedRow, url: state.interruptedUrl.trim() },
         { into: "interruptedInspection", toast: "Page inspected. REVIEW and history were not changed." });
+    },
+    "interrupted-resolve": function () {
+      var preview = state.blogger, scope = preview && preview.scope, verified = state.interruptedInspection;
+      if (!preview || state.bloggerPreviewStale || !scope || !verified || !verified.eligibleForResolution || !verified.fingerprint ||
+          !verified.student || Number(verified.student.row) !== Number(state.interruptedRow) || !verified.page ||
+          verified.page.url !== state.interruptedUrl.trim() || !verified.scope || verified.scope.program !== scope.program || verified.scope.batch !== scope.batch) return null;
+      if (!ask("Clear REVIEW for " + (verified.student.fullName || "this student") + " after verifying the current page? This does not prove the earlier request completed and does not change Blogger or the QR.")) return null;
+      return call({ action: "interrupted_page_resolve", program: scope.program, batch: scope.batch, row: state.interruptedRow,
+        url: state.interruptedUrl.trim(), fingerprint: verified.fingerprint, confirm: true }, { toast: "REVIEW resolved. The earlier request outcome remains unknown." }).then(function (res) {
+          // A failed response may follow a successful workbook write. Never
+          // offer a retry from the old inspection; force a fresh preview.
+          state.interruptedInspection = null; state.bloggerPreviewStale = true; paint();
+          return res;
+        });
     },
     "page-link-select": function (el) {
       state.pageLinkRow = Number(el.getAttribute("data-row")) || 0;
