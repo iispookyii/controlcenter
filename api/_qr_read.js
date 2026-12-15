@@ -1,7 +1,7 @@
 /* PNG decoding for QR ownership checks. The QR algorithm is vendored jsQR
-   1.4.0 (Apache-2.0; see vendor/jsQR.LICENSE). No external service is called. */
+   1.4.0 (Apache-2.0; see vendor/LICENSE-jsQR.txt). No external service is called. */
 const zlib = require('node:zlib');
-const jsQR = require('./vendor/jsQR.js');
+const jsQR = require('./vendor/_jsQR.js');
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_SIDE = 2048;
 const MAX_PIXELS = 4 * 1024 * 1024;
