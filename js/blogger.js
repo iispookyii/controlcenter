@@ -116,6 +116,7 @@ var ACTIBlogger = (function (global) {
     resultsProgram: "",
     resultsBatch: "",
     resultsMode: "passers",
+    resultsImportMissing: false,
     resultsScopes: null,    // { programs, batches } as the tab really spells them
     posterFolderMissing: false,  // the scan was pressed with no folder link
     mail: null,             // the last results_email_preview answer
@@ -1294,6 +1295,7 @@ var ACTIBlogger = (function (global) {
         ? '<p class="hint" style="color:#065f46;"><strong>' + r.seeded.saved + "</strong> student(s) were saved to the tab from the same link first (it was empty), " +
           "then the results were written onto them.</p>"
         : "") +
+      (r.seeded && r.seeded.refused && r.seeded.refused.length ? '<details><summary>' + r.seeded.refused.length + ' not imported — review identity</summary><ul>' + r.seeded.refused.map(function (x) { return '<li>Row ' + esc(x.line) + ': ' + esc(x.fullName || x.email || 'unknown') + ' — ' + esc(x.reason) + '</li>'; }).join('') + '</ul></details>' : '') +
       (r.dryRun
         ? '<p class="hint">Nothing was written. “Save the results” writes ' + (r.mode === "all" ? "the passers, the failures and the students who are not in the file" : "the passers") + " to the tab.</p>"
         : '<p class="hint"><strong>' + r.saved + "</strong> result(s) written to the tab.</p>") +
@@ -1473,6 +1475,8 @@ var ACTIBlogger = (function (global) {
       '<option value="passers"' + (state.resultsMode === "passers" ? " selected" : "") + ">save the passers and the failures (both get the e-mail)</option>" +
       '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">also mark the students who are not in the file as FAILED</option>" +
       "</select></label></div>" +
+      '<label class="bl-check"><input type="checkbox" data-change="results-import-missing"' + (state.resultsImportMissing ? " checked" : "") + '> Import missing students from this results link (existing-page/update-only work)</label>' +
+      '<p class="hint">No page or QR is created. Missing students need a unique registration match; check unmatched names and consent. Blogger updates still require the correct existing page, complete details and poster.</p>' +
       resultsView(state.results) + savedBatchResultsInline() +
       "</div></div>";
   }
@@ -1685,6 +1689,7 @@ var ACTIBlogger = (function (global) {
       return '<select class="bl-input" data-change="' + change + '" disabled>' +
         "<option>" + (kind === "program" ? "Program" : "Batch") + " — press Load</option></select>";
     }
+    if (chosen && values.indexOf(chosen) < 0) values = values.concat([chosen]);
     if (!values.length) {
       /* An empty tab is not a broken screen: it is a batch whose list has not
          been saved yet. A dropdown with nothing in it is useless there, so the
@@ -3139,8 +3144,9 @@ var ACTIBlogger = (function (global) {
          number. This is not the list of a new batch, so its name is not read
          out here: the server knows which tab holds the students and says so in
          its own answer. */
-      if (!ask("Save the results behind that link to the rows of the students in the workbook?")) return null;
-      return call({ action: "results_link_save", link: state.resultsLink, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode },
+      if (state.resultsImportMissing && state.resultsMode === "all") { state.notice = { text: "Use results-only mode when importing missing students; absent students must not be marked failed.", error: true }; paint(); return null; }
+      if (!ask("Save the results behind that link to the rows of the students in the workbook?" + (state.resultsImportMissing ? " Missing students with a unique registration match will be added; no pages or QR codes will be created." : ""))) return null;
+      return call({ action: "results_link_save", link: state.resultsLink, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode, importMissing: state.resultsImportMissing },
         { into: "results", toast: "The results were saved from the link." }).then(function (res) {
           state.linkCheck = null;
           /* What was just written is read back from the tab, once: the screen
@@ -3769,6 +3775,7 @@ var ACTIBlogger = (function (global) {
     "intake-file": function (el) { return intakeFileChosen(el); },
     "poster-file": function (el) { return fileChosen(el, "posterFile", "Press “Save the poster links”."); },
     "results-mode": function (el) { state.resultsMode = el.value === "all" ? "all" : "passers"; },
+    "results-import-missing": function (el) { state.resultsImportMissing = !!el.checked; },
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     /* One failure, chosen by a human: the row number travels, never the

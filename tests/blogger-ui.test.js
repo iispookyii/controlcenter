@@ -1696,7 +1696,7 @@ test("New Batch step 2: saving from the link asks first and saves with the chose
   assert.doesNotMatch(t.confirms[0], /FOR POSTER/);
   assert.deepEqual(t.calls[0], {
     action: "results_link_save", link: "https://docs.google.com/spreadsheets/d/abc/edit",
-    program: "", batch: "", mode: "passers"
+    program: "", batch: "", mode: "passers", importMissing: false
   });
 });
 
@@ -2899,4 +2899,21 @@ test("safe phase 3 UI: changing the program dropdown clears the old batch previe
   t.click({ "data-act": "blogger-preview" }); await idle(t);
   const sent = pressCalls(t).find(x => x.action === "blogger_preview");
   assert.equal(sent.program, "CBLP"); assert.equal(sent.batch, "10");
+});
+
+test("update-only import is explicit and cannot mark absent students failed", async () => {
+  const t = await openIntake({ reply: () => ({ ok: true, saved: 1 }) });
+  await phase(t, 2);
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.api._test.CHANGES["results-import-missing"]({ checked: true });
+  t.state.resultsMode = "all";
+  t.click({ "data-act": "results-link-save" });
+  await settle();
+  assert.equal(t.calls.filter(x => x.action === "results_link_save").length, 0);
+  assert.match(t.root.innerHTML, /absent students must not be marked failed/);
+  t.state.resultsMode = "passers";
+  t.click({ "data-act": "results-link-save" });
+  await settle();
+  assert.equal(t.calls.find(x => x.action === "results_link_save").importMissing, true);
+  assert.match(t.confirms[0], /no pages or QR codes will be created/);
 });

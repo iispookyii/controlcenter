@@ -4664,3 +4664,47 @@ test("Blogger update history preserves scope, skipped reasons and outcomes after
   assert.ok(record.before.skipped.some(s => s.reason));
   assert.equal(record.outcome.updated, 0);
 });
+
+test("update-only: an opted-in results link can import missing students into a nonempty roster without creating pages", async () => {
+  const m = await withTab();
+  linkedBook["PASSED"] = [["Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
+    ["Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "26CP10D00300", "0.88", "PASSED"]];
+  linkedBook["FAILED"] = [["Name", "Email address", "GRADE", "REMARKS"]];
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const pagesBefore = blogPages.size;
+  const res = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10", importMissing: true });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.seeded.saved, 1, JSON.stringify(res.json.seeded));
+  assert.equal(res.json.saved, 1);
+  assert.equal(blogPages.size, pagesBefore);
+  const again = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10", importMissing: true });
+  assert.equal(again.status, 200);
+  assert.equal(again.json.seeded.saved, 0);
+});
+
+test("update-only: reject absent-as-failed mode before importing", async () => {
+  const m = await withTab();
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const before = JSON.stringify(sheet[TAB]);
+  const res = await post(m, { action: "results_link_save", link, mode: "all", program: "NCB", batch: "153", importMissing: true });
+  assert.equal(res.json.code, "import_mode");
+  assert.equal(JSON.stringify(sheet[TAB]), before);
+});
+
+test("update-only: unknown and duplicate identities stay unimported and do not match by name", async () => {
+  const m = await withTab();
+  linkedBook["PASSED"] = [["Name", "Last name", "First name", "Email address", "GRADE", "REMARKS"],
+    ["Castro, Mabelle Princess", "Castro", "Mabelle Princess", "unknown@example.com", "0.88", "PASSED"],
+    ["Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "0.88", "PASSED"],
+    ["Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "0.90", "PASSED"]];
+  linkedBook["FAILED"] = [["Name", "Email address", "GRADE", "REMARKS"]];
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const before = JSON.stringify(sheet[TAB]);
+  const res = await post(m, { action: "results_link_save", link, mode: "passers", program: "NCB", batch: "153", importMissing: true });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.seeded.saved, 0);
+  assert.ok(res.json.seeded.refused.some(x => /not found/.test(x.reason)));
+  assert.equal(res.json.seeded.refused.filter(x => /duplicate/.test(x.reason)).length, 2);
+  assert.equal(res.json.saved, 0, "refused identities are never written through the result matcher");
+  assert.equal(JSON.stringify(sheet[TAB]), before);
+});

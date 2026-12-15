@@ -51,3 +51,21 @@ reports an error. Do not blindly repeat it.
   as part of these code changes.
 - Use this batch workflow for the run. Older administrative tools are separate
   actions and do not all enforce this Phase 3 preview/validation policy.
+
+## Existing students / update-only (not yet deployed)
+
+In Phase 2, check the results link and its program and batch, then opt in to
+**Import missing students from this results link** before saving. This adds
+missing rows to the shared working roster without preparing Blogger pages or QR
+codes; existing rows are not recreated. Import requires a valid, unique email in
+the source and a unique registration match without a name conflict. Rejected
+identities are listed for review and not written through the result matcher.
+The option refuses the mode that marks absent students failed. Results are
+matched by email only when importing.
+
+The internal roster is still FOR POSTER, and the normal Phase 3 checks still
+apply: confirmed consent, a safely linked existing student/program page, complete
+information, and an accessible poster. A missing or ambiguous link is skipped,
+not replaced with a newly created page. A roster lock covers the two app paths
+that append students, but external edits do not participate. This option is not
+a substitute for testing live data or a verified production deployment.

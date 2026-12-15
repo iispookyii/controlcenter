@@ -2817,7 +2817,7 @@ async function resultsPlan(body, forWrite, source) {
       noResult.push({ line: r.line, email: r.sourceEmail, fullName: r.fullName, reason: why });
     }
   }
-  const found = intake.matchResults(withResult, inScope, { passing });
+  const found = intake.matchResults(withResult, inScope, { passing, emailOnly: body.importMissing === true });
   const matched = found.matched.map(m => ({
     line: m.line, row: m.row, fullName: m.student.displayName || m.student.fullName, email: m.student.sourceEmail,
     program: m.student.program, batch: m.student.batch, result: m.result, grade: m.grade, gradeScale: m.gradeScale, examDate: m.examDate, matchedBy: m.matchedBy,
@@ -2831,7 +2831,7 @@ async function resultsPlan(body, forWrite, source) {
   const touched = new Set(matched.map(m => m.row));
   /* A student who is in the file but has no result is not "absent": the file
      simply does not say what the result is. */
-  const inFile = new Set(intake.matchResults(noResult, inScope, { passing }).matched.map(m => m.row));
+  const inFile = new Set(intake.matchResults(noResult, inScope, { passing, emailOnly: body.importMissing === true }).matched.map(m => m.row));
   const failedByAbsence = inScope.filter(r => !touched.has(r.row) && !inFile.has(r.row))
     .map(r => ({ ...studentBase(r), reason: "not in the file" }));
   const passed = matched.filter(m => m.result === "PASSED");
@@ -5214,6 +5214,9 @@ async function resultsLinkCheck(body) {
    saved from a link and a batch saved from a file end up identical in the tab,
    and the check a moment before says exactly what the save will do. */
 async function resultsLinkSave(body, user) {
+  if (body.importMissing === true && body.mode === "all") {
+    throw lib.fail("import_mode", "When importing missing students, do not mark absent students as failed. Choose the normal results-only mode.", 400);
+  }
   const source = await resultsFromLink(body);
   /* The batch is worked out from the link and the name of the file; what was
      chosen on the screen is only the tie-break. A scope nobody had to type is
@@ -5242,7 +5245,10 @@ async function resultsLinkSave(body, user) {
   /* One plan for the save and for the record: the link is read once, and the
      scope written down is the one the tab really holds, not the one guessed on
      the screen — a student saved without a batch is a student no scope finds. */
-  const { scope, ...answer } = await resultsSave(body, user, source);
+  // Rejected identities must not sneak back in through result matching.
+  const refusedEmails = new Set((seeded && seeded.refused || []).map(r => lib.normEmail(r.email)));
+  const safeSource = body.importMissing === true ? { ...source, rows: source.rows.filter(r => !refusedEmails.has(lib.normEmail(r.sourceEmail))) } : source;
+  const { scope, ...answer } = await resultsSave(body, user, safeSource);
   const record = await recordResultLink({
     program: scope.program, batch: scope.batch, link: body.link,
     students: (scope && scope.total) || 0, passed: (scope && scope.passed) || 0, failed: (scope && scope.failed) || 0
@@ -5257,7 +5263,8 @@ async function resultsLinkSave(body, user) {
    already saved is left alone: this never duplicates a student. */
 async function seedListFromSource(source, body, user) {
   const tab = await readIntakeTab();
-  if (tab.rows.length) return null;
+  const importing = body.importMissing === true;
+  if (tab.rows.length && !importing) return null;
   /* source.rows is already parsed by resultsFromRows: one student per row,
      with a name and an e-mail. The raw cells of the link are not read again
      here, so nothing has to agree with a second reading. */
@@ -5273,7 +5280,31 @@ async function seedListFromSource(source, body, user) {
   if (!students.length) return { refused: "the link has no column that names a student" };
   const id = registrationSheetId(body);
   const index = await loadRegistration(id);
-  const merged = intake.mergeList(students, index);
+  // For an existing roster, only import a result when the email uniquely
+  // identifies both a source row and a registration record. Unknown,
+  // duplicate or contradictory identities must remain unmatched for review.
+  let eligible = students;
+  const refused = [];
+  if (importing) {
+    const counts = new Map();
+    for (const row of students) {
+      const key = lib.normEmail(row.sourceEmail);
+      if (key) counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    eligible = students.filter(row => {
+      const address = lib.normEmail(row.sourceEmail);
+      const reg = index.byEmail.get(address);
+      let reason = "";
+      if (!intake.isEmail(address)) reason = "missing or invalid email";
+      else if (counts.get(address) !== 1) reason = "duplicate email in results";
+      else if (!reg) reason = "not found in registration";
+      else if (index.duplicates.includes(address)) reason = "multiple registration records";
+      else if (intake.nameDiscrepancy(reg, row).length) reason = "result name differs from registration";
+      if (reason) refused.push({ line: row.line, email: address, fullName: row.fullName, reason });
+      return !reason;
+    });
+  }
+  const merged = intake.mergeList(eligible, index);
   const target = await ensureIntakeTab(merged.students.length);
   const seen = new Set(target.rows.map(intake.intakeKey));
   const values = [];
@@ -5284,13 +5315,13 @@ async function seedListFromSource(source, body, user) {
     seen.add(key);
     values.push(intake.intakeRowValues(target.heads, student, addedAt, user && user.email));
   }
-  if (!values.length) return { saved: 0, skipped: merged.students.length };
+  if (!values.length) return { saved: 0, skipped: merged.students.length, refused, importedMissing: importing };
   const width = Math.max(...values.map(r => r.length));
   const last = lib.colLetter(width - 1);
   const padded = values.map(r => (r.length === width ? r : [...r, ...new Array(width - r.length).fill("")]));
   await writeCells({ raw: [{ range: intakeRange(`A${target.nextRow}:${last}${target.nextRow + padded.length - 1}`), values: padded }], typed: [] });
   await appendLog(user, "NEW BATCH", `${padded.length} students saved to ${intake.INTAKE_TAB} (from the results link)`);
-  return { saved: padded.length, skipped: merged.students.length - padded.length };
+  return { saved: padded.length, skipped: merged.students.length - padded.length, refused, importedMissing: importing };
 }
 
 /* ---------- the record of a saved link, and the view of the results ---------- */
@@ -5485,6 +5516,19 @@ async function resultsView(body) {
 
 /* Legacy tools that write Blogger pages must serialize with the batch update.
    External writers do not participate; this lease is not a Blogger-side CAS. */
+// Serialize both ways of appending students to the shared roster. Vercel's
+// Blogger function is bounded to 60 seconds; the ten-minute lease exceeds it.
+const ROSTER_APPEND_ACTIONS = new Set(["intake_save", "results_link_save"]);
+async function runRosterWriter(run, body, user) {
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail("roster_lock_unavailable", "Shared roster lock unavailable; no rows were added.", 503);
+  let held;
+  try { held = await lease.acquire("blogger_roster_writes", 600000); }
+  catch (_) { throw lib.fail("roster_lock_unavailable", "Shared roster lock unavailable; no rows were added.", 503); }
+  if (!held.ok) throw lib.fail("roster_write_in_progress", "Another roster or linked-results save is running; wait and check again.", 409);
+  try { return await run(body, user); }
+  finally { try { await held.release(); } catch (_) { /* lease expires */ } }
+}
+
 const PAGE_WRITE_ACTIONS = new Set(["update_details", "set_password", "update_dates", "apply_photos", "blogger_make_pages", "page_restore"]);
 async function runPageWriter(run, body, user) {
   if (process.env.VERCEL && !supa.enabled()) throw lib.fail("blogger_lock_unavailable", "Shared Blogger write lock unavailable; nothing was changed.", 503);
@@ -5604,7 +5648,9 @@ module.exports = async (req, res) => {
   try {
     const result = PAGE_WRITE_ACTIONS.has(action)
       ? await runPageWriter(run, body, check.user)
-      : await run(body, check.user);
+      : ROSTER_APPEND_ACTIONS.has(action)
+        ? await runRosterWriter(run, body, check.user)
+        : await run(body, check.user);
     cache = { data: null, at: 0 }; // the workbook changed: the next GET reads it again
     const s = result.summary;
     const meta = s && typeof s === "object"
