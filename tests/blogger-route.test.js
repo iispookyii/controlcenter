@@ -6411,6 +6411,10 @@ test('eight-column Blogger page upload checks authenticated page against indepen
   result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
   assert.equal(result.status, 400); assert.equal(result.json.code, 'page_sheet_ambiguous');
   delete linkedBook['Duplicate Pages'];
+  driveFiles.push({id:OFFICE_ID, name:'pages.xlsx', folder:'1Elsewhere0000000000000000', owner:'management@actinst.com', permissions:[], bytesBuffer:xlsxLib.writeXlsx([{title:'Pages', rows:linkedBook['FOR BLOGGER']}])});
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + OFFICE_ID + '/edit'});
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  assert.equal(result.json.file.kind, 'drive-xlsx'); assert.equal(result.json.rows[0].state, 'page_verified_poster_not_checked');
   result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:url});
   assert.equal(result.status, 400); assert.equal(result.json.code, 'bad_link');
   posterFixtures();

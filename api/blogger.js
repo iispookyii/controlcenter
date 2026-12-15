@@ -6599,22 +6599,31 @@ async function existingPageListPreview(body) {
     if (!id) throw lib.fail("bad_link", "Enter a Google Sheets link or spreadsheet ID, not a Blogger page URL.", 400);
     let tabs;
     try { tabs = await via("sheets", "metaIn", id); }
-    catch (e) { throw sheetsError(e, "The shared page-list workbook could not be opened"); }
-    const names = tabs.map(t => lib.text((t.properties || t).title)).filter(Boolean);
-    if (names.length > 100) throw lib.fail("page_sheet_limit", "This workbook has more than 100 tabs; use a smaller workbook or upload a page list.", 400);
-    const matching = [];
-    for (const name of names) {
-      const header = await via("sheets", "readIn", id, name, "A1:ZZ1", "FORMATTED_STRING");
-      const heads = ((header || [])[0] || []).map(lib.normHeader);
-      if (EXISTING_PAGE_HEADERS.every(h => heads.filter(x => x === h).length === 1)) matching.push(name);
+    catch (e) {
+      const office = e && e.status === 400 && /Office file|not supported for this document/i.test(String(e.googleMessage || ""));
+      if (!office) throw sheetsError(e, "The shared page-list workbook could not be opened");
+      let bytes;
+      try { bytes = await google.driveDownload(id, google.bloggerClient()); }
+      catch (err) { throw lib.fail("link_unreadable", `The linked Office workbook could not be downloaded: ${shortSaid(err)}. Share it with the connected account.`, 400); }
+      file = {kind:"drive-xlsx", name:"linked workbook", bytes};
     }
-    if (matching.length !== 1) throw lib.fail("page_sheet_ambiguous", "The linked workbook must contain exactly one sheet with all eight page-list headers.", 400);
-    const rows = await via("sheets", "readIn", id, matching[0], "A1:ZZ", "FORMATTED_STRING");
-    file = {kind:"google-sheet", name:matching[0], sheetName:matching[0], rows:rows || []};
+    if (tabs) {
+      const names = tabs.map(t => lib.text((t.properties || t).title)).filter(Boolean);
+      if (names.length > 100) throw lib.fail("page_sheet_limit", "This workbook has more than 100 tabs; use a smaller workbook or upload a page list.", 400);
+      const matching = [];
+      for (const name of names) {
+        const header = await via("sheets", "readIn", id, name, "A1:ZZ1", "FORMATTED_STRING");
+        const heads = ((header || [])[0] || []).map(lib.normHeader);
+        if (EXISTING_PAGE_HEADERS.every(h => heads.filter(x => x === h).length === 1)) matching.push(name);
+      }
+      if (matching.length !== 1) throw lib.fail("page_sheet_ambiguous", "The linked workbook must contain exactly one sheet with all eight page-list headers.", 400);
+      const rows = await via("sheets", "readIn", id, matching[0], "A1:ZZ", "FORMATTED_STRING");
+      file = {kind:"google-sheet", name:matching[0], sheetName:matching[0], rows:rows || []};
+    }
   } else file = uploadRows(body, "the existing Blogger page list");
-  if (file.kind === "xlsx") {
+  if (file.kind === "xlsx" || file.kind === "drive-xlsx") {
     let sheets;
-    try { sheets = xlsx.readSheets(Buffer.from(body.file.base64 || "", "base64")); }
+    try { sheets = xlsx.readSheets(file.bytes || Buffer.from(body.file.base64 || "", "base64")); }
     catch (e) { throw lib.fail("bad_file", e.message || "The workbook could not be read.", 400); }
     const matching = sheets.filter(sheet => {
       const heads = ((sheet.rows || [])[0] || []).map(lib.normHeader);
