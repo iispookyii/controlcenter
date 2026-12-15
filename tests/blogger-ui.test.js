@@ -1261,7 +1261,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(t.root.innerHTML, /data-act="phase3-step" data-step="3"[^>]*>Next: Preview and update →/);
   await phase3Step(t, 3);
   assert.match(t.root.innerHTML, /Preview and update Blogger/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="4"[^>]*>Next: Cert and ID list →/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3.5"[^>]*>Next: Review &amp; Fix →/);
   /* The two ticks change what a run writes, so they are shown once a preview
      has named what it writes — not above a button that is still disabled. */
   assert.doesNotMatch(three, /delete the page of a student who failed/);
@@ -2351,7 +2351,7 @@ test("Phase 1 uses quiet, sentence-case text tabs in workflow order", async () =
   assert.match(t.root.innerHTML, /REQUIRED BEFORE BLOGGER PAGES/);
   assert.match(t.root.innerHTML, /Save\/confirm dates/);
   assert.match(t.root.innerHTML, /Make Blogger pages \+ QR/);
-  assert.match(t.root.innerHTML, /Every new draft page gets its QR saved to Drive immediately/);
+  assert.match(t.root.innerHTML, /Each draft page is created before its QR is saved to Drive/);
   assert.match(t.root.innerHTML, /The pages of this batch/);
   t.click({ "data-act": "phase1-pane", "data-pane": "titles" });
   assert.match(t.root.innerHTML, /Titles and QR pictures/);
@@ -3545,7 +3545,10 @@ test("safe phase 3 UI scopes preview and confirms only its approved rows", async
   assert.match(t.root.innerHTML, /no poster found in the provided Google Drive link/);
   assert.match(t.root.innerHTML, /data-act="poster-zoom"/);
   t.click({ "data-act": "blogger-run" }); await idle(t);
-  assert.deepEqual(pressCalls(t).find(c => c.action === "blogger_run"), { action: "blogger_run", program: "NCB", batch: "153", approved: { "2": "verified-preview" }, publish: false, confirm: true });
+  const run = pressCalls(t).find(c => c.action === "blogger_run");
+  assert.match(run.batchRunId, /^[A-Za-z0-9_-]{8,100}$/);
+  assert.equal(run.chunkIndex, 0);
+  assert.deepEqual({ ...run, batchRunId: undefined, chunkIndex: undefined }, { action: "blogger_run", program: "NCB", batch: "153", approved: { "2": "verified-preview" }, publish: false, confirm: true, batchRunId: undefined, chunkIndex: undefined });
 });
 
 test("safe phase 3 UI: changing the program dropdown clears the old batch preview", async () => {
@@ -3583,4 +3586,131 @@ test("update-only import is explicit and cannot mark absent students failed", as
   await settle();
   assert.equal(t.calls.find(x => x.action === "results_link_save").importMissing, true);
   assert.match(t.confirms[0], /no pages or QR codes will be created/);
+});
+
+
+test("Phase 3.5 review is read-only, scoped to a fresh preview, and lists skipped rows", async () => {
+  const t = await openIntake();
+  await phase(t, 3.5);
+  assert.match(t.root.innerHTML, /Batch dashboard/);
+  assert.match(t.root.innerHTML, /Saved run history/);
+  t.click({ "data-act": "review-pane", "data-pane": "skipped" });
+  assert.match(t.root.innerHTML, /Choose a program and batch in Phase 3 and press Preview/);
+  t.state.blogger = { dryRun: true, items: [
+    { fullName: "Ready Student", action: "update", title: "Ready Student, CBLP", notes: [] },
+    { fullName: "Held Student", action: "skip", title: "Held Student, CBLP", issues: ["page_match", "no_poster"], notes: ["needs review"] }
+  ] };
+  t.state.bloggerPreviewStale = false;
+  t.click({ "data-act": "review-pane", "data-pane": "skipped" });
+  assert.match(t.root.innerHTML, /Held Student/);
+  assert.doesNotMatch(t.root.innerHTML, /Ready Student/);
+  assert.match(t.root.innerHTML, /missing row does not prove the page is resolved/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-run"/);
+  t.click({ "data-act": "review-pane", "data-pane": "poster" });
+  assert.match(t.root.innerHTML, /Held Student/);
+  t.click({ "data-act": "review-pane", "data-pane": "match" });
+  assert.match(t.root.innerHTML, /Held Student/, "categories use issue codes rather than note wording");
+  t.click({ "data-act": "review-pane", "data-pane": "failed" });
+  assert.doesNotMatch(t.root.innerHTML, /Held Student/);
+  t.state.bloggerPreviewStale = true;
+  t.click({ "data-act": "review-pane", "data-pane": "skipped" });
+  assert.match(t.root.innerHTML, /Choose a program and batch in Phase 3 and press Preview/);
+});
+
+test("failed-results page review is scoped and read-only", async () => {
+  const t = load({ reply: payload => payload.action === "failed_pages_review" ? {
+    scope: { program: "NCB", batch: "153" }, total: 1, offset: 0, nextOffset: 1, remaining: 0,
+    rows: [{ fullName: "Review Student", email: "review@example.com", result: "FAILED", grade: "60%", title: "Review Student, NCB", url: "https://example.com/page", reason: "Preliminary match" }]
+  } : { ok: true } });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.state.viewProgram = "NCB";
+  t.state.viewBatch = "153";
+  await phase(t, 3.5);
+  t.click({ "data-act": "review-pane", "data-pane": "failed" });
+  t.click({ "data-act": "failed-pages-check", "data-offset": "0" });
+  await settle();
+  const call = t.calls.find(x => x.action === "failed_pages_review");
+  assert.equal(call.program, "NCB");
+  assert.equal(call.batch, "153");
+  assert.match(t.root.innerHTML, /Review Student/);
+  assert.match(t.root.innerHTML, /QR files are never deleted/);
+  assert.equal(t.calls.some(x => /delete/.test(x.action)), false);
+  t.state.viewBatch = "154";
+  t.click({ "data-act": "review-pane", "data-pane": "failed" });
+  assert.doesNotMatch(t.root.innerHTML, /Review Student/);
+});
+
+test("existing-page link requires a current preview and explicit confirmation", async () => {
+  const scope = { program: "NCB", batch: "153" };
+  const url = "https://example.com/student";
+  const t = load({ reply: payload => {
+    if (payload.action === "page_link_preview") return { scope, student: { row: 2, fullName: "Test Student" }, certificateNumber: "CERT-123", page: { title: "Test Student, NCB", url }, fingerprint: "abc" };
+    if (payload.action === "page_link_confirm") return { linked: true, verified: true };
+    return { ok: true };
+  } });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  await phase(t, 3.5);
+  t.state.blogger = { dryRun: true, scope, items: [{ row: 2, fullName: "Test Student", action: "skip", issues: ["missing_page"], notes: [] }] };
+  t.state.bloggerPreviewStale = false;
+  t.click({ "data-act": "review-pane", "data-pane": "missing-page" });
+  t.click({ "data-act": "page-link-select", "data-row": "2" });
+  t.state.pageLinkUrl = url;
+  t.click({ "data-act": "page-link-confirm" });
+  assert.equal(t.calls.filter(x => x.action === "page_link_confirm").length, 0);
+  t.click({ "data-act": "page-link-preview" });
+  await settle();
+  assert.match(t.root.innerHTML, /CERT-123/);
+  t.click({ "data-act": "page-link-confirm" });
+  await settle();
+  assert.equal(t.calls.filter(x => x.action === "page_link_confirm").length, 1);
+  assert.match(t.confirms.at(-1), /does not change Blogger or the QR/);
+  assert.equal(t.state.bloggerPreviewStale, true);
+});
+
+test("failed-page deletion honors exclusion, confirmation and stops on uncertainty", async () => {
+  const scope = { program: "NCB", batch: "153" };
+  const t = load({ reply: payload => {
+    if (payload.action === "failed_pages_review") return { scope, total: 3, offset: 0, nextOffset: 3, remaining: 0, rows: [
+      { row: 2, fullName: "Student A", result: "FAILED", status: "verified_for_delete", fingerprint: "a" },
+      { row: 3, fullName: "Student B", result: "FAILED", status: "verified_for_delete", fingerprint: "b" },
+      { row: 4, fullName: "Student C", result: "FAILED", status: "verified_for_delete", fingerprint: "c" }
+    ] };
+    if (payload.action === "failed_page_delete") return { status: "uncertain", reason: "check Blogger" };
+    return { ok: true };
+  } });
+  await t.api.mount(t.root, t.deps); await settle();
+  t.state.viewProgram = scope.program; t.state.viewBatch = scope.batch;
+  await phase(t, 3.5);
+  t.click({ "data-act": "review-pane", "data-pane": "failed" });
+  t.click({ "data-act": "failed-pages-check", "data-offset": "0" }); await settle();
+  t.api._test.CHANGES["failed-delete-select"]({ checked: false, getAttribute: () => "3" });
+  t.click({ "data-act": "failed-delete-selected" }); await settle();
+  const deleted = t.calls.filter(x => x.action === "failed_page_delete");
+  assert.equal(deleted.length, 1, "no retry or later page after uncertain response");
+  assert.equal(deleted[0].row, 2);
+  assert.equal(deleted[0].confirmedCount, 2);
+  assert.equal(deleted[0].confirm, true);
+  assert.match(t.confirms.at(-1), /Delete 2 verified failed page/);
+  assert.match(t.root.innerHTML, /Student B: skipped/);
+  assert.match(t.root.innerHTML, /Student C: not attempted/);
+  assert.match(t.root.innerHTML, /Student A: uncertain/);
+});
+
+test('Phase 3.5 verified-current pane only shows pages checked in the current preview', async () => {
+  const t = await openIntake();
+  await phase(t, 3.5);
+  t.state.blogger = { dryRun: true, scope: {program: 'NCB', batch: '153'}, items: [
+    {fullName: 'Checked Student', action: 'skip', issues: ['already_current'], notes: []},
+    {fullName: 'Unverified Student', action: 'skip', issues: ['missing_details'], notes: []}
+  ] };
+  t.state.bloggerPreviewStale = false;
+  t.click({'data-act': 'review-pane', 'data-pane': 'current'});
+  assert.match(t.root.innerHTML, /Checked Student/);
+  assert.doesNotMatch(t.root.innerHTML, /Unverified Student/);
+  assert.match(t.root.innerHTML, /not proof that earlier issues were resolved/);
+  t.state.bloggerPreviewStale = true;
+  t.click({'data-act': 'review-pane', 'data-pane': 'current'});
+  assert.match(t.root.innerHTML, /Choose a program and batch/);
 });

@@ -111,6 +111,7 @@ const intake = require("./_intake");
 const email = require("./_email");
 const qr = require("./_qr");
 const xlsx = require("./_xlsx");
+const { summarizeBloggerRuns } = require("./_blogger_history");
 
 const TIMEOUT_MS = 20000;
 const CACHE_MS = 20 * 1000;
@@ -588,7 +589,10 @@ async function phase3DoneUpdates() {
 
 function phase3Done(row, updates) {
   const saved = updates && updates.get(String(lib.text(row && row.pageId)));
-  if (!saved || row.publicHold) return false;
+  if (!saved || row.publicHold || phase3PrivacyHold(row) || lib.text(row.result).toUpperCase() !== "PASSED" ||
+      !lib.text(row.posterUrl) || /^(REVIEW|CREATING|DELETED)\b/i.test(lib.text(row.pageStatus)) ||
+      !lib.normEmail(row.sourceEmail) || lib.normEmail(row.sourceEmail) !== lib.normEmail(saved.email) ||
+      !lib.normProgram(row.program) || lib.normProgram(row.program) !== lib.normProgram(saved.program)) return false;
   /* A later results save or a changed photo means the successful write is
      stale: keep the row visible until the current values reach the page. */
   const resultAt = Date.parse(lib.text(row.resultAt));
@@ -597,7 +601,7 @@ function phase3Done(row, updates) {
   const currentGrade = lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade);
   const savedGrade = lib.formatGrade(saved.finalGrade) || lib.text(saved.finalGrade);
   if (currentGrade && currentGrade !== savedGrade) return false;
-  const currentPhoto = lib.normalizePhoto(row.posterUrl || row.photo, photoWidth()).url;
+  const currentPhoto = lib.normalizePhoto(row.posterUrl, photoWidth()).url;
   const savedPhoto = lib.normalizePhoto(saved.photo, photoWidth()).url;
   if (currentPhoto !== savedPhoto) return false;
   return true;
@@ -1473,8 +1477,8 @@ function intakeSummary(upload, id, index, merged) {
     ready: merged.ready.length,
     blocked: merged.blocked.length,
     needsAttention: merged.students.filter(s => s.needsAttention).length,
-    publicHold: merged.students.filter(s => s.publicHold).length,
-    students: merged.students
+    publicHold: merged.students.filter(s => phase3PrivacyHold(s)).length,
+    students: merged.students.map(s => ({ ...s, publicHold: Boolean(phase3PrivacyHold(s)) }))
   };
 }
 
@@ -1625,16 +1629,30 @@ async function beginRunHistory(kind, body, before, user) {
   const record = {
     id: crypto.randomUUID(), kind, program: lib.text(body.program), batch: lib.text(body.batch),
     startedAt: new Date().toISOString(), actor: lib.text(user && user.email),
-    state: "in progress — outcome requires review if interrupted", before
+    state: "in progress — outcome requires review if interrupted", before,
+    ...(kind === "Blogger update chunk" && /^[A-Za-z0-9_-]{8,100}$/.test(lib.text(body.batchRunId)) &&
+      Number.isInteger(body.chunkIndex) && body.chunkIndex >= 0 && body.chunkIndex < 10000
+      ? { batchRunId: lib.text(body.batchRunId), chunkIndex: body.chunkIndex } : {})
   };
-  try { await store.create(RUN_HISTORY, record); }
-  catch (_) { throw lib.fail("history_unavailable", "The run could not be recorded; no changes were made.", 503); }
+  try {
+    await store.create(RUN_HISTORY, record);
+    if (kind === "failed page deletion") {
+      const saved = await store.get(RUN_HISTORY, record.id);
+      if (!saved || saved.state !== record.state || saved.kind !== kind) throw new Error("history read-back failed");
+    }
+  } catch (_) { throw lib.fail("history_unavailable", "The run could not be recorded; no changes were made.", 503); }
   return record.id;
 }
 async function finishRunHistory(id, outcome) {
   try {
     const saved = await store.update(RUN_HISTORY, id, { state: "finished", finishedAt: new Date().toISOString(), outcome });
     if (!saved) throw new Error("missing history record");
+    if (saved.kind === "failed page deletion") {
+      const verified = await store.get(RUN_HISTORY, id);
+      if (!verified || verified.state !== "finished" || !require("node:util").isDeepStrictEqual(verified.outcome, outcome)) {
+        throw new Error("history outcome read-back failed");
+      }
+    }
   } catch (_) {
     throw lib.fail("history_outcome_unknown", "The operation ran but its final summary could not be saved. Check the workbook, Gmail and Blogger before retrying.", 503);
   }
@@ -1649,7 +1667,8 @@ async function intakeView() {
     throw e;
   }
   const doneUpdates = await phase3DoneUpdates();
-  const rows = markPhase3DoneByPage(parsed.rows.slice(-INTAKE_VIEW_LIMIT).reverse(), doneUpdates);
+  const rows = markPhase3DoneByPage(parsed.rows.slice(-INTAKE_VIEW_LIMIT).reverse(), doneUpdates)
+    .map(row => ({ ...row, publicHold: Boolean(phase3PrivacyHold(row)) }));
   const batchMap = new Map();
   for (const row of parsed.rows) {
     const program = lib.text(row.program);
@@ -1668,22 +1687,24 @@ async function intakeView() {
     group.blocked = (group.blocked || 0) + (row.blocked ? 1 : 0);
     if (row.pageId) group.withPage++;
     if (row.qrStatus === "SAVED" && row.qrUrl) group.withQr++;
-    if (row.publicHold) {
+    if (phase3PrivacyHold(row)) {
       group.publicHold++;
       if (!row.pageId) group.heldWithoutPage++;
     }
   }
   const batches = [...batchMap.values()].map(group => ({ ...group, withoutPage: group.total - group.withPage }));
-  const history = (await store.list(RUN_HISTORY)).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))).slice(0, 100);
+  const allHistory = (await store.list(RUN_HISTORY)).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+  const history = allHistory.slice(0, 100);
+  const runSummaries = summarizeBloggerRuns(allHistory).slice(0, 100);
   return {
-    history,
+    history, runSummaries,
     exists: true, tab: intake.INTAKE_TAB,
     total: parsed.rows.length,
     batches,
     ready: parsed.rows.filter(r => !r.blocked).length,
     blocked: parsed.rows.filter(r => r.blocked).length,
     needsAttention: parsed.rows.filter(r => r.needsAttention).length,
-    publicHold: parsed.rows.filter(r => r.publicHold).length,
+    publicHold: parsed.rows.filter(r => phase3PrivacyHold(r)).length,
     rows
   };
 }
@@ -2216,10 +2237,14 @@ async function batchGenerate(body, user) {
   for (const row of inScope) {
     const base = studentBase(row);
     const title = intake.titleNameOf(row);
-    const url = intake.pageUrl(blogUrl, title);
+    const url = body.requirePage === true ? lib.text(row.liveUrl) : intake.pageUrl(blogUrl, title);
     if (!row.posterUrl) noPoster.push(base);
-    const stop = row.warnings.find(w => ["no_email", "bad_email", "no_name", "no_program", "no_consent", "dont_post"].includes(w.code));
+    const stop = row.warnings.find(w => ["no_email", "bad_email", "no_name", "no_program"].includes(w.code)) || phase3PrivacyHold(row);
     if (stop) { skipped.push({ ...base, reason: stop.text.toLowerCase() }); continue; }
+    if (body.requirePage === true && (!row.pageId || !url)) {
+      skipped.push({ ...base, reason: "create or verify the Blogger page and its URL before making its QR" });
+      continue;
+    }
     /* A QR already made for a page that exists is kept. A draft page has a
        draft address, and the published one can differ; remaking the picture
        on every run would leave the printed copies pointing nowhere. When the
@@ -3759,11 +3784,36 @@ async function bloggerPlan(body) {
   const savedPhotoOverride = false;
   if (body.savedPhotoOverride === true) throw lib.fail("poster_required", "Saved 2x2 override is disabled: an accessible poster is required.", 400);
   const items = [];
+  // Different roster rows can produce the same Blogger title, even across
+  // batches. A single title-list snapshot cannot protect against creating two
+  // pages for those rows in the same run, so hold every affected draft.
+  const draftTitles = new Map();
+  if (body.prepare === true) {
+    for (const row of tab.rows) {
+      if (!lib.text(row.displayName) || !lib.text(row.program)) continue;
+      const key = lib.normName(intake.titleNameOf(row));
+      if (key) draftTitles.set(key, (draftTitles.get(key) || 0) + 1);
+    }
+  }
   for (const row of scopeRows(tab.rows, body)) {
     const result = lib.text(row.result).toUpperCase();
     const base = { ...studentBase(row), result, grade: row.grade };
-    const item = { ...base, action: "skip", pageId: "", title: "", url: "", status: "", fields: [], notes: [], student: row };
+    const item = { ...base, action: "skip", pageId: "", title: "", url: "", status: "", fields: [], notes: [],
+      issues: body.safePhase3 && result === "FAILED" ? ["failed_result"] : [], student: row };
     items.push(item);
+    // These checks are independent of page matching and privacy holds. Keep
+    // all observable issues visible even when a later safety check stops the
+    // write plan early; do not interpret an absent issue as verification.
+    if (body.safePhase3 && (!result || (result === "PASSED" &&
+        (!lib.formatGrade(row.grade) || !lib.text(row.certNumber) || /^FOR UPDATE$/i.test(lib.text(row.certNumber)))))) {
+      item.issues.push("missing_details");
+      if (result === "PASSED") {
+        const missingBasics = [];
+        if (!lib.formatGrade(row.grade)) missingBasics.push("valid grade");
+        if (!lib.text(row.certNumber) || /^FOR UPDATE$/i.test(lib.text(row.certNumber))) missingBasics.push("certificate number");
+        item.notes.push("incomplete saved details: " + missingBasics.join(", "));
+      }
+    }
     /* "prepare" makes the page before the exam has a result: a draft, with
        FOR UPDATE where the number and the grade will go. The rest of the
        step, once the results are in, fills those in and publishes. It is the
@@ -3771,13 +3821,14 @@ async function bloggerPlan(body) {
        because Blogger's creation quota is not something a deadline waits for. */
     const preparing = body.prepare === true;
     if (!result && !preparing) { item.notes.push("no result yet: upload the results first"); continue; }
-    const privacyHold = body.safePhase3 ? phase3PrivacyHold(row) : (row.warnings || []).find(w => w.code === "no_consent" || w.code === "dont_post");
-    if (privacyHold) { item.notes.push(`${privacyHold.text}; no public page is made or updated`); continue; }
+    const privacyHold = (body.safePhase3 || preparing) ? phase3PrivacyHold(row) : (row.warnings || []).find(w => w.code === "no_consent" || w.code === "dont_post");
+    if (privacyHold) { if (body.safePhase3) item.issues.push("privacy_hold"); item.notes.push(`${privacyHold.text}; no public page is made or updated`); continue; }
     if (body.safePhase3 && /^REVIEW\b/i.test(lib.text(row.pageStatus))) {
+      item.issues.push("interrupted");
       item.notes.push("a previous write is uncertain; review the Blogger page and clear the review status before retrying"); continue;
     }
-    if (!row.program) { item.notes.push("no program"); continue; }
-    if (!row.displayName) { item.notes.push("no name"); continue; }
+    if (!row.program) { if (body.safePhase3) item.issues.push("missing_details"); item.notes.push("no program"); continue; }
+    if (!row.displayName) { if (body.safePhase3) item.issues.push("missing_details"); item.notes.push("no name"); continue; }
     /* The title is worked out from the name every time, never taken from the
        cell of the tab: that cell is written once and then goes stale. The
        tab of one batch still says "KHATRISSE JOY U. U. ABO, CBLP" and the
@@ -3787,7 +3838,7 @@ async function bloggerPlan(body) {
        printed on a QR), so the title and the address are two questions. */
     const matchingUpdates = wb.updates.rows.filter(u => lib.normEmail(u.email) === lib.normEmail(row.sourceEmail) &&
       lib.normProgram(u.program) === lib.normProgram(row.program));
-    if (body.safePhase3 && matchingUpdates.length > 1) { item.notes.push("more than one BLOG UPDATES record matches this student and program; review before updating"); continue; }
+    if (body.safePhase3 && matchingUpdates.length > 1) { item.issues.push("page_match"); item.notes.push("more than one BLOG UPDATES record matches this student and program; review before updating"); continue; }
     item.update = matchingUpdates[0] || null;
     item.password = pagePassword(row, item.update, settings);
     const title = intake.titleNameOf(row);
@@ -3809,7 +3860,7 @@ async function bloggerPlan(body) {
     let found = findExistingPage(row, title, wb);
     if (actualTitles) {
       const actual = actualTitles.get(lib.normName(title)) || [];
-      if (actual.length > 1) { item.notes.push("more than one Blogger page has this student and program title; review duplicates"); continue; }
+      if (actual.length > 1) { if (body.safePhase3) item.issues.push("page_match"); item.notes.push("more than one Blogger page has this student and program title; review duplicates"); continue; }
       if (actual.length === 1) {
         if (body.prepare === true) { item.notes.push("the page already exists on Blogger"); continue; }
         const id = String(actual[0].id);
@@ -3818,11 +3869,14 @@ async function bloggerPlan(body) {
           (lib.text(p.program) && lib.normProgram(p.program) !== lib.normProgram(row.program)));
         const verified = String(row.pageId || "") === id || linked.some(p =>
           lib.normEmail(p.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(p.program) === lib.normProgram(row.program));
-        if (conflicts || !verified) { item.notes.push("matching Blogger title exists, but its student/program link is missing or conflicts; review before updating"); continue; }
+        if (conflicts || !verified) {
+          if (body.safePhase3) { item.issues.push("page_match"); if (!lib.text(row.pageId)) item.issues.push("missing_page"); }
+          item.notes.push("matching Blogger title exists, but its student/program link is missing or conflicts; review before updating"); continue;
+        }
         found = { pageId: id, from: "Blogger title and student/program link", page: actual[0] };
       }
     }
-    if (found.ambiguous) { item.notes.push("more than one page has this e-mail and program"); continue; }
+    if (found.ambiguous) { if (body.safePhase3) item.issues.push("page_match"); item.notes.push("more than one page has this e-mail and program"); continue; }
     item.pageId = found.pageId;
     item.foundFrom = found.from;
     if (savedPhotoOverride && !found.pageId) {
@@ -3843,14 +3897,19 @@ async function bloggerPlan(body) {
          stopped. */
       if (found.pageId) { item.notes.push("the page is already there"); continue; }
       if (result === "FAILED") { item.notes.push("failed; no page is made for a failed student"); continue; }
+      if ((draftTitles.get(lib.normName(title)) || 0) > 1) {
+        item.notes.push("more than one roster row has this student and program title; review before creating a page");
+        continue;
+      }
       item.action = "create";
       item.status = "Draft";
       item.publish = false;
       continue;
     }
     if (result === "FAILED") {
-      if (body.deleteFailed === true && found.pageId && !body.safePhase3) item.action = "delete";
-      else item.notes.push(found.pageId ? "failed; the page is kept (delete is off)" : "failed");
+      // Deletion is exclusively handled by the separately confirmed,
+      // verified failed-page workflow, including for legacy prepare requests.
+      item.notes.push(found.pageId ? "failed; the page is kept (use failed-page review for deletion)" : "failed");
       continue;
     }
     if (body.safePhase3) {
@@ -3859,7 +3918,8 @@ async function bloggerPlan(body) {
       if (!lib.formatGrade(row.grade)) missing.push("valid grade");
       if (!lib.text(row.certNumber) || /^FOR UPDATE$/i.test(lib.text(row.certNumber))) missing.push("certificate number");
       if (!item.since || !item.until) missing.push("membership dates");
-      if (!found.pageId) missing.push("matching Blogger page (create it in Phase 1)");
+      if (missing.length && !item.issues.includes("missing_details")) item.issues.push("missing_details");
+      if (!found.pageId) { item.issues.push("missing_page"); missing.push("matching Blogger page (create it in Phase 1)"); }
       if (missing.length) { item.notes.push("not updated: missing " + missing.join(", ")); continue; }
     }
     item.action = found.pageId ? "update" : "create";
@@ -3875,6 +3935,7 @@ async function bloggerPlan(body) {
     item.pictureFrom = item.picture.from;
     if (body.safePhase3 && item.result === "PASSED" && item.pictureFrom !== "poster") {
       item.posterMissing = true;
+      item.issues.push("no_poster");
       item.action = "skip";
       item.notes.push(lib.text(item.student.posterUrl)
         ? "poster link cannot be opened in Google Drive; not updated"
@@ -3885,6 +3946,7 @@ async function bloggerPlan(body) {
     for (const item of items) {
       if (item.action === "update" && !item.picture) {
         item.action = "skip";
+        item.issues.push("no_poster");
         item.notes.push("poster could not be checked; not updated");
       }
     }
@@ -3899,7 +3961,7 @@ async function bloggerPlan(body) {
     const page = pages[index];
     if (!page || page.error) {
       const status = page && page.error && page.error.status;
-      if (body.safePhase3) { item.action = "skip"; item.notes.push("Blogger page could not be read; check it before updating"); return; }
+      if (body.safePhase3) { item.action = "skip"; item.issues.push("page_read_failed"); item.notes.push("Blogger page could not be read; check it before updating"); return; }
       if (status === 404) {
         item.action = "create";
         item.pageId = "";
@@ -3910,6 +3972,7 @@ async function bloggerPlan(body) {
     }
     if (body.safePhase3 && lib.normName(page.title) !== lib.normName(item.title)) {
       item.action = "skip";
+      item.issues.push("page_match");
       item.notes.push("Blogger title does not match this student and program: " + lib.text(page.title));
       return;
     }
@@ -3932,9 +3995,11 @@ async function bloggerPlan(body) {
     ].filter(pair => !pair[1]).map(pair => pair[0]);
     if (body.safePhase3 && notWritable.length) {
       item.action = "skip";
+      item.issues.push("missing_details");
       item.notes.push("not updated: page fields cannot be verified: " + notWritable.join(", "));
     } else if (body.safePhase3 && !next.changed && lib.text(page.title) === item.title && !(item.publish && !/^LIVE$/i.test(String(page.status || "")))) {
       item.action = "skip";
+      item.issues.push("already_current");
       item.notes.push("already up to date; no Blogger write needed");
     }
   });
@@ -4111,7 +4176,7 @@ async function bloggerRunLocked(body, user) {
         }
         const pageId = String((page && page.id) || "");
         if (!pageId) throw new Error("Blogger did not answer with a page id");
-        const url = lib.text(page.url) || item.url;
+        const url = lib.text(page.url) || (body.prepare === true ? "" : item.url);
         const status = pageStatusLabel(page.status || (live ? "LIVE" : "DRAFT"));
         result.pageId = pageId;
         result.url = url;
@@ -4122,6 +4187,12 @@ async function bloggerRunLocked(body, user) {
         cells.pageStatus = status;
         cells.liveUrl = url;
         cells.qrPageUrl = url;
+        // Persist the page identity before QR/Drive work. If that later work
+        // fails, staff can repair the QR without creating a duplicate page.
+        await writeCells({ raw: intakeCells(tab.columns, row.row, {
+          titleName: item.title, pageId, pageStatus: status, liveUrl: url, qrPageUrl: url
+        }), typed: [] });
+        if (!url) throw new Error("Blogger did not return a page URL; the page ID was saved, but QR requires review");
         if (!row.qrUrl || row.qrPageUrl !== url) {
           state.qr = state.qr || await qrState(settings, plan.tab.rows);
           const qrMade = await saveQr(row, url, state.qr);
@@ -4182,7 +4253,9 @@ async function bloggerRunLocked(body, user) {
             const actual = lib.readPageFields(verified.content);
             const expected = lib.readPageFields(nextContent.content);
             const fields = ["name", "membershipNo", "finalGrade", "password", "since", "validUntil", "dateOfMembership"];
-            if ((goLive && !/^LIVE$/i.test(String(verified.status || ""))) || intake.driveFileId(actual.photo) !== intake.driveFileId(row.posterUrl) || fields.some(key => actual[key] !== expected[key])) {
+            if (String(verified.id || "") !== String(item.pageId) || lib.text(verified.title) !== lib.text(title) ||
+                (lib.text(page.url) && lib.text(verified.url) !== lib.text(page.url)) ||
+                (goLive && !/^LIVE$/i.test(String(verified.status || ""))) || intake.driveFileId(actual.photo) !== intake.driveFileId(row.posterUrl) || fields.some(key => actual[key] !== expected[key])) {
               throw new Error("Blogger was written but the poster or required fields could not be verified on read-back; review the page before retrying");
             }
           }
@@ -4251,26 +4324,7 @@ async function bloggerRunLocked(body, user) {
           next.updates++;
         }
       } else if (item.action === "delete") {
-        try { await savePageBackup(await getPage(item.pageId), user.email, "blogger_run-delete"); } catch (_) { /* the delete goes on */ }
-        await deletePage(item.pageId);
-        if (row.qrFileId) {
-          try { await via("drive", "trash", row.qrFileId); } catch (_) { /* the picture stays in Drive */ }
-        }
-        result.status = "DELETED";
-        result.url = "";
-        summary.deleted++;
-        cells.pageStatus = "Deleted";
-        cells.pageId = "";
-        cells.liveUrl = "";
-        cells.qrUrl = "";
-        cells.qrFileId = "";
-        cells.qrPageUrl = "";
-        cells.qrStatus = row.qrFileId ? "DELETED" : row.qrStatus;
-        const listed = wb.pages.rows.find(p => String(p.pageId) === String(item.pageId));
-        if (listed) raw.push(...cellsFor(lib.TABS.pages, wb.pages.columns, listed.row, { pageStatus: "Deleted" }));
-        for (const u of wb.updates.rows.filter(x => String(x.pageId) === String(item.pageId))) {
-          raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, u.row, { pageStatus: "Deleted", status: "DELETED" }));
-        }
+        throw new Error("Legacy page deletion is disabled; use verified failed-page review.");
       }
       raw.push(...intakeCells(tab.columns, row.row, cells));
       if (raw.length) await writeCells({ raw, typed: [] });
@@ -4342,7 +4396,9 @@ async function bloggerRunLocked(body, user) {
       `${summary.created} created, ${summary.updated} updated, ${summary.unchanged} unchanged, ${summary.deleted} deleted, ${summary.errors} error(s)` +
       (blanks.added ? `; ${blanks.added} passer(s) written on ${intake.BLANK_TAB} without a poster` : ""));
   }
-  await finishRunHistory(historyId, { ...summary, processed: batch.length, remaining, skipped: plan.counts.skip });
+  await finishRunHistory(historyId, { ...summary, processed: batch.length, remaining, skipped: plan.counts.skip,
+    results: results.map(r => ({ row: r.row, name: r.fullName, email: r.email, pageId: r.pageId, action: r.action,
+      status: r.status, error: r.error })) });
   return {
     dryRun: false, counts: plan.counts, summary, processed: batch.length, remaining, done: remaining === 0,
     results, skipped: plan.items.filter(i => i.action === "skip").map(bloggerItem),
@@ -4616,7 +4672,7 @@ async function bloggerPagesView(body) {
   const inScope = scopeRows(tab.rows, body);
   const withPage = inScope.filter(r => lib.text(r.pageId));
   const without = inScope.filter(r => !lib.text(r.pageId));
-  const publicHold = inScope.filter(r => r.publicHold).length;
+  const publicHold = inScope.filter(r => phase3PrivacyHold(r)).length;
   /* The batches the tab holds, each with its own folder: a program and a batch
      are what a folder is named after, and what the staff pick a link for. */
   const batches = new Map();
@@ -4658,11 +4714,254 @@ async function bloggerPagesView(body) {
       url: lib.text(row.liveUrl),
       qrUrl: lib.text(row.qrUrl),
       qrStatus: lib.text(row.qrStatus),
-      publicHold: Boolean(row.publicHold),
+      publicHold: Boolean(phase3PrivacyHold(row)),
       pictureFrom: row.posterUrl ? "poster" : (row.photo ? "2x2" : ""),
       pictureUrl: lib.normalizePhoto(row.posterUrl || row.photo, 220).url
     }))
   };
+}
+
+/* A pasted URL is resolved only from the blog's own complete page listing;
+   never fetch a URL supplied by the browser. Name/title alone are insufficient
+   identity evidence: require the saved certificate number on the page too. */
+async function pageLinkPlan(body) {
+  if (!lib.text(body.program) || !lib.text(body.batch)) throw lib.fail("scope_required", "Choose a program and batch.", 400);
+  const rowNumber = Number(body.row);
+  if (!Number.isInteger(rowNumber) || rowNumber < 2 || !lib.text(body.url)) throw lib.fail("page_link_input", "Choose a student and paste an existing page URL.", 400);
+  const [tab, wb, view, titles] = await Promise.all([readIntakeTab(), loadWorkbook(), emailView(), livePageTitles()]);
+  for (const key of ["pageId", "titleName", "pageStatus", "liveUrl"]) {
+    if (!lib.cellRange(intake.INTAKE_TAB, tab.columns, rowNumber, key)) throw lib.fail("page_link_columns", "Required roster columns are missing; no link was saved.", 409);
+  }
+  const row = scopeRows(tab.rows, { program: body.program, batch: body.batch, rows: [rowNumber] })[0];
+  if (!row) throw lib.fail("page_link_scope", "This student is not in the selected program and batch.", 409);
+  if (lib.text(row.result).toUpperCase() !== "PASSED") throw lib.fail("page_link_result", "Only a saved PASSED result can use this page-link flow.", 409);
+  if (lib.text(row.pageId) || /^(REVIEW|CREATING)\b/i.test(lib.text(row.pageStatus))) throw lib.fail("page_link_existing", "This row already names a page or an uncertain write; review it manually.", 409);
+  const email = lib.normEmail(row.sourceEmail), program = lib.normProgram(row.program);
+  const cert = lib.text(row.certNumber);
+  if (!intake.isEmail(email) || !lib.text(row.displayName) || !cert || /^FOR UPDATE$/i.test(cert)) throw lib.fail("page_link_identity", "A unique student email, name and saved certificate number are required.", 409);
+  if (tab.rows.filter(r => lib.normEmail(r.sourceEmail) === email && lib.normProgram(r.program) === program).length !== 1 ||
+      tab.rows.filter(r => lib.text(r.certNumber).toUpperCase() === cert.toUpperCase()).length !== 1) throw lib.fail("page_link_ambiguous", "The student identity or certificate number is not unique.", 409);
+  const title = intake.titleNameOf(row);
+  const exact = titles.get(lib.normName(title)) || [];
+  if (exact.length !== 1 || lib.text(exact[0].url) !== lib.text(body.url)) throw lib.fail("page_link_title", "The pasted URL must be the single exact student/program title on this blog; review conflicts manually.", 409);
+  const id = String(exact[0].id);
+  if (tab.rows.some(r => r.row !== row.row && String(r.pageId || "") === id)) throw lib.fail("page_link_conflict", "Another student row already references this page.", 409);
+  const records = [...wb.pages.rows, ...wb.updates.rows];
+  if (records.some(r => (String(r.pageId || "") === id && ((lib.text(r.email) && lib.normEmail(r.email) !== email) || (lib.text(r.program) && lib.normProgram(r.program) !== program))) ||
+      (lib.normEmail(r.email) === email && lib.normProgram(r.program) === program && lib.text(r.pageId) && String(r.pageId) !== id && !/^deleted$/i.test(lib.text(r.pageStatus))))) {
+    throw lib.fail("page_link_conflict", "A workbook page link conflicts with this student or page.", 409);
+  }
+  const page = await getPage(id);
+  const fields = lib.readPageFields(page.content);
+  const config = view.programs.find(p => lib.normProgram(p.program) === program);
+  if (!config || !lib.text(config.programName) || lib.normName(page.title) !== lib.normName(title) ||
+      lib.normName(fields.name) !== lib.normName(row.displayName) || lib.normName(fields.program) !== lib.normName(config.programName) ||
+      lib.text(fields.membershipNo).toUpperCase() !== cert.toUpperCase() || lib.text(page.url) !== lib.text(body.url)) {
+    throw lib.fail("page_link_identity", "Page title, name, program, certificate number or URL could not be verified against the saved student.", 409);
+  }
+  const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ row: row.row, email, program, batch: row.batch,
+    result: row.result, cert, pageId: id, title: page.title, url: page.url, status: page.status, content: page.content })).digest("hex");
+  return { tab, row, page, fingerprint };
+}
+
+async function pageLinkPreview(body) {
+  const plan = await pageLinkPlan(body);
+  return { dryRun: true, scope: { program: lib.text(body.program), batch: lib.text(body.batch) }, student: studentBase(plan.row), result: plan.row.result, certificateNumber: plan.row.certNumber,
+    page: { id: plan.page.id, title: plan.page.title, url: plan.page.url, status: plan.page.status }, fingerprint: plan.fingerprint };
+}
+
+async function pageLinkConfirm(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail("preview_required", "Preview and confirm the page link first.", 400);
+  const plan = await pageLinkPlan(body);
+  if (body.fingerprint !== plan.fingerprint) throw lib.fail("preview_stale", "The student or page changed since preview. Preview again.", 409);
+  const historyId = await beginRunHistory("existing page link", body, { student: studentBase(plan.row), pageId: plan.page.id, title: plan.page.title, url: plan.page.url }, user);
+  let verified = false;
+  try {
+    await writeCells({ raw: intakeCells(plan.tab.columns, plan.row.row, { pageId: String(plan.page.id), titleName: plan.page.title,
+      pageStatus: pageStatusLabel(plan.page.status), liveUrl: plan.page.url }), typed: [] });
+    const fresh = await readIntakeTab();
+    const saved = fresh.rows.find(r => r.row === plan.row.row);
+    verified = !!saved && String(saved.pageId) === String(plan.page.id) && lib.text(saved.liveUrl) === lib.text(plan.page.url) &&
+      lib.normEmail(saved.sourceEmail) === lib.normEmail(plan.row.sourceEmail) && lib.normProgram(saved.program) === lib.normProgram(plan.row.program) && lib.sameBatch(saved.batch, plan.row.batch);
+    if (!verified) throw new Error("Page link was written but could not be verified on read-back");
+  } catch (e) {
+    await finishRunHistory(historyId, { linked: false, uncertain: true, reason: shortSaid(e) });
+    throw lib.fail("page_link_uncertain", "Page link outcome is uncertain. Review the roster before trying again.", 503);
+  }
+  await finishRunHistory(historyId, { linked: true, verified, pageId: String(plan.page.id) });
+  return { linked: true, verified: true, student: studentBase(plan.row), page: { id: plan.page.id, title: plan.page.title, url: plan.page.url }, qrChanged: false };
+}
+
+/* Read-only reconciliation for failed results. A candidate is not an approval
+   to delete: the eventual delete must repeat every check under the write lock,
+   back up, confirm and verify the outcome. Unmatched rows stay visible. */
+async function failedPagesReview(body) {
+  if (!lib.text(body.program) || !lib.text(body.batch)) throw lib.fail("scope_required", "Choose a program and batch to review failed results.", 400);
+  const [tab, wb, titles, view] = await Promise.all([readIntakeTab(), loadWorkbook(), livePageTitles(), emailView()]);
+  // A saved FAILED value may have been inferred from absence. Require a unique,
+  // independently readable source row before offering destructive action.
+  let sourceRows = null, sourceLink = "";
+  try {
+    const links = (await readResultLinks()).filter(r => lib.normProgram(r.program) === lib.normProgram(body.program) && lib.sameBatch(r.batch, body.batch) && lib.text(r.link));
+    if (links.length === 1) { sourceLink = lib.text(links[0].link); sourceRows = (await resultsFromLink({ link: sourceLink })).rows; }
+  } catch (_) { /* fail closed: rows can still be reviewed, not deleted */ }
+  const failed = scopeRows(tab.rows, { program: body.program, batch: body.batch })
+    .filter(row => lib.text(row.result).toUpperCase() === "FAILED");
+  const offset = Math.min(failed.length, Math.max(0, Math.floor(Number(body.offset) || 0)));
+  const targetRow = Number(body.row);
+  const selected = Number.isInteger(targetRow) && targetRow > 1 ? failed.filter(row => row.row === targetRow) : failed.slice(offset, offset + 20);
+  const rows = await runPages(selected, async row => {
+    const base = { ...studentBase(row), result: "FAILED", grade: lib.text(row.grade), title: intake.titleNameOf(row),
+      pageId: "", url: "", status: "review", reason: "" };
+    const email = lib.normEmail(row.sourceEmail), program = lib.normProgram(row.program);
+    if (!intake.isEmail(email) || !lib.text(row.displayName)) return { ...base, reason: "Missing student identity; review manually" };
+    const sameIdentity = tab.rows.filter(r => lib.normEmail(r.sourceEmail) === email && lib.normProgram(r.program) === program);
+    if (sameIdentity.length !== 1) return { ...base, reason: "Student identity occurs in multiple roster rows; review manually" };
+    const matches = titles.get(lib.normName(base.title)) || [];
+    if (matches.length !== 1) return { ...base, reason: matches.length ? "Multiple matching page titles" : "No exact matching page title; search manually" };
+    const pageId = String(matches[0].id);
+    base.pageId = pageId;
+    base.url = lib.text(matches[0].url);
+    const otherRows = tab.rows.filter(r => r.row !== row.row && String(r.pageId || "") === pageId);
+    const links = [...wb.pages.rows, ...wb.updates.rows].filter(r => String(r.pageId || "") === pageId);
+    const conflict = otherRows.length || links.some(r => (lib.text(r.email) && lib.normEmail(r.email) !== email) ||
+      (lib.text(r.program) && lib.normProgram(r.program) !== program));
+    const linked = String(row.pageId || "") === pageId || links.some(r =>
+      lib.normEmail(r.email) === email && lib.normProgram(r.program) === program);
+    if (conflict || !linked || (row.pageId && String(row.pageId) !== pageId)) return { ...base, reason: "Student/program page linkage missing or conflicting" };
+    try {
+      const page = await getPage(pageId);
+      if (lib.normName(page.title) !== lib.normName(base.title) ||
+          lib.normName(lib.readPageFields(page.content).name) !== lib.normName(row.displayName)) {
+        return { ...base, reason: "Page title or page name does not match the student and program" };
+      }
+      const matched = { ...base, url: lib.text(page.url), status: "matched_for_review", reason: "Saved FAILED result and page identity match; no deletion has been approved" };
+      const gradeText = lib.formatGrade(row.grade, row.gradeScale);
+      const gradeMatch = /^(\d+(?:\.\d+)?)%$/.exec(gradeText);
+      const grade = gradeMatch ? Number(gradeMatch[1]) : NaN;
+      const fields = lib.readPageFields(page.content);
+      const config = view.programs.find(p => lib.normProgram(p.program) === program);
+      const ownLinks = links.filter(r => lib.normEmail(r.email) === email && lib.normProgram(r.program) === program);
+      const otherLinks = [...wb.pages.rows, ...wb.updates.rows].filter(r => lib.normEmail(r.email) === email &&
+        lib.normProgram(r.program) === program && lib.text(r.pageId) && String(r.pageId) !== pageId && !/^deleted$/i.test(lib.text(r.pageStatus)));
+      const cert = lib.text(row.certNumber);
+      const certMatches = cert && !/^FOR UPDATE$/i.test(cert) && lib.text(fields.membershipNo).toUpperCase() === cert.toUpperCase() &&
+        tab.rows.filter(r => lib.text(r.certNumber).toUpperCase() === cert.toUpperCase()).length === 1;
+      const corroborated = wb.pages.rows.some(r => String(r.pageId || "") === pageId && lib.normEmail(r.email) === email && lib.normProgram(r.program) === program) &&
+        wb.updates.rows.some(r => String(r.pageId || "") === pageId && lib.normEmail(r.email) === email && lib.normProgram(r.program) === program);
+      if (!Number.isFinite(grade) || grade < 0 || grade >= intake.PASSING_GRADE) return { ...matched, reason: "Saved grade is absent or not below the default passing grade; review result manually" };
+      const evidence = (sourceRows || []).filter(r => lib.normEmail(r.sourceEmail) === email);
+      const source = evidence[0];
+      const sourceGrade = source && /^(\d+(?:\.\d+)?)%$/.exec(lib.formatGrade(source.grade, source.gradeScale));
+      if (evidence.length !== 1 || !source || intake.resultOf(source, intake.PASSING_GRADE) !== "FAILED" || !sourceGrade || Number(sourceGrade[1]) !== grade ||
+          !lib.text(source.fullName) || lib.normName(source.fullName) !== lib.normName(row.fullName || row.displayName) ||
+          (lib.text(source.program) && lib.normProgram(source.program) !== program) ||
+          (lib.text(source.batch) && !lib.sameBatch(source.batch, row.batch))) {
+        return { ...matched, reason: "A unique matching FAILED result and grade could not be verified in the saved results link; review manually" };
+      }
+      if (!config || !lib.text(config.programName) || lib.normName(fields.program) !== lib.normName(config.programName) ||
+          !page.url || lib.text(page.url) !== lib.text(matches[0].url) || String(row.pageId || "") !== pageId ||
+          /^(REVIEW|CREATING|DELETED)\b/i.test(lib.text(row.pageStatus)) || !ownLinks.length || otherLinks.length || !(certMatches || (!cert && corroborated))) {
+        return { ...matched, reason: "Additional program or identity evidence is missing or conflicting; review manually" };
+      }
+      const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ row: row.row, email, program, batch: row.batch,
+        result: row.result, grade: row.grade, gradeScale: row.gradeScale, cert, sourceLink, pageId, title: page.title,
+        url: page.url, status: page.status, content: page.content })).digest("hex");
+      const pageVersionHash = crypto.createHash("sha256").update(JSON.stringify({ title: page.title, url: page.url, status: page.status, content: page.content })).digest("hex");
+      return { ...matched, status: "verified_for_delete", reason: "Checks passed for this preview; final confirmation and recheck are required", fingerprint, pageVersionHash };
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      return { ...base, reason: "Page could not be read; review manually" };
+    }
+  });
+  return { scope: { program: lib.text(body.program), batch: lib.text(body.batch) }, rows, total: failed.length,
+    offset, remaining: Math.max(0, failed.length - offset - rows.length), nextOffset: offset + rows.length };
+}
+
+/* One page per confirmed request. The browser may send further selected rows,
+   but never retries an uncertain response. Every request re-plans under the
+   shared page lock, takes a durable backup and leaves QR files untouched. */
+async function failedPageDelete(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint) || !Number.isInteger(Number(body.confirmedCount)) || Number(body.confirmedCount) < 1) {
+    throw lib.fail("preview_required", "Preview and explicitly confirm the selected failed pages first.", 400);
+  }
+  if (!lib.text(body.program) || !lib.text(body.batch) || !Number.isInteger(Number(body.row)) || Number(body.row) < 2) {
+    throw lib.fail("scope_required", "Choose a program, batch and student row.", 400);
+  }
+  const historyId = await beginRunHistory("failed page deletion", body, {
+    student: { row: Number(body.row) }, confirmedCount: Number(body.confirmedCount)
+  }, user);
+  const review = await failedPagesReview({ program: body.program, batch: body.batch, row: body.row });
+  const candidate = review.rows[0];
+  if (!candidate || candidate.status !== "verified_for_delete" || candidate.fingerprint !== body.fingerprint) {
+    const outcome = { status: "skipped", reason: "The student, result or page no longer passes the confirmed preview; nothing was deleted.", row: Number(body.row) };
+    await finishRunHistory(historyId, outcome);
+    return outcome;
+  }
+  // Save the verified identity in the durable intent before touching the page.
+  try {
+    const updated = await store.update(RUN_HISTORY, historyId, { before: {
+      student: { row: candidate.row, name: candidate.fullName, email: candidate.email }, result: candidate.result,
+      grade: candidate.grade, pageId: candidate.pageId, title: candidate.title, url: candidate.url,
+      confirmedCount: Number(body.confirmedCount)
+    } });
+    if (!updated) throw new Error("missing history record");
+    const saved = await store.get(RUN_HISTORY, historyId);
+    if (!saved || !saved.before || saved.before.pageId !== candidate.pageId) throw new Error("history read-back failed");
+  } catch (_) { throw lib.fail("history_unavailable", "The deletion intent could not be verified; no page was deleted.", 503); }
+  const page = await getPage(candidate.pageId);
+  const versionHash = crypto.createHash("sha256").update(JSON.stringify({ title: page.title, url: page.url, status: page.status, content: page.content })).digest("hex");
+  if (versionHash !== candidate.pageVersionHash) {
+    const outcome = { status: "skipped", reason: "Page changed since the safety check.", row: candidate.row };
+    await finishRunHistory(historyId, outcome);
+    return outcome;
+  }
+  const backup = await savePageBackup(page, user && user.email, "before-failed-page-deletion");
+  const savedBackup = backup && await store.get(BACKUP_BODIES, backup.id).catch(() => null);
+  const savedMetadata = backup && await store.get(BACKUPS, backup.id).catch(() => null);
+  if (!backup || !savedBackup || !savedMetadata || String(savedMetadata.pageId) !== candidate.pageId ||
+      String(savedBackup.pageId) !== candidate.pageId || savedBackup.content !== page.content) {
+    await finishRunHistory(historyId, { status: "skipped", reason: "A verified backup could not be saved; nothing was deleted." });
+    return { status: "skipped", row: candidate.row, reason: "A verified backup could not be saved; nothing was deleted." };
+  }
+  let attempted = false;
+  try {
+    const checkedAgain = (await failedPagesReview({ program: body.program, batch: body.batch, row: candidate.row })).rows[0];
+    if (!checkedAgain || checkedAgain.status !== "verified_for_delete" || checkedAgain.fingerprint !== body.fingerprint) {
+      await finishRunHistory(historyId, { status: "skipped", reason: "Result or page changed after backup; nothing was deleted.", backupId: backup.id });
+      return { status: "skipped", row: candidate.row, reason: "Result or page changed after backup; nothing was deleted." };
+    }
+    const tab = await readIntakeTab();
+    const row = scopeRows(tab.rows, { program: body.program, batch: body.batch, rows: [candidate.row] })[0];
+    if (!row || String(row.pageId || "") !== candidate.pageId || lib.text(row.result).toUpperCase() !== "FAILED" ||
+        lib.text(row.grade) !== candidate.grade || lib.normEmail(row.sourceEmail) !== lib.normEmail(candidate.email) ||
+        /^(REVIEW|CREATING|DELETED)\b/i.test(lib.text(row.pageStatus)) || !lib.cellRange(intake.INTAKE_TAB, tab.columns, candidate.row, "pageStatus")) {
+      await finishRunHistory(historyId, { status: "skipped", reason: "The saved result or page link changed; nothing was deleted.", backupId: backup.id });
+      return { status: "skipped", row: candidate.row, reason: "The saved result or page link changed; nothing was deleted." };
+    }
+    await writeCells({ raw: intakeCells(tab.columns, candidate.row, { pageStatus: "REVIEW - failed page deletion in progress" }), typed: [] });
+    const marked = (await readIntakeTab()).rows.find(r => r.row === candidate.row);
+    if (!marked || !/^REVIEW\b/i.test(lib.text(marked.pageStatus)) || String(marked.pageId || "") !== candidate.pageId ||
+        lib.text(marked.result).toUpperCase() !== "FAILED" || lib.text(marked.grade) !== candidate.grade) throw new Error("Could not verify the pre-delete review mark");
+    const latest = await getPage(candidate.pageId);
+    const latestHash = crypto.createHash("sha256").update(JSON.stringify({ title: latest.title, url: latest.url, status: latest.status, content: latest.content })).digest("hex");
+    if (latestHash !== candidate.pageVersionHash) throw new Error("Page changed after backup; no deletion attempted");
+    attempted = true;
+    await deletePage(candidate.pageId);
+    let absent = false;
+    try { await getPage(candidate.pageId); }
+    catch (e) { if (e && e.status === 404) absent = true; else throw e; }
+    if (!absent) throw new Error("Deletion response was received but the page is still readable");
+    await writeCells({ raw: intakeCells(tab.columns, candidate.row, { pageStatus: "Deleted" }), typed: [] });
+    const recorded = (await readIntakeTab()).rows.find(r => r.row === candidate.row);
+    if (!recorded || String(recorded.pageId || "") !== candidate.pageId || !/^deleted$/i.test(lib.text(recorded.pageStatus))) throw new Error("Deletion was verified but the roster status could not be verified");
+    await finishRunHistory(historyId, { status: "deleted", verified: true, pageId: candidate.pageId, backupId: backup.id, qrChanged: false });
+    return { status: "deleted", verified: true, row: candidate.row, name: candidate.fullName, pageId: candidate.pageId, backupId: backup.id, qrChanged: false };
+  } catch (e) {
+    const status = attempted ? "uncertain" : "skipped";
+    await finishRunHistory(historyId, { status, attempted, reason: shortSaid(e), pageId: candidate.pageId, backupId: backup.id, qrChanged: false });
+    return { status, row: candidate.row, name: candidate.fullName, pageId: candidate.pageId, reason: shortSaid(e), qrChanged: false };
+  }
 }
 
 /* Makes room for one more row in a tab. */
@@ -4709,7 +5008,7 @@ async function bloggerPreview(body) {
   const items = plan.items.map(item => ({ ...bloggerItem(item), pictureUrl: pictures.get(item.row) || "", pictureKind: item.pictureFrom || "",
     previewFingerprint: body.prepare !== true && item.action === "update" ? phase3Fingerprint(item) : "" }));
   return {
-    dryRun: true, counts: plan.counts, items,
+    dryRun: true, scope: { program: lib.text(body.program), batch: lib.text(body.batch) }, counts: plan.counts, items,
     missingPosters: missing, unreadablePosters: unreadable,
     fields: Array.from(fields.entries()).map(([row, list]) => ({ row, list }))
   };
@@ -6264,7 +6563,15 @@ async function runRosterWriter(run, body, user) {
   finally { try { await held.release(); } catch (_) { /* lease expires */ } }
 }
 
-const PAGE_WRITE_ACTIONS = new Set(["update_details", "set_password", "update_dates", "apply_photos", "blogger_make_pages", "page_restore"]);
+// Serialize app-managed changes to the inputs and identity links used by page
+// updates/deletions as well as direct Blogger writes. Manual Sheets/Blogger
+// edits and other external clients cannot participate in this lease.
+const PAGE_WRITE_ACTIONS = new Set([
+  "update_details", "set_password", "update_dates", "apply_photos", "blogger_make_pages", "page_restore", "page_link_confirm", "failed_page_delete",
+  "intake_save", "intake_update", "intake_delete", "intake_clear", "results_save", "results_clear", "results_link_save",
+  "batch_generate", "batch_posters", "posters_save", "posters_link", "posters_done", "poster_decide",
+  "save_dates", "generate_passwords", "sync_pages", "records_clear", "pictures_share", "pictures_open", "email_setup", "email_program_save"
+]);
 async function runPageWriter(run, body, user) {
   if (process.env.VERCEL && !supa.enabled()) throw lib.fail("blogger_lock_unavailable", "Shared Blogger write lock unavailable; nothing was changed.", 503);
   let held;
@@ -6312,6 +6619,10 @@ const ACTIONS = {
   results_clear: resultsClear,
   results_email_preview: resultsEmailPreview,
   results_email_send: resultsEmailSend,
+  page_link_preview: pageLinkPreview,
+  page_link_confirm: pageLinkConfirm,
+  failed_pages_review: failedPagesReview,
+  failed_page_delete: failedPageDelete,
   blogger_preview: bloggerPreview,
   blogger_details: bloggerDetails,
   pictures_share: sharePictures,
@@ -6388,8 +6699,11 @@ module.exports = async (req, res) => {
   if (!run) return json(res, 400, { error: "Unknown action.", code: "unknown_action" });
 
   try {
+    // When both locks are needed always acquire page before roster, avoiding
+    // a lock-order inversion with other app-managed input/page operations.
     const result = PAGE_WRITE_ACTIONS.has(action)
-      ? await runPageWriter(run, body, check.user)
+      ? await runPageWriter(ROSTER_APPEND_ACTIONS.has(action)
+          ? (b, u) => runRosterWriter(run, b, u) : run, body, check.user)
       : ROSTER_APPEND_ACTIONS.has(action)
         ? await runRosterWriter(run, body, check.user)
         : await run(body, check.user);

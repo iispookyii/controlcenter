@@ -778,7 +778,7 @@ test("saved poster-list details can be edited by an admin and are returned refre
   const row = changed.json.rows.find(s => s.row === 2);
   assert.equal(row.school, "Updated College");
   assert.equal(row.consentYes, false);
-  assert.equal(row.publicHold, true);
+  assert.equal(row.publicHold, false, "Facebook NO is not a Blogger hold");
   assert.equal(row.needsAttention, false);
   const invalid = await post(m, { action: "intake_update", rows: [{ row: 2, fields: { sourceEmail: "not-an-email" } }] });
   assert.equal(invalid.status, 400);
@@ -2003,7 +2003,7 @@ test("phase 1: SETTINGS names the QR folder instead of giving its id, and the fo
 
 test("phase 1: the picture already in the batch folder under the student's name is written over; one of another page or another student is left alone", async () => {
   const m = await withTab(undefined, batch.csv([...PHASE1_ROWS,
-    { "SOURCE EMAIL": "fourth@gmail.com", "FIRST NAME": "Fourth", "LAST NAME": "Student", CONSENT: "NO", PROGRAM: "NCB", BATCH: "153" }
+    { "SOURCE EMAIL": "fourth@gmail.com", "FIRST NAME": "Fourth", "LAST NAME": "Student", CONSENT: "", PROGRAM: "NCB", BATCH: "153" }
   ]));
   const SUB = "1BatchFolder00000000000000";
   const OLD = { castro: "1OldCastro00000000000000000", abo: "1OtherAbo000000000000000000", body: "1OtherBody0000000000000000" };
@@ -2093,13 +2093,13 @@ test("phase 1: a student without a name, a program or the consent is left out, a
   ]));
   const res = await post(m, { action: "batch_generate" });
   assert.equal(res.status, 200);
-  assert.equal(res.json.processed, 1);
+  assert.equal(res.json.processed, 2);
   assert.deepEqual(res.json.skipped.map(s => [s.email, s.reason]), [
-    ["abo.khatrisse@gmail.com", "no consent to post"],
     ["nobody@gmail.com", "no program"],
     ["", "no source email"]
   ]);
-  assert.equal(uploads.length, 1);
+  assert.equal(uploads.length, 2);
+  assert.ok(res.json.students.some(s => s.email === "abo.khatrisse@gmail.com"), "Facebook NO does not block QR");
 
   modes.drive = "forbidden";
   const refused = await post(m, { action: "batch_generate" });
@@ -3661,7 +3661,8 @@ test("completed Phase 3 page writes are marked in Phase 1 and Phase 2 views with
   const source = sheet[TAB].find(row => row[headers.indexOf("SOURCE EMAIL")] === email);
   assert.ok(source, "the source record is still in FOR POSTER (THIS WEEK)");
   source[headers.indexOf("PAGE ID")] = pageId;
-  const savedPhoto = lib.normalizePhoto(source[headers.indexOf("2X2")], Number(process.env.BLOGGER_PHOTO_WIDTH) || lib.DEFAULT_PHOTO_WIDTH).url;
+  source[headers.indexOf("POSTER LINK")] = POSTER;
+  const savedPhoto = lib.normalizePhoto(POSTER, Number(process.env.BLOGGER_PHOTO_WIDTH) || lib.DEFAULT_PHOTO_WIDTH).url;
   sheet["BLOG UPDATES"].push([
     email, "NCB", "MABELLE PRINCESS CASTRO", "CASTRO", savedPhoto, "26CP10D00300", "88.00%", "",
     pageId, "Published", "UPDATED", "Dec 13, 2026 9:00 AM"
@@ -4930,8 +4931,11 @@ test("safe phase 3: scoped poster updates, missing poster queue, title safety an
   assert.equal(wrong.json.items.length, 0);
   const preview = await post(m, { action: "blogger_preview", ...scope });
   assert.equal(preview.status, 200);
+  assert.deepEqual(preview.json.scope, scope);
   assert.equal(preview.json.items.find(x => x.email === "castro.mpe@gmail.com").action, "update");
   assert.equal(preview.json.items.find(x => x.email === "abo.khatrisse@gmail.com").posterMissing, true);
+  assert.ok(preview.json.items.find(x => x.email === "abo.khatrisse@gmail.com").issues.includes("no_poster"));
+  assert.ok(preview.json.items.find(x => x.result === "FAILED").issues.includes("failed_result"));
   const approved = Object.fromEntries(preview.json.items.filter(x => x.previewFingerprint).map(x => [x.row, x.previewFingerprint]));
   const run = await post(m, { action: "blogger_run", ...scope, approved, confirm: true });
   assert.equal(run.status, 200);
@@ -4948,6 +4952,185 @@ test("safe phase 3: scoped poster updates, missing poster queue, title safety an
   const row = mismatch.json.items.find(x => x.email === "castro.mpe@gmail.com");
   assert.equal(row.action, "skip");
   assert.match(row.notes.join(" "), /title does not match/);
+  assert.ok(row.issues.includes("page_match"));
+});
+
+test("existing-page link requires preview, verifies identity and never changes the QR", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const headers = sheet[TAB][0], original = sheet[TAB][1];
+  const id = original[headers.indexOf("PAGE ID")], page = blogPages.get(id);
+  const cert = original[headers.indexOf("CERT NO.")];
+  assert.ok(id && cert);
+  /* An old page must carry the saved certificate number as independent evidence. */
+  page.content = lib.setCell(page.content, "MEMBERSHIP NUMBER", cert).content;
+  original[headers.indexOf("PAGE ID")] = "";
+  const qrBefore = [original[headers.indexOf("QR LINK")], original[headers.indexOf("QR PAGE URL")]];
+  const scope = { row: 2, program: "NCB", batch: "153", url: page.url };
+  const direct = await post(m, { action: "page_link_confirm", ...scope, confirm: true });
+  assert.equal(direct.json.code, "preview_required");
+  const preview = await post(m, { action: "page_link_preview", ...scope });
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  assert.ok(preview.json.fingerprint);
+  assert.equal(original[headers.indexOf("PAGE ID")], "");
+  page.content += " ";
+  const stale = await post(m, { action: "page_link_confirm", ...scope, fingerprint: preview.json.fingerprint, confirm: true });
+  assert.equal(stale.json.code, "preview_stale");
+  const fresh = await post(m, { action: "page_link_preview", ...scope });
+  const saved = await post(m, { action: "page_link_confirm", ...scope, fingerprint: fresh.json.fingerprint, confirm: true });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(saved.json.verified, true);
+  assert.equal(saved.json.qrChanged, false);
+  assert.equal(sheet[TAB][1][headers.indexOf("PAGE ID")], id);
+  assert.deepEqual([sheet[TAB][1][headers.indexOf("QR LINK")], sheet[TAB][1][headers.indexOf("QR PAGE URL")]], qrBefore);
+  assert.equal(deleted.length, 0);
+});
+
+test("existing-page link refuses a wrong program, certificate, duplicate title or conflicting identity", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const headers = sheet[TAB][0], row = sheet[TAB][1], id = row[headers.indexOf("PAGE ID")], page = blogPages.get(id);
+  row[headers.indexOf("PAGE ID")] = "";
+  const scope = { row: 2, program: "NCB", batch: "153", url: page.url };
+  const wrongCert = await post(m, { action: "page_link_preview", ...scope });
+  assert.equal(wrongCert.json.code, "page_link_identity");
+  page.content = lib.setCell(page.content, "MEMBERSHIP NUMBER", row[headers.indexOf("CERT NO.")]).content;
+  const wrongScope = await post(m, { action: "page_link_preview", ...scope, program: "CBLP" });
+  assert.equal(wrongScope.json.code, "page_link_scope");
+  blogPages.set("duplicate-page", { ...clone(page), id: "duplicate-page" });
+  const duplicate = await post(m, { action: "page_link_preview", ...scope });
+  assert.equal(duplicate.json.code, "page_link_title");
+  blogPages.delete("duplicate-page");
+  const other = row.slice();
+  other[headers.indexOf("BATCH")] = "154";
+  sheet[TAB].push(other);
+  const conflict = await post(m, { action: "page_link_preview", ...scope });
+  assert.equal(conflict.json.code, "page_link_ambiguous");
+  assert.equal(deleted.length, 0);
+});
+
+function addFailedResultEvidence() {
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  sheet["RESULT LINKS"] = [["PROGRAM", "BATCH", "LINK", "SAVED AT", "SAVED BY", "STUDENTS", "PASSED", "FAILED"], ["NCB", "153", link, "", "", "3", "2", "1"]];
+  linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "GRADE", "REMARKS"], ["1", "Mabelle Princess Castro", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "88", "PASSED"]];
+  linkedBook["FAILED"] = [["No.", "Name", "Last name", "First name", "Email address", "GRADE", "REMARKS"], ["1", "No Body", "Body", "No", "nobody@gmail.com", "60", "FAILED"]];
+}
+
+test("verified failed-page deletion requires confirmation, saves backup, checks absence and preserves QR", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const headers = sheet[TAB][0], row = sheet[TAB][3];
+  row[headers.indexOf("GRADE")] = "60";
+  addFailedResultEvidence();
+  const id = row[headers.indexOf("PAGE ID")];
+  const qrBefore = [row[headers.indexOf("QR LINK")], row[headers.indexOf("QR FILE ID")]];
+  const scope = { program: "NCB", batch: "153" };
+  const review = await post(m, { action: "failed_pages_review", ...scope });
+  const candidate = review.json.rows.find(r => r.email === "nobody@gmail.com");
+  assert.equal(candidate.status, "verified_for_delete", JSON.stringify(candidate));
+  const denied = await post(m, { action: "failed_page_delete", ...scope, row: candidate.row, fingerprint: candidate.fingerprint });
+  assert.equal(denied.json.code, "preview_required");
+  assert.ok(blogPages.has(id));
+  const result = await post(m, { action: "failed_page_delete", ...scope, row: candidate.row, fingerprint: candidate.fingerprint, confirmedCount: 1, confirm: true });
+  assert.equal(result.json.status, "deleted", JSON.stringify(result.json));
+  assert.equal(result.json.verified, true);
+  assert.equal(blogPages.has(id), false);
+  assert.equal(cell(TAB, "U4"), "Deleted");
+  assert.deepEqual([sheet[TAB][3][headers.indexOf("QR LINK")], sheet[TAB][3][headers.indexOf("QR FILE ID")]], qrBefore);
+  assert.equal(trashed.length, 0);
+  const backups = await m.store.list("blogger_page_backup");
+  assert.ok(backups.some(b => b.id === result.json.backupId && b.pageId === id));
+});
+
+test("failed-page deletion skips a changed result and records uncertain DELETE response", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const headers = sheet[TAB][0], row = sheet[TAB][3];
+  row[headers.indexOf("GRADE")] = "60";
+  addFailedResultEvidence();
+  const scope = { program: "NCB", batch: "153" };
+  const review = await post(m, { action: "failed_pages_review", ...scope });
+  const item = review.json.rows.find(r => r.email === "nobody@gmail.com");
+  assert.equal(item.status, "verified_for_delete");
+  row[headers.indexOf("GRADE")] = "99";
+  const denied = await post(m, { action: "failed_page_delete", ...scope, row: item.row, fingerprint: item.fingerprint, confirmedCount: 1, confirm: true });
+  assert.equal(denied.json.status, "skipped");
+  assert.equal(deleted.length, 0);
+  row[headers.indexOf("GRADE")] = "60";
+  const defaultRespond = respond;
+  respond = (req, entry) => entry.method === "DELETE" && req.url.includes("/blogger/")
+    ? { status: 503, body: { error: { code: 503, message: "uncertain" } } } : defaultRespond(req, entry);
+  const uncertain = await post(m, { action: "failed_page_delete", ...scope, row: item.row, fingerprint: item.fingerprint, confirmedCount: 1, confirm: true });
+  assert.equal(uncertain.json.status, "uncertain", JSON.stringify(uncertain.json));
+  assert.match(cell(TAB, "U4"), /^REVIEW/);
+  const retry = await post(m, { action: "failed_page_delete", ...scope, row: item.row, fingerprint: item.fingerprint, confirmedCount: 1, confirm: true });
+  assert.equal(retry.json.status, "skipped");
+});
+
+test("failed-page deletion fails closed without result provenance or a readable backup", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const headers = sheet[TAB][0], row = sheet[TAB][3];
+  row[headers.indexOf("GRADE")] = "60";
+  const scope = { program: "NCB", batch: "153" };
+  const noSource = await post(m, { action: "failed_pages_review", ...scope });
+  const held = noSource.json.rows.find(r => r.email === "nobody@gmail.com");
+  assert.notEqual(held.status, "verified_for_delete");
+  assert.match(held.reason, /saved results link/);
+  addFailedResultEvidence();
+  const checked = await post(m, { action: "failed_pages_review", ...scope });
+  const item = checked.json.rows.find(r => r.email === "nobody@gmail.com");
+  assert.equal(item.status, "verified_for_delete");
+  const create = m.store.create;
+  m.store.create = async (collection, ...args) => {
+    if (collection === "blogger_page_backup_body") throw new Error("backup unavailable");
+    return create(collection, ...args);
+  };
+  try {
+    const result = await post(m, { action: "failed_page_delete", ...scope, row: item.row, fingerprint: item.fingerprint, confirmedCount: 1, confirm: true });
+    assert.equal(result.json.status, "skipped");
+    assert.match(result.json.reason, /backup/);
+    assert.equal(deleted.length, 0);
+    assert.ok(!/^REVIEW/.test(cell(TAB, "U4")));
+  } finally { m.store.create = create; }
+});
+
+test("failed-page review is scoped, read-only and holds duplicate or conflicting identity links", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const scope = { program: "NCB", batch: "153" };
+  const noScope = await post(m, { action: "failed_pages_review" });
+  assert.equal(noScope.status, 400);
+  const before = JSON.stringify(sheet[TAB]);
+  const review = await post(m, { action: "failed_pages_review", ...scope });
+  assert.equal(review.status, 200);
+  assert.deepEqual(review.json.scope, scope);
+  const noBody = review.json.rows.find(r => r.email === "nobody@gmail.com");
+  assert.equal(noBody.status, "matched_for_review", JSON.stringify(noBody));
+  assert.ok(noBody.pageId);
+  assert.equal(deleted.length, 0);
+  assert.equal(JSON.stringify(sheet[TAB]), before);
+
+  blogPages.set("duplicate-page", { ...clone(blogPages.get(noBody.pageId)), id: "duplicate-page" });
+  const duplicate = await post(m, { action: "failed_pages_review", ...scope });
+  const held = duplicate.json.rows.find(r => r.email === "nobody@gmail.com");
+  assert.equal(held.status, "review");
+  assert.match(held.reason, /Multiple matching page titles/);
+  assert.equal(deleted.length, 0);
+  blogPages.delete("duplicate-page");
+  const heads = sheet[TAB][0];
+  const extra = sheet[TAB][3].slice();
+  extra[heads.indexOf("BATCH")] = "154";
+  sheet[TAB].push(extra);
+  const conflicting = await post(m, { action: "failed_pages_review", ...scope });
+  assert.match(conflicting.json.rows.find(r => r.email === "nobody@gmail.com").reason, /multiple roster rows/);
+  assert.equal(deleted.length, 0);
 });
 
 test("safe phase 3: same student in two programs and stale preview never write the other page", async () => {
@@ -5025,6 +5208,88 @@ test("phase 1 checks actual Blogger titles before creating duplicate drafts", as
   const row = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
   assert.equal(row.action, "skip");
   assert.match(row.notes.join(" "), /already exists on Blogger/);
+});
+
+test("phase 1 holds all roster rows with the same page title, including another batch", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const heads = sheet[TAB][0];
+  const original = sheet[TAB][1];
+  const copy = original.slice();
+  copy[heads.indexOf("BATCH")] = "154";
+  sheet[TAB].push(copy);
+  const scope = { prepare: true, program: "NCB", batch: "153" };
+  const preview = await post(m, { action: "blogger_preview", ...scope });
+  const row = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(row.action, "skip");
+  assert.match(row.notes.join(" "), /more than one roster row/);
+  const run = await post(m, { action: "blogger_run", ...scope, confirm: true });
+  assert.equal(run.json.results.some(x => x.email === "castro.mpe@gmail.com" && x.status === "CREATED"), false);
+  assert.equal([...blogPages.values()].some(p => p.title === "MABELLE PRINCESS CASTRO, NCB"), false);
+});
+
+test("phase 1 only repairs QR after a saved page and uses its actual address", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const scope = { program: "NCB", batch: "153", rows: [2] };
+  const before = await post(m, { action: "batch_generate", requirePage: true, ...scope });
+  assert.equal(before.json.processed, 0);
+  assert.match(before.json.skipped[0].reason, /page and its URL/);
+  assert.equal(uploads.length, 0);
+
+  const defaultRespond = respond;
+  respond = (req, entry) => {
+    if (entry.method === "POST" && req.url.startsWith("/upload/drive/v3/files")) {
+      return { status: 503, body: { error: { code: 503, message: "QR upload failed" } } };
+    }
+    return defaultRespond(req, entry);
+  };
+  const made = await post(m, { action: "blogger_run", prepare: true, confirm: true, ...scope });
+  assert.equal(made.json.summary.errors, 1);
+  const id = cell(TAB, "T2");
+  assert.ok(id, "page identity survives QR upload failure");
+  assert.ok(blogPages.has(id));
+  assert.equal(cell(TAB, "V2"), blogPages.get(id).url);
+  respond = defaultRespond;
+  const repair = await post(m, { action: "batch_generate", requirePage: true, ...scope });
+  assert.equal(repair.json.summary.qrSaved, 1);
+  assert.equal(uploads[0].description, blogPages.get(id).url);
+  assert.equal(readQr(driveFiles.find(f => f.id === uploads[0].id).png), blogPages.get(id).url);
+  const again = await post(m, { action: "blogger_run", prepare: true, confirm: true, ...scope });
+  assert.equal(again.json.summary.created, 0);
+});
+
+test("phase 1 holds QR if Blogger did not return a page URL", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const original = respond;
+  respond = (req, entry) => {
+    const answer = original(req, entry);
+    if (entry.method === "POST" && /\/blogger\/v3\/blogs\/.+\/pages$/.test(req.url.split("?")[0]) && answer.body) {
+      delete answer.body.url;
+    }
+    return answer;
+  };
+  const scope = { program: "NCB", batch: "153", rows: [2] };
+  const made = await post(m, { action: "blogger_run", prepare: true, confirm: true, ...scope });
+  assert.equal(made.json.summary.errors, 1);
+  assert.ok(cell(TAB, "T2"), "the created page ID is saved");
+  assert.equal(cell(TAB, "V2"), "", "a guessed address is not saved");
+  assert.equal(uploads.length, 0);
+  const repair = await post(m, { action: "batch_generate", requirePage: true, ...scope });
+  assert.equal(repair.json.processed, 0);
+  assert.match(repair.json.skipped[0].reason, /page and its URL/);
+});
+
+test("phase 1 Facebook NO does not prevent a draft page", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const heads = sheet[TAB][0];
+  sheet[TAB][1][heads.indexOf("CONSENT")] = "NO";
+  const scope = { program: "NCB", batch: "153", rows: [2] };
+  const view = await get(m, "?view=intake");
+  assert.equal(view.json.batches.find(b => b.program === "NCB" && b.batch === "153").heldWithoutPage, 0);
+  const preview = await post(m, { action: "blogger_preview", prepare: true, ...scope });
+  assert.equal(preview.json.items[0].action, "create");
+  const made = await post(m, { action: "blogger_run", prepare: true, confirm: true, ...scope });
+  assert.equal(made.json.summary.created, 1);
+  assert.equal(blogPages.get(cell(TAB, "T2")).status, "DRAFT");
 });
 
 test("safe phase 3: an uncertain Blogger PUT remains in review and is not retried", async () => {
@@ -5252,6 +5517,30 @@ test("serverless page writers fail closed when there is no shared store", async 
   } finally { delete process.env.VERCEL; }
 });
 
+test("Phase 3 history consolidates a multi-request run with individual outcomes", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }, { row: 3, posterUrl: POSTER }] });
+  const scope = { program: "NCB", batch: "153" };
+  const preview = await post(m, { action: "blogger_preview", ...scope });
+  const approved = Object.fromEntries(preview.json.items.filter(x => x.previewFingerprint).map(x => [x.row, x.previewFingerprint]));
+  const body = { ...scope, action: "blogger_run", confirm: true, approved, batchRunId: "run_test_12345" };
+  const first = await post(m, { ...body, chunkIndex: 0 });
+  assert.equal(first.json.remaining, 1);
+  const unfinished = await get(m, "?view=intake");
+  assert.match(unfinished.json.runSummaries.find(r => r.batchRunId === body.batchRunId).state, /incomplete or uncertain/);
+  const second = await post(m, { ...body, chunkIndex: 1 });
+  assert.equal(second.json.remaining, 0);
+  const view = await get(m, "?view=intake");
+  const summary = view.json.runSummaries.find(r => r.batchRunId === body.batchRunId);
+  assert.equal(summary.state, "finished");
+  assert.equal(summary.counts.updated, 2);
+  assert.equal(summary.results.length, 2);
+  assert.ok(summary.results.every(r => r.status === "UPDATED"));
+  assert.ok(summary.initialSkipped.some(r => r.name));
+});
+
 test("Blogger update history preserves scope, skipped reasons and outcomes after reload", async () => {
   const m = await withTab(undefined, PHASE3);
   await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
@@ -5359,4 +5648,143 @@ test("phase 3: explicit Facebook NO permits only a safe Blogger update; missing 
   row = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
   assert.equal(row.action, "skip");
   assert.match(row.notes.join(" "), /consent/i);
+});
+
+test("legacy prepare with deleteFailed cannot delete pages or QR files", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const before = new Map(blogPages);
+  const run = await post(m, { action: "blogger_run", prepare: true, confirm: true, deleteFailed: true });
+  assert.equal(run.status, 200, JSON.stringify(run.json));
+  assert.equal(run.json.summary.deleted, 0);
+  assert.equal(deleted.length, 0);
+  assert.equal(trashed.length, 0);
+  for (const id of before.keys()) assert.ok(blogPages.has(id));
+});
+
+test("page lease blocks concurrent roster and result changes", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const lease = require('../api/_lock');
+  const held = await lease.acquire('blogger_page_writes', 600000);
+  assert.equal(held.ok, true);
+  try {
+    for (const action of ['results_save', 'intake_update', 'posters_save', 'results_link_save']) {
+      const result = await post(m, { action });
+      assert.equal(result.status, 409, `${action}: ${JSON.stringify(result.json)}`);
+      assert.equal(result.json.code, 'blogger_write_in_progress');
+    }
+  } finally { await held.release(); }
+});
+
+test("failed deletion records changed-preview skip and fails closed when intent cannot be read back", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const headers = sheet[TAB][0], row = sheet[TAB][3];
+  row[headers.indexOf("GRADE")] = "60";
+  addFailedResultEvidence();
+  const scope = { program: "NCB", batch: "153" };
+  const review = await post(m, { action: "failed_pages_review", ...scope });
+  const item = review.json.rows.find(r => r.email === "nobody@gmail.com");
+  const request = { action: "failed_page_delete", ...scope, row: item.row, fingerprint: item.fingerprint, confirmedCount: 1, confirm: true };
+  row[headers.indexOf("GRADE")] = "99";
+  const skip = await post(m, request);
+  assert.equal(skip.json.status, "skipped");
+  const history = await m.store.list('blogger_run_history');
+  assert.ok(history.some(h => h.kind === 'failed page deletion' && h.outcome && h.outcome.status === 'skipped'));
+  row[headers.indexOf("GRADE")] = "60";
+  const get = m.store.get;
+  m.store.get = async (collection, ...args) => collection === 'blogger_run_history' ? null : get(collection, ...args);
+  try {
+    const blocked = await post(m, request);
+    assert.equal(blocked.json.code, 'history_unavailable');
+    assert.equal(deleted.length, 0);
+  } finally { m.store.get = get; }
+});
+
+test("failed deletion stops with uncertain response if final history cannot be persisted", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const headers = sheet[TAB][0], row = sheet[TAB][3];
+  row[headers.indexOf("GRADE")] = "60";
+  addFailedResultEvidence();
+  const scope = { program: "NCB", batch: "153" };
+  const review = await post(m, { action: "failed_pages_review", ...scope });
+  const item = review.json.rows.find(r => r.email === "nobody@gmail.com");
+  const update = m.store.update;
+  m.store.update = async (collection, id, changes) => {
+    if (collection === 'blogger_run_history' && changes.state === 'finished') throw new Error('history offline');
+    return update(collection, id, changes);
+  };
+  try {
+    const result = await post(m, { action: 'failed_page_delete', ...scope, row: item.row, fingerprint: item.fingerprint, confirmedCount: 1, confirm: true });
+    assert.equal(result.status, 503, JSON.stringify(result.json));
+    assert.equal(result.json.code, 'history_outcome_unknown');
+    assert.equal(deleted.length, 1);
+    const history = await m.store.list('blogger_run_history');
+    assert.ok(history.some(h => h.kind === 'failed page deletion' && !h.outcome && h.before.pageId));
+  } finally { m.store.update = update; }
+});
+
+test("Phase 3.5 shows independent missing details and poster alongside interrupted status", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const headers = sheet[TAB][0], row = sheet[TAB][1];
+  row[headers.indexOf("CERT NO.")] = "";
+  row[headers.indexOf("PAGE STATUS")] = "REVIEW - Blogger update in progress";
+  const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  const item = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(item.action, "skip");
+  assert.ok(item.issues.includes("interrupted"));
+  assert.ok(item.issues.includes("missing_details"));
+  assert.ok(item.issues.includes("no_poster"));
+  assert.match(item.notes.join(" "), /certificate number/);
+});
+
+test("Phase 3 completion hint fails closed for absent posters, failed results, REVIEW and mismatched identity", async () => {
+  const m = await withTab();
+  const headers = sheet[TAB][0], source = sheet[TAB][1];
+  const pageId = '8888888888888888888';
+  source[headers.indexOf('PAGE ID')] = pageId;
+  source[headers.indexOf('POSTER LINK')] = POSTER;
+  await post(m, { action: 'results_save', mode: 'all', file: upload('EMAIL,GRADE,CERT. NO.\r\ncastro.mpe@gmail.com,88,26CP10D00300\r\n') });
+  source[headers.indexOf('RESULT AT')] = 'Dec 12, 2026 9:00 AM';
+  const saved = ['castro.mpe@gmail.com', 'NCB', 'MABELLE PRINCESS CASTRO', 'CASTRO', lib.normalizePhoto(POSTER, Number(process.env.BLOGGER_PHOTO_WIDTH) || lib.DEFAULT_PHOTO_WIDTH).url, '26CP10D00300', '88.00%', '', pageId, 'Published', 'UPDATED', 'Dec 13, 2026 9:00 AM'];
+  sheet['BLOG UPDATES'].push(saved);
+  const done = async () => (await get(m, '?view=intake')).json.rows.find(x => x.sourceEmail === 'castro.mpe@gmail.com').phase3Done;
+  assert.equal(await done(), true);
+  source[headers.indexOf('POSTER LINK')] = '';
+  assert.equal(await done(), false);
+  source[headers.indexOf('POSTER LINK')] = POSTER;
+  source[headers.indexOf('RESULT')] = 'FAILED';
+  assert.equal(await done(), false);
+  source[headers.indexOf('RESULT')] = 'PASSED';
+  source[headers.indexOf('PAGE STATUS')] = 'REVIEW - Blogger update in progress';
+  assert.equal(await done(), false);
+  source[headers.indexOf('PAGE STATUS')] = 'Published';
+  saved[0] = 'other@example.com';
+  assert.equal(await done(), false);
+});
+
+test('Phase 3 read-back rejects a changed page title after the update', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: 'blogger_run', prepare: true, confirm: true });
+  await post(m, { action: 'results_save', file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: 'batch_posters', rows: [{ row: 2, posterUrl: POSTER }] });
+  const scope = { program: 'NCB', batch: '153' };
+  const preview = await post(m, { action: 'blogger_preview', ...scope });
+  const item = preview.json.items.find(x => x.email === 'castro.mpe@gmail.com');
+  const normal = respond;
+  respond = (req, entry) => {
+    const out = normal(req, entry);
+    if (entry.method === 'PUT' && entry.url.includes('/blogger/') && entry.url.includes('/pages/')) blogPages.get(item.pageId).title = 'Wrong person, NCB';
+    return out;
+  };
+  const run = await post(m, { action: 'blogger_run', ...scope, approved: { [item.row]: item.previewFingerprint }, confirm: true });
+  assert.equal(run.json.summary.updated, 0);
+  assert.equal(run.json.summary.errors, 1);
+  assert.match(cell(TAB, 'U2'), /^REVIEW/);
 });
