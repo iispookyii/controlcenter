@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { planExistingResults } = require('../api/_existing_results');
+const { planExistingResults, resolveExistingScope, scopeBatch } = require('../api/_existing_results');
 const scope = {program:'NCB', batch:'153'};
 const registration = () => ({byEmail:new Map([
   ['one@example.com', {firstName:'Ada', lastName:'Santos'}],
@@ -33,4 +33,29 @@ test('holds duplicates, missing registration, mismatched scope, names and confli
   assert.ok(p.students[2].reasons.includes('program differs from selected scope'));
   assert.ok(p.students[2].reasons.includes('grade is invalid or outside 0–100%'));
   assert.ok(p.students[3].reasons.includes('registration match not found'));
+});
+
+test('scope detection prioritizes unique row values and recognizes equivalent batches', () => {
+  const out = resolveExistingScope([{program:'Certified Business Law Paralegal', batch:'CBLP BATCH 10'}, {program:'CBLP', batch:'10'}], ['Exam results'], {}, []);
+  assert.equal(out.program, 'CBLP'); assert.equal(out.batch, '10'); assert.equal(out.from, 'the link'); assert.equal(out.ambiguous, false);
+  assert.equal(scopeBatch('NCB BATCH 153'), '153');
+});
+
+test('scope detection uses workbook or tab names without guessing unrelated numbers', () => {
+  const title = resolveExistingScope([], ['CBLP 10 (1).xlsx', 'PASSED + FAILED'], {}, []);
+  assert.equal(title.program, 'CBLP'); assert.equal(title.batch, '10');
+  const tab = resolveExistingScope([], ['Exam results', 'NCB BATCH 153'], {}, []);
+  assert.equal(tab.program, 'NCB'); assert.equal(tab.batch, '153');
+  const generic = resolveExistingScope([], ['01 - Exam List'], {}, []);
+  assert.equal(generic.program, ''); assert.equal(generic.batch, ''); assert.equal(generic.missing, true);
+});
+
+test('ambiguous and conflicting scope is held instead of silently choosing another cohort', () => {
+  const rows = [{program:'NCB',batch:'153'}, {program:'CBLP',batch:'10'}];
+  const ambiguous = resolveExistingScope(rows, ['Exam results'], {}, []);
+  assert.equal(ambiguous.program, ''); assert.equal(ambiguous.batch, ''); assert.equal(ambiguous.ambiguous, true);
+  const selected = resolveExistingScope(rows, ['Exam results'], {program:'NCB',batch:'153'}, []);
+  assert.equal(selected.program, 'NCB'); assert.equal(selected.batch, '153'); assert.equal(selected.ambiguous, true);
+  const conflict = resolveExistingScope([{program:'CBLP',batch:'10'}], ['Exam results'], {program:'NCB',batch:'153'}, []);
+  assert.equal(conflict.conflict, true); assert.equal(conflict.program, ''); assert.equal(conflict.batch, '');
 });

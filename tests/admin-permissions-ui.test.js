@@ -22,6 +22,7 @@ function loadApp() {
 ;globalThis.__exports = {
   MODULES, renderAdmin, appOpenAdminModal, appEditAdminModal,
   appSetAllPerms, appSaveNewAdmin, appSaveAdminPerms, appDeleteAdmin,
+  renderModule, renderSidebar, renderApplicationDashboard, hashToModule, moduleToHash, hasModuleAccess,
   setState: (s) => { state = s; }, getState: () => state, setCurrentUser: (u) => { currentUser = u; }
 };
 `;
@@ -320,4 +321,32 @@ test("Admin Controls: Delete takes every record of the e-mail out of the page", 
   assert.deepEqual(plain(app.getState().admins), []);
   assert.deepEqual(plain(app.getState().users), []);
   assert.equal(node("adminList").innerHTML.includes("actimonica.ph@gmail.com"), false);
+});
+
+test('Exam and Membership Application menus route to honest dashboard placeholders and are permissioned', () => {
+  const dom = loadApp(); const app = dom.app;
+  assert.deepEqual(plain(app.MODULES.filter(m => ['examapplication','membershipapplication'].includes(m.key)).map(m => [m.label,m.hash])), [['Exam Application','#/examapplication'],['Membership Application','#/membershipapplication']]);
+  assert.equal(app.hashToModule('#/examapplication'), 'examapplication');
+  assert.equal(app.hashToModule('#/exam-application'), 'examapplication');
+  assert.equal(app.moduleToHash('membershipapplication'), '#/membershipapplication');
+  app.renderSidebar();
+  assert.ok(dom.node('navList').children.some(li => li.children.some(a => a.getAttribute('data-module') === 'examapplication')));
+  app.renderModule('examapplication');
+  assert.match(dom.node('appContent').innerHTML, /Exam Application Dashboard/);
+  assert.match(dom.node('appContent').innerHTML, /Coming soon/);
+  assert.match(dom.node('appContent').innerHTML, /No application records or counts are displayed/);
+  app.renderModule('membershipapplication');
+  assert.match(dom.node('appContent').innerHTML, /Membership Application Dashboard/);
+  assert.match(dom.node('appContent').innerHTML, /Phase 2\.5 membership-link email/);
+  const staticHtml = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  assert.match(staticHtml, /data-module="examapplication" href="#\/examapplication"/);
+  assert.match(staticHtml, /data-module="membershipapplication" href="#\/membershipapplication"/);
+  app.setCurrentUser({id:'s1',email:'staff@example.com',role:'staff'});
+  app.setState(emptyState());
+  assert.equal(app.hasModuleAccess('examapplication'), false);
+  assert.equal(app.hasModuleAccess('membershipapplication'), false);
+  app.setCurrentUser({id:'a1',email:'admin@example.com',role:'admin'});
+  app.setState(emptyState({admins:[{id:'a1',email:'admin@example.com',role:'admin',permissions:['dashboard','examapplication']}]}));
+  assert.equal(app.hasModuleAccess('examapplication'), true);
+  assert.equal(app.hasModuleAccess('membershipapplication'), false);
 });

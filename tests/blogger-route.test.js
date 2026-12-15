@@ -86,6 +86,7 @@ const LINK_ID = "1Link0000000000000000000000000000000000";
 /* An .xlsx that sits in Drive and whose link looks like a spreadsheet id. */
 const OFFICE_ID = "1ieFPkK7h-olc0000000000000000000";
 let linkedBook;
+let linkedTitle;
 let grids;
 let uploads;
 let trashed;
@@ -231,16 +232,17 @@ function sheets(req, entry, url, pathname) {
       return { status: 400, body: { error: { code: 400, message: `Invalid value at 'date_time_render_option' (type.googleapis.com/google.apps.sheets.v4.DateTimeRenderOption), "${when}"` } } };
     }
     if (other || linked) {
-      assert.equal(render, "FORMATTED_VALUE", "a registration or linked sheet is read as it is shown");
+      assert.ok(render === "FORMATTED_VALUE" || (linked && render === "UNFORMATTED_VALUE"), "a registration or linked sheet is read as it is shown; page-list IDs also request raw types");
       assert.equal(when, "FORMATTED_STRING", "dates come back as the sheet shows them");
     } else {
-      assert.equal(render, "UNFORMATTED_VALUE");
+      assert.ok(render === "UNFORMATTED_VALUE" || render === "FORMULA", "workbook reads may request raw values or formulas for exact backup");
     }
     return { body: { range: rest.slice(2).join("/"), majorDimension: "ROWS", values: readRange(book[title], a1) } };
   }
   const gridOf = (title) => grids[title] || { rowCount: 2000, columnCount: 26 };
   return {
     body: {
+      ...(linked && linkedTitle ? {properties:{title:linkedTitle}} : {}),
       sheets: Object.keys(book).map((title, i) => ({
         properties: { sheetId: i + 1, title, gridProperties: gridOf(title) }
       }))
@@ -398,7 +400,7 @@ function drive(req, entry, url, pathname) {
     if (file.owner !== "management@actinst.com" && !shared) {
       return { status: 403, body: { error: { code: 403, message: "The user has not granted the app read access to the file." } } };
     }
-    return { raw: file.bytesBuffer || Buffer.from(file.csv || "", "utf8") };
+    return { raw: file.png || file.bytesBuffer || Buffer.from(file.csv || "", "utf8") };
   }
   if (rest[0] === "files" && rest.length === 2) {
     const file = driveFiles.find(f => f.id === rest[1]) || driveFolders.find(f => f.id === rest[1]);
@@ -414,9 +416,10 @@ function drive(req, entry, url, pathname) {
        whether a link is a workbook or a Google Doc. Asked only when the query
        names those fields, so the older calls keep their answer. */
     if (req.method === "GET" && /\bmimeType\b/.test(String(url.searchParams.get("fields") || ""))) {
-      return { body: { id: file.id, name: file.name, mimeType: mimeOf(file) } };
+      const fields = String(url.searchParams.get("fields") || "");
+      return { body: { id: file.id, name: file.name, mimeType: mimeOf(file), ...(fields.includes('parents') ? {parents: [file.folder]} : {}), ...(fields.includes('description') && file.description ? {description:file.description} : {}), ...(fields.includes('trashed') ? {trashed:Boolean(file.trashed)} : {}), ...(fields.includes('capabilities') ? {capabilities:{canTrash:true}} : {}), ...(fields.includes('modifiedTime') ? {modifiedTime:file.modifiedTime || '2026-12-01T09:00:00.000Z'} : {}), ...(fields.includes('md5Checksum') && file.png ? {md5Checksum:crypto.createHash('md5').update(file.png).digest('hex')} : {}) } };
     }
-    return { body: { id: file.id, name: file.name, parents: [file.folder], ...(file.description ? {description:file.description} : {}), ...(file.trashed ? { trashed: true } : {}) } };
+    return { body: { id: file.id, name: file.name, parents: [file.folder], ...(file.description ? {description:file.description} : {}), ...(String(url.searchParams.get('fields') || '').includes('trashed') ? {trashed:Boolean(file.trashed)} : file.trashed ? {trashed:true} : {}) } };
   }
   return { status: 404, body: { error: { code: 404, message: "not found" } } };
 }
@@ -520,6 +523,7 @@ function resetFixture() {
   driveSeq = 0;
   registration = batch.registration();
   linkedBook = { "EXAM RESULTS": [] };
+  linkedTitle = '';
   grids = {};
 }
 
@@ -6379,7 +6383,7 @@ test('QR generation never guesses a page URL and rejects a mismatched Blogger pa
   assert.equal(uploads.length, 0); assert.match(row[h.indexOf('QR STATUS')], /^ERROR/);
 });
 
-test('eight-column Blogger page upload checks authenticated page against independent results without writing', async () => {
+test('eight-column shared Blogger page list checks authenticated page against independent results without writing', async () => {
   const m = await signedIn();
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'],
     ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
@@ -6396,17 +6400,38 @@ test('eight-column Blogger page upload checks authenticated page against indepen
     `"${title}","${s.fullName}",Published,${id},${url},${s.email},NCB,PASSED`].join('\r\n');
   const beforePages = blogPages.size, beforePuts = puts.length, beforeUploads = uploads.length;
   let result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv)});
-  assert.equal(result.status, 200, JSON.stringify(result.json));
-  assert.equal(result.json.rows[0].state, 'page_verified_poster_not_checked', JSON.stringify(result.json.rows[0]));
-  assert.equal(result.json.missing.length, 0); assert.equal(result.json.dryRun, true);
+  assert.equal(result.status, 400); assert.equal(result.json.code, 'page_link_required');
   linkedBook['FOR BLOGGER'] = [['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT'],
     [title, s.fullName, 'Published', id, url, s.email, 'NCB', '']];
   result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
   assert.equal(result.status, 200, JSON.stringify(result.json));
   assert.equal(result.json.file.kind, 'google-sheet'); assert.equal(result.json.file.sheet, 'FOR BLOGGER');
   assert.equal(result.json.rows[0].state, 'page_verified_poster_not_checked');
+  assert.equal(result.json.rows[0].idSource, 'shared link'); assert.equal(result.json.missing.length, 0); assert.equal(result.json.dryRun, true);
+  const rounded = '7123456789012345700';
+  linkedBook['FOR BLOGGER'][1][3] = rounded;
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
+  assert.equal(result.json.rows[0].state, 'page_verified_poster_not_checked', JSON.stringify(result.json));
+  assert.equal(result.json.rows[0].suppliedId, rounded); assert.equal(result.json.rows[0].pageId, id);
+  assert.match(result.json.rows[0].idSource, /authenticated Blogger title and URL/);
+  const pages = sheet[lib.TABS.pages], updates = sheet[lib.TABS.updates];
+  const pc = lib.parsePages(pages).columns, uc = lib.parseUpdates(updates).columns;
+  const historical = '3876164650486634502', other = '8123456789012345678';
+  const oldPage = new Array(pages[0].length).fill(''), oldUpdate = new Array(updates[0].length).fill('');
+  oldPage[pc.email] = s.email; oldPage[pc.program] = s.program; oldPage[pc.pageId] = historical; oldPage[pc.url] = url;
+  oldUpdate[uc.email] = s.email; oldUpdate[uc.program] = s.program; oldUpdate[uc.pageId] = other;
+  pages.push(oldPage); updates.push(oldUpdate);
+  linkedBook['FOR BLOGGER'][1][3] = '1.68783808295618E+18';
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
+  assert.equal(result.json.rows[0].pageId, id, JSON.stringify(result.json));
+  assert.match(result.json.rows[0].idSource, /authenticated Blogger title and URL/);
+  blogPages.set(other, {...blogPages.get(id), id:other});
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
+  assert.equal(result.json.rows[0].state, 'held'); assert.match(result.json.rows[0].reasons.join(' '), /multiple exact page IDs/);
+  blogPages.delete(other); pages.pop(); updates.pop();
+  linkedBook['FOR BLOGGER'][1][3] = id;
   result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', file:upload(csv)});
-  assert.equal(result.status, 400); assert.equal(result.json.code, 'page_source_ambiguous');
+  assert.equal(result.status, 400); assert.equal(result.json.code, 'page_link_required');
   linkedBook['Duplicate Pages'] = structuredClone(linkedBook['FOR BLOGGER']);
   result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
   assert.equal(result.status, 400); assert.equal(result.json.code, 'page_sheet_ambiguous');
@@ -6418,24 +6443,25 @@ test('eight-column Blogger page upload checks authenticated page against indepen
   result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:url});
   assert.equal(result.status, 400); assert.equal(result.json.code, 'bad_link');
   posterFixtures();
-  result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv), posterFolder:POSTER_FOLDER});
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', posterFolder:POSTER_FOLDER});
   assert.equal(result.status, 200, JSON.stringify(result.json));
   assert.equal(result.json.rows[0].poster.state, 'matched');
   assert.equal(result.json.rows[0].poster.fileId, '1CastroNew000000000000');
   assert.match(result.json.rows[0].poster.thumb, /thumbnail/);
   driveFiles.push({id:'1CastroAlternate0000000', name:'CASTRO MABELLE PRINCESS.png', folder:POSTER_FOLDER, modifiedTime:'2026-12-09T09:00:00.000Z', permissions:[]});
-  result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv), posterFolder:POSTER_FOLDER});
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', posterFolder:POSTER_FOLDER});
   assert.equal(result.json.rows[0].poster.state, 'ambiguous');
-  result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv), posterFolder:'https://example.com/folder'});
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', posterFolder:'https://example.com/folder'});
   assert.equal(result.status, 400); assert.equal(result.json.code, 'bad_folder');
-  const wrongProgram = csv.replace(',NCB,PASSED', ',CBLP,PASSED');
-  result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(wrongProgram)});
+  linkedBook['FOR BLOGGER'][1][6] = 'CBLP';
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
   assert.equal(result.status, 200, JSON.stringify(result.json));
   assert.equal(result.json.rows[0].state, 'held');
   assert.equal(result.json.missing.length, 1);
   assert.equal(result.json.missing[0].email, s.email);
+  linkedBook['FOR BLOGGER'][1][6] = 'NCB';
   blogPages.get(id).title = 'A DIFFERENT PERSON, NCB';
-  result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv)});
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
   assert.equal(result.json.rows[0].state, 'held'); assert.match(result.json.rows[0].reasons.join(' '), /title differs/);
   assert.equal(blogPages.size, beforePages); assert.equal(puts.length, beforePuts); assert.equal(uploads.length, beforeUploads);
   assert.equal(sentMail.length, 0);
@@ -6445,11 +6471,18 @@ test('page-list workbook chooses exactly one sheet with the eight headers', asyn
   const m = await signedIn(); const scope = await setupIndependentEmail(m);
   const xlsx = require('../api/_xlsx');
   const headers = ['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT'];
-  const workbook = (sheets) => ({filename:'pages.xlsx', base64:xlsx.writeXlsx(sheets).toString('base64')});
+  const workbook = (sheets) => {
+    const index = driveFiles.findIndex(f => f.id === OFFICE_ID);
+    const file = {id:OFFICE_ID, name:'pages.xlsx', folder:'1Elsewhere0000000000000000', owner:'management@actinst.com', permissions:[], bytesBuffer:xlsx.writeXlsx(sheets)};
+    if (index >= 0) driveFiles[index] = file; else driveFiles.push(file);
+  };
   const rows = [headers, ['MABELLE PRINCESS CASTRO, NCB','MABELLE PRINCESS CASTRO','Published','1234567890123456789','https://example.com/p/student.html','castro.mpe@gmail.com','NCB','PASSED']];
-  let out = await post(m, {...scope, action:'existing_page_list_preview', file:workbook([{title:'Other',rows:[['EMAIL','GRADE']]},{title:'Pages',rows}])});
+  const link = 'https://drive.google.com/file/d/' + OFFICE_ID + '/view';
+  workbook([{title:'Other',rows:[['EMAIL','GRADE']]},{title:'Pages',rows}]);
+  let out = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:link});
   assert.equal(out.status, 200, JSON.stringify(out.json)); assert.equal(out.json.file.sheet, 'Pages');
-  out = await post(m, {...scope, action:'existing_page_list_preview', file:workbook([{title:'First',rows},{title:'Second',rows}])});
+  workbook([{title:'First',rows},{title:'Second',rows}]);
+  out = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:link});
   assert.equal(out.status, 400); assert.equal(out.json.code, 'page_sheet_ambiguous');
 });
 
@@ -6564,4 +6597,47 @@ test('batch reset inventory requires exact scope and never changes the roster or
   assert.match(out.json.note, /no backup or deletion/);
   assert.deepEqual(sheet[TAB], before); assert.equal(blogPages.size, pagesBefore); assert.equal(uploads.length, uploadsBefore);
   assert.equal(sentMail.length, 0); assert.equal(deleted.length, 0); assert.equal(trashed.length, 0);
+});
+
+test('existing results scope auto-detects from the link without registration, then preview and save can omit scope', async () => {
+  const m = await signedIn();
+  linkedTitle = 'Exam results';
+  linkedBook['EXAM RESULTS'] = [['Name','Last name','First name','Email address','GRADE','REMARKS','PROGRAM','BATCH'],
+    ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','NCB','153']];
+  const link = 'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit';
+  const before = registrationCalls().length;
+  const scope = await post(m, {action:'existing_results_scope', link});
+  assert.equal(scope.status, 200, JSON.stringify(scope.json)); assert.deepEqual(scope.json.scope, {program:'NCB',batch:'153'});
+  assert.equal(scope.json.detected.from, 'the link'); assert.equal(registrationCalls().length, before);
+  const preview = await post(m, {action:'existing_results_preview', link});
+  assert.equal(preview.status, 200, JSON.stringify(preview.json)); assert.deepEqual(preview.json.scope, {program:'NCB',batch:'153'}); assert.equal(preview.json.ready, 1);
+  const saved = await post(m, {action:'existing_results_save', link, fingerprint:preview.json.fingerprint, confirmCount:1, confirm:true});
+  assert.equal(saved.status, 200, JSON.stringify(saved.json)); assert.deepEqual(saved.json.batch.scope, {program:'NCB',batch:'153'});
+  assert.equal(puts.length, 0); assert.equal(uploads.length, 0); assert.equal(sentMail.length, 0);
+});
+
+test('existing scope reads the native workbook title or result tab and holds missing or mixed cohorts', async () => {
+  const m = await signedIn();
+  const link = 'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit';
+  linkedTitle = 'CBLP BATCH 10';
+  linkedBook.PASSED = [['Name','Email address','GRADE','REMARKS'], ['Castro, Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED']];
+  linkedBook.FAILED = [['Name','Email address','GRADE','REMARKS']];
+  let out = await post(m, {action:'existing_results_scope', link});
+  assert.equal(out.status, 200, JSON.stringify(out.json)); assert.deepEqual(out.json.scope, {program:'CBLP',batch:'10'});
+  assert.equal(out.json.source.name, 'CBLP BATCH 10'); assert.equal(out.json.source.sheet, 'PASSED + FAILED');
+  linkedTitle = 'Exam results'; delete linkedBook.PASSED; delete linkedBook.FAILED; delete linkedBook['EXAM RESULTS'];
+  linkedBook['NCB BATCH 153'] = [['Name','Email address','GRADE','REMARKS'], ['Castro, Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED']];
+  out = await post(m, {action:'existing_results_scope', link});
+  assert.equal(out.status, 200, JSON.stringify(out.json)); assert.deepEqual(out.json.scope, {program:'NCB',batch:'153'});
+  delete linkedBook['NCB BATCH 153'];
+  linkedBook['EXAM RESULTS'] = [['Name','Email address','GRADE','REMARKS','PROGRAM','BATCH'],
+    ['Castro, Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','NCB','153'], ['Abo, Khatrisse Joy U.','abo.khatrisse@gmail.com','0.88','PASSED','CBLP','10']];
+  out = await post(m, {action:'existing_results_scope', link});
+  assert.equal(out.status, 200, JSON.stringify(out.json)); assert.equal(out.json.detected.ambiguous, true); assert.deepEqual(out.json.scope, {program:'',batch:''});
+  out = await post(m, {action:'existing_results_preview', link}); assert.equal(out.status, 400); assert.equal(out.json.code, 'scope_required');
+  out = await post(m, {action:'existing_results_preview', link, program:'NCB', batch:'153'});
+  assert.equal(out.status, 200, JSON.stringify(out.json)); assert.equal(out.json.ready, 1); assert.equal(out.json.held, 1);
+  linkedBook['EXAM RESULTS'].splice(2);
+  out = await post(m, {action:'existing_results_preview', link, program:'CBLP', batch:'10'});
+  assert.equal(out.status, 400); assert.equal(out.json.code, 'result_scope_mismatch');
 });

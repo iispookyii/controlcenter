@@ -123,16 +123,29 @@ var ACTIBlogger = (function (global) {
     existingLink: "",
     existingProgram: "",
     existingBatch: "",
+    existingScope: null,
+    existingScopeLink: "",
+    existingScopeLoading: false,
+    existingScopeError: "",
+    existingScopeTimer: null,
+    existingScopeRequest: 0,
+    existingProgramManual: false,
+    existingBatchManual: false,
     existingPreview: null,
     existingSaved: null,
     existingPhase3Review: null,
-    phaseThreePane: "with-phase1",
-    pageListFile: null,
+    pageListRequest: 0,
+    pageListLinkManual: false,
+    pageListProgramManual: false,
+    pageListBatchManual: false,
     pageListLink: "",
     pageListProgram: "",
     pageListBatch: "",
     pageListPosterFolder: "",
     pageListPreview: null,
+    pageListOverrides: {},
+    pageListHistory: null,
+    pageListInspection: null,
     existingMail: null,
     existingCorrections: {},
     resultsScopes: null,    // { programs, batches } as the tab really spells them
@@ -140,6 +153,7 @@ var ACTIBlogger = (function (global) {
     mail: null,             // the last results_email_preview answer
     mailSend: null,         // the last results_email_send answer
     mailSingle: null,       // individual result email preview
+    legacyMailEvidence: "",
     mailResend: false,
     /* The failures ticked ONE BY ONE: row -> true. There is no "send all the
        failures" switch, on purpose: a failure is a decision about one student,
@@ -182,7 +196,13 @@ var ACTIBlogger = (function (global) {
     reviewPane: "overview",
     failedPagesReview: null,
     failedQrReview: null,
+    failedQrOutcome: null,
+    failedQrInspection: null,
     batchResetPreview: null,
+    batchResetBackup: null,
+    batchResetVerification: null,
+    batchResetSelected: {},
+    batchResetOutcome: null,
     failedPagesAll: [],
     failedPagesExcluded: {},
     failedDeleteResults: null,
@@ -195,7 +215,7 @@ var ACTIBlogger = (function (global) {
     phaseThreeStep: 1,
     phaseThreeTransition: "",
     phaseThreeOptionsOpen: false,
-    phaseThreePane: "work", // kept as the legacy alias for the No poster pane
+    phaseThreePane: "with-phase1", // work/missing are legacy aliases for the guided steps
     bloggerDeleteFailed: false,
     bloggerPublish: false,
     connection: null,       // the last connection_check answer
@@ -244,7 +264,7 @@ var ACTIBlogger = (function (global) {
     if (box) box.innerHTML = html;
   };
 
-  var disabled = function () { return state.busy ? "disabled" : ""; };
+  var disabled = function () { return state.busy ? " disabled" : ""; };
 
   var badge = function (status) {
     var s = String(status || "").trim().toUpperCase();
@@ -386,7 +406,7 @@ var ACTIBlogger = (function (global) {
     }).catch(function (e) {
       state.busy = false;
       state.quiet = false;
-      state.notice = { text: message(e), error: true };
+      if (!opts.current || opts.current()) state.notice = { text: message(e), error: true };
       paint();
       return null;
     });
@@ -1014,7 +1034,13 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseStepGuide() {
-    if (state.phase === 3 && state.phaseThreePane === "upload-pages") return '<p class="hint">Choose the independently saved program and batch, upload the existing Blogger page list, and review. This upload path is read-only for now.</p>';
+    if (state.phase === 3 && state.phaseThreePane === "upload-pages") {
+      var independent = ['Choose the saved batch and shared page list', 'Check the list and review every held item', 'Confirm each ready page separately'];
+      return '<div class="bl-phase-guide bl-phase3-guide" aria-label="Update Blogger steps"><span class="bl-phase-guide-title">Do in order</span><ol class="bl-phase-step-list">' + independent.map(function (step, index) {
+        var target = index === 0 ? 'blPageListLink' : index === 1 ? 'blPageListCheck' : 'blPageListPreview';
+        return '<li class="bl-phase3-step"><button type="button" class="bl-phase3-step-btn" data-act="page-list-step" data-target="' + target + '"><span class="bl-phase-step-n">' + (index + 1) + '</span><span>' + esc(step) + '</span></button></li>';
+      }).join('') + '</ol></div>';
+    }
     var steps = PHASE_STEPS[state.phase] || [];
     var currentStep = state.phase === 3 ? Number(state.phaseThreeStep) || 1 : 0;
     var ariaLabel = state.phase === 3 ? "Update Blogger steps" : "Steps to follow in this phase";
@@ -1025,27 +1051,9 @@ var ACTIBlogger = (function (global) {
         var number = index + 1;
         var cls = state.phase === 3 ? " class=\"bl-phase3-step" + (number === currentStep ? " active" : number < currentStep ? " visited" : "") + "\"" : "";
         var current = state.phase === 3 && number === currentStep ? ' aria-current="step"' : "";
-        return '<li' + cls + current + '><span class="bl-phase-step-n">' + number + '</span><span>' + esc(step) + '</span></li>';
+        var label = '<span class="bl-phase-step-n">' + number + '</span><span>' + esc(step) + '</span>';
+        return '<li' + cls + '>' + (state.phase === 3 ? '<button type="button" class="bl-phase3-step-btn" data-act="phase3-step" data-step="' + number + '"' + current + disabled() + '>' + label + '</button>' : label) + '</li>';
       }).join("") + '</ol></div>';
-  }
-
-  function phaseThreeFoot() {
-    var current = Math.max(1, Math.min(3, Number(state.phaseThreeStep) || 1));
-    var prev = current > 1 ? current - 1 : 0;
-    var next = current < 3 ? current + 1 : 0;
-    var backButton = prev
-      ? '<button class="btn-sm" data-act="phase3-step" data-step="' + prev + '"' + disabled() + ">← Back: " + esc(PHASE3_STEPS[prev - 1]) + "</button>"
-      : '<button class="btn-sm" data-act="phase" data-phase="2"' + disabled() + ">← Back: Results</button>";
-    var nextButton = next
-      ? '<button class="btn-sm teal" data-act="phase3-step" data-step="' + next + '"' + disabled() + ">Next: " + esc(PHASE3_STEPS[next - 1]) + " →</button>"
-      : '<button class="btn-sm teal" data-act="phase" data-phase="3.5"' + disabled() + ">Next: Review &amp; Fix →</button>";
-    return '<div class="bl-phase-foot">' + backButton + nextButton + "</div>";
-  }
-
-  function phaseFoot() {
-    /* Keep the guided footer controls with the sequential Update Blogger flow.
-       Other phases remain reachable from the top phase bar. */
-    return state.phase === 3 && state.phaseThreePane !== "upload-pages" ? phaseThreeFoot() : "";
   }
 
   /* Moving from one step to the next sends nothing and writes nothing. */
@@ -1058,7 +1066,7 @@ var ACTIBlogger = (function (global) {
       state.phaseThreeStep = 1;
       state.phaseThreeTransition = "";
       state.phaseThreeOptionsOpen = false;
-      state.phaseThreePane = "work";
+      if (state.phaseThreePane !== "upload-pages") state.phaseThreePane = "with-phase1";
     }
     state.phase = wanted;
     state.notice = null;
@@ -1834,7 +1842,7 @@ var ACTIBlogger = (function (global) {
           return "<tr><td><div class=\"bl-main\">" + esc(s.fullName || "—") + '</div><div class="bl-sub">' + esc(s.email) + "</div></td>" +
             "<td>" + esc(s.result) + "</td><td>" + mailState(s) + (s.reason ? '<div class="bl-sub">' + esc(s.reason) + "</div>" : "") + "</td>" +
             "<td>" + esc(s.subject || "—") + (s.templateSource ? '<div class="bl-sub">Source: ' + esc(s.templateSource) + "</div>" : "") + "</td>" +
-            '<td><details class="bl-mail-body"><summary>read</summary><pre class="bl-email">' + esc(s.body || "") + '</pre></details>' + ((s.state === 'ready' || s.state === 'held') ? '<button class="btn-sm" data-act="mail-single-preview" data-row="' + esc(s.row) + '"' + disabled() + '>Preview only this student</button>' : '') + '</td></tr>';
+            '<td><details class="bl-mail-body"><summary>read</summary><pre class="bl-email">' + esc(s.body || "") + '</pre></details>' + ((s.state === 'ready' || s.state === 'held' || s.state === 'blocked' || s.state === 'sent') ? '<button class="btn-sm" data-act="mail-single-preview" data-row="' + esc(s.row) + '"' + disabled() + '>' + (s.state === 'blocked' || s.state === 'sent' ? 'Review this student’s delivery history' : 'Preview only this student') + '</button>' : '') + '</td></tr>';
         }).join("") + "</tbody></table></div>" : "");
   }
 
@@ -1879,12 +1887,13 @@ var ACTIBlogger = (function (global) {
   }
 
   function mailSingleView() {
-    var p = state.mailSingle, s = p && p.student;
+    var p = state.mailSingle, s = p && p.student, review = p && p.review;
     if (!s) return '';
+    var history = review && review.history || [], independent = review && review.independent || [];
     return '<div class="card bl-confirm"><div class="card-header"><h3>Single-student email preview</h3></div><div class="card-body">' +
       '<p>' + esc(p.scope.program) + ' · Batch ' + esc(p.scope.batch) + ' · ' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</p>' +
-      '<p>' + esc(s.reason || '') + '</p>' + (p.review ? '<h4>Legacy delivery review</h4><p>' + esc(p.review.note) + '</p><p>Workbook status: ' + esc(p.review.rowStatus || 'blank') + ' · ' + esc(p.review.rowAt || '') + '</p>' + ((p.review.history || []).length ? '<ul>' + p.review.history.map(function (h) { return '<li>' + esc(h.at) + ' · ' + esc(h.email) + ' · ' + esc(h.status) + ' · ' + esc(h.detail) + '</li>'; }).join('') + '</ul>' : '<p>No matching legacy log entries found; that does not prove non-delivery.</p>') : '') + '<strong>' + esc(s.subject) + '</strong><pre class="bl-email">' + esc(s.body) + '</pre>' +
-      (s.state === 'ready' ? '<button class="btn-sm teal" data-act="mail-single-send"' + disabled() + '>Confirm and send only this student</button>' : '') + '</div></div>';
+      '<p>' + esc(s.reason || '') + '</p>' + (review ? '<h4>Legacy delivery review</h4><p>' + esc(review.note) + '</p><p>Workbook status: ' + esc(review.rowStatus || 'blank') + ' · ' + esc(review.rowAt || '') + '</p>' + (history.length ? '<ul>' + history.map(function (h) { return '<li>' + esc(h.at) + ' · ' + esc(h.email) + ' · ' + esc(h.status) + ' · ' + esc(h.detail) + (h.sheetRow ? ' · sheet row ' + esc(h.sheetRow) : '') + '</li>'; }).join('') + '</ul>' : '<p>No matching legacy log entries found; that does not prove non-delivery.</p>') + (independent.length ? '<p>Independent delivery history exists: ' + independent.map(function (i) { return esc(i.status) + ' · ' + esc(i.email); }).join(', ') + '. Review it before any action.</p>' : '') + (review.reconciliation ? '<p>Staff decision: ' + esc(review.reconciliation.status) + ' · ' + esc(review.reconciliation.evidence) + '</p>' : '') + (review.staleReconciliation ? '<p class="hint">Previous evidence changed; the old decision is not applied.</p>' : '') + (review.canReconcile ? '<label class="bl-field"><span>Recipient-specific evidence (sender mailbox or positive hard bounce)</span><textarea class="bl-input" data-input="legacy-mail-evidence" placeholder="Describe the exact recipient, date and evidence">' + esc(state.legacyMailEvidence) + '</textarea></label><button class="btn-sm" data-act="mail-single-reconcile" data-decision="sent"' + disabled() + '>Record staff evidence: sent</button> <button class="btn-sm" data-act="mail-single-reconcile" data-decision="not_delivered"' + disabled() + '>Record positive non-delivery evidence</button>' : '') : '') + '<strong>' + esc(s.subject) + '</strong><pre class="bl-email">' + esc(s.body) + '</pre>' +
+      (s.state === 'ready' || s.state === 'retry_ready' ? '<button class="btn-sm teal" data-act="mail-single-send"' + disabled() + '>' + (s.state === 'retry_ready' ? 'Separately confirm retry only for this student' : 'Confirm and send only this student') + '</button>' : '') + '</div></div>';
   }
 
   function mailCard() {
@@ -2691,6 +2700,118 @@ var ACTIBlogger = (function (global) {
     return slide("p3-poster-links", "Poster links from a file", summary, posterCard(), "", false);
   }
 
+  function invalidatePageList(scopeChanged) {
+    state.pageListRequest++;
+    state.pageListPreview = null; state.pageListInspection = null;
+    if (scopeChanged) { state.pageListHistory = null; state.pageListOverrides = {}; }
+  }
+
+  function syncExistingToPageList() {
+    var oldLink = state.pageListLink, oldProgram = state.pageListProgram, oldBatch = state.pageListBatch;
+    if (!state.pageListLinkManual) state.pageListLink = state.existingLink.trim();
+    if (!state.pageListProgramManual) state.pageListProgram = state.existingProgram;
+    if (!state.pageListBatchManual) state.pageListBatch = state.existingBatch;
+    if (oldLink !== state.pageListLink || oldProgram !== state.pageListProgram || oldBatch !== state.pageListBatch) invalidatePageList(oldProgram !== state.pageListProgram || oldBatch !== state.pageListBatch);
+  }
+
+  function existingLinkLooksValid(value) {
+    var link = String(value || '').trim();
+    return /^[A-Za-z0-9_-]{10,}$/.test(link) || /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]{10,}/i.test(link) || /^https:\/\/drive\.google\.com\/(?:file\/d\/[A-Za-z0-9_-]{10,}|open\?[^#]*[?&]?id=[A-Za-z0-9_-]{10,})/i.test(link);
+  }
+
+  function updateExistingScopeFields() {
+    var program = root && root.querySelector ? root.querySelector('#blExistingProgram') : null;
+    var batch = root && root.querySelector ? root.querySelector('#blExistingBatch') : null;
+    var hint = root && root.querySelector ? root.querySelector('#blExistingScopeHint') : null;
+    var preview = root && root.querySelector ? root.querySelector('#blExistingPreview') : null;
+    var view = root && root.querySelector ? root.querySelector('#blExistingView') : null;
+    if (program) { program.disabled = !state.existingLink.trim(); if (program.value !== state.existingProgram) program.value = state.existingProgram; }
+    if (batch) { batch.disabled = !state.existingLink.trim(); if (batch.value !== state.existingBatch) batch.value = state.existingBatch; }
+    if (hint) hint.textContent = existingScopeHint();
+    if (preview) preview.disabled = !!(state.busy || !state.existingLink.trim() || !state.existingProgram.trim() || !state.existingBatch.trim());
+    if (view) view.disabled = !!(state.busy || !state.existingProgram.trim() || !state.existingBatch.trim());
+  }
+
+  function paintExistingScope() {
+    var focused = global.document && global.document.activeElement;
+    var id = focused && focused.id;
+    var position = null;
+    if (id === 'blExistingLink' || id === 'blExistingProgram' || id === 'blExistingBatch') {
+      try { position = [focused.selectionStart, focused.selectionEnd, focused.selectionDirection]; } catch (_) {}
+    } else id = '';
+    paint();
+    if (id && root && root.querySelector) {
+      var replacement = root.querySelector('#' + id);
+      if (replacement && typeof replacement.focus === 'function') {
+        replacement.focus();
+        if (position && position[0] !== null && typeof replacement.setSelectionRange === 'function') {
+          try { replacement.setSelectionRange(position[0], position[1], position[2]); } catch (_) {}
+        }
+      }
+    }
+  }
+
+  function requestExistingScope(link, force) {
+    if (!link || !existingLinkLooksValid(link)) return null;
+    if (!force && state.existingScopeLink === link && (state.existingScopeLoading || state.existingScope)) return null;
+    var token = ++state.existingScopeRequest;
+    state.existingScopeLink = link;
+    state.existingScopeLoading = true;
+    state.existingScopeError = '';
+    state.existingScope = null;
+    updateExistingScopeFields();
+    return deps.api.bloggerAction({action:'existing_results_scope', link:link}).then(function (res) {
+      if (token !== state.existingScopeRequest || link !== state.existingLink.trim()) return null;
+      state.existingScope = res;
+      var detected = res && (res.scope || res.detected) || {};
+      if (!state.existingProgramManual) state.existingProgram = String(detected.program || '');
+      if (!state.existingBatchManual) state.existingBatch = String(detected.batch || '');
+      state.existingScopeLoading = false;
+      syncExistingToPageList();
+      paintExistingScope();
+      return res;
+    }).catch(function (e) {
+      if (token !== state.existingScopeRequest || link !== state.existingLink.trim()) return null;
+      state.existingScopeLoading = false;
+      state.existingScopeError = message(e);
+      paintExistingScope();
+      return null;
+    });
+  }
+
+  function existingLinkChanged(value, immediate) {
+    var link = String(value || '').trim();
+    if (link === state.existingLink.trim() && state.existingScopeLink === link && (state.existingScope || state.existingScopeLoading)) return null;
+    if (link !== state.existingLink.trim()) {
+      state.existingScopeRequest++;
+      state.existingScope = null; state.existingScopeLink = ''; state.existingScopeError = '';
+      state.existingScopeLoading = false; state.existingProgram = ''; state.existingBatch = '';
+      state.existingProgramManual = false; state.existingBatchManual = false;
+      state.existingPreview = null; state.existingSaved = null; state.existingPhase3Review = null; state.existingMail = null;
+    }
+    state.existingLink = link;
+    syncExistingToPageList();
+    updateExistingScopeFields();
+    if (state.existingScopeTimer !== null && global.clearTimeout) global.clearTimeout(state.existingScopeTimer);
+    state.existingScopeTimer = null;
+    if (!link || !existingLinkLooksValid(link)) { if (immediate) paint(); return null; }
+    if (immediate) return requestExistingScope(link, false);
+    state.existingScopeTimer = setTimeout(function () {
+      state.existingScopeTimer = null;
+      if (link === state.existingLink.trim()) requestExistingScope(link, false);
+    }, 450);
+    return null;
+  }
+
+  function existingScopeHint() {
+    if (state.existingScopeLoading) return 'Reading Program and Batch from the shared link…';
+    if (state.existingScopeError) return state.existingScopeError;
+    if (!state.existingLink.trim()) return 'Paste the results link first. Program and Batch stay disabled until a link is entered.';
+    if (state.existingScope && state.existingScope.note) return state.existingScope.note;
+    if (state.existingScope && state.existingScope.scope && state.existingScope.scope.program && state.existingScope.scope.batch) return 'Program and Batch were detected from the link. Check them before previewing results.';
+    return 'Program and Batch will be detected automatically. If the link does not identify one cohort, enter the missing value here.';
+  }
+
   function phaseTwo() {
     var nav = '<div class="bl-subtabs">' + [["phase1", "With Phase 1"], ["existing", "Existing students"]].map(function (item) {
       return '<button class="bl-subtab' + (state.phaseTwoPane === item[0] ? ' active' : '') + '" data-act="phase2-pane" data-pane="' + item[0] + '">' + item[1] + '</button>';
@@ -2701,16 +2822,19 @@ var ACTIBlogger = (function (global) {
     var newlyReady = p && state.existingSaved ? (p.students || []).filter(function (s) { return s.status === 'ready' && savedEmails.indexOf(String(s.email || '').toLowerCase()) < 0; }).length : 0;
     return nav + '<div class="card"><div class="card-header"><h3>Existing students · Results preview</h3></div><div class="card-body">' +
       '<p class="hint">Independent results: no FOR POSTER, page or QR is created. Each email must be previewed and confirmed individually.</p>' +
-      '<label class="bl-field bl-field-wide"><span>Results link</span><input class="bl-input" data-input="existing-link" value="' + esc(state.existingLink) + '"></label>' +
-      '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" data-input="existing-program" value="' + esc(state.existingProgram) + '"></label>' +
-      '<label class="bl-field"><span>Batch</span><input class="bl-input" data-input="existing-batch" value="' + esc(state.existingBatch) + '"></label></div>' +
-      '<button class="btn-sm teal" data-act="existing-preview"' + disabled() + '>Preview existing students</button> ' +
-      '<button class="btn-sm" data-act="existing-view"' + disabled() + '>View saved batch</button> ' +
+      '<p class="hint">Phase 2.5 membership-link email: Coming soon (deferred). Phase 3.5 Review &amp; Fix is a separate, existing phase.</p>' +
+      '<label class="bl-field bl-field-wide"><span>Results link</span><input class="bl-input" id="blExistingLink" data-input="existing-link" data-change="existing-link" type="url" value="' + esc(state.existingLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…" aria-describedby="blExistingScopeHint"></label>' +
+      '<p class="hint" id="blExistingScopeHint" aria-live="polite">' + esc(existingScopeHint()) + '</p>' +
+      '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" id="blExistingProgram" data-input="existing-program" value="' + esc(state.existingProgram) + '"' + (!state.existingLink.trim() ? ' disabled' : '') + ' aria-describedby="blExistingScopeHint"></label>' +
+      '<label class="bl-field"><span>Batch</span><input class="bl-input" id="blExistingBatch" data-input="existing-batch" value="' + esc(state.existingBatch) + '"' + (!state.existingLink.trim() ? ' disabled' : '') + ' aria-describedby="blExistingScopeHint"></label></div>' +
+      '<button class="btn-sm teal" id="blExistingPreview" data-act="existing-preview"' + (disabled() || !state.existingLink.trim() || !state.existingProgram.trim() || !state.existingBatch.trim() ? ' disabled' : '') + '>Preview existing students</button> ' +
+      '<button class="btn-sm" id="blExistingView" data-act="existing-view"' + (disabled() || !state.existingProgram.trim() || !state.existingBatch.trim() ? ' disabled' : '') + '>View saved batch</button> ' +
+      (state.existingLink.trim() && (state.existingScopeError || (state.existingScope && (!state.existingProgram || !state.existingBatch))) ? '<button class="btn-sm" data-act="existing-scope"' + disabled() + '>Recheck link</button> ' : '') +
       (p && p.ready && !state.existingSaved ? '<button class="btn-sm" data-act="existing-save"' + disabled() + '>Confirm and save ready results</button>' : '') +
       (newlyReady ? '<button class="btn-sm" data-act="existing-add-ready"' + disabled() + '>Add ' + newlyReady + ' newly ready student(s)</button>' : '') +
       (state.existingSaved ? '<p>Saved independently: ' + esc((state.existingSaved.students || []).length) + ' student(s); ' + esc((state.existingSaved.held || []).length) + ' held. Fix source or registration, then preview again to add newly ready students. Saved results cannot be overwritten.</p><button class="btn-sm" data-act="existing-email-preview"' + disabled() + '>Preview result emails</button> <button class="btn-sm" data-act="existing-phase3-review"' + disabled() + '>Check Phase 3 compatibility</button>' : '') +
       (state.existingSaved && (state.existingSaved.held || []).length ? '<details><summary>Held students · review and fix source/registration (' + esc(state.existingSaved.held.length) + ')</summary>' + state.existingSaved.held.map(function (s) { return '<p>' + esc(s.fullName || 'Unnamed') + ' · ' + esc(s.email) + ' · ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') + '</details>' : '') +
-      (state.existingPhase3Review ? '<h4>Phase 3 compatibility · read-only</h4><p class="hint">This checks roster alignment only. It does not verify pages or posters, and cannot yet update independent students without a Phase 1 row.</p>' + (state.existingPhase3Review.students || []).map(function (s) { return '<p>' + esc(s.fullName) + ' · ' + esc(s.state) + ' ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') : '') +
+      (state.existingPhase3Review ? '<h4>Phase 3 compatibility · read-only</h4><p class="hint">This checks roster alignment only. It does not verify pages or posters. To update an existing page without a Phase 1 row, open Update Blogger → Without Phase 1 · Shared link.</p>' + (state.existingPhase3Review.students || []).map(function (s) { return '<p>' + esc(s.fullName) + ' · ' + esc(s.state) + ' ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') : '') +
       (state.existingMail ? '<h4>Email review · individual send</h4><p class="hint">Confirm each student separately. Uncertain attempts stay held unless staff attest to positive non-delivery evidence. Corrections require an identity check; retries can still duplicate an email if the evidence is wrong.</p><div style="max-height:400px;overflow:auto">' + (state.existingMail.students || []).map(function (s) { return '<details><summary>' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</summary><p>' + esc((s.reasons || []).join('; ')) + '</p>' + ((s.correctionHistory || []).length ? '<p>Address history: ' + (s.correctionHistory || []).map(function (h) { return esc(h.from) + ' → ' + esc(h.to) + ' (' + esc(h.at) + ' · ' + esc(h.by) + ' · ' + esc(h.reason) + ')'; }).join('<br>') + '</p>' : '') + (s.delivery ? '<p>Attempt: ' + esc(s.delivery.status) + ' · ' + esc(s.delivery.startedAt || '') + ' · ' + esc(s.delivery.error || '') + (s.delivery.review ? '<br>Staff-attested review: ' + esc(s.delivery.review.evidence) + ' · ' + esc(s.delivery.review.by) : '') + ((s.delivery.attempts || []).length ? '<br>Earlier attempts: ' + s.delivery.attempts.map(function (a) { return esc(a.status) + ' · ' + esc(a.email) + ' · ' + esc(a.startedAt) + (a.review ? ' · ' + esc(a.review.evidence) : ''); }).join('<br>') : '') + '</p>' : '') + (s.state === 'uncertain' && s.delivery && s.delivery.id ? '<label class="bl-field"><span>Evidence found in sender mailbox (20+ characters)</span><input class="bl-input" data-input="existing-review-evidence" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-review-sent" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Record reviewed as sent</button> <button class="btn-sm" data-act="existing-review-nondelivery" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Record positive non-delivery evidence</button><p class="hint">Staff attestation only; Control Center does not verify Gmail. Absence from Sent alone is not proof. Retry can duplicate a message if the evidence is wrong.</p>' : '') + '<strong>' + esc(s.subject) + '</strong><pre style="white-space:pre-wrap">' + esc(s.body) + '</pre>' + (['ready','blocked','retry_ready','retry_blocked'].indexOf(s.state) >= 0 ? '<label class="bl-field"><span>Corrected address</span><input class="bl-input" data-input="existing-correct-address" data-email="' + esc(s.originalEmail) + '"></label><label class="bl-field"><span>Reason / identity check</span><input class="bl-input" data-input="existing-correct-reason" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-email-correct" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Confirm corrected address</button>' : '') + (['ready','retry_ready'].indexOf(s.state) >= 0 ? '<button class="btn-sm" data-act="existing-email-send" data-email="' + esc(s.email) + '"' + disabled() + '>Confirm and send this email</button>' : '') + '</details>'; }).join('') + '</div>' : '') +
       (p ? '<p>' + esc(p.ready) + ' ready · ' + esc(p.held) + ' held. Nothing saved.</p><div style="max-height:400px;overflow:auto"><table><thead><tr><th>Student</th><th>Email</th><th>Result</th><th>Grade</th><th>Status / reasons</th></tr></thead><tbody>' +
         (p.students || []).map(function (s) { return '<tr><td>' + esc(s.fullName) + '</td><td>' + esc(s.email) + '</td><td>' + esc(s.result) + '</td><td>' + esc(s.grade) + '</td><td>' + esc(s.status) + ' ' + esc((s.reasons || []).join('; ')) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') +
@@ -2772,8 +2896,8 @@ var ACTIBlogger = (function (global) {
     return '<div class="card"><div class="card-body"><div class="bl-banner">' +
       '<div class="bl-steps">' + parts.join("") + "</div>" +
       (next
-        ? '<div class="bl-banner-next"><span>Next</span><strong>' + esc(next[1]) + "</strong>" +
-          '<button class="btn-sm teal" data-act="phase3-pane" data-pane="' + next[0] + '">Go there</button></div>'
+        ? '<div class="bl-banner-next"><strong>' + esc(next[1]) + "</strong>" +
+          '<button class="btn-sm teal" data-act="phase3-pane" data-pane="' + next[0] + '">Open this section</button></div>'
         : "") +
       '<div class="bl-banner-done"><button class="btn-sm' + (done ? " teal" : "") + '" data-act="phase3-done"' + disabled() + ">Check remaining</button>" +
       '<span class="bl-sub">' + (done ? "everything of this batch is written and every scanned passer has a poster"
@@ -2817,24 +2941,34 @@ var ACTIBlogger = (function (global) {
     return '<div class="bl-phase3-content' + motion + '" data-substep="' + step + '">' + content + '</div>';
   }
 
+  function pageListPayload() {
+    var p = {program:state.pageListProgram, batch:state.pageListBatch, posterFolder:state.pageListPosterFolder, pageListLink:state.pageListLink.trim()};
+    if (Object.keys(state.pageListOverrides).length) p.pageIdOverrides = state.pageListOverrides;
+    return p;
+  }
+
   function phaseThree() {
-    var nav = '<div class="bl-subtabs">' + [["with-phase1", "With Phase 1"], ["upload-pages", "Without Phase 1 · Upload URLs"]].map(function (item) {
-      return '<button class="bl-subtab' + (state.phaseThreePane === item[0] ? ' active' : '') + '" data-act="phase3-path" data-path="' + item[0] + '">' + item[1] + '</button>';
+    var nav = '<div class="bl-subtabs">' + [["with-phase1", "With Phase 1"], ["upload-pages", "Without Phase 1 · Shared link"]].map(function (item) {
+      return '<button class="bl-subtab' + ((item[0] === 'with-phase1' ? state.phaseThreePane !== 'upload-pages' : state.phaseThreePane === item[0]) ? ' active' : '') + '" data-act="phase3-path" data-path="' + item[0] + '">' + item[1] + '</button>';
     }).join('') + '</div>';
     if (state.phaseThreePane !== 'upload-pages') return nav + phaseThreeStepContent();
-    var p = state.pageListPreview;
+    var p = state.pageListPreview, history = state.pageListHistory, inspection = state.pageListInspection;
+    if (p && (!p.scope || p.scope.program !== state.pageListProgram || p.scope.batch !== state.pageListBatch)) p = null;
+    if (history && (!history.scope || history.scope.program !== state.pageListProgram || history.scope.batch !== state.pageListBatch)) history = null;
+    if (inspection && (!inspection.scope || inspection.scope.program !== state.pageListProgram || inspection.scope.batch !== state.pageListBatch)) inspection = null;
     return nav + '<div class="card"><div class="card-header"><h3>Without Phase 1 · Existing Blogger page list</h3></div><div class="card-body">' +
-      '<p class="hint">Use a saved independent results batch. This is a read-only check of pages and posters; updates are not yet available here. No page or QR will be created.</p>' +
-      '<p class="hint">Required columns: TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT. Export PAGE ID as text. Batch is selected below, not in the file.</p>' +
+      '<p class="hint">Use a saved independent results batch. The shared link is the only page-list source. Preview is a read-only check; individual existing-page updates require a fresh verified preview and separate confirmation. No new page or QR is created; the URL is preserved.</p>' +
+      '<p class="hint">Required columns: TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT. Keep PAGE ID as text in the shared sheet. Batch is selected below, not in the list. The Phase 2 link is prefilled when available; replace it here if the page list is a different workbook.</p>' +
       '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" data-input="page-list-program" value="' + esc(state.pageListProgram) + '"></label>' +
       '<label class="bl-field"><span>Batch</span><input class="bl-input" data-input="page-list-batch" value="' + esc(state.pageListBatch) + '"></label></div>' +
-      '<label class="bl-field"><span>Shared Google Sheets page-list link (or upload a file below)</span><input class="bl-input" data-input="page-list-link" value="' + esc(state.pageListLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…"></label>' +
-      '<label class="bl-field"><span>Blogger page list file</span><input type="file" data-change="existing-page-file" accept="' + FILE_ACCEPT + '"></label>' + fileBadge(state.pageListFile) +
-      '<label class="bl-field"><span>Poster Drive folder (optional for read-only scan)</span><input class="bl-input" data-input="page-list-poster-folder" value="' + esc(state.pageListPosterFolder) + '" placeholder="https://drive.google.com/drive/folders/…"></label>' +
-      '<button class="btn-sm teal" data-act="existing-page-preview"' + disabled() + '>Check uploaded page list</button>' +
-      (p ? '<p class="hint">' + esc(p.note) + '</p><div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page ID / URL</th><th>Check / issues</th></tr></thead><tbody>' +
-        (p.rows || []).map(function (r) { var poster = r.poster || {}; return '<tr><td>' + esc(r.fullName) + '<br>' + esc(r.email) + '</td><td>' + esc(r.pageId) + '<br>' + esc(r.url) + '</td><td>' + esc(r.state) + '<br>' + esc((r.reasons || []).join('; ')) + (poster.state ? '<br>Poster: ' + esc(poster.state) + ' ' + esc(poster.fileName || '') : '') + (poster.thumb ? '<br><img src="' + esc(poster.thumb) + '" alt="Poster preview" style="max-width:120px;max-height:120px">' : '') + ((poster.files || []).map(function (f) { return '<br>' + esc(f.fileName) + (f.thumb ? '<br><img src="' + esc(f.thumb) + '" alt="Possible poster" style="max-width:120px;max-height:120px">' : ''); }).join('')) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
-        ((p.missing || []).length ? '<p>Not in uploaded list: ' + (p.missing || []).map(function (s) { return esc(s.fullName || s.email) + (s.poster ? ' (poster: ' + esc(s.poster.state) + ')' : ''); }).join(', ') + '</p>' : '') : '') + '</div></div>';
+      '<label class="bl-field"><span>Shared Google Sheets or Drive workbook link</span><input class="bl-input" id="blPageListLink" data-input="page-list-link" type="url" value="' + esc(state.pageListLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…"></label>' +
+      '<label class="bl-field"><span>Poster Drive folder (required for page updates)</span><input class="bl-input" data-input="page-list-poster-folder" value="' + esc(state.pageListPosterFolder) + '" placeholder="https://drive.google.com/drive/folders/…"></label>' +
+      '<button class="btn-sm teal" id="blPageListCheck" data-act="existing-page-preview"' + disabled() + '>Check shared page list</button> <button class="btn-sm" data-act="existing-page-history"' + disabled() + '>View saved page links and history</button>' +
+      '<div id="blPageListPreview">' + (p ? '<p class="hint">' + esc(p.note) + '</p><div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page ID / URL</th><th>Check / issues</th></tr></thead><tbody>' +
+        (p.rows || []).map(function (r) { var poster = r.poster || {}, override = state.pageListOverrides[r.email] || ''; return '<tr><td>' + esc(r.fullName) + '<br>' + esc(r.email) + '</td><td>' + esc(r.pageId) + '<br>' + (r.url ? link(r.url, 'View page') : '') + (r.idSource ? '<br>Source: ' + esc(r.idSource) : '') + (!r.exactId || r.invalidOverride ? '<br><label class="bl-field"><span>Staff exact page ID (text only)</span><input class="bl-input" data-input="page-list-exact-id" data-email="' + esc(r.email) + '" value="' + esc(override) + '" placeholder="Copy the complete ID as text"></label>' : '') + '</td><td>' + esc(r.state) + '<br>' + esc((r.reasons || []).join('; ')) + (r.savedLink ? '<br>Saved link: ' + esc(r.savedLink.status) : '') + (poster.state ? '<br>Poster: ' + esc(poster.state) + ' ' + esc(poster.fileName || '') : '') + (poster.thumb ? '<br>' + zoomFace(poster.thumb, r.fullName || 'Poster preview') : '') + ((poster.files || []).map(function (f) { return '<br>' + esc(f.fileName) + (f.thumb ? '<br>' + zoomFace(f.thumb, f.fileName) : ''); }).join('')) + (r.expected ? '<br>Expected: ' + esc(r.expected.name) + ' · ' + esc(r.expected.program) + ' · ' + esc(r.expected.grade) + ' · ' + esc(r.expected.certificateNumber) : '') + (r.changes && r.changes.length ? '<br>Fields: ' + esc(r.changes.join(', ')) : '') + (r.state === 'ready' && r.fingerprint ? '<br><button class="btn-sm teal" data-act="existing-page-update" data-email="' + esc(r.email) + '"' + disabled() + '>Confirm and update only this page</button>' : '') + (r.state === 'already_current' && r.fingerprint ? '<br><button class="btn-sm" data-act="existing-page-update" data-email="' + esc(r.email) + '"' + disabled() + '>Verify and save this existing link</button>' : '') + (r.state === 'interrupted' ? '<br><button class="btn-sm" data-act="existing-page-inspect" data-email="' + esc(r.email) + '"' + disabled() + '>Inspect uncertain page</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+        ((p.missing || []).length ? '<p>Not in linked list: ' + (p.missing || []).map(function (s) { return esc(s.fullName || s.email) + (s.poster ? ' (poster: ' + esc(s.poster.state) + ')' : ''); }).join(', ') + '</p>' : '') : '') + '</div>' +
+      (inspection ? '<h4>Authenticated inspection</h4><p>' + esc(inspection.note) + '</p><ul>' + Object.keys(inspection.checks || {}).map(function (k) { return '<li>' + esc(k) + ': ' + esc(inspection.checks[k]) + '</li>'; }).join('') + '</ul>' + (inspection.eligibleForResolution ? '<button class="btn-sm teal" data-act="existing-page-reconcile"' + disabled() + '>Confirm current page and clear REVIEW</button>' : '') : '') +
+      (history ? '<h4>Independent page links and history</h4><ul>' + (history.records || []).map(function (r) { return '<li>' + esc(r.fullName || r.email) + ' · ' + esc(r.status) + ' · ' + esc(r.pageId) + (r.status === 'REVIEW' ? ' <button class="btn-sm" data-act="existing-page-inspect" data-email="' + esc(r.email) + '"' + disabled() + '>Inspect uncertain page</button>' : '') + '</li>'; }).join('') + '</ul>' + runHistory({history:history.history || []}) : '') + '</div></div>';
   }
 
   function phaseFour() {
@@ -2849,14 +2983,26 @@ var ACTIBlogger = (function (global) {
     return '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Started / scope</th><th>Before</th><th>Outcome</th><th>Exceptions to review</th></tr></thead><tbody>' +
       history.map(function (r) {
         var b = r.before || {}, o = r.outcome || {}, c = b.counts || {};
-        var before = r.kind === 'interrupted page review'
+        var before = r.kind === 'independent Blogger update'
+          ? (b.student || 'Student') + ' · ' + (b.title || '') + ' · ' + (b.pageId || '')
+          : r.kind === 'failed QR trash'
+          ? ((b.student && (b.student.fullName || b.student.email)) || 'Student') + ' · ' + (b.fileName || b.fileId || '')
+          : r.kind === 'batch scoped reset' || r.kind === 'batch reset restore'
+          ? (b.backupId || 'backup') + ' · ' + (b.selected || []).length + ' target(s)'
+          : r.kind === 'interrupted page review'
           ? ((b.student && (b.student.fullName || b.student.email)) || 'Student') + ' · ' + (b.title || '')
           : r.kind === 'failed page deletion'
           ? ((b.student && b.student.name) || 'Student') + ' · ' + (b.result || '') + ' · ' + (b.title || '')
           : r.kind === 'result email chunk'
             ? 'Ready ' + (b.ready || 0) + ' · held ' + (b.held || 0) + ' · blocked ' + (b.blocked || 0) + ' · selected ' + (b.selected || 0)
             : 'Ready ' + ((c.update || 0) + (c.create || 0)) + ' · skipped ' + (c.skip || 0) + ' · selected ' + (b.selected || 0);
-        var after = !r.outcome ? 'Outcome unknown: check Gmail / Blogger and workbook before retrying.' : r.kind === 'interrupted page review'
+        var after = !r.outcome ? 'Outcome unknown: inspect saved history and the workbook / Drive / Blogger before retrying.' : r.kind === 'independent Blogger update'
+          ? (o.status || 'unknown') + (o.changed === false ? ' · already current; no Blogger PUT' : '') + (o.reason ? ' · ' + o.reason : '') + (o.backupId ? ' · backup saved' : '')
+          : r.kind === 'failed QR trash'
+          ? (o.status || 'unknown') + (o.reason ? ' · ' + o.reason : '') + (o.qrChanged === true ? ' · Drive trash verified' : '')
+          : r.kind === 'batch scoped reset' || r.kind === 'batch reset restore'
+          ? (o.status || 'unknown') + ' · ' + (o.outcomes || []).length + ' target(s)' + (o.error ? ' · ' + o.error : '')
+          : r.kind === 'interrupted page review'
           ? (o.status || 'unknown') + (o.reason ? ' · ' + o.reason : '') + ' · earlier request outcome remains unknown'
           : r.kind === 'failed page deletion'
           ? (o.status || 'unknown') + (o.reason ? ' · ' + o.reason : '') + (o.backupId ? ' · backup saved' : '')
@@ -2899,15 +3045,32 @@ var ACTIBlogger = (function (global) {
       '<div class="card-body"><p class="hint">Saved workbook status by program and batch. Counts are a snapshot of current records, not a send/update approval or historical run summary. Preview each phase for ready, skipped, held and inaccessible posters.</p>' + content + '<h4>Consolidated Phase 3 runs</h4><p class="hint">Summaries are reconstructed from saved requests; incomplete or uncertain requests require review. Skips are the first request’s snapshot, not added repeatedly.</p>' + batchRunSummaries(list) + '<h4>Saved run history</h4><p class="hint">Each row is one server request, not necessarily the whole batch. An interrupted request requires review before retrying.</p>' + runHistory(list) + '</div></div>';
   }
 
+  function resetApply(restore) {
+    var scope = phaseTwoScope(), p = state.batchResetPreview, b = state.batchResetBackup, v = state.batchResetVerification;
+    if (!scope || !p || !b || !v || !v.restoreVerified || !p.scope || p.scope.program !== scope.program || p.scope.batch !== scope.batch || !b.scope || b.scope.program !== scope.program || b.scope.batch !== scope.batch) return null;
+    var keys = (b.targets || []).filter(function (t) { return state.batchResetSelected[t.key] && (v.current || []).some(function (c) { return c.key === t.key && c.state === (restore ? 'empty' : 'unchanged'); }); }).map(function (t) { return t.key; });
+    if (!keys.length || !p.fingerprint || !ask((restore ? 'Restore ' : 'Clear ') + keys.length + ' exact selected records for ' + scope.program + ' · Batch ' + scope.batch + '? ' + (restore ? 'Only empty or unchanged targets can be restored.' : 'This clears only the selected records; external Blogger pages, QR/poster files, shared rows and delivery history are preserved.'))) return null;
+    state.batchResetPreview = null; state.batchResetVerification = null; state.batchResetOutcome = null;
+    return call({action:restore ? 'batch_reset_restore' : 'batch_reset_confirm', program:scope.program, batch:scope.batch, backupId:b.backupId, fingerprint:p.fingerprint, targets:keys, confirm:true}, {quiet:true}).then(function (r) { if (r) state.batchResetOutcome = {...r, scope:scope}; paint(); return r; });
+  }
+
   function resetInventoryCard() {
-    var scope = phaseTwoScope(), preview = state.batchResetPreview;
+    var scope = phaseTwoScope(), preview = state.batchResetPreview, backup = state.batchResetBackup, verification = state.batchResetVerification, outcome = state.batchResetOutcome;
     if (!scope || !scope.program || !scope.batch) return '<div class="card"><div class="card-body"><p>Choose a program and batch in Phase 3 to inventory a possible reset.</p></div></div>';
     if (preview && (!preview.scope || preview.scope.program !== scope.program || preview.scope.batch !== scope.batch)) preview = null;
-    var counts = preview && preview.counts || {};
+    if (backup && (!backup.scope || backup.scope.program !== scope.program || backup.scope.batch !== scope.batch)) backup = null;
+    if (verification && (!verification.scope || verification.scope.program !== scope.program || verification.scope.batch !== scope.batch)) verification = null;
+    if (outcome && (!outcome.scope || outcome.scope.program !== scope.program || outcome.scope.batch !== scope.batch)) outcome = null;
+    var counts = preview && preview.counts || {}, targets = preview && preview.targets || [];
+    var selected = targets.filter(function (t) { return state.batchResetSelected[t.key]; });
+    var verifiedTargets = backup && backup.targets || [];
     return '<div class="card"><div class="card-header"><h3>Fresh-start inventory · ' + esc(scope.program) + ' · Batch ' + esc(scope.batch) + '</h3></div><div class="card-body">' +
-      '<p class="hint">Read-only inventory. No backup or reset is performed. This does not authorize deleting pages or QR files.</p>' +
+      '<p class="hint">Read-only inventory. No backup or reset is performed by inventory. Backup and restore verification are separate from clearing exact records. This does not authorize deleting pages or QR files.</p>' +
       '<button class="btn-sm" data-act="batch-reset-preview"' + disabled() + '>Review records before reset</button>' +
-      (preview ? '<p>Roster: ' + esc(counts.roster) + ' · results: ' + esc(counts.withResults) + ' · page references: ' + esc(counts.withPage) + ' · QR references: ' + esc(counts.withQr) + ' · uncertain email statuses: ' + esc(counts.uncertainEmail) + '</p><p>Matching page-list records: ' + esc(counts.matchingPageListRecords) + ' · update records: ' + esc(counts.matchingUpdateRecords) + ' · saved result links: ' + esc(counts.matchingResultLinks) + ' · matching legacy email log entries: ' + esc(counts.matchingLegacyEmailLog) + ' · same students in other batches: ' + esc(counts.sameStudentOtherBatchRows) + ' · independent batch saved: ' + (counts.independentBatchPresent ? 'yes' : 'no') + '</p><p class="hint">' + esc(preview.note) + '</p><div style="max-height:300px;overflow:auto"><ul>' + (preview.rows || []).map(function (r) { return '<li>' + esc(r.fullName || r.email) + ' · ' + esc(r.result || 'no result') + ' · page ' + esc(r.pageId || 'none') + ' · QR ' + esc(r.qrFileId || 'none') + ' · email ' + esc(r.emailStatus || 'blank') + '</li>'; }).join('') + '</ul></div>' : '') + '</div></div>';
+      (preview ? '<p>Roster: ' + esc(counts.roster) + ' · results: ' + esc(counts.withResults) + ' · page references: ' + esc(counts.withPage) + ' · QR references: ' + esc(counts.withQr) + ' · uncertain email statuses: ' + esc(counts.uncertainEmail) + '</p><p>Matching page-list records: ' + esc(counts.matchingPageListRecords) + ' · update records: ' + esc(counts.matchingUpdateRecords) + ' · saved result links: ' + esc(counts.matchingResultLinks) + ' · matching legacy email log entries: ' + esc(counts.matchingLegacyEmailLog) + ' · same students in other batches: ' + esc(counts.sameStudentOtherBatchRows) + ' · independent batch saved: ' + (counts.independentBatchPresent ? 'yes' : 'no') + '</p><p class="hint">' + esc(preview.note) + '</p><div style="max-height:300px;overflow:auto"><ul>' + (preview.rows || []).map(function (r) { return '<li>' + esc(r.fullName || r.email) + ' · ' + esc(r.result || 'no result') + ' · page ' + esc(r.pageId || 'none') + ' · QR ' + esc(r.qrFileId || 'none') + ' · email ' + esc(r.emailStatus || 'blank') + '</li>'; }).join('') + '</ul></div>' + (targets.length ? '<h4>Exact deletion candidates (nothing selected by default)</h4><ul>' + targets.map(function (t) { return '<li><label><input type="checkbox" data-change="batch-reset-target" data-key="' + esc(t.key) + '"' + (state.batchResetSelected[t.key] ? ' checked' : '') + '> ' + esc(t.label) + '</label></li>'; }).join('') + '</ul><p>' + selected.length + ' selected. Shared rows and delivery history are references only and are never cleared.</p>' : '<p>No exact batch-owned deletion candidates found.</p>') + (selected.length && preview.fingerprint ? '<button class="btn-sm" data-act="batch-reset-backup"' + disabled() + '>Back up selected records (no clearing)</button>' : '') : '') +
+      (backup ? '<h4>Scoped backup</h4><p>' + esc(backup.backupId) + ' · ' + verifiedTargets.length + ' targets · ' + esc(backup.note) + '</p><button class="btn-sm" data-act="batch-reset-verify"' + disabled() + '>Verify backup and restore inputs (read only)</button>' : '') +
+      (verification ? '<p>' + esc(verification.note) + '</p><ul>' + (verification.current || []).map(function (c) { return '<li>' + esc(c.label) + ': ' + esc(c.state) + '</li>'; }).join('') + '</ul>' + (verification.restoreVerified && preview && preview.fingerprint && (verification.current || []).every(function (c) { return c.state === 'unchanged'; }) ? '<button class="btn-sm" data-act="batch-reset-confirm"' + disabled() + '>Separately confirm clearing these exact records</button>' : '') + (verification.restoreVerified && preview && preview.fingerprint && (verification.current || []).some(function (c) { return c.state === 'empty'; }) ? '<button class="btn-sm" data-act="batch-reset-restore"' + disabled() + '>Restore empty selected records from verified backup</button>' : '') : '') +
+      (outcome ? '<h4>Reset outcome</h4><p>' + esc(outcome.note) + '</p><ul>' + (outcome.outcomes || []).map(function (o) { return '<li>' + esc(o.key) + ': ' + esc(o.status) + '</li>'; }).join('') + '</ul>' : '') + '</div></div>';
   }
 
   function failedPagesCard() {
@@ -2926,14 +3089,18 @@ var ACTIBlogger = (function (global) {
     var outcomes = state.failedDeleteResults;
     if (outcomes && (!outcomes.scope || outcomes.scope.program !== scope.program || outcomes.scope.batch !== scope.batch)) outcomes = null;
     var out = outcomes ? '<h4>Deletion outcomes</h4><ul>' + outcomes.rows.map(function (r) { return '<li>' + esc(r.name || ('Row ' + r.row)) + ': ' + esc(r.status) + (r.reason ? ' — ' + esc(r.reason) : '') + '</li>'; }).join('') + '</ul>' : '';
-    var qr = state.failedQrReview;
+    var qr = state.failedQrReview, qrOutcome = state.failedQrOutcome, qrInspection = state.failedQrInspection;
     if (qr && (!qr.scope || qr.scope.program !== scope.program || qr.scope.batch !== scope.batch)) qr = null;
-    var qrInfo = qr ? '<h4>Failed student QR · read-only</h4><p>' + esc(qr.student && qr.student.fullName || '') + ' · ' + esc(qr.status) + ' · ' + esc(qr.fileName || '') + '</p><p>' + esc((qr.reasons || []).join('; ')) + '</p><p class="hint">' + esc(qr.note) + '</p>' : '<p class="hint">QR deletion is not yet available. Use Review QR for a read-only check; it does not delete anything.</p>';
+    if (qrOutcome && (!qrOutcome.scope || qrOutcome.scope.program !== scope.program || qrOutcome.scope.batch !== scope.batch)) qrOutcome = null;
+    if (qrInspection && (!qrInspection.scope || qrInspection.scope.program !== scope.program || qrInspection.scope.batch !== scope.batch)) qrInspection = null;
+    var qrInfo = qr ? '<h4>Failed student QR · separate review</h4><p>' + esc(qr.student && qr.student.fullName || '') + ' · ' + esc(qr.status) + ' · ' + esc(qr.fileName || '') + '</p><p>' + esc((qr.reasons || []).join('; ')) + '</p><p class="hint">' + esc(qr.note) + '</p>' + (qr.imageScanned ? '<p>Scanned target: ' + esc(qr.scannedTarget) + '</p>' : '') + (qr.status === 'candidate_only' && qr.fingerprint && qr.fileId ? '<button class="btn-sm" data-act="failed-qr-trash"' + disabled() + '>Separately confirm trash for this one QR file</button>' : '') + (qr.qrStatus === 'REVIEW - QR trash in progress' ? '<button class="btn-sm" data-act="failed-qr-inspect"' + disabled() + '>Inspect interrupted QR in Drive</button>' : '') : '<p class="hint">Use Review QR for a read-only check. No file is changed until separate per-file confirmation.</p>';
+    if (qrInspection) qrInfo += '<h4>Interrupted QR inspection</h4><p>' + esc(qrInspection.note) + '</p><p>Drive: ' + esc(qrInspection.drive ? (qrInspection.drive.trashed ? 'TRASHED' : 'ACTIVE') : 'not verified') + '</p>' + (qrInspection.eligibleForResolution ? '<button class="btn-sm" data-act="failed-qr-reconcile"' + disabled() + '>Confirm current Drive state and clear QR REVIEW</button>' : '');
+    if (qrOutcome) qrInfo += '<p>QR outcome: ' + esc(qrOutcome.status) + ' · ' + esc(qrOutcome.reason || qrOutcome.note || '') + '</p>';
     return '<div class="card"><div class="card-header"><h3>Failed results · ' + esc(scope.program) + ' · Batch ' + esc(scope.batch) + '</h3><div class="card-actions">' +
       '<button class="btn-sm" data-act="failed-pages-check" data-offset="0"' + disabled() + '>Check pages</button>' +
       (review && review.remaining ? '<button class="btn-sm" data-act="failed-pages-check" data-offset="' + Number(review.nextOffset) + '"' + disabled() + '>Next 20</button>' : '') +
       (review && review.complete && selected.length ? '<button class="btn-sm" data-act="failed-delete-selected"' + disabled() + '>Delete ' + selected.length + ' verified failed page(s)</button>' : '') +
-      '</div></div><div class="card-body"><p class="hint">Check every page before selecting deletion. Only rows with uniquely verified result, student, program and page evidence can be selected. QR files are never deleted. The original URL may not be restorable. Each selected page is rechecked and backed up; uncertain outcomes stop the run.</p>' +
+      '</div></div><div class="card-body"><p class="hint">Check every page before selecting deletion. Only rows with uniquely verified result, student, program and page evidence can be selected. Page deletion never deletes a QR; QR trash is separate, per file, and can affect printed codes. The original page URL may not be restorable. Each selected page is rechecked and backed up; uncertain outcomes stop the run.</p>' +
       (review ? '<p>Reviewed ' + rows.length + ' of ' + review.total + ' failed results; ' + review.remaining + ' remain. ' + selected.length + ' selected for deletion.</p>' : '<p>Press Check pages to inspect this batch.</p>') +
       (table ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Include</th><th>Student</th><th>Result / grade</th><th>Page</th><th>Review</th></tr></thead><tbody>' + table + '</tbody></table></div>' : '') + qrInfo + out + '</div></div>';
   }
@@ -3011,8 +3178,7 @@ var ACTIBlogger = (function (global) {
       : phaseFour();
     var motion = state.phaseTransition ? " bl-page-enter-" + state.phaseTransition : "";
     return '<div class="bl-batch-work">' + phaseBar() +
-      '<div class="bl-phase-page' + motion + '" data-phase="' + state.phase + '">' + phaseStepGuide() + phasePage + '</div>' +
-      phaseFoot() + '</div>';
+      '<div class="bl-phase-page' + motion + '" data-phase="' + state.phase + '">' + phaseStepGuide() + phasePage + '</div></div>';
   }
 
   /* ---------- Email Templates ---------- */
@@ -3297,13 +3463,29 @@ var ACTIBlogger = (function (global) {
     "batch-reset-preview": function () {
       var scope = phaseTwoScope();
       if (!scope || !scope.program || !scope.batch) return null;
-      state.batchResetPreview = null;
+      state.batchResetPreview = null; state.batchResetVerification = null;
       return call({action:'batch_reset_preview', program:scope.program, batch:scope.batch}, {quiet:true}).then(function (res) {
         var current = phaseTwoScope();
         if (res && res.scope && current && current.program === scope.program && current.batch === scope.batch && res.scope.program === scope.program && res.scope.batch === scope.batch) state.batchResetPreview = res;
         paint(); return res;
       });
     },
+    "batch-reset-backup": function () {
+      var p = state.batchResetPreview, scope = phaseTwoScope();
+      var selected = p && (p.targets || []).filter(function (t) { return state.batchResetSelected[t.key]; }).map(function (t) { return t.key; }) || [];
+      if (!p || !p.fingerprint || !scope || !p.scope || p.scope.program !== scope.program || p.scope.batch !== scope.batch || !selected.length) return null;
+      if (!ask('Back up ' + selected.length + ' exact records for ' + scope.program + ' · Batch ' + scope.batch + '? This does not clear records or touch pages, QR or emails.')) return null;
+      state.batchResetBackup = null; state.batchResetVerification = null;
+      return call({action:'batch_reset_backup', program:scope.program, batch:scope.batch, fingerprint:p.fingerprint, targets:selected, confirm:true}, {quiet:true}).then(function (r) { if (r) state.batchResetBackup = {...r, scope:scope}; paint(); return r; });
+    },
+    "batch-reset-verify": function () {
+      var scope = phaseTwoScope(), b = state.batchResetBackup;
+      if (!scope || !b || !b.scope || b.scope.program !== scope.program || b.scope.batch !== scope.batch) return null;
+      state.batchResetVerification = null;
+      return call({action:'batch_reset_verify', program:scope.program, batch:scope.batch, backupId:b.backupId}, {quiet:true}).then(function (r) { if (r) state.batchResetVerification = {...r, scope:scope}; paint(); return r; });
+    },
+    "batch-reset-confirm": function () { return resetApply(false); },
+    "batch-reset-restore": function () { return resetApply(true); },
     "failed-pages-check": function (el) {
       var scope = phaseTwoScope(), offset = Number(el.getAttribute("data-offset")) || 0;
       if (!scope || !scope.program || !scope.batch) return null;
@@ -3327,12 +3509,32 @@ var ACTIBlogger = (function (global) {
       var review = state.failedPagesReview;
       if (!scope || !review || !review.scope || review.scope.program !== scope.program || review.scope.batch !== scope.batch ||
           !state.failedPagesAll.some(function (r) { return Number(r.row) === row && r.result === 'FAILED'; })) return null;
-      state.failedQrReview = null;
+      state.failedQrReview = null; state.failedQrOutcome = null; state.failedQrInspection = null;
       return call({action:'failed_qr_review', program:scope.program, batch:scope.batch, row:row}, {quiet:true}).then(function (res) {
         var current = phaseTwoScope();
         if (res && current && current.program === scope.program && current.batch === scope.batch) state.failedQrReview = {...res, scope:scope};
         paint(); return res;
       });
+    },
+    "failed-qr-trash": function () {
+      var q = state.failedQrReview, scope = phaseTwoScope(), s = q && q.student;
+      if (!q || !s || !q.scope || !scope || q.scope.program !== scope.program || q.scope.batch !== scope.batch || q.status !== 'candidate_only' || !q.fingerprint || !q.fileId) return null;
+      if (!ask('Trash ONLY ' + q.fileName + ' for ' + (s.fullName || s.email) + ' (' + scope.program + ' · Batch ' + scope.batch + ')? Printed QR codes may be affected. This does not delete the Blogger page. Recovery from Drive trash is not guaranteed.')) return null;
+      state.failedQrReview = null; state.failedQrOutcome = null; state.failedQrInspection = null;
+      return call({action:'failed_qr_trash', program:scope.program, batch:scope.batch, row:s.row, fileId:q.fileId, fingerprint:q.fingerprint, confirmedCount:1, acceptPrintedRisk:true, confirm:true}, {quiet:true}).then(function (r) { if (r) state.failedQrOutcome = {...r, scope:scope}; paint(); return r; });
+    },
+    "failed-qr-inspect": function () {
+      var q = state.failedQrReview, scope = phaseTwoScope(), s = q && q.student;
+      if (!q || !s || !scope || !q.scope || q.scope.program !== scope.program || q.scope.batch !== scope.batch || q.qrStatus !== 'REVIEW - QR trash in progress') return null;
+      state.failedQrInspection = null;
+      return call({action:'failed_qr_inspect', program:scope.program, batch:scope.batch, row:s.row}, {quiet:true}).then(function (r) { if (r) state.failedQrInspection = r; paint(); return r; });
+    },
+    "failed-qr-reconcile": function () {
+      var p = state.failedQrInspection, scope = phaseTwoScope(), s = p && p.student;
+      if (!p || !s || !scope || !p.scope || p.scope.program !== scope.program || p.scope.batch !== scope.batch || !p.eligibleForResolution || !p.fingerprint) return null;
+      if (!ask('Clear QR REVIEW for ' + (s.fullName || s.email) + ' based on the current Drive state? This does not prove the earlier request completed and does not change the Drive file.')) return null;
+      state.failedQrInspection = null; state.failedQrReview = null;
+      return call({action:'failed_qr_reconcile', program:scope.program, batch:scope.batch, row:s.row, fingerprint:p.fingerprint, confirm:true}, {quiet:true}).then(function (r) { if (r) state.failedQrOutcome = {...r,scope:scope}; paint(); return r; });
     },
     "failed-delete-selected": function () {
       var scope = phaseTwoScope(), review = state.failedPagesReview;
@@ -3395,20 +3597,61 @@ var ACTIBlogger = (function (global) {
       return moved;
     },
 
-    "phase3-path": function (el) { state.phaseThreePane = el.getAttribute('data-path') === 'upload-pages' ? 'upload-pages' : 'with-phase1'; paint(); },
+    "phase3-path": function (el) {
+      var independent = el.getAttribute('data-path') === 'upload-pages';
+      state.phaseThreePane = independent ? 'upload-pages' : 'with-phase1';
+      if (independent) syncExistingToPageList();
+      paint();
+    },
+    "page-list-step": function (el) {
+      var target = el.getAttribute('data-target');
+      if (['blPageListLink','blPageListCheck','blPageListPreview'].indexOf(target) < 0) return null;
+      var node = root && root.querySelector ? root.querySelector('#' + target) : null;
+      if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({behavior:'smooth', block:'center'});
+      if (target === 'blPageListLink' && node && typeof node.focus === 'function') node.focus();
+      return null;
+    },
     "existing-page-preview": function () {
       var link = state.pageListLink.trim();
-      if ((!state.pageListFile && !link) || (state.pageListFile && link) || !state.pageListProgram || !state.pageListBatch) { state.notice = {text:'Choose either a shared Sheets link or a page-list file, plus program and batch.', error:true}; paint(); return null; }
-      state.pageListPreview = null;
-      var payload = {action:'existing_page_list_preview', program:state.pageListProgram, batch:state.pageListBatch, posterFolder:state.pageListPosterFolder};
-      if (link) payload.pageListLink = link; else payload.file = state.pageListFile;
-      return call(payload, {into:'pageListPreview', quiet:true}).then(function (r) { paint(); return r; });
+      if (!link || !state.pageListProgram || !state.pageListBatch) { state.notice = {text:'Paste the shared page-list link and choose the saved program and batch. File upload is not used here.', error:true}; paint(); return null; }
+      var token = ++state.pageListRequest;
+      state.pageListPreview = null; state.pageListInspection = null;
+      return call({...pageListPayload(), action:'existing_page_list_preview'}, {quiet:true, current:function () { return token === state.pageListRequest; }}).then(function (r) {
+        if (token === state.pageListRequest && r) state.pageListPreview = r;
+        paint(); return token === state.pageListRequest ? r : null;
+      });
+    },
+    "existing-page-update": function (el) {
+      var p = state.pageListPreview, address = String(el.getAttribute('data-email') || '');
+      var row = p && (p.rows || []).find(function (r) { return r.email === address && (r.state === 'ready' || r.state === 'already_current') && r.fingerprint; });
+      if (!row || !p.scope || p.scope.program !== state.pageListProgram || p.scope.batch !== state.pageListBatch) return null;
+      if (!ask((row.state === 'ready' ? 'Update the existing Blogger page for ' : 'Verify and save the existing link for ') + row.fullName + ' (' + row.pageId + ')? This preserves the URL and does not create a page or QR. A verified backup is required for a write.')) return null;
+      state.pageListPreview = null; state.pageListInspection = null;
+      return call({...pageListPayload(), action:'existing_page_list_update', email:address, pageId:row.pageId, fingerprint:row.fingerprint, confirm:true}, {quiet:true}).then(function (r) { if (r) state.notice = {text:r.note || 'Existing page checked and recorded.', error:false}; state.pageListHistory = null; paint(); return r; });
+    },
+    "existing-page-history": function () {
+      if (!state.pageListProgram || !state.pageListBatch) return null;
+      return call({action:'existing_page_list_view', program:state.pageListProgram, batch:state.pageListBatch}, {into:'pageListHistory', quiet:true});
+    },
+    "existing-page-inspect": function (el) {
+      var address = String(el.getAttribute('data-email') || '');
+      if (!address || !state.pageListProgram || !state.pageListBatch) return null;
+      state.pageListInspection = null;
+      return call({action:'existing_page_list_inspect', program:state.pageListProgram, batch:state.pageListBatch, email:address}, {into:'pageListInspection', quiet:true});
+    },
+    "existing-page-reconcile": function () {
+      var p = state.pageListInspection, r = p && p.record;
+      if (!r || !p.eligibleForResolution || !p.fingerprint || !p.scope || p.scope.program !== state.pageListProgram || p.scope.batch !== state.pageListBatch) return null;
+      if (!ask('Clear REVIEW for ' + (r.fullName || r.email) + ' after checking the current page? This does not prove the earlier request completed and does not change Blogger or QR.')) return null;
+      state.pageListInspection = null; state.pageListPreview = null;
+      return call({action:'existing_page_list_reconcile', program:p.scope.program, batch:p.scope.batch, email:r.email, fingerprint:p.fingerprint, confirm:true}, {quiet:true}).then(function (res) { if (res) state.notice = {text:res.note || 'REVIEW cleared after authenticated inspection.', error:false}; state.pageListHistory = null; paint(); return res; });
     },
     "phase2-pane": function (el) { state.phaseTwoPane = el.dataset.pane === 'existing' ? 'existing' : 'phase1'; paint(); },
+    "existing-scope": function () { return requestExistingScope(state.existingLink.trim(), true); },
     "existing-preview": function () {
-      if (!state.existingLink || !state.existingProgram || !state.existingBatch) { state.notice = { text: 'Enter the results link, program and batch first.', error: true }; paint(); return null; }
+      if (!state.existingLink || !state.existingProgram || !state.existingBatch) { state.notice = { text: 'Enter the results link, then check the detected program and batch.', error: true }; paint(); return null; }
       state.existingPreview = null;
-      return call({ action:'existing_results_preview', link:state.existingLink, program:state.existingProgram, batch:state.existingBatch }, { into:'existingPreview', quiet:true }).then(function (r) { paint(); return r; });
+      return call({ action:'existing_results_preview', link:state.existingLink, program:state.existingProgram, batch:state.existingBatch }, { into:'existingPreview', quiet:true }).then(function (r) { if (r && r.scope) { if (!state.existingProgramManual) state.existingProgram = r.scope.program || state.existingProgram; if (!state.existingBatchManual) state.existingBatch = r.scope.batch || state.existingBatch; syncExistingToPageList(); } paint(); return r; });
     },
     "existing-view": function () {
       if (!state.existingProgram || !state.existingBatch) { state.notice = { text:'Enter the program and batch.', error:true }; paint(); return null; }
@@ -4190,15 +4433,22 @@ var ACTIBlogger = (function (global) {
     "mail-single-preview": function (el) {
       if (!state.mailProgram || !state.mailBatch) { state.notice = {text:'Choose the exact program and batch.', error:true}; paint(); return null; }
       var row = Number(el.getAttribute('data-row'));
-      state.mailSingle = null;
+      state.mailSingle = null; state.legacyMailEvidence = '';
       return call({action:'results_email_single_preview', program:state.mailProgram, batch:state.mailBatch, row:row}, {into:'mailSingle', quiet:true}).then(function (r) { paint(); return r; });
     },
     "mail-single-send": function () {
       var p = state.mailSingle, s = p && p.student;
-      if (!s || s.state !== 'ready') return null;
-      if (!ask('Send the previewed ' + s.result + ' email ONLY to ' + s.fullName + ' at ' + s.email + ' for ' + p.scope.program + ' · Batch ' + p.scope.batch + '?')) return null;
+      if (!s || (s.state !== 'ready' && s.state !== 'retry_ready')) return null;
+      if (!ask((s.state === 'retry_ready' ? 'Retry only after positive non-delivery evidence; a duplicate is possible. ' : '') + 'Send the previewed ' + s.result + ' email ONLY to ' + s.fullName + ' at ' + s.email + ' for ' + p.scope.program + ' · Batch ' + p.scope.batch + '?')) return null;
+      state.mailSingle = null; state.legacyMailEvidence = '';
+      return call({action:'results_email_single_send', program:p.scope.program, batch:p.scope.batch, row:s.row, fingerprint:p.fingerprint, confirm:true, ...(s.state === 'retry_ready' ? {confirmRetry:true} : {})}, {into:'mailSend', quiet:true}).then(function (r) { state.mail = null; if (r) state.notice = {text:(r.sent || 0) + ' email(s) sent; review delivery history.', error:!!r.failed}; paint(); return r; });
+    },
+    "mail-single-reconcile": function (el) {
+      var p = state.mailSingle, s = p && p.student, review = p && p.review, decision = String(el.getAttribute('data-decision') || '');
+      if (!review || !review.canReconcile || !review.attemptFingerprint || !['sent','not_delivered'].includes(decision) || state.legacyMailEvidence.trim().length < (decision === 'sent' ? 20 : 30)) { state.notice = {text:'Enter positive recipient-specific evidence (20 characters for sent, 30 for non-delivery).', error:true}; paint(); return null; }
+      if (!ask(decision === 'sent' ? 'Did you personally check the sender mailbox and find evidence that this exact recipient was sent the email? This is a staff attestation, not Gmail verification.' : 'Did you personally check positive evidence (such as a hard bounce) that this exact recipient did not receive this attempt? A later retry may duplicate a message.')) return null;
       state.mailSingle = null;
-      return call({action:'results_email_single_send', program:p.scope.program, batch:p.scope.batch, row:s.row, fingerprint:p.fingerprint, confirm:true}, {into:'mailSend', quiet:true}).then(function (r) { state.mail = null; if (r) state.notice = {text:(r.sent || 0) + ' email(s) sent; review delivery history.', error:!!r.failed}; paint(); return r; });
+      return call({action:'results_email_single_reconcile', program:p.scope.program, batch:p.scope.batch, row:s.row, attemptFingerprint:review.attemptFingerprint, decision:decision, evidence:state.legacyMailEvidence, ...(decision === 'sent' ? {checkedSender:true} : {checkedBounce:true,acceptDuplicateRisk:true}), confirm:true}, {quiet:true}).then(function (r) { if (r) state.notice = {text:r.note || 'Staff evidence recorded; no email sent.', error:false}; state.legacyMailEvidence = ''; state.mail = null; paint(); return r; });
     },
     "mail-send": function () {
       if (!state.mailProgram && !state.mailBatch) {
@@ -4742,25 +4992,29 @@ var ACTIBlogger = (function (global) {
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     "results-link": function (el) { state.resultsLink = String(el.value || ""); state.linkCheck = null; },
-    "page-list-link": function (el) { state.pageListLink = String(el.value || ''); state.pageListPreview = null; },
-    "page-list-program": function (el) { state.pageListProgram = String(el.value || ''); state.pageListPreview = null; },
-    "page-list-batch": function (el) { state.pageListBatch = String(el.value || ''); state.pageListPreview = null; },
-    "page-list-poster-folder": function (el) { state.pageListPosterFolder = String(el.value || ''); state.pageListPreview = null; },
+    "page-list-link": function (el) { var value = String(el.value || ''); if (value !== state.pageListLink) invalidatePageList(false); state.pageListLink = value; state.pageListLinkManual = !!state.pageListLink.trim(); },
+    "page-list-program": function (el) { var value = String(el.value || ''); if (value !== state.pageListProgram) invalidatePageList(true); state.pageListProgram = value; state.pageListProgramManual = !!state.pageListProgram.trim(); },
+    "page-list-batch": function (el) { var value = String(el.value || ''); if (value !== state.pageListBatch) invalidatePageList(true); state.pageListBatch = value; state.pageListBatchManual = !!state.pageListBatch.trim(); },
+    "page-list-poster-folder": function (el) { var value = String(el.value || ''); if (value !== state.pageListPosterFolder) invalidatePageList(false); state.pageListPosterFolder = value; },
+    "page-list-exact-id": function (el) { var address = String(el.getAttribute('data-email') || ''); if (address) { state.pageListOverrides[address] = String(el.value || ''); invalidatePageList(false); } },
+    "legacy-mail-evidence": function (el) { state.legacyMailEvidence = String(el.value || ''); },
     "existing-review-evidence": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].evidence = String(el.value || ''); },
     "existing-correct-address": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].address = String(el.value || ''); },
     "existing-correct-reason": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].reason = String(el.value || ''); },
-    "existing-link": function (el) { state.existingLink = String(el.value || ''); state.existingPreview = null; },
-    "existing-program": function (el) { state.existingProgram = String(el.value || ''); state.existingPreview = null; state.existingSaved = null; state.existingPhase3Review = null; state.existingMail = null; },
-    "existing-batch": function (el) { state.existingBatch = String(el.value || ''); state.existingPreview = null; state.existingSaved = null; state.existingPhase3Review = null; state.existingMail = null; },
+    "existing-link": function (el) { return existingLinkChanged(el.value, false); },
+    "existing-program": function (el) { state.existingProgram = String(el.value || ''); state.existingProgramManual = !!state.existingProgram.trim(); state.existingPreview = null; state.existingSaved = null; state.existingPhase3Review = null; state.existingMail = null; syncExistingToPageList(); updateExistingScopeFields(); },
+    "existing-batch": function (el) { state.existingBatch = String(el.value || ''); state.existingBatchManual = !!state.existingBatch.trim(); state.existingPreview = null; state.existingSaved = null; state.existingPhase3Review = null; state.existingMail = null; syncExistingToPageList(); updateExistingScopeFields(); },
     "view-program": function (el) {
       state.viewProgram = String(el.value || "");
       if (!state.viewProgram) state.resultsProgram = "";
       state.resultsView = null; state.bloggerDetails = null; state.noPages = null; state.blogger = null; state.bloggerPreviewStale = true;
+      state.batchResetPreview = null; state.batchResetBackup = null; state.batchResetVerification = null; state.batchResetSelected = {}; state.batchResetOutcome = null; state.failedQrReview = null; state.failedQrOutcome = null; state.failedQrInspection = null;
     },
     "view-batch": function (el) {
       state.viewBatch = String(el.value || "");
       if (!state.viewBatch) state.resultsBatch = "";
       state.resultsView = null; state.bloggerDetails = null; state.noPages = null; state.blogger = null; state.bloggerPreviewStale = true;
+      state.batchResetPreview = null; state.batchResetBackup = null; state.batchResetVerification = null; state.batchResetSelected = {}; state.batchResetOutcome = null; state.failedQrReview = null; state.failedQrOutcome = null; state.failedQrInspection = null;
     },
     "email-name": function (el) { state.emailName = String(el.value || ""); },
     "email-grade": function (el) { state.emailGrade = String(el.value || ""); },
@@ -4775,6 +5029,7 @@ var ACTIBlogger = (function (global) {
   };
 
   var CHANGES = {
+    "batch-reset-target": function (el) { var key = String(el.getAttribute('data-key') || ''); if (key) { if (el.checked) state.batchResetSelected[key] = true; else delete state.batchResetSelected[key]; } paint(); },
     "failed-delete-select": function (el) {
       var row = String(el.getAttribute("data-row") || "");
       if (!row) return;
@@ -4791,7 +5046,7 @@ var ACTIBlogger = (function (global) {
     "photos-all": function (el) { state.photosAll = !!el.checked; },
     "photos-pick": function (el) { state.picks[el.getAttribute("data-row")] = String(el.value || ""); },
     "intake-file": function (el) { return intakeFileChosen(el); },
-    "existing-page-file": function (el) { state.pageListPreview = null; return fileChosen(el, "pageListFile", "Choose a saved program and batch, then check the list."); },
+    "existing-link": function (el) { return existingLinkChanged(el.value, true); },
     "poster-file": function (el) { return fileChosen(el, "posterFile", "Press “Save the poster links”."); },
     "results-mode": function (el) { state.resultsMode = el.value === "all" ? "all" : "passers"; },
     "results-import-missing": function (el) { state.resultsImportMissing = !!el.checked; },

@@ -569,6 +569,8 @@ const MODULES = [
   { key: "cashflow", label: "Cash Flow + SOA", hash: "#/cashflow", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 6v12M17 10h-7a2.5 2.5 0 000 5h5a2.5 2.5 0 010 5H7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "payroll", label: "Auto Payroll", hash: "#/autopayroll", svg: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="2" y1="10" x2="22" y2="10" stroke="currentColor" stroke-width="2.2"/><circle cx="7" cy="15" r="1" fill="currentColor"/></svg>' },
   { key: "blogger", label: "Blogger Automation", hash: "#/blogger", svg: '<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+  { key: "examapplication", label: "Exam Application", hash: "#/examapplication", svg: ICONS.form },
+  { key: "membershipapplication", label: "Membership Application", hash: "#/membershipapplication", svg: ICONS.sheet },
   { key: "leave", label: "File Leave", hash: "#/onlineleavefiling", svg: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="2" x2="16" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="8" y1="2" x2="8" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "overtime", label: "Overtime", hash: "#/overtime", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><polyline points="12 6 12 12 16 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "invoice", label: "Student Invoices & Refunds", hash: "#/invoice", svg: '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="13" x2="8" y2="13" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="17" x2="8" y2="17" stroke="currentColor" stroke-width="2.2"/><polyline points="10 9 9 9 8 9" stroke="currentColor" stroke-width="2.2"/></svg>' },
@@ -657,6 +659,8 @@ function renderModule(key) {
     cashflow: "Cash Flow + SOA",
     payroll: "Auto Payroll",
     blogger: "Blogger Automation",
+    examapplication: "Exam Application",
+    membershipapplication: "Membership Application",
     leave: "File Leave",
     overtime: "Overtime / Offset",
     invoice: "Student Invoices & Refunds",
@@ -679,6 +683,7 @@ function renderModule(key) {
   else if (key === "cashflow") renderCashFlow(content);
   else if (key === "payroll") renderPayroll(content);
   else if (key === "blogger") renderBlogger(content);
+  else if (key === "examapplication" || key === "membershipapplication") renderApplicationDashboard(content, key);
   else if (key === "leave") renderLeave(content);
   else if (key === "overtime") renderOvertime(content);
   else if (key === "invoice") renderInvoice(content);
@@ -748,6 +753,8 @@ function renderDashboard(el) {
           <button class="btn-sm" onclick="appNavigate('overtime')">OT Request</button>
           <button class="btn-sm" onclick="appNavigate('invoice')">Student Invoices</button>
           <button class="btn-sm" onclick="appNavigate('blogger')">New Blog Post</button>
+          ${hasModuleAccess("examapplication") ? `<button class="btn-sm" onclick="appNavigate('examapplication')">Exam Application</button>` : ""}
+          ${hasModuleAccess("membershipapplication") ? `<button class="btn-sm" onclick="appNavigate('membershipapplication')">Membership Application</button>` : ""}
           ${hasModuleAccess("studentconcerns") ? `<button class="btn-sm" onclick="appNavigate('studentconcerns')">Student Concerns</button>` : ""}
         </div>
       </div>
@@ -814,6 +821,32 @@ function renderDashboard(el) {
       <td>${t.progress}%</td>
     </tr>
   `).join("") || `<tr><td colspan="5" style="text-align:center;color:var(--ink-dim);padding:14px;">No tasks</td></tr>`;
+}
+
+/* Application dashboards share the shell and permissions, but never display
+   an unverified sheet/template as live data. They are separate from Blogger's
+   Phase 2 results and from the deferred membership-link email phase. */
+const APPLICATION_DASHBOARDS = {
+  examapplication: {
+    title: "Exam Application", description: "A dedicated place to track exam applications before results are released.",
+    items: ["Applications by program, batch and exam date", "Eligibility, payment and review status", "Duplicate applicants and missing information"]
+  },
+  membershipapplication: {
+    title: "Membership Application", description: "A dedicated place to track membership applications after a student passes.",
+    items: ["Applications by program and batch", "Approval, payment and membership number", "ID preparation and dispatch status"]
+  }
+};
+function renderApplicationDashboard(el, key) {
+  const data = APPLICATION_DASHBOARDS[key];
+  if (!data) return;
+  el.innerHTML = `
+    <div class="module-header"><div><h2>${escapeHtml(data.title)} Dashboard</h2><div class="sub">${escapeHtml(data.description)}</div></div>
+      <button class="btn-sm" onclick="appNavigateBack()">Back</button></div>
+    <div class="card"><div class="card-header"><h3>Coming soon</h3><span class="badge badge-info">Data source not connected</span></div>
+      <div class="card-body"><p>The authoritative live response sheet has not been verified. No application records or counts are displayed, and no data is changed by opening this dashboard.</p>
+      <h4 style="margin-top:12px;">Planned dashboard</h4><ul>${data.items.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+      <p class="hint">This is a separate dashboard, not a replacement for Blogger results or the deferred Phase 2.5 membership-link email. The live source and workflow owner must be confirmed before integration.</p>
+      <button class="btn-sm teal" onclick="appNavigate('blogger')">Open Blogger Automation</button></div></div>`;
 }
 
 /* ==========================================================================
@@ -6470,6 +6503,10 @@ const HASH_TO_MODULE = {
   "#/cashflow": "cashflow",
   "#/autopayroll": "payroll",
   "#/blogger": "blogger",
+  "#/examapplication": "examapplication",
+  "#/exam-application": "examapplication",
+  "#/membershipapplication": "membershipapplication",
+  "#/membership-application": "membershipapplication",
   "#/onlineleavefiling": "leave",
   "#/filealeave": "leave",
   "#/overtime": "overtime",
@@ -6487,6 +6524,8 @@ const MODULE_TO_HASH = {
   "cashflow": "#/cashflow",
   "payroll": "#/autopayroll",
   "blogger": "#/blogger",
+  "examapplication": "#/examapplication",
+  "membershipapplication": "#/membershipapplication",
   "leave": "#/onlineleavefiling",
   "overtime": "#/overtime",
   "invoice": "#/invoice",

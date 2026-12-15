@@ -155,6 +155,7 @@ function load(options) {
 
   const el = (attrs) => ({
     disabled: false,
+    dataset: Object.fromEntries(Object.entries(attrs).filter(([key]) => key.startsWith('data-')).map(([key, value]) => [key.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()), value])),
     getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; }
   });
   const click = (attrs) => {
@@ -1006,7 +1007,7 @@ test("while an action is running every button is disabled; leaving the module st
   await settle();
   assert.equal(t.state.busy, true);
   assert.match(t.root.innerHTML, /Working…/);
-  assert.match(t.root.innerHTML, /data-act="refresh"disabled/);
+  assert.match(t.root.innerHTML, /data-act="refresh"\s+disabled/);
   t.api.unmount();
   const before = t.root.innerHTML;
   release({ row: 3 });
@@ -1210,7 +1211,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(html, /Do in order/);
   assert.match(html, /Upload the student list/);
   assert.match(html, /Confirm dates, then create pages/);
-  assert.match(CSS, /\.bl-phase-foot \.btn-sm\s*\{[^}]*min-height:\s*27px/s);
+  assert.match(CSS, /\.bl-phase3-step-btn\s*\{[^}]*cursor:\s*pointer/s);
   assert.match(CSS, /\.bl-phase-guide\s*\{[^}]*position:\s*sticky;[^}]*top:\s*52px;/s);
   assert.doesNotMatch(html, /class="bl-phase-foot"/, "Phase 1 uses the phase bar, not a footer Next button");
   assert.doesNotMatch(html, /← 0\./);
@@ -1253,15 +1254,17 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.doesNotMatch(three, /Step 1|Step 2|Step 3/, "the guide avoids nested Step labels");
   assert.match(three, /data-substep="1"/);
   assert.match(three, /Load batch results and review the page list/);
-  assert.doesNotMatch(three, /No poster<\/h3>/, "the poster step opens only after Next");
+  assert.doesNotMatch(three, /No poster<\/h3>/, "the poster step opens only when selected");
   assert.doesNotMatch(three, /data-act="blogger-preview"/, "the update controls wait for the last substep");
-  assert.match(three, /data-act="phase3-step" data-step="2"[^>]*>Next: No poster →/);
+  assert.match(three, /data-act="phase3-step" data-step="2"[^>]*><span class="bl-phase-step-n">2<\/span><span>Open No poster/);
+  assert.doesNotMatch(three, /Next:|bl-phase-foot/);
   await phase3Step(t, 2);
   assert.match(t.root.innerHTML, /No poster/);
-  assert.match(t.root.innerHTML, /data-act="phase3-step" data-step="3"[^>]*>Next: Preview and update →/);
+  assert.match(t.root.innerHTML, /data-act="phase3-step" data-step="3"[^>]*><span class="bl-phase-step-n">3<\/span><span>Preview, then update Blogger/);
   await phase3Step(t, 3);
   assert.match(t.root.innerHTML, /Preview and update Blogger/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3.5"[^>]*>Next: Review &amp; Fix →/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3.5"[^>]*>.*Review &amp; Fix/);
+  assert.doesNotMatch(t.root.innerHTML, /Next:|bl-phase-foot/);
   /* The two ticks change what a run writes, so they are shown once a preview
      has named what it writes — not above a button that is still disabled. */
   assert.doesNotMatch(three, /delete the page of a student who failed/);
@@ -1272,8 +1275,8 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.doesNotMatch(t.root.innerHTML, /delete the page of a student who failed/);
   assert.match(t.root.innerHTML, /publish the new pages right away/);
   assert.doesNotMatch(three, /type="file"/, "phase 3 has nothing to upload");
-  assert.match(three, /data-act="phase3-step" data-step="2"[^>]*>Next: No poster →/);
-  assert.match(t.root.innerHTML, /data-act="phase3-step" data-step="2"[^>]*>← Back: No poster/);
+  assert.match(three, /data-act="phase3-step" data-step="2"[^>]*><span class="bl-phase-step-n">2<\/span><span>Open No poster/);
+  assert.match(t.root.innerHTML, /data-act="phase3-step" data-step="2"[^>]*><span class="bl-phase-step-n">2<\/span><span>Open No poster/);
 
   await phase(t, 4);
   /* Step 4 asks the tab which programs and batches it has, so its two lists are
@@ -3364,22 +3367,24 @@ test("Phase 3 shows one work section at a time, in review → No poster → upda
   assert.match(html, /The results of this batch/);
   assert.doesNotMatch(html, /data-key="p3-posters"|data-key="p3-update"/,
     "the poster and update cards are not rendered alongside the review card");
-  assert.match(html, /Next: No poster/);
+  assert.match(html, /data-act="phase3-step" data-step="2"/);
+  assert.doesNotMatch(html, /Next:/);
   assert.equal((html.match(/The results of this batch/g) || []).length, 1);
 
   await phase3Step(t, 2);
   html = t.root.innerHTML;
   assert.match(html, /data-substep="2"/);
   assert.match(html, /NO POSTER/);
-  assert.match(html, /Next: Preview and update/);
-  assert.doesNotMatch(html, /data-key="p3-pages"|data-key="p3-update"/);
+  assert.match(html, /data-act="phase3-step" data-step="3"/);
+  assert.doesNotMatch(html, /Next:|data-key="p3-pages"|data-key="p3-update"/);
 
   await phase3Step(t, 3);
   html = t.root.innerHTML;
   assert.match(html, /data-substep="3"/);
   assert.match(html, /Preview and update Blogger/);
   assert.doesNotMatch(html, /data-key="p3-pages"|data-key="p3-posters"/);
-  assert.match(html, /← Back: No poster/);
+  assert.match(html, /data-act="phase3-step" data-step="2"/);
+  assert.doesNotMatch(html, /← Back:|Next:/);
   assert.equal(t.calls.filter(c => /_save$|_run$/.test(c.action)).length, 0,
     "navigation through the substeps does not write");
 });
@@ -3577,7 +3582,7 @@ test("failed-results page review is scoped and read-only", async () => {
   assert.equal(call.program, "NCB");
   assert.equal(call.batch, "153");
   assert.match(t.root.innerHTML, /Review Student/);
-  assert.match(t.root.innerHTML, /QR files are never deleted/);
+  assert.match(t.root.innerHTML, /Page deletion never deletes a QR; QR trash is separate/);
   assert.equal(t.calls.some(x => /delete/.test(x.action)), false);
   t.state.viewBatch = "154";
   t.click({ "data-act": "review-pane", "data-pane": "failed" });
@@ -3750,7 +3755,7 @@ test('interrupted review resolution requires eligible inspection and explicit co
   assert.equal(t.state.bloggerPreviewStale, true);
 });
 
-test('Phase 3 has a separate read-only eight-column existing page upload path', async () => {
+test('Phase 3 has a separate link-only eight-column existing page path', async () => {
   const t = await openIntake(); await phase(t, 3);
   assert.match(t.root.innerHTML, /With Phase 1/);
   const before = t.calls.length;
@@ -3758,6 +3763,8 @@ test('Phase 3 has a separate read-only eight-column existing page upload path', 
   assert.match(t.root.innerHTML, /Without Phase 1 · Existing Blogger page list/);
   assert.match(t.root.innerHTML, /TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT/);
   assert.match(t.root.innerHTML, /read-only check/);
+  assert.match(t.root.innerHTML, /Without Phase 1 · Shared link/);
+  assert.doesNotMatch(t.root.innerHTML, /type="file"|data-change="existing-page-file"|Upload URLs|Check uploaded page list/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-run"/);
   assert.equal(t.calls.length, before);
 });
@@ -3809,8 +3816,84 @@ test('existing page preview accepts a shared Sheets link instead of upload', asy
   const calls = t.calls.filter(c => c.action === 'existing_page_list_preview');
   assert.equal(calls.length, 1); assert.equal(calls[0].pageListLink, t.state.pageListLink);
   assert.equal(calls[0].file, undefined);
-  t.state.pageListFile = {filename:'pages.csv', base64:'abcd'};
+  t.state.pageListLink = '';
   t.click({'data-act':'existing-page-preview'}); await settle();
   assert.equal(t.calls.filter(c => c.action === 'existing_page_list_preview').length, 1);
-  assert.match(t.root.innerHTML, /Choose either a shared Sheets link or a page-list file/);
+  assert.match(t.root.innerHTML, /Paste the shared page-list link/);
+  assert.equal(t.api._test.CHANGES['existing-page-file'], undefined);
+});
+
+test('Phase 2 Existing students detects Program and Batch from the link and keeps them disabled before it', async () => {
+  const link = 'https://docs.google.com/spreadsheets/d/1ExampleSheet0000000000/edit';
+  const t = await openIntake({reply:p => p.action === 'existing_results_scope' ? {scope:{program:'CBLP',batch:'10'}, detected:{program:'CBLP',batch:'10',from:'the link'}, note:'Program and batch detected from the shared link.'} : null});
+  await phase(t, 2);
+  t.click({'data-act':'phase2-pane','data-pane':'existing'});
+  assert.match(t.root.innerHTML, /id="blExistingProgram"[^>]* disabled/);
+  assert.match(t.root.innerHTML, /id="blExistingBatch"[^>]* disabled/);
+  assert.match(t.root.innerHTML, /Phase 2\.5 membership-link email: Coming soon/);
+  t.api._test.INPUTS['existing-link']({value:link});
+  await settle();
+  assert.deepEqual(t.calls.filter(c => c.action === 'existing_results_scope').map(c => c.link), [link]);
+  assert.equal(t.state.existingProgram, 'CBLP'); assert.equal(t.state.existingBatch, '10');
+  assert.match(t.root.innerHTML, /id="blExistingProgram"[^>]*value="CBLP"/);
+  assert.match(t.root.innerHTML, /id="blExistingBatch"[^>]*value="10"/);
+  assert.equal(t.state.pageListLink, link); assert.equal(t.state.pageListProgram, 'CBLP'); assert.equal(t.state.pageListBatch, '10');
+  t.api._test.CHANGES['existing-link']({value:''});
+  assert.equal(t.state.existingProgram, ''); assert.equal(t.state.existingBatch, '');
+  assert.match(t.root.innerHTML, /id="blExistingProgram"[^>]* disabled/);
+});
+
+test('Phase 2 scope detection ignores stale links and preserves a manual fallback', async () => {
+  const a = 'https://docs.google.com/spreadsheets/d/1FirstSheet00000000000/edit';
+  const b = 'https://docs.google.com/spreadsheets/d/1SecondSheet0000000000/edit';
+  let resolveA, resolveB;
+  const t = await openIntake({reply:p => p.action === 'existing_results_scope' ? new Promise(resolve => { if (p.link === a) resolveA = resolve; else resolveB = resolve; }) : null});
+  await phase(t, 2); t.click({'data-act':'phase2-pane','data-pane':'existing'});
+  t.api._test.INPUTS['existing-link']({value:a});
+  t.api._test.INPUTS['existing-link']({value:b});
+  t.api._test.INPUTS['existing-program']({value:'NCB'});
+  resolveB({scope:{program:'CBLP',batch:'153'}, detected:{program:'CBLP',batch:'153'}});
+  await settle();
+  assert.equal(t.state.existingProgram, 'NCB'); assert.equal(t.state.existingBatch, '153');
+  resolveA({scope:{program:'CFRS',batch:'42'}, detected:{program:'CFRS',batch:'42'}});
+  await settle();
+  assert.equal(t.state.existingProgram, 'NCB'); assert.equal(t.state.existingBatch, '153');
+});
+
+test('manual scope enables preview and the independent path retains its selection between phases', async () => {
+  const link = 'https://docs.google.com/spreadsheets/d/1ManualScope000000000/edit';
+  const t = await openIntake({reply:p => p.action === 'existing_results_scope' ? {scope:{}, detected:{missing:true}, note:'Enter the missing values.'} : null});
+  await phase(t, 2); t.click({'data-act':'phase2-pane','data-pane':'existing'});
+  t.api._test.INPUTS['existing-link']({value:link}); await settle();
+  assert.equal(t.node('blExistingPreview').disabled, true);
+  t.api._test.INPUTS['existing-program']({value:'NCB'});
+  assert.equal(t.node('blExistingPreview').disabled, true);
+  t.api._test.INPUTS['existing-batch']({value:'153'});
+  assert.equal(t.node('blExistingPreview').disabled, false);
+  assert.equal(t.node('blExistingView').disabled, false);
+  await phase(t, 3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  assert.match(t.root.innerHTML, /aria-label="Update Blogger steps"/);
+  assert.match(t.root.innerHTML, /data-act="page-list-step" data-target="blPageListLink"/);
+  assert.match(t.root.innerHTML, /data-act="page-list-step" data-target="blPageListPreview"/);
+  assert.match(t.root.innerHTML, /replace it here if the page list is a different workbook/);
+  await phase(t, 2); await phase(t, 3);
+  assert.equal(t.state.phaseThreePane, 'upload-pages');
+  assert.match(t.root.innerHTML, /Without Phase 1 · Existing Blogger page list/);
+});
+
+test('independent page-list previews are discarded when their shared link changes mid-request', async () => {
+  const a = 'https://docs.google.com/spreadsheets/d/1FirstPageList000000000/edit';
+  const b = 'https://docs.google.com/spreadsheets/d/1SecondPageList00000000/edit';
+  let release;
+  const t = await openIntake({reply:p => p.action === 'existing_page_list_preview' ? new Promise(resolve => { release = resolve; }) : null});
+  await phase(t, 3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.api._test.INPUTS['page-list-program']({value:'CBLP'});
+  t.api._test.INPUTS['page-list-batch']({value:'10'});
+  t.api._test.INPUTS['page-list-link']({value:a});
+  t.click({'data-act':'existing-page-preview'});
+  t.api._test.INPUTS['page-list-link']({value:b});
+  release({scope:{program:'CBLP',batch:'10'}, rows:[{email:'old@example.com', fullName:'Old preview'}]});
+  await settle();
+  assert.equal(t.state.pageListPreview, null);
+  assert.doesNotMatch(t.root.innerHTML, /Old preview/);
 });

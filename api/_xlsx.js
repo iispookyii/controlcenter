@@ -93,7 +93,7 @@ function colIndex(ref) {
   return n - 1;
 }
 
-function sheetRows(xml, strings) {
+function sheetRows(xml, strings, types) {
   const rows = [];
   const rowRe = /<row\b([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g;
   let r;
@@ -110,6 +110,10 @@ function sheetRows(xml, strings) {
       const where = /\br="([A-Z]+)\d+"/.exec(attrs);
       col = where ? colIndex(where[1]) : col + 1;
       const type = /\bt="([^"]+)"/.exec(attrs);
+      if (types) {
+        if (!types[index]) types[index] = [];
+        types[index][col] = type ? type[1] : 'n';
+      }
       let value = "";
       if (type && type[1] === "inlineStr") {
         const t = /<t\b[^>]*>([\s\S]*?)<\/t>/.exec(body);
@@ -142,7 +146,7 @@ function sheetRows(xml, strings) {
 /* Every sheet of the workbook, in the order they are shown, each with its
    name and its rows. A workbook of the institute is not one table: the quizzes
    are tabs, and the tab called PASSED is the one that carries the result. */
-function readSheets(input) {
+function readSheets(input, options) {
   const files = entries(Buffer.isBuffer(input) ? input : Buffer.from(input));
   const part = (name) => {
     const found = files.get(name);
@@ -165,11 +169,12 @@ function readSheets(input) {
     const target = targetOf(attribute(tag, "r:id")) || `worksheets/sheet${i + 1}.xml`;
     const path = target.startsWith("/") ? target.slice(1) : "xl/" + target.replace(/^\.\//, "");
     let rows = [];
+    const types = options && options.cellTypes ? [] : null;
     /* A sheet part that is missing is skipped, not fatal: the others are still
        a workbook the staff can read. */
-    try { if (files.has(path) && files.get(path) !== null) rows = sheetRows(part(path), strings); }
+    try { if (files.has(path) && files.get(path) !== null) rows = sheetRows(part(path), strings, types); }
     catch (_) { rows = []; }
-    sheets.push({ sheetName: attribute(tag, "name") || `Sheet ${i + 1}`, rows });
+    sheets.push({ sheetName: attribute(tag, "name") || `Sheet ${i + 1}`, rows, ...(types ? { types } : {}) });
   });
   return sheets;
 }

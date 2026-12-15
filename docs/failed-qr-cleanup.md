@@ -1,7 +1,13 @@
-# Failed-student QR cleanup — work in progress
+# Failed-student QR cleanup — separate from page deletion
 
-QR files are not automatically removed when a failed student's Blogger page is deleted. The requested cleanup must be separate from page deletion and require an individual confirmation for each live file; until the write workflow is implemented, do not delete QR files through this app.
+QR files are never automatically removed when a failed student's Blogger page is deleted. The branch implements a separate, individually confirmed Drive trash workflow for a Phase 1 roster row. No live trash, reset, deletion or Blogger change has been authorized or verified in this branch.
 
-`failed_qr_review` is a read-only API preflight for one Phase 1 roster row. It requires a unique student, a saved FAILED result and a matching unique result and grade from the saved source link, a unique QR file reference, matching saved page target and Drive description, and a readable non-trashed file. It returns `candidate_only`, not approval. It does not examine QR image bytes, verify Drive folder ownership, cover independent results or perform any deletion. Missing or ambiguous evidence is held.
+## Review (read-only)
 
-The draft UI now exposes the read-only check under Phase 3.5 → Failed students’ pages → Check pages → Review QR. It does not offer a QR-delete button. Still required: stronger file/target ownership verification (including QR image content where feasible), a separate per-file confirmation, durable pre-delete intent and interrupted-attempt marker, rechecks under the shared lock, recoverable Drive trash action and read-back, outcome/history handling, integrated tests, and explicitly authorized live verification. A Drive trash operation can affect already printed codes and may later become irreversible; restoration is not guaranteed. Do not mistake the current preview for completed cleanup.
+`failed_qr_review` requires a unique roster student, a saved FAILED result and a matching unique result/grade from the saved source link, one exact QR file reference, matching saved page target and Drive description, and a readable non-trashed file. The API checks Drive folder ownership and scans PNG QR contents when possible. The result can be `candidate_only`, not approval; it never changes a file. Missing or ambiguous evidence is held. The UI is under Phase 3.5 → Failed students’ pages → Check pages → Review QR.
+
+## Separate per-file trash (only after explicit authorization)
+
+The UI requires an individual confirmation naming the file and a separate acknowledgement that already printed QR codes may stop working and Drive trash can later become irreversible. The API rechecks the exact row, file, target and fingerprint under the shared lock; it records a durable REVIEW marker and intent, moves only that file to Drive trash, and verifies the result. A failed or uncertain operation leaves REVIEW and history; it must be inspected and explicitly reconciled, not blindly retried. The workflow does not delete the Blogger page, another student's QR or the roster.
+
+The current implementation is covered by mocked tests only. Live cleanup still requires separate user authorization and an isolated verification. Do not treat a preview, saved target or Drive metadata alone as proof that a printed code is safe to remove.

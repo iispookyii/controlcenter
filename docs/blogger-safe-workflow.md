@@ -8,16 +8,18 @@ Google accounts.
    dates, then create draft Blogger pages and their QR codes. The page check
    searches live and draft Blogger titles as well as the workbook. An existing
    or ambiguous title is skipped, not duplicated.
-2. **Phase 2:** Select the program and batch, check the results link, review
-   passers, failures, unmatched and ambiguous entries, then save. Preview and
-   explicitly confirm result emails. Do not resend until the delivery status
-   or mail log has been checked. A result file explicitly naming a different
-   program or batch is refused.
+2. **Phase 2:** Paste the results link. In **Existing students**, Program and
+   Batch are disabled until a link is entered, then detected automatically from
+   unique row values or the workbook/tab name. Missing or ambiguous scope stays
+   held for manual review; a clear conflict is refused. Preview passers,
+   failures, unmatched and ambiguous entries, then save. Preview and explicitly
+   confirm result emails. Do not resend until delivery evidence has been checked.
 3. **Phase 3:** Load and select the **same program and batch**, check the
-   saved results, scan the poster folder and review the faces. Preview the
-   Blogger changes and scroll through every row; click an image to enlarge it.
-   Choose publishing before preview if needed. Confirm Update Blogger only
-   after reviewing the named program and batch.
+   saved results, scan the poster folder and review the faces. The guide's
+   named sections are directly selectable; there are no footer Next controls.
+   Preview the Blogger changes and scroll through every row; click an image to
+   enlarge it. Choose publishing before preview if needed. Confirm Update
+   Blogger only after reviewing the named program and batch.
 
 A student is skipped when a matching and safely linked page, passed result,
 valid grade, certificate number, membership dates or an accessible Drive poster
@@ -88,15 +90,15 @@ not replaced with a newly created page. A roster lock covers the two app paths
 that append students, but external edits do not participate. This option is not
 a substitute for testing live data or a verified production deployment.
 
-### Phase 2 existing students — work in progress
+### Phase 2 existing students
 
-The separate Existing students tab previews a results link against registration; ambiguous identities and conflicting results remain held. Ready records can be saved independently after server-side re-preview and count confirmation, with read-back. After fixing source or registration, a new preview can add newly ready students; any changes or removal of already-saved records block the addition. Previously saved results are not overwritten. A read-only Phase 3 compatibility check identifies matching roster records, but does not create a roster, verify a page or poster, or enable updates for students without Phase 1 rows.
+Paste the results link first. The UI requests scope detection automatically; the API reads row Program/Batch values first, then the native workbook title or selected result tab (or a linked Drive filename). If more than one cohort is present or a value is missing, it is not silently chosen. Staff can enter an exact fallback after a link is present. Scope conflicts are refused. The separate Existing students tab previews the link against registration; ambiguous identities and conflicting results remain held. Ready records can be saved independently after server-side re-preview and count confirmation, with read-back. After fixing source or registration, a new preview can add newly ready students; any changes or removal of already-saved records block the addition. Previously saved results are not overwritten. The Phase 3 compatibility check only compares the roster; it does not create a roster or verify a page/poster. The separate link-only Update Blogger path below handles existing pages without Phase 1 rows.
 
 Individual emails can be previewed and explicitly confirmed. A verified durable claim precedes each send, with SENT or UNCERTAIN recorded. Uncertain attempts are blocked from retry until a staff member attests to positive, recipient-specific non-delivery evidence (such as a hard bounce), acknowledges duplicate risk, and explicitly confirms the retry. This is not automated Gmail verification: absence from Sent is not proof and incorrect evidence can cause a duplicate. The prior attempt and evidence stay in history. A staff member can instead attest that they personally saw a sent message, explicitly labelled as staff attestation. Recipient corrections require an identity check and reason, retain the original identity and correction history, and are allowed before an attempt or after a non-delivery attestation; they cannot bypass uncertain-delivery holds. Prior legacy delivery attempts are checked. Shared storage and locking are required for serverless saving and sending.
 
 The editable PASSED and FAILED templates live in Control Center and apply to **every program including CTP**. Linked template sheets and old program-specific templates are not read; program and institute settings still come from their existing configuration. A deployment starts with code defaults until an administrator saves its own templates; the old sheet is not migrated automatically. Review exact wording and program-specific payment and Facebook details before any send.
 
-**Still incomplete:** actual Phase 3 update integration for independent batches without a Phase 1 row; independent automated Gmail verification of non-delivery (the current path relies on staff attestation and duplicate risk remains); complete Phase 2.5 Review & Fix for legacy/Phase 1 sends and editing already-saved results; and isolated live tests. Legacy delivery logs/statuses may be incomplete, and shared locks cannot fence manual or external edits. Do not deploy or claim live readiness on the strength of mocked tests. Do not use the older import-to-FOR-POSTER option as a substitute for the independent workflow.
+**Still incomplete / deferred:** independent automated Gmail verification of non-delivery (the current path relies on staff attestation and duplicate risk remains); editing already-saved results; and isolated live tests. Phase 2.5 membership-link email is **Coming soon / deferred**; it is not the existing Phase 3.5 Review & Fix. Legacy delivery logs/statuses may be incomplete, and shared locks cannot fence manual or external edits. Do not deploy or claim live readiness on the strength of mocked tests. Do not use the older import-to-FOR-POSTER option as a substitute for the independent workflow.
 
 ### Phase 1 and Phase 2 safety updates
 
@@ -104,10 +106,14 @@ The editable PASSED and FAILED templates live in Control Center and apply to **e
 
 For Phase 1-linked result emails, the UI supports preview and explicit confirmation for an individual student. Batch send requests must also supply per-student preview fingerprints, including direct API clients; the server re-plans and rejects missing or changed ready messages. Fingerprints detect stale inputs, not authorization. The server re-reads SENDING markers and message inputs before invoking Gmail. Bulk resend is disabled to avoid repeated sends across chunks; uncertain/error attempts stay held. The Phase 1 legacy Review & Fix/correction path remains incomplete.
 
-### Existing Blogger page-list upload (Phase 3, in progress)
+### Existing Blogger page list (Phase 3, link only)
 
-The separate Without Phase 1 · Upload URLs tab accepts either a shared Google Sheets link or an uploaded CSV/XLSX with exactly these required column headers: `TITLE NAME`, `FULL NAME`, `PAGE STATUS`, `PAGE ID`, `LIVE URL`, `EMAIL`, `PROGRAM`, `RESULT`. Additional columns are ignored; batch is selected on screen. A blank RESULT cell uses the saved Phase 2 result; a nonblank unrecognized or conflicting value is held. A row for the same email in another program does not satisfy the missing-student check. Export `PAGE ID` as text to avoid spreadsheet numeric rounding. An XLSX upload, linked XLSX in Drive, or linked Google spreadsheet must contain exactly one sheet with these headers; a link's selected tab does not override ambiguity. The spreadsheet must be shared with the connected Google account. Individual Blogger page URLs are values in the list, not a replacement for the list. The read-only check compares the file to the independently saved results and retrieves candidate pages only through the configured authenticated Blogger API, checking live status, ID, exact URL, title, name, program and saved certificate. Duplicate or ambiguous identities and any mismatches are held. Students not present in the file are listed separately.
+The separate **Without Phase 1 · Shared link** tab accepts only a shared Google Sheets or Drive workbook link; there is no file upload. Its numbered guide opens the shared-link fields, the check, and the preview. The Phase 2 link and detected scope are carried over by default when not overridden; replace the prefilled link if the page list is a different workbook. The list must contain exactly one sheet with all eight headers: `TITLE NAME`, `FULL NAME`, `PAGE STATUS`, `PAGE ID`, `LIVE URL`, `EMAIL`, `PROGRAM`, `RESULT`. Additional columns are ignored; batch is selected on screen. A blank RESULT cell uses the saved Phase 2 result; a nonblank unrecognized or conflicting value is held. A row for the same email in another program does not satisfy the missing-student check. Keep `PAGE ID` as text to avoid spreadsheet numeric rounding; rounded/scientific values are never expanded. An unusable ID can be recovered only from unique exact workbook evidence or the authenticated Blogger title/URL; if those disagree, a unique authenticated title/URL is authoritative, and multiple matches stay held. The workbook must be shared with the connected Google account. Individual Blogger page URLs are values in the list, not a replacement for the list. The read-only check compares the linked list to independently saved results and retrieves candidate pages only through the authenticated Blogger API, checking live status, ID, exact URL, title, name, program and saved certificate. Duplicate or ambiguous identities and mismatches are held. Students not present in the linked list are listed separately.
 
-The upload preview can optionally scan a Drive poster folder against the independently saved passers and show matches, ambiguous candidates and missing posters. A truncated listing cannot establish a unique match or absence. A page marked `page_verified_poster_not_checked` is **not ready to update**, even when a poster is matched: the uploaded path does not yet link pages durably, perform Blogger updates, or feed Phase 3.5. No QR, page or roster is created. This is mocked-test coverage only, not a live verification. Do not deploy until the remaining work and live tests are complete.
+A poster Drive folder is optional for the read-only page check and required for an update. The preview can match posters and show ambiguous candidates or missing posters; a truncated listing cannot establish a unique match or absence. A page marked `page_verified_poster_not_checked` is **not ready to update**. For a ready page, staff explicitly confirms that individual student and page. The server re-previews, verifies a durable backup before any PUT, preserves the URL, records a REVIEW marker, verifies Blogger read-back and saves history; it does not create a page, QR or roster. An already-current page can be verified and recorded without a PUT. Uncertain outcomes remain REVIEW until authenticated inspection and explicit reconciliation. No live Blogger write has been authorized or verified in this branch; the implementation is covered by mocked tests only.
 
-The Phase 1 individual email preview also shows its workbook status and matching legacy delivery-log entries. Legacy entries have no batch identifier and absence of an entry is not proof of non-delivery. This is read-only history, not automated reconciliation or permission to retry.
+The Phase 1 individual email preview also shows its workbook status and matching legacy delivery-log entries. Legacy entries have no batch identifier and absence of an entry is not proof of non-delivery. The branch supports a separate staff-attested reconciliation for recipient-specific evidence and an explicit retry for positive non-delivery evidence; it is not automated Gmail verification. Bulk resend stays disabled.
+
+## Application dashboards
+
+Exam Application and Membership Application now have separate, permissioned menu entries and placeholder dashboards. The live application response sheets have not been verified; a blank Exam sheet and a Membership template were not treated as live data. The placeholders show no records or counts and make no external requests. See `docs/application-dashboards.md` for the proposed integration boundaries.

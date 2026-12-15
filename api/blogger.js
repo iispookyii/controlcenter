@@ -112,19 +112,24 @@ const email = require("./_email");
 const qr = require("./_qr");
 const xlsx = require("./_xlsx");
 const { summarizeBloggerRuns } = require("./_blogger_history");
-const { planExistingResults } = require("./_existing_results");
-const { HEADERS: EXISTING_PAGE_HEADERS, pageListPlan } = require("./_existing_pages");
+const { planExistingResults, resolveExistingScope, scopeBatch } = require("./_existing_results");
+const { HEADERS: EXISTING_PAGE_HEADERS, exactPageId, pageListPlan } = require("./_existing_pages");
+const { scanPng } = require("./_qr_read");
 
 const TIMEOUT_MS = 20000;
 const CACHE_MS = 20 * 1000;
 
 /* The type of the two lists of phase 4. */
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const EXISTING_PAGES = "blogger_existing_pages";
+const LEGACY_MAIL_REVIEWS = "blogger_legacy_mail_reviews";
+const RESET_BACKUPS = "blogger_batch_reset";
+const RESET_BODIES = "blogger_batch_reset_body";
 const CONCURRENCY = 5;
 const MAX_BATCH = 40;
 const LOG_LIMIT = 100;
 const PAGE_FIELDS = "nextPageToken,items(id,title,url,status)";
-const META_FIELDS = "sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))";
+const META_FIELDS = "properties.title,sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))";
 
 const env = (name, fallback) => {
   const value = String(process.env[name] || "").trim();
@@ -193,7 +198,12 @@ async function rawRequest(base, path, { method = "GET", token, body } = {}) {
 function sheetsOps(token) {
   const base = (id) => `/v4/spreadsheets/${encodeURIComponent(id || sheetId())}`;
   const values = (data) => (Array.isArray(data && data.values) ? data.values : []);
-  const meta = async (id) => (await rawRequest(google.sheetsBase, `${base(id)}?fields=${encodeURIComponent(META_FIELDS)}`, { token: await token() })).sheets || [];
+  const meta = async (id) => {
+    const response = await rawRequest(google.sheetsBase, `${base(id)}?fields=${encodeURIComponent(META_FIELDS)}`, { token: await token() });
+    const tabs = response.sheets || [];
+    if (response.properties && response.properties.title) Object.defineProperty(tabs, 'workbookTitle', {value:lib.text(response.properties.title)});
+    return tabs;
+  };
   /* How the cells come back. FORMATTED_STRING is a dateTimeRenderOption and
      NOT a valueRenderOption: sent as one, Google answers 400 "Invalid value",
      the tab is skipped, and a registration sheet that reads perfectly well is
@@ -1618,6 +1628,7 @@ async function intakeSave(body, user) {
 // browser's entire multi-request batch finished. An unfinished record means
 // its outcome must be reconciled against the workbook, Gmail and Blogger.
 const RUN_HISTORY = "blogger_run_history";
+const VERIFIED_HISTORY_KINDS = new Set(['failed page deletion','interrupted page review','independent Blogger update','failed QR trash','batch scoped reset','batch reset restore']);
 async function beginRunHistory(kind, body, before, user) {
   if (process.env.VERCEL && !supa.enabled()) {
     throw lib.fail("history_unavailable", "Persistent run history is unavailable; no changes were made.", 503);
@@ -1632,7 +1643,7 @@ async function beginRunHistory(kind, body, before, user) {
   };
   try {
     await store.create(RUN_HISTORY, record);
-    if (kind === "failed page deletion" || kind === "interrupted page review") {
+    if (VERIFIED_HISTORY_KINDS.has(kind)) {
       const saved = await store.get(RUN_HISTORY, record.id);
       if (!saved || saved.state !== record.state || saved.kind !== kind) throw new Error("history read-back failed");
     }
@@ -1643,7 +1654,7 @@ async function finishRunHistory(id, outcome) {
   try {
     const saved = await store.update(RUN_HISTORY, id, { state: "finished", finishedAt: new Date().toISOString(), outcome });
     if (!saved) throw new Error("missing history record");
-    if (saved.kind === "failed page deletion" || saved.kind === "interrupted page review") {
+    if (VERIFIED_HISTORY_KINDS.has(saved.kind)) {
       const verified = await store.get(RUN_HISTORY, id);
       if (!verified || verified.state !== "finished" || !require("node:util").isDeepStrictEqual(verified.outcome, outcome)) {
         throw new Error("history outcome read-back failed");
@@ -1713,31 +1724,210 @@ function blankIntakeRowRange(row) {
   };
 }
 
-/* Read-only reset inventory. It deliberately does not authorize, back up or
-   clear anything: FOR BLOGGER and BLOG UPDATES lack reliable batch scope and
-   delivery evidence must not be inferred from an empty roster status. */
+/* Reset only exact batch-owned records. Shared page/update rows and delivery
+   evidence are inventoried but never deletion targets; external pages and QR
+   files are never touched. Sheet rows are cleared in place, never deleted. */
+function resetScope(body) {
+  if (!lib.normProgram(body.program) || !lib.normBatch(body.batch)) throw lib.fail('scope_required', 'Choose the exact program and batch for the reset.', 400);
+  return {program:lib.text(body.program), batch:lib.text(body.batch)};
+}
+function hash(value) { return crypto.createHash('sha256').update(stableJson(value)).digest('hex'); }
+const resetSheetKey = (kind, row) => `${kind}:${row}`;
+const resetStoreKey = (kind, id) => `${kind}:${id}`;
+async function resetNoPoster() {
+  try { return await read(intake.BLANK_TAB, `A1:${lib.colLetter(intake.BLANK_HEADERS.length - 1)}`); }
+  catch (e) { if (e && e.code === 'missing_tab') return []; throw e; }
+}
 async function batchResetPreview(body) {
-  if (!lib.normProgram(body.program) || !lib.normBatch(body.batch)) throw lib.fail("scope_required", "Choose the exact program and batch for the reset preview.", 400);
-  const [tab, wb, links, mailLog, independent] = await Promise.all([readIntakeTab(), loadWorkbook(), readResultLinks(), readMailLog(), existingResultsView(body)]);
-  const rows = scopeRows(tab.rows, {program:body.program, batch:body.batch});
+  const scope = resetScope(body);
+  const [tab, wb, links, mailLog, independent, independentPages, independentMail, corrections, legacyReviews, noPoster] = await Promise.all([
+    readIntakeTab(), loadWorkbook(), readResultLinks(), readMailLog(), existingResultsView(scope),
+    store.list(EXISTING_PAGES), store.list('blogger_existing_mail'), store.list('blogger_existing_email_corrections'), store.list(LEGACY_MAIL_REVIEWS), resetNoPoster()
+  ]);
+  const rows = scopeRows(tab.rows, scope);
   const rowItems = rows.map(row => ({...studentBase(row), result:lib.text(row.result), grade:lib.text(row.grade),
     pageId:lib.text(row.pageId), pageStatus:lib.text(row.pageStatus), pageUrl:lib.text(row.liveUrl),
     qrFileId:lib.text(row.qrFileId), qrStatus:lib.text(row.qrStatus), qrUrl:lib.text(row.qrUrl),
     qrPageUrl:lib.text(row.qrPageUrl), posterUrl:lib.text(row.posterUrl), emailStatus:lib.text(row.emailStatus)}));
   const selected = new Set(rows.map(r => lib.normEmail(r.sourceEmail)).filter(Boolean));
-  const sameStudent = r => selected.has(lib.normEmail(r.email)) && lib.normProgram(r.program) === lib.normProgram(body.program);
-  const pages = wb.pages.rows.filter(sameStudent).length, updates = wb.updates.rows.filter(sameStudent).length;
-  const sourceLinks = links.filter(r => lib.normProgram(r.program) === lib.normProgram(body.program) && lib.sameBatch(r.batch, body.batch)).length;
-  const sharedRoster = tab.rows.filter(r => selected.has(lib.normEmail(r.sourceEmail)) && lib.normProgram(r.program) === lib.normProgram(body.program) && !lib.sameBatch(r.batch, body.batch));
-  const matchingMail = mailLog.filter(r => selected.has(lib.normEmail(r.email)) && lib.normProgram(r.program) === lib.normProgram(body.program));
-  return {dryRun:true, scope:{program:lib.text(body.program), batch:lib.text(body.batch)}, rows:rowItems,
+  const sameStudent = r => selected.has(lib.normEmail(r.email)) && lib.normProgram(r.program) === lib.normProgram(scope.program);
+  const pages = wb.pages.rows.filter(sameStudent), updates = wb.updates.rows.filter(sameStudent);
+  const sourceLinks = links.filter(r => lib.normProgram(r.program) === lib.normProgram(scope.program) && lib.sameBatch(r.batch, scope.batch));
+  const sharedRoster = tab.rows.filter(r => selected.has(lib.normEmail(r.sourceEmail)) && lib.normProgram(r.program) === lib.normProgram(scope.program) && !lib.sameBatch(r.batch, scope.batch));
+  const matchingMail = mailLog.filter(r => selected.has(lib.normEmail(r.email)) && lib.normProgram(r.program) === lib.normProgram(scope.program));
+  const batchId = existingBatchId(scope.program, scope.batch);
+  const pageRecords = independentPages.filter(r => r.batchId === batchId || (lib.normProgram(r.program) === lib.normProgram(scope.program) && lib.sameBatch(r.batch, scope.batch)));
+  const mailRecords = independentMail.filter(r => r.batchId === batchId || (lib.normProgram(r.program) === lib.normProgram(scope.program) && lib.sameBatch(r.batch, scope.batch)));
+  const correctionRecords = corrections.filter(r => r.batchId === batchId);
+  const legacyRecords = legacyReviews.filter(r => r.batchId === batchId);
+  const blankRows = (noPoster || []).map((r, i) => ({row:i + 1, email:lib.text(r[0]), name:lib.text(r[1]), program:lib.text(r[2]), batch:lib.text(r[3])})).filter(r => r.row > 1 && lib.normProgram(r.program) === lib.normProgram(scope.program) && lib.sameBatch(r.batch, scope.batch));
+  const targets = [
+    ...rows.map(r => ({key:resetSheetKey('roster', r.row), kind:'roster', sheet:intake.INTAKE_TAB, row:r.row, label:`${r.displayName || r.fullName || r.sourceEmail} · roster row ${r.row}`, email:r.sourceEmail})),
+    ...sourceLinks.map(r => ({key:resetSheetKey('result-link', r.sheetRow), kind:'result-link', sheet:RESULT_LINKS, row:r.sheetRow, label:`RESULT LINKS row ${r.sheetRow} · ${r.link}`, link:r.link})),
+    ...blankRows.map(r => ({key:resetSheetKey('no-poster', r.row), kind:'no-poster', sheet:intake.BLANK_TAB, row:r.row, label:`${r.name || r.email} · NO POSTER row ${r.row}`, email:r.email})),
+    ...(independent.batch ? [{key:resetStoreKey('independent-results', independent.batch.id), kind:'independent-results', collection:EXISTING_RESULTS, id:independent.batch.id, label:`Independent results · ${independent.batch.students.length} student(s)`}] : []),
+    ...pageRecords.map(r => ({key:resetStoreKey('independent-page', r.id), kind:'independent-page', collection:EXISTING_PAGES, id:r.id, label:`Independent page link · ${r.email || r.id}`, email:r.email}))
+  ];
+  const shared = {pages:pages.map(r => ({row:r.row, pageId:r.pageId, title:r.title, email:r.email})), updates:updates.map(r => ({row:r.row, pageId:r.pageId, email:r.email})), legacyMail:matchingMail, sameStudentOtherBatch:sharedRoster.map(r => ({row:r.row, email:r.sourceEmail, batch:r.batch})), independentMail:mailRecords.map(r => ({id:r.id, email:r.email, status:r.status, attempts:(r.attempts || []).length})), corrections:correctionRecords.map(r => ({id:r.id, email:r.email})), legacyReviews:legacyRecords.map(r => ({id:r.id, decision:r.decision, status:r.status}))};
+  const fingerprint = hash({scope, targets, rows:rowItems, shared});
+  return {dryRun:true, scope, rows:rowItems, targets, shared, fingerprint,
     counts:{roster:rows.length, withResults:rows.filter(r => lib.text(r.result) || lib.text(r.grade)).length,
       withPage:rows.filter(r => lib.text(r.pageId) || lib.text(r.liveUrl)).length,
       withQr:rows.filter(r => lib.text(r.qrFileId) || lib.text(r.qrUrl)).length,
       uncertainEmail:rows.filter(r => /^(SENDING|ERROR)/i.test(lib.text(r.emailStatus))).length,
-      matchingPageListRecords:pages, matchingUpdateRecords:updates, matchingResultLinks:sourceLinks, matchingLegacyEmailLog:matchingMail.length, sameStudentOtherBatchRows:sharedRoster.length, independentBatchPresent:Boolean(independent.batch)},
-    note:"Inventory only: no backup or deletion was performed. Page-list, update and email-log records are matched by email and program, not batch, so they may be shared with other batches. Independent student details and attempts, downloaded files and Drive/Blogger contents are not inventoried. Re-upload and relinking are not yet verified."};
+      matchingPageListRecords:pages.length, matchingUpdateRecords:updates.length, matchingResultLinks:sourceLinks.length,
+      matchingLegacyEmailLog:matchingMail.length, sameStudentOtherBatchRows:sharedRoster.length, independentBatchPresent:Boolean(independent.batch),
+      independentPageRecords:pageRecords.length, independentMailAttempts:mailRecords.length, noPoster:blankRows.length},
+    note:'Inventory only: no backup or deletion was performed. Exact deletion candidates are listed separately. FOR BLOGGER, BLOG UPDATES, delivery history, external Blogger pages and Drive QR/poster files are preserved. Matching shared rows are references, not deletion targets. External file contents are not downloaded or modified by this inventory.'};
 }
+
+function resetTargetRange(target) {
+  const headers = target.kind === 'roster' ? intake.INTAKE_HEADERS : target.kind === 'result-link' ? RESULT_LINKS_HEADERS : target.kind === 'no-poster' ? intake.BLANK_HEADERS : null;
+  if (!headers || !Number.isInteger(target.row) || target.row < 2) throw lib.fail('reset_target', 'A reset target could not be identified exactly.', 409);
+  return `A${target.row}:${lib.colLetter(headers.length - 1)}${target.row}`;
+}
+async function resetSnapshot(target) {
+  if (target.collection) {
+    const record = await store.get(target.collection, target.id);
+    if (!record) return null;
+    return {kind:'store', record};
+  }
+  const range = resetTargetRange(target);
+  const raw = await read(target.sheet, range);
+  const formula = await via('sheets', 'readIn', sheetId(), target.sheet, range, 'FORMULA');
+  const values = raw[0] || [], formulas = formula[0] || [];
+  if (!values.some(v => v !== '' && v !== null && v !== undefined) && !formulas.some(v => v !== '' && v !== null && v !== undefined)) return null;
+  return {kind:'sheet', values, formulas};
+}
+function resetSelected(preview, requested) {
+  if (!Array.isArray(requested) || !requested.length || requested.length > 1000 || new Set(requested).size !== requested.length) throw lib.fail('reset_targets', 'Choose distinct exact target keys from the inventory.', 400);
+  const map = new Map(preview.targets.map(t => [t.key, t]));
+  if (requested.some(key => !map.has(key))) throw lib.fail('reset_targets', 'A selected target is no longer in this exact batch; refresh the inventory.', 409);
+  return requested.map(key => map.get(key));
+}
+async function resetManifest(id) {
+  const manifest = await store.get(RESET_BACKUPS, id);
+  if (!manifest) throw lib.fail('backup_not_found', 'That reset backup was not found.', 404);
+  return manifest;
+}
+async function resetReadChunks(manifest) {
+  const parts = [];
+  for (const target of manifest.targets) {
+    const part = await store.get(RESET_BODIES, `${manifest.id}:${target.key}`);
+    if (!part || part.key !== target.key || part.hash !== hash(part.snapshot) || part.hash !== target.hash) throw lib.fail('backup_corrupt', `Backup content could not be verified for ${target.label}.`, 503);
+    parts.push({...target, snapshot:part.snapshot});
+  }
+  if (hash(parts.map(p => ({key:p.key, hash:p.hash}))) !== manifest.hash) throw lib.fail('backup_corrupt', 'Backup manifest does not match its stored contents.', 503);
+  return parts;
+}
+async function batchResetBackup(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail('confirm_required', 'Review the exact inventory and confirm making a backup; no reset is authorized.', 400);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail('storage_unavailable', 'Durable shared backup storage is unavailable; nothing was changed.', 503);
+  const preview = await batchResetPreview(body);
+  if (body.fingerprint !== preview.fingerprint) throw lib.fail('preview_changed', 'The exact inventory changed; preview again before backup.', 409);
+  const targets = body.targets === undefined ? preview.targets : resetSelected(preview, body.targets);
+  if (!targets.length) throw lib.fail('nothing_to_backup', 'No exact batch-owned records were found.', 409);
+  const parts = [];
+  for (const target of targets) {
+    const snapshot = await resetSnapshot(target);
+    if (!snapshot) throw lib.fail('reset_target_missing', `The exact target disappeared: ${target.label}.`, 409);
+    parts.push({...target, snapshot, hash:hash(snapshot)});
+  }
+  const id = 'reset_' + crypto.randomUUID();
+  const manifest = {id, scope:preview.scope, inventoryFingerprint:preview.fingerprint, targets:parts.map(({snapshot, ...target}) => target), hash:hash(parts.map(p => ({key:p.key, hash:p.hash}))), createdAt:new Date().toISOString(), by:lib.text(user && user.email), restoreVerified:false};
+  for (const part of parts) {
+    const chunk = {id:`${id}:${part.key}`, key:part.key, hash:part.hash, snapshot:part.snapshot};
+    await store.create(RESET_BODIES, chunk);
+    const saved = await store.get(RESET_BODIES, chunk.id);
+    if (!saved || stableJson(saved) !== stableJson(chunk)) throw lib.fail('backup_uncertain', 'A backup part could not be verified; no reset was performed.', 503);
+  }
+  await store.create(RESET_BACKUPS, manifest);
+  const saved = await store.get(RESET_BACKUPS, id);
+  if (!saved || stableJson(saved) !== stableJson(manifest)) throw lib.fail('backup_uncertain', 'The backup manifest could not be verified; no reset was performed.', 503);
+  return {backupId:id, scope:preview.scope, inventoryFingerprint:preview.fingerprint, targets:manifest.targets, restoreVerified:false, note:'Backup read back; restore verification is still required. No records, pages, QR or email were changed.'};
+}
+async function batchResetVerify(body) {
+  const scope = resetScope(body);
+  if (!lib.text(body.backupId)) throw lib.fail('backup_required', 'Choose a reset backup to verify.', 400);
+  const manifest = await resetManifest(body.backupId);
+  if (lib.normProgram(manifest.scope.program) !== lib.normProgram(scope.program) || !lib.sameBatch(manifest.scope.batch, scope.batch)) throw lib.fail('backup_scope', 'This backup belongs to a different program or batch.', 409);
+  const parts = await resetReadChunks(manifest);
+  const current = [];
+  for (const part of parts) {
+    const now = await resetSnapshot(part);
+    current.push({key:part.key, label:part.label, state:!now ? 'empty' : hash(now) === part.hash ? 'unchanged' : 'changed'});
+  }
+  if (current.some(r => r.state === 'changed')) return {backupId:manifest.id, scope:manifest.scope, restoreVerified:false, current, note:'Backup contents are valid, but live targets changed. Do not reset or overwrite them; refresh and back up again.'};
+  if (!manifest.restoreVerified) {
+    const verified = {...manifest, restoreVerified:true, verifiedAt:new Date().toISOString()};
+    await store.update(RESET_BACKUPS, manifest.id, verified);
+    const saved = await store.get(RESET_BACKUPS, manifest.id);
+    if (!saved || stableJson(saved) !== stableJson(verified)) throw lib.fail('backup_uncertain', 'Restore verification could not be saved; no reset was performed.', 503);
+  }
+  return {backupId:manifest.id, scope:manifest.scope, restoreVerified:true, current, targets:manifest.targets, note:'Backup chunks and restore inputs verified; no live data was changed. Restoration can write only to empty or unchanged exact targets. A separate exact deletion confirmation is still required.'};
+}
+function resetSheetWrite(target, snapshot) {
+  const width = target.kind === 'roster' ? intake.INTAKE_HEADERS.length : target.kind === 'result-link' ? RESULT_LINKS_HEADERS.length : intake.BLANK_HEADERS.length;
+  const values = snapshot ? Array.from({length:width}, (_, i) => snapshot.values[i] === undefined ? '' : snapshot.values[i]) : new Array(width).fill('');
+  const raw = [], typed = [];
+  if (snapshot) {
+    for (let i = 0; i < width; i++) {
+      const formula = snapshot.formulas[i];
+      if (typeof formula === 'string' && formula.startsWith('=') && formula !== values[i]) {
+        typed.push({range:lib.cellRange(target.sheet, {cell:i}, target.row, 'cell'), values:[[formula]]});
+        values[i] = '';
+      }
+    }
+  }
+  raw.push({range:`'${target.sheet.replace(/'/g, "''")}'!${resetTargetRange(target)}`, values:[values]});
+  return {raw, typed};
+}
+async function resetApply(target, snapshot) {
+  if (target.collection) {
+    if (snapshot) await store.create(target.collection, snapshot.record);
+    else await store.remove(target.collection, target.id);
+    const checked = await store.get(target.collection, target.id);
+    if (snapshot ? !checked || stableJson(checked) !== stableJson(snapshot.record) : Boolean(checked)) throw lib.fail('reset_readback', `Read-back failed for ${target.label}; stop and inspect before retrying.`, 503);
+    return;
+  }
+  const changes = resetSheetWrite(target, snapshot);
+  await writeCells(changes, target.sheet);
+  const checked = await resetSnapshot(target);
+  if (snapshot) {
+    if (!checked || checked.formulas.some((v, i) => typeof snapshot.formulas[i] === 'string' && snapshot.formulas[i].startsWith('=') && snapshot.formulas[i] !== snapshot.values[i] && v !== snapshot.formulas[i]) ||
+        snapshot.values.some((v, i) => !(typeof snapshot.formulas[i] === 'string' && snapshot.formulas[i].startsWith('=') && snapshot.formulas[i] !== v) && (checked.values[i] === undefined ? '' : checked.values[i]) !== v)) throw lib.fail('reset_readback', `Restore read-back failed for ${target.label}; stop and inspect.`, 503);
+  } else if (checked) throw lib.fail('reset_readback', `Clear read-back failed for ${target.label}; stop and inspect.`, 503);
+}
+async function batchResetRun(body, user, restore) {
+  if (body.confirm !== true || !lib.text(body.backupId) || !lib.text(body.fingerprint) || !Array.isArray(body.targets) || !body.targets.length) throw lib.fail('confirm_required', 'A verified backup and a separate explicit confirmation of every exact target are required.', 400);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail('storage_unavailable', 'Shared durable storage unavailable; nothing was changed.', 503);
+  const scope = resetScope(body), manifest = await resetManifest(body.backupId);
+  if (lib.normProgram(manifest.scope.program) !== lib.normProgram(scope.program) || !lib.sameBatch(manifest.scope.batch, scope.batch) || !manifest.restoreVerified) throw lib.fail('backup_unverified', 'The backup must be for this exact batch and have verified restore inputs first.', 409);
+  const parts = await resetReadChunks(manifest);
+  if (body.targets.length > 1000 || new Set(body.targets).size !== body.targets.length || body.targets.some(k => !parts.some(p => p.key === k))) throw lib.fail('reset_targets', 'The deletion/restore list must contain distinct exact targets from this backup.', 409);
+  const selected = parts.filter(p => body.targets.includes(p.key));
+  const preview = await batchResetPreview(body);
+  if (body.fingerprint !== manifest.inventoryFingerprint && !restore) throw lib.fail('preview_changed', 'The live inventory changed since backup; back up and verify again.', 409);
+  if (body.fingerprint !== preview.fingerprint) throw lib.fail('preview_changed', 'The live inventory changed since confirmation; review it again.', 409);
+  const current = [];
+  for (const target of selected) {
+    const now = await resetSnapshot(target);
+    if (restore ? (now && hash(now) !== target.hash) : (!now || hash(now) !== target.hash)) throw lib.fail('reset_target_changed', `Target changed or is not in the expected state: ${target.label}. Nothing was changed for this request.`, 409);
+    current.push({target, now});
+  }
+  const history = await beginRunHistory(restore ? 'batch reset restore' : 'batch scoped reset', scope, {backupId:manifest.id, selected:selected.map(t => t.key), targets:selected.map(t => ({key:t.key, label:t.label}))}, user);
+  const outcomes = [];
+  for (const entry of current) {
+    const t = entry.target;
+    if (restore && entry.now) { outcomes.push({key:t.key, status:'already_restored'}); continue; }
+    try { await resetApply(t, restore ? t.snapshot : null); outcomes.push({key:t.key, status:restore ? 'restored' : 'cleared', verified:true}); }
+    catch (e) { await finishRunHistory(history, {status:'uncertain', outcomes, target:t.key, error:shortSaid(e)}); throw e; }
+  }
+  await finishRunHistory(history, {status:restore ? 'restored' : 'cleared', outcomes, verified:true});
+  return {scope, backupId:manifest.id, outcomes, verified:true, note:'Only the exact listed workbook cells or independent records were changed. External Blogger pages, QR/poster files, shared page/update rows and delivery history were preserved.'};
+}
+async function batchResetConfirm(body, user) { return batchResetRun(body, user, false); }
+async function batchResetRestore(body, user) { return batchResetRun(body, user, true); }
 
 /* The admin may remove saved poster-list rows. This clears only the workbook
    record; Blogger pages and Drive files are left untouched. */
@@ -2353,7 +2543,7 @@ async function posterFacts(posterUrl) {
   if (!id) return { posterFileId: "", posterFileName: "", posterFolderId: "", posterStatus: "CHECK LINK" };
   try {
     const meta = await via("drive", "get", `/drive/v3/files/${encodeURIComponent(id)}?fields=id,name,parents,trashed&supportsAllDrives=true`);
-    if (meta && meta.trashed) return { posterFileId: id, posterFileName: "", posterFolderId: "", posterStatus: "CHECK LINK" };
+    if (!meta || String(meta.id || '') !== id || meta.trashed) return { posterFileId: id, posterFileName: "", posterFolderId: "", posterStatus: "CHECK LINK" };
     return {
       posterFileId: id,
       posterFileName: lib.text(meta && meta.name),
@@ -3271,11 +3461,11 @@ async function readMailLog() {
   let rows;
   try { rows = await read(MAIL_LOG, `A2:${lib.colLetter(MAIL_LOG_HEADERS.length - 1)}`); }
   catch (e) { if (e && e.code === "missing_tab") return []; throw e; }
-  return (rows || []).filter(r => r && r.some(Boolean)).map(r => ({
-    at: lib.text(r[0]), email: lib.text(r[1]), program: lib.text(r[2]),
-    result: lib.text(r[3]).toUpperCase(), subject: lib.text(r[4]),
-    status: lib.text(r[5]), detail: lib.text(r[6])
-  }));
+  return (rows || []).map((r, i) => ({
+    sheetRow: i + 2, at: lib.text(r && r[0]), email: lib.text(r && r[1]), program: lib.text(r && r[2]),
+    result: lib.text(r && r[3]).toUpperCase(), subject: lib.text(r && r[4]),
+    status: lib.text(r && r[5]), detail: lib.text(r && r[6])
+  })).filter(r => [r.at,r.email,r.program,r.result,r.subject,r.status,r.detail].some(Boolean));
 }
 
 const mailLogKey = (email, program, result) =>
@@ -3397,16 +3587,16 @@ async function mailPlan(body) {
       continue;
     }
     /* the delivery log remembers a send whose status cell was cleared */
-    if (!sent && !resend && loggedSent.has(mailLogKey(row.sourceEmail, row.program, result))) {
+    if (!sent && loggedSent.has(mailLogKey(row.sourceEmail, row.program, result))) {
       students.push({
-        ...base, state: "sent", reason: "already sent (delivery log)",
+        ...base, state: "sent", reason: "already sent (delivery log; no batch identifier — review the individual history if this may belong to another batch)",
         subject: mail.subject, body: appendPassword(mail.body, password)
       });
       continue;
     }
     students.push({
-      ...base, state: sent && !resend ? "sent" : "ready",
-      reason: sent && !resend ? "already sent" : "",
+      ...base, state: sent ? "sent" : "ready",
+      reason: sent ? "already sent" : "",
       subject: mail.subject, body: appendPassword(mail.body, password)
     });
   }
@@ -3580,15 +3770,51 @@ async function singlePhaseOneMailPlan(body) {
   const fingerprint = crypto.createHash("sha256").update(stableJson({scope, from:plan.from, student})).digest("hex");
   return { scope, plan, student, fingerprint };
 }
-async function singlePhaseOneMailPreview(body) {
+function legacyMailReviewId(scope, email, result) { return 'legacy_' + hash([existingBatchId(scope.program, scope.batch), lib.normEmail(email), lib.text(result).toUpperCase()]); }
+async function singlePhaseOneMailContext(body) {
   const result = await singlePhaseOneMailPlan(body);
   const row = result.plan.tab.rows.find(r => r.row === result.student.row);
-  const logs = await readMailLog();
-  const history = logs.filter(entry => mailLogKey(entry.email, entry.program, entry.result) === mailLogKey(row.sourceEmail, row.program, row.result))
-    .map(entry => ({at:entry.at, email:entry.email, program:entry.program, result:entry.result, status:entry.status, detail:entry.detail}));
-  return {scope:result.scope, from:result.plan.from, student:result.student, fingerprint:result.fingerprint, dryRun:true,
-    review:{rowStatus:lib.text(row.emailStatus), rowAt:lib.text(row.emailAt), history,
-      note:"Legacy EMAIL LOG has no batch identifier. A matching entry may belong to a different batch; inspect the sender and evidence before any decision. No attempt is automatically reconciled."}};
+  const history = result.plan.logRows.filter(entry => mailLogKey(entry.email, entry.program, entry.result) === mailLogKey(row.sourceEmail, row.program, row.result))
+    .map(entry => ({sheetRow:entry.sheetRow, at:entry.at, email:entry.email, program:entry.program, result:entry.result, status:entry.status, detail:entry.detail}));
+  const independent = (await store.list('blogger_existing_mail')).filter(r => [r, ...(r.attempts || [])].some(a => mailLogKey(a.email, r.program, r.result) === mailLogKey(row.sourceEmail, row.program, row.result) || mailLogKey(a.originalEmail, r.program, r.result) === mailLogKey(row.sourceEmail, row.program, row.result)));
+  const id = legacyMailReviewId(result.scope, row.sourceEmail, row.result);
+  const reconciliation = await store.get(LEGACY_MAIL_REVIEWS, id);
+  const attemptFingerprint = hash({scope:result.scope, row:row.row, email:lib.normEmail(row.sourceEmail), result:row.result, rowStatus:lib.text(row.emailStatus), rowAt:lib.text(row.emailAt), history, independent:independent.map(r => ({id:r.id,status:r.status,attempts:r.attempts || []}))});
+  const uncertain = /^(SENDING|ERROR)/i.test(lib.text(row.emailStatus)) || history.some(h => /^(SENDING|ERROR)/i.test(h.status));
+  const legacySentOnly = !lib.text(row.emailStatus) && history.some(h => /^SENT$/i.test(h.status));
+  const currentReview = reconciliation && reconciliation.attemptFingerprint === attemptFingerprint ? reconciliation : null;
+  const student = {...result.student};
+  const deliveryBlock = student.state === 'ready' || (student.state === 'blocked' && /previous attempt may have been delivered/.test(student.reason || '')) || (student.state === 'sent' && legacySentOnly);
+  if (!independent.length && currentReview && currentReview.decision === 'sent') { student.state = 'sent_staff_attested'; student.reason = 'Staff attested to sent evidence for this exact attempt; Gmail was not independently verified.'; }
+  if (!independent.length && currentReview && currentReview.decision === 'not_delivered' && deliveryBlock && !/^SENT$/i.test(lib.text(row.emailStatus)) && (uncertain || legacySentOnly || student.state === 'ready')) { student.state = 'retry_ready'; student.reason = 'Staff attested to positive non-delivery evidence. A separate retry confirmation is required; a duplicate is possible.'; }
+  const fingerprint = phaseOneMailFingerprint(result.plan.from, student);
+  return {...result, student, fingerprint, review:{rowStatus:lib.text(row.emailStatus), rowAt:lib.text(row.emailAt), history, independent:independent.map(r => ({id:r.id,status:r.status,email:r.email})), uncertain, legacySentOnly, canReconcile:!independent.length && !/^SENT$/i.test(lib.text(row.emailStatus)) && (uncertain || legacySentOnly), attemptFingerprint, reconciliation:currentReview || null, staleReconciliation:Boolean(reconciliation && !currentReview), note:'Legacy EMAIL LOG has no batch identifier. A matching entry may belong to a different batch; inspect the sender and positive recipient-specific evidence before any decision. Absence from Gmail Sent is not proof of non-delivery. No attempt is automatically reconciled.'}};
+}
+async function singlePhaseOneMailPreview(body) {
+  const result = await singlePhaseOneMailContext(body);
+  return {scope:result.scope, from:result.plan.from, student:result.student, fingerprint:result.fingerprint, dryRun:true, review:result.review};
+}
+async function singlePhaseOneMailReconcile(body, user) {
+  const evidence = lib.text(body.evidence), decision = lib.text(body.decision);
+  if (body.confirm !== true || !lib.text(body.attemptFingerprint) || !['sent','not_delivered'].includes(decision) || (decision === 'sent' && (body.checkedSender !== true || evidence.length < 20)) || (decision === 'not_delivered' && (body.checkedBounce !== true || body.acceptDuplicateRisk !== true || evidence.length < 30))) throw lib.fail('confirm_required', 'Confirm the exact attempt and enter positive recipient-specific evidence; non-delivery also requires duplicate-risk acknowledgement.', 400);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail('storage_unavailable', 'Shared delivery history unavailable; nothing changed.', 503);
+  let held;
+  try { held = await lease.acquire('blogger_result_emails', 300000); }
+  catch (_) { throw lib.fail('send_lock_unavailable', 'The delivery lock is unavailable; nothing changed.', 503); }
+  if (!held.ok) throw lib.fail('send_in_progress', 'Another email operation is running.', 409);
+  try {
+    const context = await singlePhaseOneMailContext(body), review = context.review;
+    if (!review.canReconcile || review.attemptFingerprint !== body.attemptFingerprint) throw lib.fail('review_changed', 'The delivery evidence changed or is not an uncertain legacy attempt; refresh before any decision.', 409);
+    const row = context.plan.tab.rows.find(r => r.row === context.student.row), id = legacyMailReviewId(context.scope, row.sourceEmail, row.result);
+    const prior = await store.get(LEGACY_MAIL_REVIEWS, id);
+    if (prior && prior.attemptFingerprint === review.attemptFingerprint && prior.decision && prior.decision !== decision) throw lib.fail('review_conflict', 'A different staff decision already exists for this exact attempt; preserve and inspect that history.', 409);
+    const entry = {at:new Date().toISOString(), by:lib.text(user && user.email), decision, evidence:evidence.slice(0,500), verification:'staff attestation; Gmail not independently verified', ...(decision === 'not_delivered' ? {duplicateRiskAcknowledged:true} : {})};
+    const record = {id, batchId:existingBatchId(context.scope.program, context.scope.batch), scope:context.scope, row:row.row, email:lib.normEmail(row.sourceEmail), result:row.result, attemptFingerprint:review.attemptFingerprint, decision, status:decision === 'sent' ? 'SENT_REVIEWED' : 'NONDELIVERY_REVIEWED', evidence:entry.evidence, by:entry.by, at:entry.at, history:[...(prior && prior.history || []), entry]};
+    if (prior) await store.update(LEGACY_MAIL_REVIEWS, id, record); else await store.create(LEGACY_MAIL_REVIEWS, record);
+    const checked = await store.get(LEGACY_MAIL_REVIEWS, id);
+    if (!checked || stableJson(checked) !== stableJson(record)) throw lib.fail('review_uncertain', 'The staff decision could not be verified; no email was sent.', 503);
+    return {reconciled:true, review:checked, note:'Staff attestation recorded; no email was sent and Gmail was not independently verified. A retry, if applicable, requires a fresh preview and separate confirmation.'};
+  } finally { try { await held.release(); } catch (_) {} }
 }
 async function singlePhaseOneMailSend(body, user) {
   if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail("confirm_required", "Preview and confirm this student's message first.", 400);
@@ -3598,9 +3824,10 @@ async function singlePhaseOneMailSend(body, user) {
   catch (_) { throw lib.fail("send_lock_unavailable", "The delivery lock is unavailable; nothing sent.", 503); }
   if (!held.ok) throw lib.fail("send_in_progress", "Another result email operation is running.", 409);
   try {
-    const result = await singlePhaseOneMailPlan(body);
-    if (result.student.state !== "ready" || result.fingerprint !== body.fingerprint) throw lib.fail("preview_changed", "The student, message, or delivery state changed; preview again.", 409);
-    return await sendResultEmails({ ...result.scope, rows:[result.student.row], sendFailedRows:[result.student.row], limit:1 }, user, result.plan, held);
+    const result = await singlePhaseOneMailContext(body);
+    if (!['ready','retry_ready'].includes(result.student.state) || result.fingerprint !== body.fingerprint || (result.student.state === 'retry_ready' && body.confirmRetry !== true)) throw lib.fail("preview_changed", "The student, message, or delivery state changed; preview and explicitly confirm any retry again.", 409);
+    const plan = {...result.plan, students:result.plan.students.map(s => s.row === result.student.row ? {...result.student, state:'ready'} : s)};
+    return await sendResultEmails({ ...result.scope, rows:[result.student.row], sendFailedRows:[result.student.row], limit:1 }, user, plan, held);
   } finally { try { await held.release(); } catch (_) {} }
 }
 
@@ -5093,7 +5320,7 @@ async function failedPagesReview(body) {
 /* QR cleanup is deliberately independent of page existence: the page might
    already have been removed, while its Drive QR remains. This preflight is
    read-only and fails closed on ambiguous source or file ownership. */
-async function failedQrReview(body) {
+async function failedQrReview(body, options) {
   const number = Number(body.row);
   if (!lib.text(body.program) || !lib.text(body.batch) || !Number.isInteger(number) || number < 2) throw lib.fail("scope_required", "Choose a program, batch and student row.", 400);
   const tab = await readIntakeTab();
@@ -5105,7 +5332,7 @@ async function failedQrReview(body) {
   if (lib.text(row.result).toUpperCase() !== "FAILED") reasons.push("Saved result is not FAILED");
   const grade = /^(\d+(?:\.\d+)?)%$/.exec(lib.formatGrade(row.grade, row.gradeScale));
   if (!grade || Number(grade[1]) < 0 || Number(grade[1]) >= intake.PASSING_GRADE) reasons.push("Saved grade is missing or not below the passing grade");
-  if (!fileId || intake.driveFileId(row.qrUrl) !== fileId || !/^SAVED$/i.test(lib.text(row.qrStatus))) reasons.push("Saved QR file ID, link or status is missing or inconsistent");
+  if (!fileId || intake.driveFileId(row.qrUrl) !== fileId || (!/^SAVED$/i.test(lib.text(row.qrStatus)) && !(options && options.afterMarker === true && lib.text(row.qrStatus) === 'REVIEW - QR trash in progress'))) reasons.push("Saved QR file ID, link or status is missing or inconsistent");
   if (!lib.text(row.liveUrl) || lib.text(row.qrPageUrl) !== lib.text(row.liveUrl)) reasons.push("QR target differs from the saved page URL");
   if (fileId && tab.rows.some(r => r.row !== row.row && (String(r.qrFileId || "") === fileId || intake.driveFileId(r.qrUrl) === fileId))) reasons.push("The QR file is also referenced by another student");
   let sourceLink = "";
@@ -5119,17 +5346,122 @@ async function failedQrReview(body) {
         !lib.text(s.fullName) || lib.normName(s.fullName) !== lib.normName(row.fullName || row.displayName) ||
         (lib.text(s.program) && lib.normProgram(s.program) !== lib.normProgram(row.program)) || (lib.text(s.batch) && !lib.sameBatch(s.batch, row.batch))) throw new Error("conflicting source");
   } catch (_) { reasons.push("A unique matching FAILED result and grade could not be verified in the saved results link"); }
-  let meta = null;
+  let meta = null, scanned = '', scanHash = '', folder = null;
   if (fileId) {
     try {
-      meta = await via("drive", "get", `/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,parents,description,trashed&supportsAllDrives=true`);
+      meta = await via("drive", "get", `/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,parents,description,trashed,mimeType,capabilities,modifiedTime,md5Checksum&supportsAllDrives=true`);
       if (!meta || String(meta.id) !== fileId || meta.trashed || lib.text(meta.description) !== lib.text(row.qrPageUrl)) reasons.push("Drive file metadata or QR target could not be verified");
-    } catch (_) { reasons.push("QR file could not be read from Drive"); }
+      if (meta && meta.capabilities && meta.capabilities.canTrash === false) reasons.push('The connected account cannot trash this file');
+      if (meta && !/^image\/png$/i.test(lib.text(meta.mimeType))) reasons.push('QR file is not a PNG; image ownership cannot be verified');
+      const parent = meta && Array.isArray(meta.parents) && meta.parents.length === 1 ? meta.parents[0] : '';
+      if (!parent) reasons.push('QR file parent folder is missing or ambiguous');
+      else {
+        folder = await via('drive', 'get', `/drive/v3/files/${encodeURIComponent(parent)}?fields=id,name,parents,trashed,mimeType&supportsAllDrives=true`);
+        const settings = lib.parseSettings(await read(lib.TABS.settings, 'A:B'));
+        if (!folder || String(folder.id) !== parent || folder.trashed || lib.text(folder.name).toUpperCase() !== qrFolderName(row.program, row.batch).toUpperCase() ||
+            !Array.isArray(folder.parents) || !folder.parents.includes(qrRootId(settings))) reasons.push('QR file is not in the unique configured batch folder');
+      }
+      if (meta && /^image\/png$/i.test(lib.text(meta.mimeType))) {
+        try {
+          const bytes = await google.driveDownload(fileId, google.bloggerClient());
+          scanHash = crypto.createHash('sha256').update(bytes).digest('hex');
+          if (meta.md5Checksum && crypto.createHash('md5').update(bytes).digest('hex') !== meta.md5Checksum) reasons.push('QR image checksum differs from Drive metadata');
+          scanned = scanPng(bytes);
+          if (scanned !== lib.text(row.qrPageUrl)) reasons.push('QR image does not scan to the exact saved page URL');
+        } catch (_) { reasons.push('QR image could not be downloaded or scanned; no deletion is allowed'); }
+      }
+    } catch (_) { reasons.push("QR file or batch folder could not be read from Drive"); }
   }
-  const fingerprint = reasons.length ? "" : crypto.createHash("sha256").update(stableJson({row:number, address, program:row.program, batch:row.batch, result:row.result, grade:row.grade, sourceLink, fileId, qrUrl:row.qrUrl, qrPageUrl:row.qrPageUrl, liveUrl:row.liveUrl, meta})).digest("hex");
-  return {dryRun:true, student:studentBase(row), fileId, fileName:meta && lib.text(meta.name), qrUrl:row.qrUrl, qrPageUrl:row.qrPageUrl,
-    status:reasons.length ? "held" : "candidate_only", reasons, fingerprint,
-    note:"Read-only candidate review only. QR image contents have not been scanned; no delete action is available yet and no file was changed."};
+  const fingerprint = reasons.length ? "" : hash({row:number, address, program:row.program, batch:row.batch, result:row.result, grade:row.grade, sourceLink, fileId, qrUrl:row.qrUrl, qrPageUrl:row.qrPageUrl, liveUrl:row.liveUrl, meta, folder, scanned, scanHash});
+  return {dryRun:true, student:studentBase(row), fileId, fileName:meta && lib.text(meta.name), qrUrl:row.qrUrl, qrPageUrl:row.qrPageUrl, qrStatus:lib.text(row.qrStatus), sourceLink,
+    status:reasons.length ? "held" : "candidate_only", reasons, fingerprint, imageScanned:Boolean(scanned), scannedTarget:scanned,
+    note:reasons.length ? 'Read-only QR review: evidence is incomplete; no file was changed.' : 'Read-only QR review: metadata, batch folder and scanned image match. Separate per-file trash confirmation is required; no file was changed.'};
+}
+
+async function failedQrTrash(body, user) {
+  if (body.confirm !== true || body.acceptPrintedRisk !== true || !lib.text(body.fingerprint) || !lib.text(body.fileId) || Number(body.confirmedCount) !== 1) throw lib.fail('confirm_required', 'Separately confirm this exact QR file and acknowledge that printed codes may be affected.', 400);
+  if (!lib.text(body.program) || !lib.text(body.batch) || !Number.isInteger(Number(body.row)) || Number(body.row) < 2) throw lib.fail('scope_required', 'Choose the exact program, batch and student row.', 400);
+  let held;
+  try { held = await lease.acquire('blogger_page_writes', 600000); }
+  catch (_) { throw lib.fail('blogger_lock_unavailable', 'The shared QR/page lock is unavailable; nothing changed.', 503); }
+  if (!held.ok) throw lib.fail('blogger_write_in_progress', 'Another page or QR operation is running; preview again later.', 409);
+  try {
+    const preview = await failedQrReview(body);
+    if (preview.status !== 'candidate_only' || preview.fingerprint !== body.fingerprint || preview.fileId !== body.fileId) throw lib.fail('preview_changed', 'The QR, target, student or source changed; preview again before trashing.', 409);
+    const history = await beginRunHistory('failed QR trash', body, {student:preview.student, fileId:preview.fileId, fileName:preview.fileName, target:preview.qrPageUrl, sourceLink:preview.sourceLink, fingerprint:preview.fingerprint, scannedTarget:preview.scannedTarget}, user);
+    const tab = await readIntakeTab(), row = scopeRows(tab.rows, {program:body.program,batch:body.batch,rows:[Number(body.row)]})[0];
+    if (!row || lib.text(row.qrFileId) !== preview.fileId || lib.text(row.qrPageUrl) !== preview.qrPageUrl || !/^SAVED$/i.test(lib.text(row.qrStatus)) || !lib.cellRange(intake.INTAKE_TAB, tab.columns, row.row, 'qrStatus')) throw lib.fail('qr_marker', 'The saved QR status or identity changed; no file was trashed.', 409);
+    await writeCells({raw:intakeCells(tab.columns, row.row, {qrStatus:'REVIEW - QR trash in progress'}), typed:[]});
+    const marked = (await readIntakeTab()).rows.find(r => r.row === row.row);
+    if (!marked || !/^REVIEW\b/i.test(lib.text(marked.qrStatus)) || lib.text(marked.qrFileId) !== preview.fileId || lib.text(marked.qrPageUrl) !== preview.qrPageUrl) throw lib.fail('qr_marker_uncertain', 'The pre-trash marker could not be verified; no Drive trash request was made.', 503);
+    const current = await failedQrReview(body, {afterMarker:true});
+    // The marker is intentionally ignored only for the second identity check;
+    // the fingerprint must still match the original preflight.
+    if (current.status !== 'candidate_only' || current.fingerprint !== body.fingerprint) throw lib.fail('preview_changed', 'QR evidence changed after the marker; no Drive trash request was made.', 409);
+    await requireActiveLease(held, 'qr_lease_lost', 'The QR lock was lost; the marker remains REVIEW. Inspect Drive before retrying.');
+    let responseError = null;
+    try { await via('drive','trash',preview.fileId); }
+    catch (e) { responseError = e; }
+    let trashed = false, readVerified = false;
+    try {
+      const meta = await via('drive','get',`/drive/v3/files/${encodeURIComponent(preview.fileId)}?fields=id,trashed&supportsAllDrives=true`);
+      readVerified = Boolean(meta && String(meta.id) === preview.fileId && typeof meta.trashed === 'boolean');
+      trashed = readVerified && meta.trashed === true;
+    } catch (_) {}
+    if (!trashed) {
+      await finishRunHistory(history, {status:'uncertain', fileId:preview.fileId, reason:responseError ? shortSaid(responseError) : 'Drive did not confirm trash; inspect before retrying', qrChanged:readVerified ? false : null});
+      return {status:'uncertain', fileId:preview.fileId, row:row.row, reason:'Drive did not confirm trash; REVIEW remains set. Inspect before retrying.'};
+    }
+    await writeCells({raw:intakeCells(tab.columns, row.row, {qrStatus:'TRASHED'}), typed:[]});
+    const final = (await readIntakeTab()).rows.find(r => r.row === row.row);
+    if (!final || lib.text(final.qrStatus) !== 'TRASHED' || lib.text(final.qrFileId) !== preview.fileId) {
+      await finishRunHistory(history, {status:'uncertain', fileId:preview.fileId, reason:'Drive trash verified but roster status read-back failed', qrChanged:true});
+      return {status:'uncertain', fileId:preview.fileId, row:row.row, reason:'Drive trash was verified but the workbook status could not be verified.'};
+    }
+    await finishRunHistory(history, {status:'trashed', verified:true, fileId:preview.fileId, qrChanged:true, responseError:responseError ? shortSaid(responseError) : ''});
+    return {status:'trashed', verified:true, fileId:preview.fileId, row:row.row, name:preview.student.fullName, note:'Drive trash was verified. The Blogger page was not changed; recovery from Drive trash is not guaranteed.'};
+  } finally { try { await held.release(); } catch (_) {} }
+}
+
+async function failedQrInspect(body) {
+  const number = Number(body.row);
+  if (!lib.text(body.program) || !lib.text(body.batch) || !Number.isInteger(number) || number < 2) throw lib.fail('scope_required', 'Choose the exact program, batch and QR row.', 400);
+  const tab = await readIntakeTab(), row = scopeRows(tab.rows, {program:body.program,batch:body.batch,rows:[number]})[0];
+  if (!row || !lib.text(row.qrFileId) || !intake.isEmail(row.sourceEmail) || lib.text(row.result).toUpperCase() !== 'FAILED') throw lib.fail('qr_identity', 'Exactly one failed student and saved QR file are required.', 409);
+  const history = (await store.list(RUN_HISTORY)).filter(h => h.kind === 'failed QR trash' && lib.normProgram(h.program) === lib.normProgram(row.program) && lib.sameBatch(h.batch, row.batch) && h.before && h.before.fileId === row.qrFileId && h.before.student && Number(h.before.student.row) === number).sort((a,b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+  const latest = history[0] || null;
+  let meta = null;
+  try { meta = await via('drive','get',`/drive/v3/files/${encodeURIComponent(row.qrFileId)}?fields=id,name,parents,description,trashed,mimeType&supportsAllDrives=true`); }
+  catch (e) { if (e && e.fatal) throw e; }
+  const exact = Boolean(meta && String(meta.id) === row.qrFileId && lib.text(meta.description) === lib.text(row.qrPageUrl) && typeof meta.trashed === 'boolean');
+  let scanned = '', activeEvidence = false;
+  if (exact && meta.trashed === false && lib.text(row.qrStatus) === 'REVIEW - QR trash in progress') {
+    const current = await failedQrReview(body, {afterMarker:true});
+    activeEvidence = current.status === 'candidate_only'; scanned = current.scannedTarget || '';
+  }
+  const marker = lib.text(row.qrStatus) === 'REVIEW - QR trash in progress';
+  const eligible = Boolean(marker && latest && exact && (meta.trashed === true || activeEvidence));
+  const fingerprint = hash({row:number, program:row.program, batch:row.batch, email:row.sourceEmail, fileId:row.qrFileId, target:row.qrPageUrl, status:row.qrStatus, meta, history:latest && latest.id, scanned});
+  return {scope:{program:row.program,batch:row.batch}, student:studentBase(row), fileId:row.qrFileId, qrStatus:row.qrStatus, drive:meta ? {id:meta.id,name:meta.name,trashed:meta.trashed,description:meta.description} : null, history:latest, eligibleForResolution:eligible, fingerprint, note:'Read-only authenticated Drive inspection. It does not establish the earlier request outcome; any marker resolution is separate and explicit.'};
+}
+async function failedQrReconcile(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail('confirm_required', 'Confirm the exact QR and current Drive state before resolving a marker.', 400);
+  let held;
+  try { held = await lease.acquire('blogger_page_writes', 600000); }
+  catch (_) { throw lib.fail('blogger_lock_unavailable', 'The shared QR/page lock is unavailable; nothing changed.', 503); }
+  if (!held.ok) throw lib.fail('blogger_write_in_progress', 'Another page or QR operation is running.', 409);
+  try {
+    const review = await failedQrInspect(body);
+    if (!review.eligibleForResolution || review.fingerprint !== body.fingerprint) throw lib.fail('review_changed', 'Drive, QR or history changed; the REVIEW marker stays set.', 409);
+    const tab = await readIntakeTab(), row = scopeRows(tab.rows, {program:body.program,batch:body.batch,rows:[Number(body.row)]})[0];
+    if (!row || row.qrFileId !== review.fileId || row.qrStatus !== 'REVIEW - QR trash in progress' || !lib.cellRange(intake.INTAKE_TAB, tab.columns, row.row, 'qrStatus')) throw lib.fail('qr_marker', 'The exact QR marker changed; nothing was written.', 409);
+    const status = review.drive.trashed ? 'TRASHED' : 'SAVED';
+    await writeCells({raw:intakeCells(tab.columns, row.row, {qrStatus:status}), typed:[]});
+    const final = (await readIntakeTab()).rows.find(r => r.row === row.row);
+    if (!final || final.qrFileId !== review.fileId || final.qrStatus !== status) throw lib.fail('qr_marker_uncertain', 'The marker read-back failed; inspect before retrying.', 503);
+    await finishRunHistory(review.history.id, {...(review.history.outcome || {}), status:review.drive.trashed ? 'trashed' : 'active', previousStatus:review.history.outcome && review.history.outcome.status || '', verified:true, fileId:review.fileId, qrChanged:review.drive.trashed, resolution:{at:new Date().toISOString(), by:lib.text(user && user.email), note:'Staff confirmed current Drive state; earlier request outcome remains unknown'}});
+    return {status, verified:true, fileId:review.fileId, note:'Current Drive state verified and marker reconciled. This does not prove the earlier request outcome; no Drive file was changed.'};
+  } finally { try { await held.release(); } catch (_) {} }
 }
 
 /* One page per confirmed request. The browser may send further selected rows,
@@ -6309,13 +6641,13 @@ async function readLinkedSheet(link) {
         /* The tab the answer came from, and every tab of the workbook: the
            screen says "read from PASSED + FAILED" instead of nothing. */
         return {
-          kind: "google-sheet", name: pair.join(" + "), sheetId, rows: joined.rows,
+          kind: "google-sheet", name: tabs.workbookTitle || pair.join(" + "), sheetId, rows: joined.rows,
           sheet: { sheetName: joined.sheetName, picked: pair.join(" + "), sheets: names }
         };
       }
       const title = order[0] || names[0];
       const one = await readOne(title);
-      return { kind: "google-sheet", name: title, sheetId, rows: one.rows, sheet: { sheetName: title, picked: title, sheets: names } };
+      return { kind: "google-sheet", name: tabs.workbookTitle || title, sheetId, rows: one.rows, sheet: { sheetName: title, picked: title, sheets: names } };
     }
     return readDriveWorkbook(sheetId);
   }
@@ -6484,14 +6816,32 @@ async function resultsLinkCheck(body) {
    and the check a moment before says exactly what the save will do. */
 /* Preview an existing-student cohort independently of FOR POSTER. This first
    stage does not save results or send mail; mismatches must stay on hold. */
+async function existingScopeForSource(source, chosen) {
+  const names = [source.name, source.linked && source.linked.sheet && (source.linked.sheet.picked || source.linked.sheet.sheetName)].filter(Boolean);
+  let known = [];
+  try { known = await knownPrograms(); } catch (_) { /* built-in program names still identify known cohorts */ }
+  const detected = resolveExistingScope(source.rows, names, chosen, known);
+  if (detected.conflict) throw lib.fail('result_scope_mismatch', detected.note, 400);
+  return detected;
+}
+async function existingResultsScope(body) {
+  const linked = await readLinkedSheet(body.link);
+  const source = {name:linked.name || 'the link', kind:linked.kind, linked, rows:intake.resultsFromRows(linked.rows).rows};
+  const detected = await existingScopeForSource(source, body);
+  return {dryRun:true, scope:{program:detected.program, batch:detected.batch}, detected,
+    source:{name:source.name, kind:source.kind, sheet:linked.sheet && (linked.sheet.picked || linked.sheet.sheetName) || ''}, students:source.rows.length,
+    note:detected.note || (source.rows.length ? 'Program and batch detected from the shared link. Review them before previewing results.' : 'No result rows were found; check the linked tab before previewing.')};
+}
 async function existingResultsPreview(body) {
-  if (!lib.text(body.program) || !lib.text(body.batch)) throw lib.fail("scope_required", "Choose an exact program and batch before previewing existing students.", 400);
-  const [source, registration] = await Promise.all([resultsFromLink(body), loadRegistration(registrationSheetId(body), { strict:true })]);
-  const plan = planExistingResults(source.rows, registration, { program: body.program, batch: body.batch });
+  const source = await resultsFromLink(body);
+  const detected = await existingScopeForSource(source, body);
+  if (!detected.program || !detected.batch) throw lib.fail('scope_required', detected.note || 'The link does not identify one exact program and batch. Enter the missing value after checking the source.', 400);
+  const scope = { program:detected.program, batch:detected.batch };
+  const registration = await loadRegistration(registrationSheetId(body), { strict:true });
+  const plan = planExistingResults(source.rows, registration, scope);
   if (plan.students.length > 500) throw lib.fail("batch_too_large", "This preview is limited to 500 students; split the results into smaller batches.", 400);
-  const scope = { program:lib.text(body.program), batch:lib.text(body.batch) };
   const fingerprint = crypto.createHash("sha256").update(JSON.stringify({scope, students:plan.students})).digest("hex");
-  return { dryRun:true, scope, source:{ name:source.name, kind:source.kind }, fingerprint,
+  return { dryRun:true, scope, detected, source:{ name:source.name, kind:source.kind, sheet:source.linked && source.linked.sheet && (source.linked.sheet.picked || source.linked.sheet.sheetName) || '' }, fingerprint,
     ...plan, note:"Read-only preview. Results are not yet saved and no email, Blogger page or QR was created." };
 }
 
@@ -6503,10 +6853,12 @@ function stableJson(value) {
 }
 function existingBatchId(program, batch) {
   if (!lib.normProgram(program) || !lib.normBatch(batch)) throw lib.fail("scope_required", "Choose a program and batch.", 400);
-  return crypto.createHash("sha256").update(JSON.stringify([lib.normProgram(program), lib.normBatch(batch)])).digest("hex");
+  return crypto.createHash("sha256").update(JSON.stringify([lib.normProgram(program), lib.normBatch(scopeBatch(batch))])).digest("hex");
 }
 async function existingResultsView(body) {
-  const record = await store.get(EXISTING_RESULTS, existingBatchId(body.program, body.batch));
+  let scope = {program:lib.text(body.program), batch:lib.text(body.batch)};
+  if ((!scope.program || !scope.batch) && lib.text(body.link)) scope = (await existingResultsScope(body)).scope;
+  const record = await store.get(EXISTING_RESULTS, existingBatchId(scope.program, scope.batch));
   return { batch:record || null };
 }
 async function existingResultsSave(body, user) {
@@ -6517,9 +6869,9 @@ async function existingResultsSave(body, user) {
   catch (_) { throw lib.fail("storage_lock_unavailable", "The shared results lock is unavailable; nothing saved.", 503); }
   if (!held.ok) throw lib.fail("results_in_progress", "Another results save is running; preview again later.", 409);
   try {
-    const id = existingBatchId(body.program, body.batch);
-    if (await store.get(EXISTING_RESULTS, id)) throw lib.fail("existing_batch", "This program and batch already has independent results. They cannot be overwritten; review the saved batch.", 409);
     const plan = await existingResultsPreview(body);
+    const id = existingBatchId(plan.scope.program, plan.scope.batch);
+    if (await store.get(EXISTING_RESULTS, id)) throw lib.fail("existing_batch", "This program and batch already has independent results. They cannot be overwritten; review the saved batch.", 409);
     if (body.fingerprint !== plan.fingerprint || Number(body.confirmCount) !== plan.ready) throw lib.fail("preview_changed", "The source or registration changed, or the count differs. Preview and confirm again.", 409);
     if (!plan.ready) throw lib.fail("nothing_ready", "No unambiguous results are ready to save.", 409);
     const record = { id, scope:plan.scope, source:plan.source, fingerprint:plan.fingerprint, createdAt:new Date().toISOString(), createdBy:lib.text(user && (user.email || user.name)), students:plan.students.filter(s => s.status === "ready"), held:plan.students.filter(s => s.status === "held") };
@@ -6540,10 +6892,10 @@ async function existingResultsAddReady(body, user) {
   catch (_) { throw lib.fail("storage_lock_unavailable", "Results lock unavailable; nothing changed.", 503); }
   if (!held.ok) throw lib.fail("results_in_progress", "Another results operation is running.", 409);
   try {
-    const id = existingBatchId(body.program, body.batch);
+    const plan = await existingResultsPreview(body);
+    const id = existingBatchId(plan.scope.program, plan.scope.batch);
     const saved = await store.get(EXISTING_RESULTS, id);
     if (!saved) throw lib.fail("batch_not_found", "No independent batch exists for this scope.", 404);
-    const plan = await existingResultsPreview(body);
     if (body.fingerprint !== plan.fingerprint) throw lib.fail("preview_changed", "The source or registration changed. Preview again.", 409);
     const original = new Map(saved.students.map(s => [lib.normEmail(s.email), s]));
     for (const old of saved.students) {
@@ -6573,7 +6925,7 @@ async function existingPhase3Review(body) {
   const students = batch.students.map(s => {
     const matches = tab.rows.filter(r => lib.normEmail(r.sourceEmail) === lib.normEmail(s.email) && lib.normProgram(r.program) === lib.normProgram(s.program) && lib.sameBatch(r.batch, s.batch));
     const reasons = [];
-    if (!matches.length) reasons.push("no matching Phase 1 roster row; independent page-update workflow is not yet available");
+    if (!matches.length) reasons.push("no matching Phase 1 roster row; use the independent existing-page list path to verify and update an existing page");
     if (matches.length > 1) reasons.push("multiple matching roster rows");
     if (matches.length === 1) {
       const row = matches[0];
@@ -6587,77 +6939,173 @@ async function existingPhase3Review(body) {
   return {scope:batch.scope, students, note:"Read-only comparison only. No page, QR or roster is created or changed. Passing this comparison does not verify poster, page identity, or readiness to update."};
 }
 
-/* Check an uploaded FOR BLOGGER export against an independently saved cohort.
+/* Recover a rounded XLSX/Sheets PAGE ID only from exact, uniquely matching
+   workbook references or the authenticated Blogger title listing. A linked
+   URL is never fetched; it is compared to the URL Blogger itself returns. */
+async function exactPageCandidates(row, scope, preferLive) {
+  const found = new Map(), liveFound = new Map();
+  const add = (raw, source, url) => {
+    const id = exactPageId(raw);
+    if (!id) return;
+    if (url && lib.text(url) !== row.url) return;
+    if (!found.has(id)) found.set(id, {id, sources:[]});
+    if (!found.get(id).sources.includes(source)) found.get(id).sources.push(source);
+  };
+  try {
+    const roster = await read(intake.INTAKE_TAB, `A1:${lib.colLetter(intake.INTAKE_HEADERS.length - 1)}`);
+    const cols = intake.parseIntake(roster).columns;
+    for (let i = 1; i < roster.length; i++) {
+      const r = roster[i] || [];
+      if (lib.normEmail(r[cols.sourceEmail]) === row.email && lib.normProgram(r[cols.program]) === lib.normProgram(scope.program) && lib.sameBatch(r[cols.batch], scope.batch)) add(r[cols.pageId], 'FOR POSTER exact row', r[cols.liveUrl]);
+    }
+  } catch (e) { if (!e || e.code !== 'missing_tab') throw e; }
+  const [pages, updates] = await Promise.all([read(lib.TABS.pages), read(lib.TABS.updates)]);
+  const pc = lib.parsePages(pages).columns, uc = lib.parseUpdates(updates).columns;
+  for (const r of pages.slice(1)) if (r && lib.normEmail(r[pc.email]) === row.email && lib.normProgram(r[pc.program]) === lib.normProgram(row.program)) add(r[pc.pageId], 'FOR BLOGGER exact email/program/URL', r[pc.url]);
+  for (const r of updates.slice(1)) if (r && lib.normEmail(r[uc.email]) === row.email && lib.normProgram(r[uc.program]) === lib.normProgram(row.program)) add(r[uc.pageId], 'BLOG UPDATES exact email/program');
+  if (preferLive || found.size !== 1) {
+    const titles = await livePageTitles();
+    const live = (titles.get(lib.normName(row.title)) || []).filter(p => lib.text(p.url) === row.url);
+    for (const p of live) {
+      const id = exactPageId(p.id);
+      if (!id || liveFound.has(id)) continue;
+      liveFound.set(id, {id, sources:[...(found.get(id) ? found.get(id).sources : []), 'authenticated Blogger title and URL']});
+    }
+    if (liveFound.size) return Array.from(liveFound.values());
+  }
+  return Array.from(found.values());
+}
+
+function pageListLinkId(value) {
+  const raw = lib.text(value);
+  if (/^[A-Za-z0-9_-]{10,}$/.test(raw)) return raw;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:') return '';
+    if (url.hostname === 'docs.google.com') return (url.pathname.match(/^\/spreadsheets\/d\/([A-Za-z0-9_-]{10,})/) || [])[1] || '';
+    if (url.hostname === 'drive.google.com') return (url.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{10,})/) || [])[1] || (url.pathname === '/open' && /^[A-Za-z0-9_-]{10,}$/.test(url.searchParams.get('id') || '') ? url.searchParams.get('id') : '');
+  } catch (_) {}
+  return '';
+}
+
+function markPageIdDuplicates(rows) {
+  const ids = new Map();
+  for (const row of rows) if (row.exactId) ids.set(row.exactId, (ids.get(row.exactId) || 0) + 1);
+  for (const row of rows) if (row.exactId && ids.get(row.exactId) > 1 && !row.reasons.includes('duplicate page ID in linked list')) {
+    row.reasons.push('duplicate page ID in linked list'); row.state = 'held';
+  }
+}
+
+/* Check the shared FOR BLOGGER list against an independently saved cohort.
    This is read-only; URL identity is confirmed through the authenticated
-   Blogger API rather than requesting arbitrary URLs from the uploaded file. */
-async function existingPageListPreview(body) {
+   Blogger API rather than requesting arbitrary URLs from the linked file. */
+async function existingPageListPreview(body, options) {
+  const sourceLink = lib.text(body.pageListLink);
+  if (body.file) throw lib.fail('page_link_required', 'File upload is no longer supported here. Paste the shared Google Sheets or Drive workbook link instead.', 400);
+  if (!sourceLink) throw lib.fail('page_link_required', 'Paste the shared Google Sheets or Drive workbook link of the existing Blogger page list.', 400);
+  const id = pageListLinkId(sourceLink);
+  if (!id) throw lib.fail('bad_link', 'Enter a shared Google Sheets or Drive workbook link, not an individual Blogger page URL.', 400);
   const batch = (await existingResultsView(body)).batch;
   if (!batch) throw lib.fail("batch_not_found", "Choose a saved independent program and batch first.", 404);
-  const sourceLink = lib.text(body.pageListLink);
-  if (sourceLink && body.file) throw lib.fail("page_source_ambiguous", "Choose either a shared Google Sheets link or an uploaded page list, not both.", 400);
   let file;
-  if (sourceLink) {
-    const id = intake.sheetIdFrom(sourceLink);
-    if (!id) throw lib.fail("bad_link", "Enter a Google Sheets link or spreadsheet ID, not a Blogger page URL.", 400);
-    let tabs;
-    try { tabs = await via("sheets", "metaIn", id); }
-    catch (e) {
-      const office = e && e.status === 400 && /Office file|not supported for this document/i.test(String(e.googleMessage || ""));
-      if (!office) throw sheetsError(e, "The shared page-list workbook could not be opened");
-      let bytes;
-      try { bytes = await google.driveDownload(id, google.bloggerClient()); }
-      catch (err) { throw lib.fail("link_unreadable", `The linked Office workbook could not be downloaded: ${shortSaid(err)}. Share it with the connected account.`, 400); }
-      file = {kind:"drive-xlsx", name:"linked workbook", bytes};
-    }
-    if (tabs) {
-      const names = tabs.map(t => lib.text((t.properties || t).title)).filter(Boolean);
-      if (names.length > 100) throw lib.fail("page_sheet_limit", "This workbook has more than 100 tabs; use a smaller workbook or upload a page list.", 400);
-      const matching = [];
-      for (const name of names) {
-        const header = await via("sheets", "readIn", id, name, "A1:ZZ1", "FORMATTED_STRING");
-        const heads = ((header || [])[0] || []).map(lib.normHeader);
-        if (EXISTING_PAGE_HEADERS.every(h => heads.filter(x => x === h).length === 1)) matching.push(name);
-      }
-      if (matching.length !== 1) throw lib.fail("page_sheet_ambiguous", "The linked workbook must contain exactly one sheet with all eight page-list headers.", 400);
-      const rows = await via("sheets", "readIn", id, matching[0], "A1:ZZ", "FORMATTED_STRING");
-      file = {kind:"google-sheet", name:matching[0], sheetName:matching[0], rows:rows || []};
-    }
-  } else file = uploadRows(body, "the existing Blogger page list");
-  if (file.kind === "xlsx" || file.kind === "drive-xlsx") {
-    let sheets;
-    try { sheets = xlsx.readSheets(file.bytes || Buffer.from(body.file.base64 || "", "base64")); }
-    catch (e) { throw lib.fail("bad_file", e.message || "The workbook could not be read.", 400); }
-    const matching = sheets.filter(sheet => {
-      const heads = ((sheet.rows || [])[0] || []).map(lib.normHeader);
-      return EXISTING_PAGE_HEADERS.every(header => heads.filter(h => h === header).length === 1);
-    });
-    if (matching.length !== 1) throw lib.fail("page_sheet_ambiguous", "The workbook must contain exactly one sheet with all eight page-list headers; choose or export the correct sheet.", 400);
-    file.rows = matching[0].rows; file.sheetName = matching[0].sheetName;
+  let tabs;
+  try { tabs = await via('sheets', 'metaIn', id); }
+  catch (e) {
+    const office = e && e.status === 400 && /Office file|not supported for this document/i.test(String(e.googleMessage || ''));
+    if (!office) throw sheetsError(e, 'The shared page-list workbook could not be opened');
+    let bytes, name = 'linked workbook';
+    try { bytes = await google.driveDownload(id, google.bloggerClient()); }
+    catch (err) { throw lib.fail('link_unreadable', `The linked workbook could not be downloaded: ${shortSaid(err)}. Share it with the connected account.`, 400); }
+    try { name = (await google.driveName(id, google.bloggerClient())).name || name; } catch (_) {}
+    file = {kind:'drive-xlsx', name, bytes};
   }
-  const rows = pageListPlan(file.rows, batch);
+  if (tabs) {
+    const names = tabs.map(t => lib.text((t.properties || t).title)).filter(Boolean);
+    if (names.length > 100) throw lib.fail('page_sheet_limit', 'This workbook has more than 100 tabs; use a smaller shared workbook.', 400);
+    const matching = [];
+    for (const name of names) {
+      const header = await via('sheets', 'readIn', id, name, 'A1:ZZ1', 'FORMATTED_STRING');
+      const heads = ((header || [])[0] || []).map(lib.normHeader);
+      if (EXISTING_PAGE_HEADERS.every(h => heads.filter(x => x === h).length === 1)) matching.push(name);
+    }
+    if (matching.length !== 1) throw lib.fail('page_sheet_ambiguous', 'The linked workbook must contain exactly one sheet with all eight page-list headers.', 400);
+    const rows = await via('sheets', 'readIn', id, matching[0], 'A1:ZZ', 'FORMATTED_STRING');
+    const unformatted = await via('sheets', 'readIn', id, matching[0], 'A1:ZZ', 'UNFORMATTED_VALUE');
+    const types = (unformatted || []).map(r => (r || []).map(v => typeof v === 'number' ? 'n' : typeof v === 'string' ? 's' : ''));
+    file = {kind:'google-sheet', name:tabs.workbookTitle || matching[0], sheetName:matching[0], rows:rows || [], types};
+  }
+  if (file.kind === 'drive-xlsx') {
+    if (file.bytes.length > 4 && file.bytes.readUInt32LE(0) === 0x04034b50) {
+      let sheets;
+      try { sheets = xlsx.readSheets(file.bytes, {cellTypes:true}); }
+      catch (e) { throw lib.fail('bad_file', e.message || 'The workbook could not be read.', 400); }
+      const matching = sheets.filter(sheet => {
+        const heads = ((sheet.rows || [])[0] || []).map(lib.normHeader);
+        return EXISTING_PAGE_HEADERS.every(header => heads.filter(h => h === header).length === 1);
+      });
+      if (matching.length !== 1) throw lib.fail('page_sheet_ambiguous', 'The workbook must contain exactly one sheet with all eight page-list headers; choose the correct sheet in the shared workbook.', 400);
+      file.rows = matching[0].rows; file.sheetName = matching[0].sheetName; file.types = matching[0].types;
+    } else {
+      file.kind = 'drive-csv';
+      file.rows = intake.parseCsv(file.bytes.toString('utf8'));
+    }
+  }
+  const rows = pageListPlan(file.rows, batch, {types:file.types, overrides:body.pageIdOverrides});
   if (!rows.length) throw lib.fail("empty_page_list", "No page entries were found in the list.", 400);
-  const programs = (await emailView()).programs;
+  const [view, wb, savedPages] = await Promise.all([emailView(), loadWorkbook(), store.list(EXISTING_PAGES)]);
+  const programs = view.programs;
+  for (const row of rows) {
+    if (row.exactId || row.invalidOverride || !row.student || !row.title || !row.url) continue;
+    const candidates = await exactPageCandidates(row, batch.scope);
+    if (candidates.length === 1) {
+      row.pageId = candidates[0].id; row.exactId = candidates[0].id; row.idSource = candidates[0].sources.join(', ');
+      row.reasons = row.reasons.filter(r => !r.startsWith('missing or invalid exact page ID'));
+      if (!row.reasons.length) row.state = 'needs_page_verification';
+    } else row.reasons.push(candidates.length ? 'multiple exact page IDs match; no ID was guessed' : 'exact page ID could not be recovered uniquely; no ID was guessed');
+  }
+  markPageIdDuplicates(rows);
   const check = rows.filter(row => row.state === "needs_page_verification");
   await runPages(check, async row => {
     try {
-      const page = await getPage(row.pageId);
+      let page;
+      try { page = await getPage(row.pageId); }
+      catch (e) {
+        if (e && e.fatal) throw e;
+        if (!e || e.status !== 404 || row.idSource === 'staff exact ID' || row.idSource.includes('authenticated Blogger') || !row.student || !row.title || !row.url) throw e;
+        const candidates = await exactPageCandidates(row, batch.scope, true);
+        if (candidates.length !== 1 || candidates[0].id === row.pageId) {
+          if (candidates.length > 1) row.reasons.push('multiple exact page IDs match; no ID was guessed');
+          throw e;
+        }
+        const candidate = candidates[0];
+        row.pageId = candidate.id; row.exactId = candidate.id; row.idSource = candidate.sources.join(', ');
+        page = await getPage(candidate.id);
+      }
       const fields = lib.readPageFields(page.content);
       const program = programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program));
       const reasons = [];
       if (String(page.id || "") !== row.pageId) reasons.push("Blogger page ID differs");
-      if (lib.text(page.url) !== row.url) reasons.push("Blogger URL differs from uploaded URL");
+      if (lib.text(page.url) !== row.url) reasons.push("Blogger URL differs from linked URL");
       if (!/^LIVE$/i.test(lib.text(page.status))) reasons.push("Blogger page is not live");
-      if (lib.normName(page.title) !== lib.normName(row.title)) reasons.push("Blogger page title differs from uploaded title");
+      if (lib.normName(page.title) !== lib.normName(row.title)) reasons.push("Blogger page title differs from linked title");
       if (!lib.text(fields.name) || lib.normName(fields.name) !== lib.normName(row.student.fullName)) reasons.push("Blogger page name differs or is missing");
       if (!program || !lib.text(fields.program) || lib.normName(fields.program) !== lib.normName(program.programName)) reasons.push("Blogger page program differs or is missing");
       if (!lib.text(fields.membershipNo) || lib.text(fields.membershipNo) !== lib.text(row.student.certNumber)) reasons.push("Blogger page certificate number differs or is missing");
+      const saved = savedPages.find(r => r.id === existingPageRecordId(batch.id, row.email));
+      if (saved && (saved.pageId !== row.pageId || saved.url !== row.url)) reasons.push('a different exact page is already linked to this independent student');
+      if (saved && saved.status === 'REVIEW') reasons.push('previous independent Blogger update is uncertain; inspect and reconcile before retrying');
+      row.savedLink = saved ? {status:saved.status, pageId:saved.pageId, url:saved.url, backupId:saved.backupId || '', error:saved.error || ''} : null;
+      row.page = page; row.programName = program && program.programName || '';
       row.reasons.push(...reasons);
-      row.state = reasons.length ? "held" : "page_verified_poster_not_checked";
-    } catch (_) {
+      row.state = reasons.length ? 'held' : 'page_verified_poster_not_checked';
+      if (saved && saved.status === 'REVIEW') row.state = 'interrupted';
+    } catch (e) {
+      if (e && e.fatal) throw e;
       row.state = "held";
       row.reasons.push("Blogger page could not be authenticated and read");
     }
   });
+  markPageIdDuplicates(rows);
   // Poster discovery is read-only and independent of FOR POSTER. A partial
   // Drive listing cannot prove either uniqueness or absence, so it is held.
   let posterScan = null;
@@ -6672,7 +7120,7 @@ async function existingPageListPreview(body) {
     const matched = lib.matchPhotos(candidates, listing.files);
     for (const match of matched.matches) {
       const student = passers[match.row.row - 1];
-      if (student) posterByEmail.set(lib.normEmail(student.email), {state:listing.truncated ? "scan_incomplete" : "matched", fileId:match.file.id, fileName:match.file.name, thumb:match.file.thumb || thumbOf(match.file), url:`https://drive.google.com/file/d/${match.file.id}/view`});
+      if (student) posterByEmail.set(lib.normEmail(student.email), {state:listing.truncated ? "scan_incomplete" : "matched", fileId:match.file.id, fileName:match.file.name, thumb:match.file.thumb || thumbOf(match.file), public:Boolean(match.file.public), url:`https://drive.google.com/file/d/${match.file.id}/view`});
     }
     for (const match of matched.ambiguous) {
       const student = passers[match.row.row - 1];
@@ -6687,12 +7135,154 @@ async function existingPageListPreview(body) {
     }
     posterScan = {folderId:folder, files:listing.files.length, truncated:listing.truncated};
   }
-  // A page for the same email in a different program is not this student's
-  // page. Report the unmatched student as well as holding the wrong row.
+  for (const row of rows) {
+    if (row.state !== 'page_verified_poster_not_checked' || !row.page || !row.poster || row.poster.state !== 'matched') continue;
+    const facts = await posterFacts(row.poster.url);
+    if (facts.posterStatus !== 'READY' || facts.posterFileId !== row.poster.fileId) { row.state = 'held'; row.reasons.push('matched poster could not be read from Drive'); continue; }
+    row.poster.accessible = true;
+    const synthetic = {sourceEmail:row.email, fullName:row.student.fullName, displayName:row.student.fullName, lastName:surnameOf({fullName:row.student.fullName}), program:row.student.program, batch:row.student.batch, grade:row.student.grade, certNumber:row.student.certNumber, posterUrl:row.poster.url};
+    const updates = wb.updates.rows.filter(u => lib.normEmail(u.email) === row.email && lib.normProgram(u.program) === lib.normProgram(row.program));
+    if (updates.length > 1) { row.state = 'held'; row.reasons.push('multiple BLOG UPDATES password records match; review before updating'); continue; }
+    const update = updates[0] || null;
+    const dates = datesFor(lib.dateRowFor(row.program, row.student.batch, wb.dates.rows), wb.settings);
+    const item = {programName:row.programName, since:dates.since, until:dates.until, password:pagePassword(synthetic, update, wb.settings), update};
+    const picture = await pagePicture(synthetic, null);
+    if (!picture.url || picture.from !== 'poster' || picture.note) { row.state = 'held'; row.reasons.push('poster could not be verified for the public page'); continue; }
+    const next = updateContent(row.page.content, synthetic, item, picture, {settings:wb.settings});
+    const after = lib.readPageFields(next.content);
+    const invalid = [
+      ['name', after.name === synthetic.displayName], ['program', !!item.programName && after.program === item.programName],
+      ['certificate number', !!synthetic.certNumber && after.membershipNo === synthetic.certNumber], ['grade', !!lib.formatGrade(synthetic.grade) && after.finalGrade === lib.formatGrade(synthetic.grade)],
+      ['password', !!item.password && after.password === item.password], ['since', !!item.since && after.since === item.since],
+      ['valid until', !!item.until && after.validUntil === item.until], ['membership date', !!item.since && after.dateOfMembership === item.since],
+      ['poster', intake.driveFileId(after.photo) === row.poster.fileId]
+    ].filter(x => !x[1]).map(x => x[0]);
+    if (invalid.length) { row.state = 'held'; row.reasons.push('page fields cannot be verified: ' + invalid.join(', ')); continue; }
+    row.expected = {name:synthetic.displayName, program:item.programName, grade:lib.formatGrade(synthetic.grade), certificateNumber:synthetic.certNumber, since:item.since, validUntil:item.until, posterFileId:row.poster.fileId};
+    row.changes = next.fields;
+    row.nextContent = next.content;
+    row.password = item.password;
+    row.state = next.changed ? 'ready' : 'already_current';
+    row.fingerprint = hash({scope:batch.scope, batchFingerprint:batch.fingerprint, email:row.email, pageId:row.pageId, title:row.page.title, url:row.url, status:row.page.status, content:row.page.content, next:next.content, poster:row.poster.fileId, idSource:row.idSource, saved:row.savedLink && row.savedLink.status || ''});
+  }
   const inFile = new Set(rows.map(row => JSON.stringify([lib.normEmail(row.email), lib.normProgram(row.program)])));
-  const missing = batch.students.filter(s => !inFile.has(JSON.stringify([lib.normEmail(s.email), lib.normProgram(s.program)]))).map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:"student and program not in uploaded page list", poster:posterByEmail.get(lib.normEmail(s.email)) || null}));
-  return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ""}, rows, missing, posterScan,
-    note:"Read-only page and optional poster matching only. A match is not update readiness: complete details and writes are not implemented in this upload workflow. No page, QR, email or roster was created or changed."};
+  const missing = batch.students.filter(s => !inFile.has(JSON.stringify([lib.normEmail(s.email), lib.normProgram(s.program)]))).map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:'student and program not in linked page list', poster:posterByEmail.get(lib.normEmail(s.email)) || null}));
+  const publicRows = options && options.internal === true ? rows : rows.map(({page, nextContent, password, ...row}) => row);
+  return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ''}, rows:publicRows, missing, posterScan,
+    note:'Read-only preview. A matched poster and complete, verified fields are required before an individual confirmed update. No page, QR, email or roster was created or changed.'};
+}
+
+function existingPageRecordId(batchId, email) { return 'page_' + hash([batchId, lib.normEmail(email)]); }
+function existingPageViewRecord(record) {
+  if (!record) return null;
+  const {password, passwordHash, nextContent, ...safe} = record;
+  return safe;
+}
+async function existingPageSaveRecord(record, previous) {
+  if (previous) await store.update(EXISTING_PAGES, record.id, record); else await store.create(EXISTING_PAGES, record);
+  const checked = await store.get(EXISTING_PAGES, record.id);
+  if (!checked || stableJson(checked) !== stableJson(record)) throw lib.fail('page_record_uncertain', 'The independent page identity/outcome could not be verified; inspect history before retrying.', 503);
+  return checked;
+}
+function existingPageChecks(page, record) {
+  const fields = lib.readPageFields(page && page.content), expected = record.expected || {};
+  return {
+    id:String(page && page.id || '') === record.pageId ? 'match' : 'different',
+    title:lib.text(page && page.title) === record.title ? 'match' : 'different',
+    url:lib.text(page && page.url) === record.url ? 'match' : 'different',
+    status:/^LIVE$/i.test(lib.text(page && page.status)) ? 'match' : 'different',
+    name:fields.name === expected.name ? 'match' : 'different', program:fields.program === expected.program ? 'match' : 'different',
+    certificate:fields.membershipNo === expected.certificateNumber ? 'match' : 'different', grade:fields.finalGrade === expected.grade ? 'match' : 'different',
+    poster:intake.driveFileId(fields.photo) === expected.posterFileId ? 'match' : 'different', since:fields.since === expected.since ? 'match' : 'different',
+    validUntil:fields.validUntil === expected.validUntil ? 'match' : 'different', membershipDate:fields.dateOfMembership === expected.since ? 'match' : 'different',
+    password:record.passwordHash && hash(fields.password) === record.passwordHash ? 'match' : 'different'
+  };
+}
+async function existingPageListUpdate(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint) || !intake.isEmail(body.email)) throw lib.fail('confirm_required', 'Preview and explicitly confirm this exact student and page before updating.', 400);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail('storage_unavailable', 'Durable shared page history is unavailable; nothing changed.', 503);
+  let held;
+  try { held = await lease.acquire('blogger_page_writes', 600000); }
+  catch (_) { throw lib.fail('blogger_lock_unavailable', 'The Blogger write lock is unavailable; nothing changed.', 503); }
+  if (!held.ok) throw lib.fail('blogger_write_in_progress', 'Another Blogger operation is running; preview again later.', 409);
+  try {
+    const preview = await existingPageListPreview(body, {internal:true});
+    const matches = preview.rows.filter(r => lib.normEmail(r.email) === lib.normEmail(body.email));
+    const row = matches.length === 1 ? matches[0] : null;
+    if (!row || !['ready','already_current'].includes(row.state) || row.fingerprint !== body.fingerprint || (body.pageId && body.pageId !== row.pageId)) throw lib.fail('preview_changed', 'The exact page, poster, student or preview changed; refresh and confirm again.', 409);
+    const batchId = existingBatchId(body.program, body.batch), id = existingPageRecordId(batchId, row.email);
+    const prior = await store.get(EXISTING_PAGES, id);
+    if (prior && prior.status === 'REVIEW') throw lib.fail('page_review_required', 'A previous attempt is uncertain; inspect and reconcile it before retrying.', 409);
+    if (prior && (prior.pageId !== row.pageId || prior.url !== row.url)) throw lib.fail('page_identity', 'A different page is already linked; no update was attempted.', 409);
+    const current = await getPage(row.pageId);
+    if (String(current.id || '') !== row.pageId || current.title !== row.page.title || current.url !== row.url || current.status !== row.page.status || current.content !== row.page.content) throw lib.fail('page_changed', 'The Blogger page changed after preview; nothing was updated.', 409);
+    let backup = null;
+    if (row.state === 'ready') {
+      backup = await savePageBackup(current, user && user.email, 'independent page-list update');
+      const meta = backup && await store.get(BACKUPS, backup.id), content = backup && await store.get(BACKUP_BODIES, backup.id);
+      if (!backup || !meta || !content || meta.pageId !== row.pageId || content.pageId !== row.pageId || content.content !== current.content) throw lib.fail('backup_unverified', 'A verified page backup could not be saved; no Blogger update was attempted.', 503);
+    }
+    const at = new Date().toISOString();
+    const attempts = prior ? [...(prior.attempts || []), Object.fromEntries(Object.entries(prior).filter(([k]) => k !== 'attempts'))].slice(-20) : [];
+    const record = {id, batchId, scope:preview.scope, program:preview.scope.program, batch:preview.scope.batch, email:row.email, fullName:row.student.fullName, result:row.student.result, grade:row.student.grade, certNumber:row.student.certNumber, pageId:row.pageId, url:row.url, title:row.page.title, status:'REVIEW', startedAt:at, finishedAt:'', actor:lib.text(user && user.email), fingerprint:row.fingerprint, backupId:backup ? backup.id : prior && prior.backupId || '', expected:row.expected, passwordHash:hash(row.password), posterFileId:row.poster.fileId, changes:row.changes, attempts, error:''};
+    await existingPageSaveRecord(record, prior);
+    const history = await beginRunHistory('independent Blogger update', preview.scope, {student:row.email, pageId:row.pageId, title:row.page.title, backupId:record.backupId, changes:row.changes}, user);
+    try {
+      const shared = new Set();
+      try {
+        const permissions = await via('drive','permissions',row.poster.fileId);
+        if (permissions && (permissions.permissions || []).some(p => p.type === 'anyone' && /reader|writer|commenter/.test(String(p.role || '')))) shared.add(row.poster.fileId);
+      } catch (_) { /* the existing sharing operation below is still attempted */ }
+      const photo = await pagePicture({posterUrl:row.poster.url}, {posters:new Map(), shared});
+      if (!photo.url || photo.from !== 'poster' || photo.note) throw lib.fail('poster_unavailable', 'The poster could not be opened to everyone with the link; no Blogger update was attempted.', 409);
+      const latest = await getPage(row.pageId);
+      if (String(latest.id || '') !== row.pageId || latest.title !== row.page.title || latest.url !== row.url || latest.status !== row.page.status || latest.content !== row.page.content) throw lib.fail('page_changed', 'The page changed after the review marker; inspect before retrying.', 409);
+      await requireActiveLease(held, 'blogger_lease_lost', 'The Blogger write lock was lost. The independent page record remains REVIEW; inspect before retrying.');
+      if (row.state === 'ready') await putPage(row.pageId, lib.pagePayload(latest, row.nextContent));
+      const verified = await getPage(row.pageId);
+      const checks = existingPageChecks(verified, record);
+      if (Object.values(checks).some(v => v !== 'match')) throw lib.fail('page_readback', 'Blogger read-back did not match the preview; inspect before retrying.', 503);
+      const finished = {...record, status:'VERIFIED', finishedAt:new Date().toISOString(), verified:true, checks, changed:row.state === 'ready'};
+      await existingPageSaveRecord(finished, record);
+      await finishRunHistory(history, {status:'verified', pageId:row.pageId, changed:finished.changed, backupId:record.backupId});
+      return {status:finished.status, changed:finished.changed, page:existingPageViewRecord(finished), note:finished.changed ? 'Blogger update and independent page link verified by live read-back. No QR or roster was changed.' : 'Page was already current; the independent link was verified and recorded. No Blogger PUT was needed.'};
+    } catch (e) {
+      const uncertain = {...record, error:shortSaid(e), finishedAt:new Date().toISOString(), status:'REVIEW'};
+      try { await existingPageSaveRecord(uncertain, record); } catch (_) {}
+      try { await finishRunHistory(history, {status:'uncertain', pageId:row.pageId, reason:shortSaid(e)}); } catch (_) {}
+      throw e;
+    }
+  } finally { try { await held.release(); } catch (_) {} }
+}
+async function existingPageListView(body) {
+  const scope = resetScope(body), batchId = existingBatchId(scope.program, scope.batch);
+  const [records, history] = await Promise.all([store.list(EXISTING_PAGES), store.list(RUN_HISTORY)]);
+  return {scope, records:records.filter(r => r.batchId === batchId).map(existingPageViewRecord), history:history.filter(r => r.kind === 'independent Blogger update' && lib.normProgram(r.program) === lib.normProgram(scope.program) && lib.sameBatch(r.batch, scope.batch))};
+}
+async function existingPageInspect(body) {
+  const scope = resetScope(body);
+  if (!intake.isEmail(body.email)) throw lib.fail('page_identity', 'Choose the exact independent student email.', 400);
+  const id = existingPageRecordId(existingBatchId(scope.program, scope.batch), body.email), record = await store.get(EXISTING_PAGES, id);
+  if (!record) throw lib.fail('page_record_missing', 'No independent page link is recorded for this student.', 404);
+  const page = await getPage(record.pageId), checks = existingPageChecks(page, record);
+  const eligible = record.status === 'REVIEW' && Object.values(checks).every(v => v === 'match');
+  return {scope, record:existingPageViewRecord(record), page:{id:page.id, title:page.title, url:page.url, status:page.status}, checks, eligibleForResolution:eligible,
+    fingerprint:hash({record, checks, page:{id:page.id,title:page.title,url:page.url,status:page.status}}), note:'Authenticated read-back only. A match does not prove which earlier request changed the page; REVIEW stays set until explicitly reconciled.'};
+}
+async function existingPageReconcile(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail('confirm_required', 'Confirm clearing REVIEW only after inspecting the exact page.', 400);
+  let held;
+  try { held = await lease.acquire('blogger_page_writes', 600000); }
+  catch (_) { throw lib.fail('blogger_lock_unavailable', 'The Blogger lock is unavailable; nothing changed.', 503); }
+  if (!held.ok) throw lib.fail('blogger_write_in_progress', 'Another Blogger operation is running.', 409);
+  try {
+    const result = await existingPageInspect(body);
+    if (!result.eligibleForResolution || result.fingerprint !== body.fingerprint) throw lib.fail('review_changed', 'The page or record changed or does not match; REVIEW stays set.', 409);
+    const record = await store.get(EXISTING_PAGES, result.record.id);
+    const resolved = {...record, status:'VERIFIED', finishedAt:new Date().toISOString(), verified:true, resolution:{at:new Date().toISOString(), by:lib.text(user && user.email), note:'Staff confirmed current page read-back; earlier request outcome remains unknown'}};
+    await existingPageSaveRecord(resolved, record);
+    return {resolved:true, record:existingPageViewRecord(resolved), note:'Current page verified and REVIEW cleared; no claim is made about the earlier request.'};
+  } finally { try { await held.release(); } catch (_) {} }
 }
 
 /* Email preview for the independent batch. Individual sends use a verified
@@ -7030,12 +7620,12 @@ async function readResultLinks() {
     if (e && (e.code === "missing_tab" || e.status === 400 && /Unable to parse range/i.test(String(e.googleMessage || "")))) return [];
     throw sheetsError(e, `Reading the ${RESULT_LINKS} tab failed`, RESULT_LINKS);
   }
-  return (rows || []).filter(r => r && r.some(Boolean)).map((r, i) => ({
+  return (rows || []).map((r, i) => ({
     sheetRow: i + 2,
-    program: lib.text(r[0]), batch: lib.text(r[1]), link: lib.text(r[2]),
-    savedAt: lib.text(r[3]), savedBy: lib.text(r[4]),
-    students: Number(r[5]) || 0, passed: Number(r[6]) || 0, failed: Number(r[7]) || 0
-  }));
+    program: lib.text(r && r[0]), batch: lib.text(r && r[1]), link: lib.text(r && r[2]),
+    savedAt: lib.text(r && r[3]), savedBy: lib.text(r && r[4]),
+    students: Number(r && r[5]) || 0, passed: Number(r && r[6]) || 0, failed: Number(r && r[7]) || 0
+  })).filter(r => [r.program,r.batch,r.link,r.savedAt,r.savedBy,r.students,r.passed,r.failed].some(Boolean));
 }
 
 const linkKey = (program, batch) => `${lib.normProgram(program)}|${lib.normBatch(batch)}`;
@@ -7203,7 +7793,7 @@ async function runRosterWriter(run, body, user) {
 // edits and other external clients cannot participate in this lease.
 const PAGE_WRITE_ACTIONS = new Set([
   "update_details", "set_password", "update_dates", "apply_photos", "blogger_make_pages", "page_restore", "page_link_confirm", "interrupted_page_resolve", "failed_page_delete",
-  "intake_save", "intake_update", "intake_delete", "intake_clear", "results_save", "results_clear", "results_link_save",
+  "intake_save", "intake_update", "intake_delete", "intake_clear", "batch_reset_backup", "batch_reset_confirm", "batch_reset_restore", "results_save", "results_clear", "results_link_save",
   "batch_generate", "batch_posters", "posters_save", "posters_link", "posters_done", "poster_decide",
   "save_dates", "generate_passwords", "sync_pages", "records_clear", "pictures_share", "pictures_open", "email_setup", "email_program_save"
 ]);
@@ -7235,6 +7825,10 @@ const ACTIONS = {
   intake_update: intakeUpdate,
   intake_delete: intakeDelete,
   batch_reset_preview: batchResetPreview,
+  batch_reset_backup: batchResetBackup,
+  batch_reset_verify: batchResetVerify,
+  batch_reset_confirm: batchResetConfirm,
+  batch_reset_restore: batchResetRestore,
   intake_clear: intakeClearSaved,
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
@@ -7250,6 +7844,7 @@ const ACTIONS = {
   certificates_scopes: certificatesScopes,
   certificates_export: certificatesExport,
   results_link_check: resultsLinkCheck,
+  existing_results_scope: existingResultsScope,
   existing_results_preview: existingResultsPreview,
   existing_results_view: existingResultsView,
   existing_email_preview: existingEmailPreview,
@@ -7261,6 +7856,10 @@ const ACTIONS = {
   existing_results_add_ready: existingResultsAddReady,
   existing_phase3_review: existingPhase3Review,
   existing_page_list_preview: existingPageListPreview,
+  existing_page_list_update: existingPageListUpdate,
+  existing_page_list_view: existingPageListView,
+  existing_page_list_inspect: existingPageInspect,
+  existing_page_list_reconcile: existingPageReconcile,
   results_link_save: resultsLinkSave,
   results_view: resultsView,
   results_clear: resultsClear,
@@ -7268,12 +7867,16 @@ const ACTIONS = {
   results_email_send: resultsEmailSend,
   results_email_single_preview: singlePhaseOneMailPreview,
   results_email_single_send: singlePhaseOneMailSend,
+  results_email_single_reconcile: singlePhaseOneMailReconcile,
   page_link_preview: pageLinkPreview,
   page_link_confirm: pageLinkConfirm,
   interrupted_page_inspect: interruptedPageInspect,
   interrupted_page_resolve: interruptedPageResolve,
   failed_pages_review: failedPagesReview,
   failed_qr_review: failedQrReview,
+  failed_qr_trash: failedQrTrash,
+  failed_qr_inspect: failedQrInspect,
+  failed_qr_reconcile: failedQrReconcile,
   failed_page_delete: failedPageDelete,
   blogger_preview: bloggerPreview,
   blogger_details: bloggerDetails,
