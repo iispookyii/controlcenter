@@ -1718,7 +1718,7 @@ function blankIntakeRowRange(row) {
    delivery evidence must not be inferred from an empty roster status. */
 async function batchResetPreview(body) {
   if (!lib.normProgram(body.program) || !lib.normBatch(body.batch)) throw lib.fail("scope_required", "Choose the exact program and batch for the reset preview.", 400);
-  const [tab, wb, links] = await Promise.all([readIntakeTab(), loadWorkbook(), readResultLinks()]);
+  const [tab, wb, links, mailLog, independent] = await Promise.all([readIntakeTab(), loadWorkbook(), readResultLinks(), readMailLog(), existingResultsView(body)]);
   const rows = scopeRows(tab.rows, {program:body.program, batch:body.batch});
   const rowItems = rows.map(row => ({...studentBase(row), result:lib.text(row.result), grade:lib.text(row.grade),
     pageId:lib.text(row.pageId), pageStatus:lib.text(row.pageStatus), pageUrl:lib.text(row.liveUrl),
@@ -1728,13 +1728,15 @@ async function batchResetPreview(body) {
   const sameStudent = r => selected.has(lib.normEmail(r.email)) && lib.normProgram(r.program) === lib.normProgram(body.program);
   const pages = wb.pages.rows.filter(sameStudent).length, updates = wb.updates.rows.filter(sameStudent).length;
   const sourceLinks = links.filter(r => lib.normProgram(r.program) === lib.normProgram(body.program) && lib.sameBatch(r.batch, body.batch)).length;
+  const sharedRoster = tab.rows.filter(r => selected.has(lib.normEmail(r.sourceEmail)) && lib.normProgram(r.program) === lib.normProgram(body.program) && !lib.sameBatch(r.batch, body.batch));
+  const matchingMail = mailLog.filter(r => selected.has(lib.normEmail(r.email)) && lib.normProgram(r.program) === lib.normProgram(body.program));
   return {dryRun:true, scope:{program:lib.text(body.program), batch:lib.text(body.batch)}, rows:rowItems,
     counts:{roster:rows.length, withResults:rows.filter(r => lib.text(r.result) || lib.text(r.grade)).length,
       withPage:rows.filter(r => lib.text(r.pageId) || lib.text(r.liveUrl)).length,
       withQr:rows.filter(r => lib.text(r.qrFileId) || lib.text(r.qrUrl)).length,
       uncertainEmail:rows.filter(r => /^(SENDING|ERROR)/i.test(lib.text(r.emailStatus))).length,
-      matchingPageListRecords:pages, matchingUpdateRecords:updates, matchingResultLinks:sourceLinks},
-    note:"Inventory only: no backup or deletion was performed. Page-list and update records are matched by email and program, not batch, so they may be shared with other batches. Email logs, independent storage, downloaded files and Drive/Blogger contents are not inventoried. Re-upload and relinking are not yet verified."};
+      matchingPageListRecords:pages, matchingUpdateRecords:updates, matchingResultLinks:sourceLinks, matchingLegacyEmailLog:matchingMail.length, sameStudentOtherBatchRows:sharedRoster.length, independentBatchPresent:Boolean(independent.batch)},
+    note:"Inventory only: no backup or deletion was performed. Page-list, update and email-log records are matched by email and program, not batch, so they may be shared with other batches. Independent student details and attempts, downloaded files and Drive/Blogger contents are not inventoried. Re-upload and relinking are not yet verified."};
 }
 
 /* The admin may remove saved poster-list rows. This clears only the workbook

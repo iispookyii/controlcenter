@@ -6545,6 +6545,10 @@ test('batch reset inventory requires exact scope and never changes the roster or
   await post(m, {action:'results_save', mode:'all', file:upload(RESULTS)});
   const h = sheet[TAB][0];
   sheet[TAB][2][h.indexOf('BATCH')] = '154';
+  sheet[TAB][2][h.indexOf('SOURCE EMAIL')] = sheet[TAB][1][h.indexOf('SOURCE EMAIL')];
+  sheet['EMAIL LOG'] = [['TIMESTAMP','EMAIL','PROGRAM','RESULT','SUBJECT','STATUS','DETAIL'],
+    ['2026-12-15', sheet[TAB][1][h.indexOf('SOURCE EMAIL')], 'NCB', 'PASSED', 'Result', 'SENT', ''],
+    ['2026-12-15', sheet[TAB][1][h.indexOf('SOURCE EMAIL')], 'CBLP', 'PASSED', 'Result', 'SENT', '']];
   sheet[TAB][1][h.indexOf('EMAIL STATUS')] = 'SENDING 2026-12-15';
   const before = structuredClone(sheet[TAB]), pagesBefore = blogPages.size, uploadsBefore = uploads.length;
   const bad = await post(m, {action:'batch_reset_preview', program:'NCB'});
@@ -6553,6 +6557,9 @@ test('batch reset inventory requires exact scope and never changes the roster or
   assert.equal(out.status, 200, JSON.stringify(out.json));
   assert.equal(out.json.dryRun, true); assert.equal(out.json.counts.roster, 2);
   assert.equal(out.json.counts.uncertainEmail, 1);
+  assert.equal(out.json.counts.sameStudentOtherBatchRows, 1);
+  assert.equal(out.json.counts.matchingLegacyEmailLog, 1);
+  assert.equal(out.json.counts.independentBatchPresent, false);
   assert.ok(out.json.rows.every(r => r.batch === '153'));
   assert.match(out.json.note, /no backup or deletion/);
   assert.deepEqual(sheet[TAB], before); assert.equal(blogPages.size, pagesBefore); assert.equal(uploads.length, uploadsBefore);
