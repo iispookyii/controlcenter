@@ -1830,21 +1830,20 @@ function emailTemplateRow(parsed, result) {
 /* What the page shows. A tab that does not exist yet is answered with the
    text that "Create the e-mail tabs" would write. */
 async function emailView() {
-  const [template, programs, institutes] = await Promise.all([
-    readEmailTab(email.TABS.template, lib.colLetter(email.TEMPLATE_HEADERS.length - 1)),
+  const [programs, institutes, passed, failed] = await Promise.all([
     readEmailTab(email.TABS.programs, lib.colLetter(email.PROGRAM_HEADERS.length - 1)),
-    readEmailTab(email.TABS.institutes, lib.colLetter(email.INSTITUTE_HEADERS.length - 1))
+    readEmailTab(email.TABS.institutes, lib.colLetter(email.INSTITUTE_HEADERS.length - 1)),
+    store.get("blogger_email_template", "PASSED"), store.get("blogger_email_template", "FAILED")
   ]);
-  const t = template ? email.parseTemplates(template) : null;
   const p = programs ? email.parsePrograms(programs) : null;
   const i = institutes ? email.parseInstitutes(institutes) : null;
   return {
-    exists: !!(template && programs && institutes),
-    tabs: { template: !!template, programs: !!programs, institutes: !!institutes },
-    tabNames: { template: email.TABS.template, programs: email.TABS.programs, institutes: email.TABS.institutes },
+    exists: !!(programs && institutes),
+    tabs: { template: true, programs: !!programs, institutes: !!institutes },
+    tabNames: { template: "Control Center template", programs: email.TABS.programs, institutes: email.TABS.institutes },
     template: {
-      passed: t ? emailTemplateRow(t, "PASSED") : { row: 0, ...email.DEFAULT_TEMPLATE.PASSED },
-      failed: t ? emailTemplateRow(t, "FAILED") : { row: 0, ...email.DEFAULT_TEMPLATE.FAILED }
+      passed: passed ? { row:0, subject:passed.subject, body:passed.body } : { row:0, ...email.DEFAULT_TEMPLATE.PASSED },
+      failed: failed ? { row:0, subject:failed.subject, body:failed.body } : { row:0, ...email.DEFAULT_TEMPLATE.FAILED }
     },
     programs: p ? p.rows : email.DEFAULT_PROGRAMS.map(r => ({ row: 0, ...r })),
     institutes: i ? i.rows : email.DEFAULT_INSTITUTES.map(r => ({ row: 0, ...r })),
@@ -1883,7 +1882,7 @@ async function ensureEmailTab(kind) {
 
 async function emailSetup(body, user) {
   const created = [];
-  for (const kind of ["template", "programs", "institutes"]) {
+  for (const kind of ["programs", "institutes"]) {
     const out = await ensureEmailTab(kind);
     if (out.created) created.push(email.TABS[kind]);
   }
@@ -1904,15 +1903,21 @@ async function emailTemplateSave(body, user) {
   const subject = email.cleanLine(body.subject, 300);
   const text = email.cleanBody(body.body, 30000);
   if (!subject || !text) throw lib.fail("empty_template", "The subject and the message of the template cannot be empty.", 400);
-  await ensureEmailTab("template");
-  const title = email.TABS.template;
-  const parsed = email.parseTemplates(await read(title, `A1:${lib.colLetter(email.TEMPLATE_HEADERS.length - 1)}`));
-  const found = parsed.rows.find(r => r.result === result);
-  const row = found ? found.row : (parsed.rows.length ? parsed.rows[parsed.rows.length - 1].row + 1 : 2);
-  const values = { result, subject, body: text };
-  await writeCells({ raw: emailCells(title, parsed.columns, email.TEMPLATE_FIELDS, row, values), typed: [] });
-  await appendLog(user, "EMAIL TEMPLATE", `${result} template saved`);
-  return { result, row, created: !found, subject, body: text };
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail("storage_unavailable", "Shared storage is unavailable; template not saved.", 503);
+  let held;
+  try { held = await lease.acquire("blogger_result_emails", 300000); }
+  catch (_) { throw lib.fail("send_lock_unavailable", "Email lock unavailable; template not saved.", 503); }
+  if (!held.ok) throw lib.fail("send_in_progress", "An email operation is in progress; try again later.", 409);
+  try {
+    const before = await store.get("blogger_email_template", result);
+    const value = { id:result, subject, body:text };
+    if (before) await store.update("blogger_email_template", result, value);
+    else await store.create("blogger_email_template", value);
+    const saved = await store.get("blogger_email_template", result);
+    if (!saved || saved.subject !== subject || saved.body !== text) throw lib.fail("template_save_uncertain", "Template save could not be verified; refresh before retrying.", 503);
+    await appendLog(user, "EMAIL TEMPLATE", `${result} template saved`);
+    return { result, row:0, created:!before, subject, body:text };
+  } finally { try { await held.release(); } catch (_) {} }
 }
 
 async function emailProgramSave(body, user) {
@@ -3201,6 +3206,7 @@ async function resultsClear(body, user) {
   const tab = await ensureIntakeTab(0);
   const inScope = scopeRows(tab.rows, body);
   const withResult = inScope.filter(r => r.result || r.grade || r.emailStatus);
+  if (withResult.some(r => /^(SENDING|ERROR)/i.test(lib.text(r.emailStatus)))) throw lib.fail("email_review_required", "An interrupted or uncertain email attempt must be reviewed before results can be cleared; nothing was cleared.", 409);
   const raw = [];
   for (const row of withResult) {
     raw.push(...intakeCells(tab.columns, row.row, { result: "", grade: "", resultAt: "", emailStatus: "", emailAt: "" }));
@@ -3300,35 +3306,13 @@ function appendPassword(text, password) {
   return password ? `${text}\n\nPassword: ${password}` : text;
 }
 
-/* The tab "EMAIL TEMPLATES" of the workbook: one row per program and
-   result. It is the text the staff already use, so the result e-mails take
-   their subject and body from it when the tab "EMAIL TEMPLATE" is not there. */
-async function workbookTemplates() {
-  const out = new Map();
-  let rows;
-  try { rows = await read("EMAIL TEMPLATES", "A:D"); }
-  catch (e) {
-    if (e && e.code === "missing_tab") return out;
-    throw e;
-  }
-  for (const r of rows.slice(1)) {
-    const program = lib.normProgram(r[0]);
-    const result = lib.text(r[1]).toUpperCase();
-    const subject = lib.text(r[2]);
-    const body = lib.text(r[3]);
-    if (!program || !result || !subject || !body) continue;
-    const key = `${program}|${result}`;
-    if (!out.has(key)) out.set(key, { subject, body });
-  }
-  return out;
-}
-
 /* What every student with a result would be sent. */
 async function mailPlan(body) {
-  const [tab, view, wb, own, logRows] = await Promise.all([readIntakeTab(), emailView(), loadWorkbook(), workbookTemplates(), readMailLog()]);
-  // One shared template for every non-CTP program; CTP is the sole exception.
+  const [tab, view, wb, logRows, independentLog] = await Promise.all([readIntakeTab(), emailView(), loadWorkbook(), readMailLog(), store.list("blogger_existing_mail")]);
+  // One Control Center template per result for every program, including CTP.
   /* the addresses the delivery log already holds as sent */
   const loggedSent = new Set(logRows.filter(r => /^SENT$/i.test(r.status)).map(r => mailLogKey(r.email, r.program, r.result)));
+  const loggedUncertain = new Set(logRows.filter(r => /^(ERROR|SENDING)/i.test(r.status)).map(r => mailLogKey(r.email, r.program, r.result)));
   const settings = wb.settings;
   const from = mailFrom(settings);
   const resend = body.resend === true;
@@ -3346,20 +3330,9 @@ async function mailPlan(body) {
     const sent = /^SENT$/i.test(lib.text(row.emailStatus));
     const key = `${lib.normProgram(row.program)}|${result}`;
     const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program)) || null;
-    // CTP retains its distinct wording in the legacy workbook rows. Never
-    // silently substitute the general message when a CTP row is missing.
-    const isCTP = lib.normProgram(row.program) === "CTP";
-    let template = isCTP ? (own.get(key) || {}) : (view.template[result.toLowerCase()] || {});
-    // The legacy CTP text embeds the original link instead of a placeholder.
-    // Use the current configured value so preview and send cannot diverge.
-    const legacyFb = "https://www.facebook.com/groups/1805878252929333/?ref=share";
-    if (isCTP && program && lib.text(program.fbGroupLink) && String(template.body || "").includes(legacyFb)) {
-      template = { ...template, body: String(template.body).split(legacyFb).join(program.fbGroupLink) };
-    }
-    const templateSource = isCTP ? "EMAIL TEMPLATES (CTP)" : (view.tabs.template ? "EMAIL TEMPLATE (shared)" : "code default (shared; tab missing)");
-    base.templateSource = templateSource;
+    const template = view.template[result.toLowerCase()] || {};
+    base.templateSource = "Control Center template (all programs)";
     const reasons = [];
-    if (isCTP && String(template.body || "").includes(legacyFb) && !(program && lib.text(program.fbGroupLink))) reasons.push("CTP Facebook group link is not configured");
     if (!intake.isEmail(row.sourceEmail)) reasons.push("no e-mail address");
     if (!program) reasons.push(`${row.program || "the program"} is not in the e-mail programs`);
     if (!lib.text(template.subject) || !lib.text(template.body)) reasons.push(`no ${result} template`);
@@ -3383,14 +3356,19 @@ async function mailPlan(body) {
       students.push({ ...base, state: "blocked", reason: reasons.join("; "), subject: mail.subject, body: mail.body });
       continue;
     }
+    const independentAttempt = independentLog.find(r => mailLogKey(r.email, r.program, r.result) === mailLogKey(row.sourceEmail, row.program, result));
+    if (independentAttempt) {
+      students.push({ ...base, state:independentAttempt.status === 'SENT' ? 'sent' : 'blocked', reason:'An independent-batch delivery attempt already exists; review its history before sending.', subject:mail.subject, body:mail.body });
+      continue;
+    }
     const update = updates.get(`${lib.normEmail(row.sourceEmail)}|${lib.normProgram(row.program)}`);
     const password = append ? pagePassword(row, update, settings) : "";
     /* a row that says SENDING was claimed by a run that did not finish: the
        outcome is unknown, so nothing is sent again without "send again" */
-    if (/^SENDING/i.test(lib.text(row.emailStatus)) && !resend) {
+    if (/^(SENDING|ERROR)/i.test(lib.text(row.emailStatus)) || loggedUncertain.has(mailLogKey(row.sourceEmail, row.program, result))) {
       students.push({
         ...base, state: "blocked",
-        reason: "a send is in progress or was interrupted — check the Sent folder of the sender, then tick “send again” to retry",
+        reason: "a previous attempt may have been delivered — check the sender's Sent folder and reconcile it before any retry",
         subject: mail.subject, body: appendPassword(mail.body, password)
       });
       continue;
@@ -6410,26 +6388,19 @@ async function existingResultsSave(body, user) {
   } finally { try { await held.release(); } catch (_) {} }
 }
 
-/* Email review for the independent batch. Rendering is read-only; sending is
-   deliberately not wired until durable per-student claims and uncertain-send
-   reconciliation are in place. */
+/* Email preview for the independent batch. Individual sends use a verified
+   durable claim; uncertain attempts remain held for later reconciliation. */
 async function existingEmailPreview(body) {
   const batch = (await existingResultsView(body)).batch;
   if (!batch) throw lib.fail("batch_not_found", "Save or select an independent batch first.", 404);
-  const [view, wb, own, logRows] = await Promise.all([emailView(), loadWorkbook(), workbookTemplates(), readMailLog()]);
+  const [view, wb, logRows, ledger, legacyTab] = await Promise.all([emailView(), loadWorkbook(), readMailLog(), store.list("blogger_existing_mail"), readIntakeTab()]);
   const from = mailFrom(wb.settings);
   const append = /^(1|true|yes|on)$/i.test(lib.text(wb.settings.EMAIL_APPEND_PASSWORD));
   const sent = new Set(logRows.filter(r => /^SENT$/i.test(r.status)).map(r => mailLogKey(r.email, r.program, r.result)));
   const students = batch.students.map(s => {
     const reasons = [];
     const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(s.program));
-    const isCTP = lib.normProgram(s.program) === "CTP";
-    let template = isCTP ? (own.get(`CTP|${s.result}`) || {}) : (view.template[s.result.toLowerCase()] || {});
-    const legacyFb = "https://www.facebook.com/groups/1805878252929333/?ref=share";
-    if (isCTP && String(template.body || "").includes(legacyFb)) {
-      if (!program || !lib.text(program.fbGroupLink)) reasons.push("CTP Facebook group link is not configured");
-      else template = { ...template, body:String(template.body).split(legacyFb).join(program.fbGroupLink) };
-    }
+    const template = view.template[s.result.toLowerCase()] || {};
     if (!intake.isEmail(s.email)) reasons.push("invalid email");
     if (!program) reasons.push("program email settings not found");
     if (!lib.text(template.subject) || !lib.text(template.body)) reasons.push("result template missing");
@@ -6442,9 +6413,48 @@ async function existingEmailPreview(body) {
       rendered = email.render(template, { result:s.result, student:{ name:s.fullName, firstName:intake.firstNameOf({fullName:s.fullName}), grade:s.grade, examDate:s.examDate }, program, institute });
       if (rendered.missing.length) reasons.push("missing: " + rendered.missing.join(", "));
     }
-    return { line:s.line, fullName:s.fullName, email:s.email, result:s.result, grade:s.grade, state:logged ? "sent_in_legacy_log" : reasons.length ? "blocked" : "preview_only", reasons, subject:rendered.subject, body:rendered.body };
+    const deliveryId = existingMailId(batch.id, s.email);
+    const delivery = ledger.find(item => item.id === deliveryId) || ledger.find(item => mailLogKey(item.email, item.program, item.result) === mailLogKey(s.email, s.program, s.result));
+    const legacyAttempt = logRows.some(item => mailLogKey(item.email, item.program, item.result) === mailLogKey(s.email, s.program, s.result) && /^ERROR/i.test(item.status)) || legacyTab.rows.some(item => mailLogKey(item.sourceEmail, item.program, item.result) === mailLogKey(s.email, s.program, s.result) && /^(SENDING|ERROR|SENT)/i.test(item.emailStatus));
+    const state = delivery ? (delivery.status === 'SENT' ? 'sent' : 'uncertain') : logged ? 'sent_in_legacy_log' : legacyAttempt ? 'legacy_attempt_review' : reasons.length ? 'blocked' : 'ready';
+    const message = { line:s.line, fullName:s.fullName, email:s.email, result:s.result, grade:s.grade, state, reasons, subject:rendered.subject, body:rendered.body };
+    return { ...message, fingerprint:crypto.createHash('sha256').update(stableJson({scope:batch.scope, from, message})).digest('hex'), delivery:delivery || null };
   });
-  return { scope:batch.scope, from, students, note:"Preview only. Independent email sending and correction are not yet available." };
+  return { scope:batch.scope, from, students, note:"Preview the exact message before confirming a single-student send. Interrupted or uncertain attempts are held." };
+}
+function existingMailId(batchId, address) {
+  return crypto.createHash('sha256').update(stableJson([batchId, lib.normEmail(address)])).digest('hex');
+}
+async function existingEmailSend(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint) || !intake.isEmail(body.email)) throw lib.fail('confirm_required', 'Preview and confirm the exact student email.', 400);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail('send_lock_unavailable', 'Durable shared delivery storage is unavailable; nothing sent.', 503);
+  let held;
+  try { held = await lease.acquire('blogger_result_emails', 300000); }
+  catch (_) { throw lib.fail('send_lock_unavailable', 'The delivery lock is unavailable; nothing sent.', 503); }
+  if (!held.ok) throw lib.fail('send_in_progress', 'Another email operation is running; preview again later.', 409);
+  try {
+    const preview = await existingEmailPreview(body);
+    const matches = preview.students.filter(s => lib.normEmail(s.email) === lib.normEmail(body.email));
+    const student = matches.length === 1 ? matches[0] : null;
+    if (!student || student.state !== 'ready' || student.fingerprint !== body.fingerprint) throw lib.fail('preview_changed', 'Student, message or delivery status changed; review and preview again.', 409);
+    const id = existingMailId(existingBatchId(body.program, body.batch), student.email);
+    if (await store.get('blogger_existing_mail', id)) throw lib.fail('delivery_exists', 'An attempt already exists; review it before any retry.', 409);
+    const record = { id, batchId:existingBatchId(body.program, body.batch), program:preview.scope.program, batch:preview.scope.batch, email:student.email, fullName:student.fullName, result:student.result, status:'SENDING', startedAt:new Date().toISOString(), actor:lib.text(user && (user.email || user.name)), fingerprint:student.fingerprint };
+    await store.create('blogger_existing_mail', record);
+    const claim = await store.get('blogger_existing_mail', id);
+    if (!claim || stableJson(claim) !== stableJson(record)) throw lib.fail('delivery_claim_uncertain', 'Delivery claim could not be verified; nothing sent. Check history.', 503);
+    let status = 'SENT', error = '';
+    try {
+      await google.gmailSend(base64url(resultMime({from:preview.from.email, fromName:preview.from.name, to:student.email, subject:student.subject, text:student.body, replyTo:preview.from.replyTo})), google.bloggerClient());
+    } catch (e) { status = 'UNCERTAIN'; error = mailErrorText(e).slice(0, 300); }
+    const finished = { ...record, status, finishedAt:new Date().toISOString(), error };
+    try {
+      await store.update('blogger_existing_mail', id, finished);
+      const checked = await store.get('blogger_existing_mail', id);
+      if (!checked || stableJson(checked) !== stableJson(finished)) throw new Error('read-back failed');
+    } catch (_) { throw lib.fail('delivery_outcome_uncertain', 'The send outcome could not be verified. Do not retry; inspect sender and delivery history.', 503); }
+    return { delivery:finished, sent:status === 'SENT', uncertain:status !== 'SENT' };
+  } finally { try { await held.release(); } catch (_) {} }
 }
 
 async function resultsLinkSave(body, user) {
@@ -6836,6 +6846,7 @@ const ACTIONS = {
   existing_results_preview: existingResultsPreview,
   existing_results_view: existingResultsView,
   existing_email_preview: existingEmailPreview,
+  existing_email_send: existingEmailSend,
   existing_results_save: existingResultsSave,
   results_link_save: resultsLinkSave,
   results_view: resultsView,

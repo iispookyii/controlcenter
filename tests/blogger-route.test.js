@@ -919,8 +919,8 @@ test("the e-mail tabs are not in the workbook yet: the standard text is shown, a
   const res = await get(m, "?view=emails");
   assert.equal(res.status, 200);
   assert.equal(res.json.exists, false);
-  assert.deepEqual(res.json.tabs, { template: false, programs: false, institutes: false });
-  assert.deepEqual(res.json.tabNames, { template: "EMAIL TEMPLATE", programs: "EMAIL PROGRAMS", institutes: "EMAIL INSTITUTES" });
+  assert.deepEqual(res.json.tabs, { template: true, programs: false, institutes: false });
+  assert.deepEqual(res.json.tabNames, { template: "Control Center template", programs: "EMAIL PROGRAMS", institutes: "EMAIL INSTITUTES" });
   assert.equal(res.json.template.passed.subject, "Exam Result — [Program] (PASSED)");
   assert.match(res.json.template.failed.body, /\[Grade\]/);
   assert.equal(res.json.programs.length, 11);
@@ -936,10 +936,9 @@ test("creating the e-mail tabs writes the headers and the standard text once", a
   sheet["EMAIL TEMPLATES"] = [["PROGRAM", "RESULT", "SUBJECT", "BODY"], ["NCB", "PASSED", "old", "old body"]];
   const res = await post(m, { action: "email_setup" });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.json.created, [ET, EP, EI]);
+  assert.deepEqual(res.json.created, [EP, EI]);
   assert.equal(res.json.exists, true);
-  assert.deepEqual(sheet[ET][0], ["RESULT", "SUBJECT", "BODY"]);
-  assert.deepEqual(sheet[ET].slice(1).map(r => r[0]), ["PASSED", "FAILED"]);
+  assert.equal(sheet[ET], undefined, "the linked template is not created");
   assert.deepEqual(sheet[EP][0], email.PROGRAM_HEADERS);
   assert.equal(sheet[EP].length, 12);
   assert.deepEqual(sheet[EI][0], email.INSTITUTE_HEADERS);
@@ -1010,20 +1009,19 @@ test("saving the template changes the one text every program uses", async () => 
   const m = await signedIn();
   const res = await post(m, { action: "email_template_save", result: "passed", subject: "Exam Result — [Program] (PASSED) ", body: "Dear [Name],\r\n\r\nYou passed.\r\n" });
   assert.equal(res.status, 200);
-  assert.equal(res.json.row, 2, "the tab was created with the standard text, then the PASSED row was replaced");
-  assert.equal(cell(ET, "A2"), "PASSED");
-  assert.equal(cell(ET, "B2"), "Exam Result — [Program] (PASSED)");
-  assert.equal(cell(ET, "C2"), "Dear [Name],\n\nYou passed.");
+  assert.equal(res.json.row, 0);
+  assert.equal(sheet[ET], undefined);
+  assert.equal((await m.store.get("blogger_email_template", "PASSED")).body, "Dear [Name],\n\nYou passed.");
   assert.equal(lastLog()[2], "EMAIL TEMPLATE");
 
   const failed = await post(m, { action: "email_template_save", result: "FAILED", subject: "Exam Result — [Program] (FAILED)", body: "Dear [Name],\n\nTry again." });
-  assert.equal(failed.json.row, 3);
+  assert.equal(failed.json.row, 0);
 
   const again = await post(m, { action: "email_template_save", result: "PASSED", subject: "Passed: [Program]", body: "Dear [Name],\n\nCongratulations." });
   assert.equal(again.json.created, false);
-  assert.equal(again.json.row, 2);
-  assert.equal(sheet[ET].length, 3, "the PASSED row was changed, not added");
-  assert.equal(cell(ET, "B2"), "Passed: [Program]");
+  assert.equal(again.json.row, 0);
+  assert.equal(sheet[ET], undefined);
+  assert.equal((await m.store.get("blogger_email_template", "PASSED")).subject, "Passed: [Program]");
 
   const view = await get(m, "?view=emails");
   assert.deepEqual(view.json.tabs, { template: true, programs: false, institutes: false });
@@ -1042,7 +1040,7 @@ test("saving the template changes the one text every program uses", async () => 
     assert.equal(out.status, 400);
     assert.ok(["empty_template", "invalid_result"].includes(out.json.code));
   }
-  assert.equal(cell(ET, "B2"), "Passed: [Program]", "a refused save changes nothing");
+  assert.equal((await m.store.get("blogger_email_template", "PASSED")).subject, "Passed: [Program]", "a refused save changes nothing");
 });
 
 test("a program is saved in its row; an institute that is not listed is refused", async () => {
@@ -1119,14 +1117,14 @@ test("e-mail tabs that were made by hand keep what they have and get the columns
 
   const view = await get(m, "?view=emails");
   assert.equal(view.json.exists, true);
-  assert.equal(view.json.template.passed.subject, "Old subject");
-  assert.equal(view.json.template.failed.subject, "", "there is no FAILED row yet");
+  assert.equal(view.json.template.passed.subject, email.DEFAULT_TEMPLATE.PASSED.subject);
+  assert.equal(view.json.template.failed.subject, email.DEFAULT_TEMPLATE.FAILED.subject);
   assert.equal(view.json.programs.length, 0);
   assert.equal(view.json.institutes.length, 5);
 
   const failed = await post(m, { action: "email_template_save", result: "FAILED", subject: "Exam Result — [Program] (FAILED)", body: "Dear [Name],\n\nTry again." });
   assert.equal(failed.json.created, true);
-  assert.equal(failed.json.row, 3);
+  assert.equal(failed.json.row, 0);
 
   const ncb = email.DEFAULT_PROGRAMS.find(p => p.program === "NCB");
   const saved = await post(m, { action: "email_program_save", program: ncb });
@@ -1135,7 +1133,7 @@ test("e-mail tabs that were made by hand keep what they have and get the columns
     "every cell is written in the column of its own header");
   const preview = await post(m, { action: "email_preview", program: "NCB", name: "Ana", grade: "80", examDate: "Dec 1, 2026" });
   assert.equal(preview.json.institute, "NCBI");
-  assert.equal(preview.json.passed.body, "Old body", "the text of the tab is used as it is");
+  assert.notEqual(preview.json.passed.body, "Old body", "the linked template is not used");
   assert.equal(preview.json.failed.body, "Dear Ana,\n\nTry again.");
 });
 
@@ -2362,14 +2360,14 @@ test("phase 2: non-CTP result e-mails use the shared default when the shared tab
   assert.equal(preview.json.failed, 2, "the failure in the file and the one marked by absence");
   assert.match(preview.json.students[2].reason, /Grade/);
   assert.match(preview.json.students[2].reason, /Exam Date/);
-  assert.equal(preview.json.students[0].templateSource, "code default (shared; tab missing)");
+  assert.equal(preview.json.students[0].templateSource, "Control Center template (all programs)");
   assert.doesNotMatch(preview.json.students[0].body, /You passed with 88/);
   assert.doesNotMatch(preview.json.students[1].body, /Your grade is 70/);
 
-  /* once the staff have their own EMAIL TEMPLATE tab, that one is used */
+  /* The app template is used, not the linked sheet. */
   const setup = await post(m, { action: "email_setup" });
-  assert.deepEqual(setup.json.created, ["EMAIL TEMPLATE", "EMAIL PROGRAMS", "EMAIL INSTITUTES"]);
-  sheet["EMAIL TEMPLATE"][1] = ["PASSED", "Our own subject", "Dear [First Name], your grade is [Grade]."];
+  assert.deepEqual(setup.json.created, ["EMAIL PROGRAMS", "EMAIL INSTITUTES"]);
+  await post(m, {action:"email_template_save", result:"PASSED", subject:"Our own subject", body:"Dear [First Name], your grade is [Grade]."});
   const second = await post(m, { action: "results_email_preview" });
   assert.deepEqual(second.json.students.slice(0, 2).map(s => [s.email, s.state, s.subject]), [
     ["castro.mpe@gmail.com", "ready", "Our own subject"],
@@ -3303,11 +3301,8 @@ test("a failure of the file is held back, and the passers go as they always did"
   const m = await withTab(undefined, PHASE1);
   /* Both templates: a failure without a FAILED template is blocked for that
      reason, before "held" can mean anything. */
-  sheet["EMAIL TEMPLATE"] = [
-    ["RESULT", "SUBJECT", "BODY"],
-    ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed with [Grade]."],
-    ["FAILED", "Exam Result — FAILED", "Dear [Name], your grade is [Grade]."]
-  ];
+  await m.store.create("blogger_email_template", {id:"PASSED", subject:"Exam Result — PASSED", body:"Dear [Name], you passed with [Grade]."});
+  await m.store.create("blogger_email_template", {id:"FAILED", subject:"Exam Result — FAILED", body:"Dear [Name], your grade is [Grade]."});
   await post(m, {
     action: "results_save", mode: "passers",
     file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\n")
@@ -3330,11 +3325,8 @@ test("a send with no choice sends the passers and leaves the failures where they
   const m = await withTab(undefined, PHASE1);
   /* Both templates: a failure without a FAILED template is blocked for that
      reason, before "held" can mean anything. */
-  sheet["EMAIL TEMPLATE"] = [
-    ["RESULT", "SUBJECT", "BODY"],
-    ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed with [Grade]."],
-    ["FAILED", "Exam Result — FAILED", "Dear [Name], your grade is [Grade]."]
-  ];
+  await m.store.create("blogger_email_template", {id:"PASSED", subject:"Exam Result — PASSED", body:"Dear [Name], you passed with [Grade]."});
+  await m.store.create("blogger_email_template", {id:"FAILED", subject:"Exam Result — FAILED", body:"Dear [Name], your grade is [Grade]."});
   await post(m, {
     action: "results_save", mode: "passers",
     file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\n")
@@ -3354,11 +3346,8 @@ test("a send that asks for the failures sends them, and only then", async () => 
   const m = await withTab(undefined, PHASE1);
   /* Both templates: a failure without a FAILED template is blocked for that
      reason, before "held" can mean anything. */
-  sheet["EMAIL TEMPLATE"] = [
-    ["RESULT", "SUBJECT", "BODY"],
-    ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed with [Grade]."],
-    ["FAILED", "Exam Result — FAILED", "Dear [Name], your grade is [Grade]."]
-  ];
+  await m.store.create("blogger_email_template", {id:"PASSED", subject:"Exam Result — PASSED", body:"Dear [Name], you passed with [Grade]."});
+  await m.store.create("blogger_email_template", {id:"FAILED", subject:"Exam Result — FAILED", body:"Dear [Name], your grade is [Grade]."});
   await post(m, {
     action: "results_save", mode: "passers",
     file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\n")
@@ -3383,11 +3372,8 @@ const FAIL_TWO = "EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.
 
 test("each failure is chosen on its own: one ticked, one held", async () => {
   const m = await withTab(undefined, PHASE1);
-  sheet["EMAIL TEMPLATE"] = [
-    ["RESULT", "SUBJECT", "BODY"],
-    ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed with [Grade]."],
-    ["FAILED", "Exam Result — FAILED", "Dear [Name], your grade is [Grade]."]
-  ];
+  await m.store.create("blogger_email_template", {id:"PASSED", subject:"Exam Result — PASSED", body:"Dear [Name], you passed with [Grade]."});
+  await m.store.create("blogger_email_template", {id:"FAILED", subject:"Exam Result — FAILED", body:"Dear [Name], your grade is [Grade]."});
   await post(m, { action: "results_save", mode: "passers", file: upload(FAIL_TWO) });
   const preview = await post(m, { action: "results_email_preview" });
   /* Three students: a passer and two failures. The failures are offered one
@@ -3417,11 +3403,8 @@ test("each failure is chosen on its own: one ticked, one held", async () => {
 
 test("a row number that is not a failure changes nothing", async () => {
   const m = await withTab(undefined, PHASE1);
-  sheet["EMAIL TEMPLATE"] = [
-    ["RESULT", "SUBJECT", "BODY"],
-    ["PASSED", "Exam Result — PASSED", "Dear [Name], you passed with [Grade]."],
-    ["FAILED", "Exam Result — FAILED", "Dear [Name], your grade is [Grade]."]
-  ];
+  await m.store.create("blogger_email_template", {id:"PASSED", subject:"Exam Result — PASSED", body:"Dear [Name], you passed with [Grade]."});
+  await m.store.create("blogger_email_template", {id:"FAILED", subject:"Exam Result — FAILED", body:"Dear [Name], your grade is [Grade]."});
   await post(m, { action: "results_save", mode: "passers", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\n") });
   /* A PASSED row is not made to wait by a tick, and a number that names no
      student sends nothing extra. */
@@ -3442,7 +3425,7 @@ test("a failure that cannot be sent is not offered a tick", async () => {
   const failure = preview.json.failures.find(f => f.email === "abo.khatrisse@gmail.com");
   assert.equal(failure.canSend, false, "a failure with no template cannot be ticked");
   assert.equal(failure.state, "blocked");
-  assert.match(failure.reason, /no FAILED template/);
+  assert.match(failure.reason, /missing: Exam Date/);
 });
 
 test("phase 2: an empty tab still names its programs, from the workbook's own tabs", async () => {
@@ -5375,25 +5358,16 @@ test("safe phase 3: unexpected read-back never reports a successful update", asy
   assert.match(cell(TAB, "U2"), /^REVIEW/);
 });
 
-test("CTP email preview selects its own workbook template and blocks a missing CTP row", async () => {
+test("CTP uses the same Control Center template and ignores linked per-program templates", async () => {
   const m = await withTab();
-  const saved = await post(m, { action: "results_save", mode: "all", file: upload(RESULTS) });
-  assert.equal(saved.status, 200);
-  const header = sheet[TAB][0];
-  const programCol = header.indexOf("PROGRAM");
-  assert.ok(programCol >= 0);
-  sheet[TAB][1][programCol] = "CTP";
-  sheet["EMAIL TEMPLATE"] = [["RESULT", "SUBJECT", "BODY"], ["PASSED", "General", "General [Name]"], ["FAILED", "General fail", "General fail"]];
-  sheet["EMAIL TEMPLATES"] = [["PROGRAM", "RESULT", "SUBJECT", "BODY"], ["CTP", "PASSED", "CTP special", "Special [Name] https://facebook.example/ctp"]];
-  let out = await post(m, { action: "results_email_preview", program: "CTP" });
+  await post(m, { action:"results_save", mode:"all", file:upload(RESULTS) });
+  sheet[TAB][1][sheet[TAB][0].indexOf("PROGRAM")] = "CTP";
+  sheet["EMAIL TEMPLATES"] = [["PROGRAM", "RESULT", "SUBJECT", "BODY"], ["CTP", "PASSED", "Special legacy", "wrong"]];
+  await post(m, {action:"email_template_save", result:"PASSED", subject:"Unified [Program]", body:"Dear [Name]"});
+  const out = await post(m, {action:"results_email_preview", program:"CTP"});
   assert.equal(out.status, 200);
-  assert.equal(out.json.students[0].subject, "CTP special");
-  assert.equal(out.json.students[0].templateSource, "EMAIL TEMPLATES (CTP)");
-  assert.match(out.json.students[0].body, /facebook\.example\/ctp/);
-  sheet["EMAIL TEMPLATES"].pop();
-  out = await post(m, { action: "results_email_preview", program: "CTP" });
-  assert.equal(out.json.students[0].state, "blocked");
-  assert.match(out.json.students[0].reason, /no PASSED template/);
+  assert.equal(out.json.students[0].subject, "Unified CTP");
+  assert.equal(out.json.students[0].templateSource, "Control Center template (all programs)");
 });
 
 test("run history records the before and after email chunk and survives a fresh module load", async () => {
@@ -5440,19 +5414,19 @@ test("a failed final history write leaves an unfinished record, never a false su
   assert.equal(entries[0].outcome, undefined);
 });
 
-test("CTP preview and send replace the legacy Facebook URL with the configured link", async () => {
+test("CTP preview and send use unified template and configured Facebook link", async () => {
   const m = await withTab();
-  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS) });
+  await post(m, {action:"results_save", mode:"all", file:upload(RESULTS)});
   sheet[TAB][1][sheet[TAB][0].indexOf("PROGRAM")] = "CTP";
   sheet["EMAIL PROGRAMS"] = [email.HEADERS.programs, ["CTP", "Chartered Tax Professional", "CTP Examination", "CTP", "IBPTP", "", "", "", "https://facebook.example/new-group"]];
-  sheet["EMAIL TEMPLATES"] = [["PROGRAM", "RESULT", "SUBJECT", "BODY"], ["CTP", "PASSED", "CTP [Name]", "Dear [Name], https://www.facebook.com/groups/1805878252929333/?ref=share"]];
-  const preview = await post(m, { action: "results_email_preview", program: "CTP", batch: "153" });
+  sheet["EMAIL TEMPLATES"] = [["PROGRAM", "RESULT", "SUBJECT", "BODY"], ["CTP", "PASSED", "Legacy", "wrong"]];
+  await post(m, {action:"email_template_save", result:"PASSED", subject:"Unified [Program]", body:"Dear [Name], [FB Group]"});
+  const preview = await post(m, {action:"results_email_preview", program:"CTP", batch:"153"});
   assert.equal(preview.json.students[0].state, "ready");
   assert.match(preview.json.students[0].body, /facebook\.example\/new-group/);
-  const sent = await post(m, { action: "results_email_send", program: "CTP", batch: "153", confirm: true });
+  const sent = await post(m, {action:"results_email_send", program:"CTP", batch:"153", confirm:true});
   assert.equal(sent.status, 200);
   assert.match(sentMail[0].body, /facebook\.example\/new-group/);
-  assert.doesNotMatch(sentMail[0].body, /1805878252929333/);
 });
 
 test("serverless page writers fail closed when there is no shared store", async () => {
@@ -6098,4 +6072,79 @@ test('independent batch save requires fresh confirmed preview, verifies storage 
   r = await post(m, {...body, action:'existing_results_save', confirm:true, confirmCount:1, fingerprint:p.json.fingerprint});
   assert.equal(r.status, 409);
   assert.equal(sheet[TAB], undefined);
+});
+
+test('uncertain or interrupted email attempts stay blocked even when resend is requested', async () => {
+  const m = await withTab();
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS)});
+  const status = sheet[TAB][0].indexOf('EMAIL STATUS');
+  assert.ok(status >= 0);
+  for (const state of ['SENDING 2026-12-15', 'ERROR: Bad gateway']) {
+    sheet[TAB][1][status] = state;
+    const preview = await post(m, {action:'results_email_preview', program:'NCB', batch:'153', resend:true});
+    const student = preview.json.students.find(s => s.row === 2);
+    assert.equal(student.state, 'blocked');
+    assert.match(student.reason, /may have been delivered/);
+    const before = sentMail.length;
+    await post(m, {action:'results_email_send', program:'NCB', batch:'153', rows:[2], resend:true, confirm:true});
+    assert.equal(sentMail.length, before);
+  }
+});
+
+async function setupIndependentEmail(m) {
+  linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS'], ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED']];
+  linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS']];
+  const body = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'};
+  const p = await post(m, {...body, action:'existing_results_preview'});
+  const saved = await post(m, {...body, action:'existing_results_save', confirm:true, confirmCount:1, fingerprint:p.json.fingerprint});
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  await post(m, {action:'email_template_save', result:'PASSED', subject:'Result [Program]', body:'Dear [Name], your grade is [Grade].'});
+  return body;
+}
+
+test('independent single email requires current preview, confirms, records and blocks duplicates', async () => {
+  const m = await signedIn(); const body = await setupIndependentEmail(m);
+  const p = await post(m, {...body, action:'existing_email_preview'});
+  const s = p.json.students[0]; assert.equal(s.state, 'ready', JSON.stringify(s));
+  const bad = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:'wrong', confirm:true});
+  assert.equal(bad.status, 409); assert.equal(sentMail.length, 0);
+  const sent = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  assert.equal(sent.status, 200, JSON.stringify(sent.json)); assert.equal(sent.json.sent, true);
+  assert.equal(sentMail.length, 1);
+  const again = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  assert.equal(again.status, 409); assert.equal(sentMail.length, 1);
+  const after = await post(m, {...body, action:'existing_email_preview'});
+  assert.equal(after.json.students[0].state, 'sent');
+});
+
+test('failed independent Gmail request is uncertain and held against retry', async () => {
+  const m = await signedIn(); const body = await setupIndependentEmail(m);
+  const p = await post(m, {...body, action:'existing_email_preview'}); const s = p.json.students[0];
+  modes.gmail = 'forbidden';
+  const sent = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  assert.equal(sent.status, 200, JSON.stringify(sent.json)); assert.equal(sent.json.uncertain, true);
+  modes.gmail = 'ok';
+  const after = await post(m, {...body, action:'existing_email_preview'});
+  assert.equal(after.json.students[0].state, 'uncertain');
+  const again = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:after.json.students[0].fingerprint, confirm:true});
+  assert.equal(again.status, 409); assert.equal(sentMail.length, 0);
+});
+
+test('independent delivery prevents a later duplicate through the Phase 1 mail path', async () => {
+  const m = await withTab(); const body = await setupIndependentEmail(m);
+  const p = await post(m, {...body, action:'existing_email_preview'}); const s = p.json.students[0];
+  const sent = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  assert.equal(sent.json.sent, true, JSON.stringify(sent.json));
+  await post(m, {action:'results_save', file:upload(RESULTS), mode:'all'});
+  const legacy = await post(m, {action:'results_email_preview', program:'NCB', batch:'153', resend:true});
+  const match = legacy.json.students.find(item => item.email === s.email);
+  assert.equal(match.state, 'sent'); assert.match(match.reason, /independent-batch/);
+});
+
+test('independent email rejects a preview if its template changes before sending', async () => {
+  const m = await signedIn(); const body = await setupIndependentEmail(m);
+  const p = await post(m, {...body, action:'existing_email_preview'}); const s = p.json.students[0];
+  await post(m, {action:'email_template_save', result:'PASSED', subject:'Changed', body:'Dear [Name]'});
+  const result = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  assert.equal(result.status, 409); assert.equal(sentMail.length, 0);
 });

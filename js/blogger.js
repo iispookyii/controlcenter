@@ -2686,7 +2686,7 @@ var ACTIBlogger = (function (global) {
     if (state.phaseTwoPane !== 'existing') return nav + resultsCard() + mailCard();
     var p = state.existingPreview;
     return nav + '<div class="card"><div class="card-header"><h3>Existing students · Results preview</h3></div><div class="card-body">' +
-      '<p class="hint">Independent results: no FOR POSTER, page or QR is created. E-mail delivery is not yet available in this workflow.</p>' +
+      '<p class="hint">Independent results: no FOR POSTER, page or QR is created. Each email must be previewed and confirmed individually.</p>' +
       '<label class="bl-field bl-field-wide"><span>Results link</span><input class="bl-input" data-input="existing-link" value="' + esc(state.existingLink) + '"></label>' +
       '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" data-input="existing-program" value="' + esc(state.existingProgram) + '"></label>' +
       '<label class="bl-field"><span>Batch</span><input class="bl-input" data-input="existing-batch" value="' + esc(state.existingBatch) + '"></label></div>' +
@@ -2694,7 +2694,7 @@ var ACTIBlogger = (function (global) {
       '<button class="btn-sm" data-act="existing-view"' + disabled() + '>View saved batch</button> ' +
       (p && p.ready ? '<button class="btn-sm" data-act="existing-save"' + disabled() + '>Confirm and save ready results</button>' : '') +
       (state.existingSaved ? '<p>Saved independently: ' + esc((state.existingSaved.students || []).length) + ' student(s); ' + esc((state.existingSaved.held || []).length) + ' held at save. Existing batches cannot yet be amended.</p><button class="btn-sm" data-act="existing-email-preview"' + disabled() + '>Preview result emails</button>' : '') +
-      (state.existingMail ? '<h4>Email review · preview only</h4><p class="hint">Sending and address correction are not yet available here. Legacy sent-log matches are held against duplicates.</p><div style="max-height:400px;overflow:auto">' + (state.existingMail.students || []).map(function (s) { return '<details><summary>' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</summary><p>' + esc((s.reasons || []).join('; ')) + '</p><strong>' + esc(s.subject) + '</strong><pre style="white-space:pre-wrap">' + esc(s.body) + '</pre></details>'; }).join('') + '</div>' : '') +
+      (state.existingMail ? '<h4>Email review · individual send</h4><p class="hint">Confirm each student separately. Prior or uncertain attempts are held to avoid duplicates. Address correction is not yet available.</p><div style="max-height:400px;overflow:auto">' + (state.existingMail.students || []).map(function (s) { return '<details><summary>' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</summary><p>' + esc((s.reasons || []).join('; ')) + '</p><strong>' + esc(s.subject) + '</strong><pre style="white-space:pre-wrap">' + esc(s.body) + '</pre>' + (s.state === 'ready' ? '<button class="btn-sm" data-act="existing-email-send" data-email="' + esc(s.email) + '"' + disabled() + '>Confirm and send this email</button>' : '') + '</details>'; }).join('') + '</div>' : '') +
       (p ? '<p>' + esc(p.ready) + ' ready · ' + esc(p.held) + ' held. Nothing saved.</p><div style="max-height:400px;overflow:auto"><table><thead><tr><th>Student</th><th>Email</th><th>Result</th><th>Grade</th><th>Status / reasons</th></tr></thead><tbody>' +
         (p.students || []).map(function (s) { return '<tr><td>' + esc(s.fullName) + '</td><td>' + esc(s.email) + '</td><td>' + esc(s.result) + '</td><td>' + esc(s.grade) + '</td><td>' + esc(s.status) + ' ' + esc((s.reasons || []).join('; ')) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') +
       '</div></div>';
@@ -3045,7 +3045,7 @@ var ACTIBlogger = (function (global) {
     }).join("");
     return '<div class="card"><div class="card-header"><h3>One template for every program</h3>' +
       '<div class="card-actions"><button class="btn-sm" data-act="emails-refresh"' + disabled() + ">" + (state.emailsLoading ? "Loading…" : "Refresh") + "</button></div></div>" +
-      '<div class="card-body"><p class="hint">The same PASSED e-mail and the same FAILED e-mail are sent to every program. ' +
+      '<div class="card-body"><p class="hint">The same PASSED e-mail and the same FAILED e-mail are sent to every program, including CTP. These templates are saved in Control Center, not read from a linked template sheet. ' +
       "What changes from program to program, and from institute to institute, is written in square brackets and taken from the two tables below. " +
       "A line that uses <code>[FB Group]</code>, and the lines after it up to the next blank line, are left out when the program has no Facebook group. " +
       "Nothing is sent from this tab.</p>" +
@@ -3334,6 +3334,17 @@ var ACTIBlogger = (function (global) {
     "existing-email-preview": function () {
       state.existingMail = null;
       return call({action:'existing_email_preview', program:state.existingProgram, batch:state.existingBatch}, {into:'existingMail', quiet:true}).then(function (r) { paint(); return r; });
+    },
+    "existing-email-send": function (el) {
+      var address = String(el.dataset.email || '');
+      var s = state.existingMail && (state.existingMail.students || []).find(function (item) { return item.email === address; });
+      if (!s || s.state !== 'ready') return null;
+      if (!ask('Send the previewed ' + s.result + ' email to ' + s.fullName + ' at ' + s.email + '? Confirm the student, result and message first.')) return null;
+      return call({action:'existing_email_send', program:state.existingProgram, batch:state.existingBatch, email:s.email, fingerprint:s.fingerprint, confirm:true}, {quiet:true}).then(function (r) {
+        state.existingMail = null;
+        if (r) state.notice = {text:r.sent ? 'Email sent and delivery recorded.' : 'Delivery uncertain. Do not retry; review sender and history.', error:!r.sent};
+        paint(); return r;
+      });
     },
     "existing-save": function () {
       var p = state.existingPreview;
