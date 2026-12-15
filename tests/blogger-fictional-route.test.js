@@ -449,7 +449,7 @@ test("one fictional student: page created, QR picture made for its address, resu
   assert.equal(cell(intake.INTAKE_TAB, "AG2"), "88.00%");
 
   /* 4 — the preview writes nothing */
-  const preview = await post(m, { action: "blogger_preview" });
+  const preview = await post(m, { action: "blogger_preview", prepare: true });
   assert.equal(preview.status, 200);
   assert.deepEqual(preview.json.counts, { create: 1, update: 0, delete: 0, skip: 0 });
   assert.equal(preview.json.items[0].action, "create");
@@ -457,7 +457,7 @@ test("one fictional student: page created, QR picture made for its address, resu
   assert.equal(blog.size, 0, "a preview does not write a page");
 
   /* 5 — the run: exactly one DRAFT page */
-  const run = await post(m, { action: "blogger_run", confirm: true });
+  const run = await post(m, { action: "blogger_run", prepare: true, confirm: true });
   assert.equal(run.status, 200);
   assert.deepEqual(run.json.summary, { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 0 });
   assert.equal(blog.size, 1, "one page, and only one");

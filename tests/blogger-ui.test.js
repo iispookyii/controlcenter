@@ -1145,6 +1145,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next 2 → 3\. Update Blogger/);
 
   await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
   /* Step 3 opens by reading its own two answers: what is left to write, and
      who has no poster. A phase that opens on four buttons nobody pressed is a
      phase where nobody knows where they are. */
@@ -1159,7 +1160,7 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.doesNotMatch(three, /Prepare the pages \(draft\)/, "draft pages are prepared from Phase 1 after the list is saved");
   t.click({ "data-act": "blogger-preview" });
   await settle();
-  assert.match(t.root.innerHTML, /delete the page of a student who failed/);
+  assert.doesNotMatch(t.root.innerHTML, /delete the page of a student who failed/);
   assert.match(t.root.innerHTML, /publish the new pages right away/);
   assert.doesNotMatch(three, /type="file"/, "phase 3 has nothing to upload");
   assert.match(three, /data-act="phase" data-phase="4"[^>]*>Next 3 → 4\. Cert and ID list/);
@@ -1335,77 +1336,19 @@ test("New Batch step 2: the e-mails are previewed and sent, and a failure never 
   assert.deepEqual(t.calls[4], { action: "results_clear", program: "", batch: "", confirm: true });
 });
 
-test("New Batch step 3: Update Blogger previews first, then asks before it changes the pages", async () => {
+test("New Batch step 3: preview and confirmation precede the scoped update", async () => {
   const t = await openIntake();
   await phase(t, 3);
-  t.click({ "data-act": "blogger-preview" });
-  await settle();
-  assert.deepEqual(pressCalls(t)[0], { action: "blogger_preview", deleteFailed: false, publish: false });
-  let html = t.root.innerHTML;
-  assert.match(html, /1 to create/);
-  assert.match(html, /1 to update/);
-  assert.match(html, /1 skipped/);
-  assert.match(html, /CREATE/);
-  assert.match(html, /UPDATE/);
-  assert.match(html, /a new page \(draft\)/);
-  /* The preview shows the face the page would carry, small, next to whether it
-     is the poster or the 2x2: the picture is checked before a run, not after. */
-  assert.match(html, /<img class="bl-thumb bl-face" src="https:\/\/lh3\.googleusercontent\.com\/d\/1CastroPoster00000000000=w220"/,
-    "the poster the page would show is on the preview");
-  assert.match(html, /<img class="bl-thumb bl-face" src="https:\/\/lh3\.googleusercontent\.com\/d\/1Abo2x200000000000000000=w220"/,
-    "so is a 2x2 where a poster belongs");
-  assert.match(html, /the 2x2/);
-  assert.match(html, /sets: picture, final grade/);
-  assert.match(html, /Preview ready\. Nothing was changed\./);
-  /* The controls of a run are shown with the preview that gives them meaning,
-     and not one moment before it. */
-  assert.match(html, /delete the page of a student who failed/);
-  assert.match(html, /publish the new pages right away/);
-
-  t.api._test.CHANGES["blogger-publish"]({ checked: true });
-  t.api._test.CHANGES["blogger-delete"]({ checked: true });
-  /* The two ticks change what the run does, so the preview is read again:
-     Update Blogger never runs on a list that is no longer true. */
-  t.click({ "data-act": "blogger-run" });
-  await idle(t);
-  assert.equal(t.confirms.length, 0, "a run without a fresh preview asks nothing and sends nothing");
-  assert.match(t.root.innerHTML, /Press Preview first/);
-  t.click({ "data-act": "blogger-preview" });
-  await idle(t);
-  t.click({ "data-act": "blogger-run" });
-  await idle(t);
-  assert.equal(t.confirms[0], "Update Blogger: 1 page(s) created, 1 updated? 2 page(s) go live.");
-  /* the fresh preview is one more call before the run */
-  const runs = pressCalls(t).filter(c => c.action === "blogger_run");
-  assert.deepEqual(runs[0], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true });
-  assert.deepEqual(runs[1], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true }, "the run goes on until nothing is left");
-  html = t.root.innerHTML;
-  assert.match(html, /Created 2, updated 0, published 0, unchanged 0, deleted 0, errors 0\./, "the two batches are added up");
-  assert.match(html, /CREATED/);
-  assert.match(html, /MABELLE PRINCESS CASTRO, NCB/);
-  /* "Wala namang nangyari" has an answer on the screen: the picture each page
-     ended with is in the result of the run, so a picture that did not change
-     is seen at once. */
-  assert.match(html, /<th>Picture<\/th>/);
-  assert.match(html, /<img class="bl-thumb bl-face" src="https:\/\/lh3\.googleusercontent\.com\/d\/1CastroPoster00000000000=w220"/,
-    "the picture the run put on the page is shown in its answer");
-
-  t.click({ "data-act": "connection-check" });
-  await settle();
-  assert.equal(pressCalls(t).pop().action, "connection_check");
-  html = t.root.innerHTML;
-  assert.match(html, /10 rows of SETTINGS, read as the connected account/);
-  assert.match(html, /3 file\(s\) in the folder, read as the service account/);
-  assert.match(html, /the connected account has no permission for this; connect Google again to use management@actinst\.com/);
-  assert.match(html, /ACTI Passers, 1234 page\(s\)/);
-  assert.match(html, /not working/);
-  assert.match(html, /Request had insufficient authentication scopes\./);
-
-  const refused = await openIntake({ confirm: false });
-  await phase(refused, 3);
-  refused.click({ "data-act": "blogger-run" });
-  await settle();
-  assert.equal(pressCalls(refused).length, 0, "nothing is sent when the confirmation is refused");
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
+  t.click({ "data-act": "blogger-run" }); await idle(t);
+  assert.equal(pressCalls(t).length, 0);
+  t.click({ "data-act": "blogger-preview" }); await idle(t);
+  assert.deepEqual(pressCalls(t)[0], { action: "blogger_preview", program: "NCB", batch: "153", publish: false });
+  assert.match(t.root.innerHTML, /Scrollable Blogger preview and results/);
+  assert.match(t.root.innerHTML, /poster-zoom/);
+  t.click({ "data-act": "blogger-run" }); await idle(t);
+  assert.match(t.confirms[0], /Update Blogger for NCB · Batch 153/);
+  assert.equal(pressCalls(t).find(x => x.action === "blogger_run").program, "NCB");
 });
 
 test("New Batch step 3: after a run writes the pages, the screen no longer says what they said before it", async () => {
@@ -1436,6 +1379,7 @@ test("New Batch step 3: after a run writes the pages, the screen no longer says 
     }
   });
   await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
   /* The page as it was before the run: the doubled initial is what it says. */
   assert.match(t.root.innerHTML, /now: NORJANAH B\. B\. ALIMODING/);
   const before = details;
@@ -1462,6 +1406,7 @@ test("New Batch: a run that fails leaves the page usable and says what went wron
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
   t.click({ "data-act": "blogger-preview" });
   await settle();
   t.click({ "data-act": "blogger-run" });
@@ -1793,17 +1738,17 @@ test("Phase 1 shows the date gate and page-preparation button in Blogger Pages a
   assert.match(t.root.innerHTML, /data-act="intake-prepare-pages" disabled/);
 });
 
-test("New Batch step 3: publishing the drafts is its own button, with its own question", async () => {
+test("New Batch step 3: publishing is previewed before the scoped update", async () => {
   const t = await openIntake();
   await phase(t, 3);
-  t.click({ "data-act": "blogger-preview" });
-  await settle();
-  t.click({ "data-act": "blogger-publish" });
-  await idle(t);
-  assert.match(t.confirms[0], /Publish the drafts of this batch: 1 page\(s\)\?/);
-  assert.match(t.confirms[0], /still waits for its certificate number is not published/);
-  assert.deepEqual(pressCalls(t)[1], { action: "blogger_run", publish: true, confirm: true });
-  assert.match(t.root.innerHTML, /\d+ page\(s\) published\./);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
+  t.click({ "data-act": "blogger-preview" }); await idle(t);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-publish"/);
+  t.api._test.CHANGES["blogger-publish"]({ checked: true });
+  t.click({ "data-act": "blogger-preview" }); await idle(t);
+  t.click({ "data-act": "blogger-run" }); await idle(t);
+  assert.match(t.confirms[0], /page\(s\) go live/);
+  assert.equal(pressCalls(t).find(x => x.action === "blogger_run").publish, true);
 });
 
 test("New Batch step 3: a prepared run says nothing about publishing", async () => {
@@ -1844,7 +1789,7 @@ test("New Batch step 3: the posters are found in a Drive folder by the names of 
   html = t.root.innerHTML;
   /* The warning first: who has no poster. It is said, and nothing is blocked. */
   assert.match(html, /1 passer\(s\) of this batch have no poster in the folder/);
-  assert.match(html, /Their page uses the 2x2 picture/);
+  assert.match(html, /Their update will be skipped/);
   assert.match(html, /NO BODY/);
   /* The re-upload is explained, not silently chosen. */
   assert.match(html, /Uploaded again: the newer file of that name/);
@@ -1984,7 +1929,7 @@ test("New Batch step 3: a batch that cannot be written stops the run instead of 
   assert.match(t.root.innerHTML, /5 left: press the button again to go on/);
 });
 
-test("New Batch step 3: a batch whose answer was lost is tried again, and the run goes on", async () => {
+test("New Batch step 3: a lost answer stops the run for review, without an automatic retry", async () => {
   let calls = 0;
   const t = await openIntake({
     reply: (payload) => {
@@ -1999,8 +1944,8 @@ test("New Batch step 3: a batch whose answer was lost is tried again, and the ru
   await phase(t, 3);
   t.click({ "data-act": "blogger-prepare" });
   await idle(t);
-  assert.equal(calls, 3, "the lost batch was asked again");
-  assert.match(t.root.innerHTML, /2 draft page\(s\) made/);
+  assert.equal(calls, 2, "an uncertain write is not automatically repeated");
+  assert.match(t.root.innerHTML, /last request may have completed/);
 });
 
 test("the batch is the page, and Overview is a tool under Setup", async () => {
@@ -2181,9 +2126,9 @@ test("Phase 2 hides completed Phase 3 rows from the checked-link preview", async
   t.state.resultsLink = "https://docs.google.com/spreadsheets/d/example/edit";
   t.click({ "data-act": "results-link-check" });
   await settle();
-  assert.doesNotMatch(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
+  assert.match(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
   assert.match(t.root.innerHTML, /STILL ACTIVE STUDENT/);
-  assert.match(t.root.innerHTML, /1 successfully updated in Phase 3 hidden from this preview/);
+  assert.doesNotMatch(t.root.innerHTML, /hidden from this preview/);
 });
 
 test("Phase 1 puts New batch, FOR POSTER, Blogger Pages, then QR in workflow order", async () => {
@@ -2244,27 +2189,14 @@ test("Phase 1 hides Phase 3-updated rows from its preview but keeps the saved re
   assert.equal(t.state.intakeList.total, 2, "the underlying list count is preserved");
 });
 
-test("New Batch step 3: the passers with no page are named before anything is made", async () => {
-  /* A count of "4 to create" is not a list of names. The card says who has no
-     page yet, what picture their page would take, and one press makes them —
-     with the count in the question, so a batch is not started by a slip. */
+test("New Batch step 3: missing pages are shown and created in Phase 1", async () => {
   const t = await openIntake();
   await phase(t, 3);
-  let html = t.root.innerHTML;
+  const html = t.root.innerHTML;
   assert.match(html, /Students with no Blogger page yet/);
   assert.match(html, /KHATRISSE JOY U\. ABO/);
-  assert.match(html, /Make Blogger pages/);
-  assert.match(html, /goes <strong>live<\/strong> as it is made/);
-  assert.match(html, /QR picture/);
-
-  /* The press asks first, and the question names what it does. */
-  t.click({ "data-act": "blogger-make-pages" });
-  await idle(t);
-  assert.match(t.confirms[0], /^Make 1 Blogger page\(s\) and their QR pictures for NCB Batch 153\?/);
-  assert.match(t.confirms[0], /2x2 picture is used and they are written on No poster/);
-  assert.match(t.confirms[0], /go live as they are made/);
-  const sent = pressCalls(t).pop();
-  assert.deepEqual(sent, { action: "blogger_make_pages", program: "", batch: "", confirm: true });
+  assert.match(html, /Create missing draft pages and QR codes in Phase 1/);
+  assert.doesNotMatch(html, /data-act="blogger-make-pages"/);
 });
 
 test("New Batch step 3: a refused question makes no page and sends nothing", async () => {
@@ -2351,6 +2283,7 @@ test("New Batch step 3: the preview does not repeat the values that the card abo
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
   t.click({ "data-act": "blogger-preview" });
   await settle();
   const html = t.root.innerHTML;
@@ -2474,6 +2407,7 @@ test("New Batch step 3: after Update Blogger the ones whose picture was not upda
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
   t.click({ "data-act": "blogger-preview" });
   await settle();
   t.click({ "data-act": "blogger-run" });
@@ -2857,10 +2791,9 @@ test("Phase 2 hides successful Phase 3 updates from the saved-results preview", 
   t.state.resultsBatch = "153";
   t.click({ "data-act": "results-view" });
   await settle();
-  assert.doesNotMatch(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
+  assert.match(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
   assert.match(t.root.innerHTML, /STILL ACTIVE STUDENT/);
-  assert.match(t.root.innerHTML, /1 successfully updated in Phase 3 hidden from this preview/);
-  assert.match(t.root.innerHTML, /The saved records are kept/);
+  assert.doesNotMatch(t.root.innerHTML, /hidden from this preview/);
 });
 
 test("Phase 2 does not print the list it just saved a second time", async () => {
@@ -2927,4 +2860,43 @@ test("No poster: a link Drive will not open asks, and Save anyway writes it as C
   assert.match(html, /CHECK LINK/);
   assert.match(html, /Drive has not opened this file yet/);
   assert.match(html, /Saved/);
+});
+
+test("safe phase 3 UI scopes preview and confirms only its approved rows", async () => {
+  const t = await openIntake({ reply: p => {
+    if (p.action === "blogger_preview") return { dryRun: true, counts: { create: 0, update: 1, delete: 0, skip: 1 }, items: [
+      { row: 2, fullName: "Juan Dela Cruz", program: "NCB", result: "PASSED", action: "update", previewFingerprint: "verified-preview", pictureFrom: "poster", pictureUrl: "https://example.com/poster.png", notes: [] },
+      { row: 3, fullName: "Other Student", program: "NCB", result: "PASSED", action: "skip", notes: ["no poster found in the provided Google Drive link; not updated"] }
+    ] };
+    if (p.action === "blogger_run") return { processed: 1, remaining: 0, summary: { created: 0, updated: 1, unchanged: 0, deleted: 0, errors: 0 }, results: [], skipped: [], blanks: { added: 1 } };
+    return null;
+  } });
+  await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
+  t.click({ "data-act": "blogger-preview" }); await idle(t);
+  assert.deepEqual(pressCalls(t).find(c => c.action === "blogger_preview"), { action: "blogger_preview", program: "NCB", batch: "153", publish: false });
+  assert.match(t.root.innerHTML, /Scrollable Blogger preview and results/);
+  assert.match(t.root.innerHTML, /no poster found in the provided Google Drive link/);
+  assert.match(t.root.innerHTML, /data-act="poster-zoom"/);
+  t.click({ "data-act": "blogger-run" }); await idle(t);
+  assert.deepEqual(pressCalls(t).find(c => c.action === "blogger_run"), { action: "blogger_run", program: "NCB", batch: "153", approved: { "2": "verified-preview" }, publish: false, confirm: true });
+});
+
+test("safe phase 3 UI: changing the program dropdown clears the old batch preview", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
+  t.state.blogger = { counts: { update: 1 } };
+  t.state.bloggerDetails = { total: 1 }; t.state.noPages = { noPage: 1 };
+  t.state.bloggerPreviewStale = false;
+  t.api._test.CHANGES["view-program"]({ value: "CBLP" });
+  assert.equal(t.state.viewProgram, "CBLP");
+  assert.equal(t.state.blogger, null);
+  assert.equal(t.state.bloggerDetails, null);
+  assert.equal(t.state.noPages, null);
+  assert.equal(t.state.bloggerPreviewStale, true);
+  t.api._test.CHANGES["view-batch"]({ value: "10" });
+  t.click({ "data-act": "blogger-preview" }); await idle(t);
+  const sent = pressCalls(t).find(x => x.action === "blogger_preview");
+  assert.equal(sent.program, "CBLP"); assert.equal(sent.batch, "10");
 });

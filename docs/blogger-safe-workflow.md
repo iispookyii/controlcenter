@@ -1,0 +1,53 @@
+# Blogger batch workflow and safe first run
+
+These are the rules of the Phase 1–3 dashboard flow in this branch. They are
+not a statement that the branch has been deployed or checked against live
+Google accounts.
+
+1. **Phase 1:** Check and save the exam list as FOR POSTER, confirm the batch
+   dates, then create draft Blogger pages and their QR codes. The page check
+   searches live and draft Blogger titles as well as the workbook. An existing
+   or ambiguous title is skipped, not duplicated.
+2. **Phase 2:** Select the program and batch, check the results link, review
+   passers, failures, unmatched and ambiguous entries, then save. Preview and
+   explicitly confirm result emails. Do not resend until the delivery status
+   or mail log has been checked. A result file explicitly naming a different
+   program or batch is refused.
+3. **Phase 3:** Load and select the **same program and batch**, check the
+   saved results, scan the poster folder and review the faces. Preview the
+   Blogger changes and scroll through every row; click an image to enlarge it.
+   Choose publishing before preview if needed. Confirm Update Blogger only
+   after reviewing the named program and batch.
+
+A student is skipped when a matching and safely linked page, passed result,
+valid grade, certificate number, membership dates or an accessible Drive poster
+is missing, or when consent, identity or the page template cannot be verified.
+A missing or inaccessible poster is also recorded in **No poster**. A link
+saved there does not close the wait; a confirmed update and read-back does.
+Other complete students can proceed. If the No poster tab cannot be written,
+the run warns instead of claiming the record was saved.
+
+The preview is tied to the selected page and inputs. If either changes before
+the write, that student is skipped until a fresh preview. An already correct
+page is not rewritten. Concurrent runs use a lease; a write whose outcome is
+uncertain leaves the row in **REVIEW** and is not automatically retried. A
+staff member must inspect the actual Blogger page and workbook, correct any
+mismatch, and clear that row's PAGE STATUS review marker only after resolving
+it. A read-back error can mean the page was changed even though the operation
+reports an error. Do not blindly repeat it.
+
+## Before CBLP Batch 10
+
+- Deploy and validate this branch through the normal release process; it is not
+  live just because tests passed. Confirm Google permissions, workbook backup,
+  and the shared Supabase lease configuration. When Supabase is not configured,
+  the local in-memory lease does **not** protect separate server instances.
+- Confirm CBLP / Batch 10 is selected in both results and Blogger. Ensure the
+  source link is the intended batch and all Drive posters are approved and
+  accessible. Drive sharing may make a poster available to anyone with its link.
+- Try a few approved rows first. Compare the preview, the published/draft page,
+  the visible image in a separate browser, and the saved status. Resolve any
+  skipped or REVIEW rows before continuing. No live test or send has been done
+  as part of these code changes.
+- Use this batch workflow for the run. Older administrative tools are separate
+  actions and do not all enforce this Phase 3 preview/validation policy.

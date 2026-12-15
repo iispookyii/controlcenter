@@ -2,6 +2,8 @@
    BLOGGER AUTOMATION (js/blogger.js)
    ========================================================================== */
 .bl-wrap { overflow-x: auto; }
+.bl-preview-scroll { max-height: 65vh; overflow: auto; }
+.bl-preview-scroll .bl-face { width: 90px; height: 110px; object-fit: contain; }
 .bl-table { width: 100%; }
 .bl-wrap .bl-table { min-width: 900px; }
 .bl-table th, .bl-table td { padding: 6px 8px; font-size: 0.72rem; vertical-align: top; }

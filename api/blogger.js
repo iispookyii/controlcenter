@@ -755,8 +755,7 @@ async function pagePicture(row, state) {
   }
   let note = "";
   if (state && state.shared && !state.shared.has(id)) {
-    state.shared.add(id);
-    try { await via("drive", "share", id); }
+    try { await via("drive", "share", id); state.shared.add(id); }
     catch (_) { note = "the poster could not be opened to everyone with the link; it may not show on the page"; }
   }
   return { url: lib.normalizePhoto(row.posterUrl, photoWidth()).url, note, from: "poster", facts };
@@ -1509,6 +1508,32 @@ async function intakeSave(body, user) {
 }
 
 /* The tab for the page: the newest rows first. */
+// Each server request is a separately recorded chunk, not a claim that the
+// browser's entire multi-request batch finished. An unfinished record means
+// its outcome must be reconciled against the workbook, Gmail and Blogger.
+const RUN_HISTORY = "blogger_run_history";
+async function beginRunHistory(kind, body, before, user) {
+  if (process.env.VERCEL && !supa.enabled()) {
+    throw lib.fail("history_unavailable", "Persistent run history is unavailable; no changes were made.", 503);
+  }
+  const record = {
+    id: crypto.randomUUID(), kind, program: lib.text(body.program), batch: lib.text(body.batch),
+    startedAt: new Date().toISOString(), actor: lib.text(user && user.email),
+    state: "in progress — outcome requires review if interrupted", before
+  };
+  try { await store.create(RUN_HISTORY, record); }
+  catch (_) { throw lib.fail("history_unavailable", "The run could not be recorded; no changes were made.", 503); }
+  return record.id;
+}
+async function finishRunHistory(id, outcome) {
+  try {
+    const saved = await store.update(RUN_HISTORY, id, { state: "finished", finishedAt: new Date().toISOString(), outcome });
+    if (!saved) throw new Error("missing history record");
+  } catch (_) {
+    throw lib.fail("history_outcome_unknown", "The operation ran but its final summary could not be saved. Check the workbook, Gmail and Blogger before retrying.", 503);
+  }
+}
+
 async function intakeView() {
   const lastColumn = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
   let parsed;
@@ -1527,6 +1552,14 @@ async function intakeView() {
     if (!batchMap.has(key)) batchMap.set(key, { program, batch, total: 0, withPage: 0, withoutPage: 0, withQr: 0, publicHold: 0, heldWithoutPage: 0 });
     const group = batchMap.get(key);
     group.total++;
+    group.resulted = (group.resulted || 0) + (lib.text(row.result) ? 1 : 0);
+    group.passed = (group.passed || 0) + (lib.text(row.result).toUpperCase() === "PASSED" ? 1 : 0);
+    group.failed = (group.failed || 0) + (lib.text(row.result).toUpperCase() === "FAILED" ? 1 : 0);
+    group.emailSent = (group.emailSent || 0) + (/^SENT$/i.test(lib.text(row.emailStatus)) ? 1 : 0);
+    group.emailReview = (group.emailReview || 0) + (/^(ERROR|SENDING)/i.test(lib.text(row.emailStatus)) ? 1 : 0);
+    group.phase3Updated = (group.phase3Updated || 0) + (phase3Done(row, doneUpdates) ? 1 : 0);
+    group.missingPoster = (group.missingPoster || 0) + (lib.text(row.result).toUpperCase() === "PASSED" && !lib.text(row.posterUrl) ? 1 : 0);
+    group.blocked = (group.blocked || 0) + (row.blocked ? 1 : 0);
     if (row.pageId) group.withPage++;
     if (row.qrStatus === "SAVED" && row.qrUrl) group.withQr++;
     if (row.publicHold) {
@@ -1535,7 +1568,9 @@ async function intakeView() {
     }
   }
   const batches = [...batchMap.values()].map(group => ({ ...group, withoutPage: group.total - group.withPage }));
+  const history = (await store.list(RUN_HISTORY)).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))).slice(0, 100);
   return {
+    history,
     exists: true, tab: intake.INTAKE_TAB,
     total: parsed.rows.length,
     batches,
@@ -1815,7 +1850,7 @@ function scopeRows(rows, body) {
   const program = lib.normProgram(body.program);
   const batch = lib.normBatch(body.batch);
   return (rows || []).filter(r => {
-    if (wanted) return wanted.has(r.row);
+    if (wanted && !wanted.has(r.row)) return false;
     if (program && lib.normProgram(r.program) !== program) return false;
     if (batch && !lib.sameBatch(r.batch, batch)) return false;
     return true;
@@ -2330,7 +2365,7 @@ async function postersSave(body, user) {
   /* A poster written in the list is the end of that person's wait: the standing
      tab says so with the day it happened, instead of quietly still saying they
      have none. */
-  const settled = await settleBlanks(rows.filter(r => !r.unchanged), user);
+  const settled = 0; // Keep the wait open until the poster is verified on the Blogger page.
   /* Saving a poster in the workbook is not the same as putting it on the page.
      The pages are written by the Blogger run, which asks first: the answer says
      how many of the students saved here have a page that does not show this
@@ -2388,7 +2423,8 @@ async function postersLink(body, user) {
   /* One e-mail may sit on two rows of the list (two programs); the program of
      the line decides which one, and a doubt is a question, never a guess. */
   const same = tab.rows.filter(r => lib.normEmail(r.sourceEmail) === blank.email);
-  const found = same.filter(r => lib.normProgram(r.program) === lib.normProgram(blank.program));
+  const found = same.filter(r => lib.normProgram(r.program) === lib.normProgram(blank.program) &&
+    lib.sameBatch(r.batch, blank.batch));
   if (!found.length) {
     throw lib.fail("not_in_tab", `No row of the list has ${blank.emailText || blank.email} under ${blank.program}. Save the list again, or fix the e-mail on that line of the No poster tab.`, 409);
   }
@@ -2410,7 +2446,7 @@ async function postersLink(body, user) {
   await appendLog(user, "POSTERS", `poster link pasted on No poster line ${line} (${blank.fullName || blank.email})`);
   /* A link saved as CHECK LINK does not close the wait: the picture is not on
      the page and Drive has not confirmed it is anywhere. */
-  const settled = unsure ? 0 : await settleBlanks([{ email: blank.email, program: blank.program }], user);
+  const settled = 0; // Saving a link is not a Blogger update.
   /* What the page shows now: said plainly, because a saved link is not a
      written page. A page that cannot be read is the run's problem, not this. */
   let pageNeedsUpdate = false;
@@ -2438,7 +2474,7 @@ async function settleBlanks(rows, user) {
   try {
     const tab = await ensureBlankTab();
     if (!tab.rows.length) return 0;
-    const want = new Map(rows.map(r => [blankKey({ email: r.email, program: r.program }), r]));
+    const want = new Map(rows.map(r => [blankKey(r), r]));
     const raw = [];
     const when = nowText();
     for (const line of tab.rows) {
@@ -2447,7 +2483,7 @@ async function settleBlanks(rows, user) {
       if (!hit) continue;
       raw.push({
         range: blankRange(`H${line.line}:J${line.line}`),
-        values: [[when, when, `poster saved${user && user.email ? ` by ${user.email}` : ""}`]]
+        values: [[when, when, `poster verified on Blogger${user && user.email ? ` by ${user.email}` : ""}`]]
       });
     }
     if (!raw.length) return 0;
@@ -2527,10 +2563,10 @@ function headerKeyOf(header) {
   return String(header).toLowerCase().replace(/[^a-z0-9]+([a-z0-9])/g, (_, c) => c.toUpperCase());
 }
 
-/* The key of a person on this list: one e-mail, one program, one wait. A
-   student who moves to another program is a second line, not a lost one. */
+/* Each email, program and batch is a separate waiting entry. */
 function blankKey(row) {
-  return [lib.normEmail(row.email), lib.normProgram(row.program)].join("|");
+  const batch = lib.batchNumber(row.batch) || lib.normBatch(row.batch);
+  return [lib.normEmail(row.email), lib.normProgram(row.program), batch].join("|");
 }
 
 /* Writes one line per person, keeping the line that is already there: FOUND AT
@@ -2749,7 +2785,7 @@ async function resultsPlan(body, forWrite, source) {
   const program = lib.normProgram(body.program);
   const batch = lib.normBatch(body.batch);
   const given = Array.isArray(body.rows) && body.rows.length;
-  if (!given && !program && !batch) {
+  if (!given && (!program || !batch)) {
     const keys = new Set(tab.rows.map(r => `${intake.norm(r.program)}|${intake.norm(r.batch)}`));
     if (keys.size > 1) {
       throw lib.fail("scope_required",
@@ -2757,6 +2793,12 @@ async function resultsPlan(body, forWrite, source) {
     }
   }
   const inScope = scopeRows(tab.rows, body);
+  const wrongScope = (upload.rows || []).filter(r =>
+    (program && lib.text(r.program) && lib.normProgram(r.program) !== program) ||
+    (batch && lib.text(r.batch) && !lib.sameBatch(r.batch, batch)));
+  if (wrongScope.length) {
+    throw lib.fail("result_scope_mismatch", "The result file contains a different program or batch from the selected scope. Check the file and selection before saving.", 400);
+  }
   const passing = Number(body.passing) > 0 ? Number(body.passing) : intake.PASSING_GRADE;
   const withResult = [];
   const noResult = [];
@@ -2982,7 +3024,7 @@ async function workbookTemplates() {
 /* What every student with a result would be sent. */
 async function mailPlan(body) {
   const [tab, view, wb, own, logRows] = await Promise.all([readIntakeTab(), emailView(), loadWorkbook(), workbookTemplates(), readMailLog()]);
-  const perProgram = !view.tabs.template && own.size > 0;
+  // One shared template for every non-CTP program; CTP is the sole exception.
   /* the addresses the delivery log already holds as sent */
   const loggedSent = new Set(logRows.filter(r => /^SENT$/i.test(r.status)).map(r => mailLogKey(r.email, r.program, r.result)));
   const settings = wb.settings;
@@ -3001,9 +3043,21 @@ async function mailPlan(body) {
     const base = { ...studentBase(row), result, grade: row.grade };
     const sent = /^SENT$/i.test(lib.text(row.emailStatus));
     const key = `${lib.normProgram(row.program)}|${result}`;
-    const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program)) || (perProgram && own.has(key) ? {} : null);
-    const template = (perProgram && own.get(key)) || view.template[result.toLowerCase()] || {};
+    const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program)) || null;
+    // CTP retains its distinct wording in the legacy workbook rows. Never
+    // silently substitute the general message when a CTP row is missing.
+    const isCTP = lib.normProgram(row.program) === "CTP";
+    let template = isCTP ? (own.get(key) || {}) : (view.template[result.toLowerCase()] || {});
+    // The legacy CTP text embeds the original link instead of a placeholder.
+    // Use the current configured value so preview and send cannot diverge.
+    const legacyFb = "https://www.facebook.com/groups/1805878252929333/?ref=share";
+    if (isCTP && program && lib.text(program.fbGroupLink) && String(template.body || "").includes(legacyFb)) {
+      template = { ...template, body: String(template.body).split(legacyFb).join(program.fbGroupLink) };
+    }
+    const templateSource = isCTP ? "EMAIL TEMPLATES (CTP)" : (view.tabs.template ? "EMAIL TEMPLATE (shared)" : "code default (shared; tab missing)");
+    base.templateSource = templateSource;
     const reasons = [];
+    if (isCTP && String(template.body || "").includes(legacyFb) && !(program && lib.text(program.fbGroupLink))) reasons.push("CTP Facebook group link is not configured");
     if (!intake.isEmail(row.sourceEmail)) reasons.push("no e-mail address");
     if (!program) reasons.push(`${row.program || "the program"} is not in the e-mail programs`);
     if (!lib.text(template.subject) || !lib.text(template.body)) reasons.push(`no ${result} template`);
@@ -3179,6 +3233,7 @@ function mailFatal(e) {
 async function resultsEmailSend(body, user) {
   if (body.confirm !== true) throw lib.fail("confirm_required", "Sending the results is confirmed with confirm: true.", 400);
   await requireMailScope(body);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail("send_lock_unavailable", "Shared delivery lock unavailable; nothing was sent.", 503);
   let held;
   try {
     held = await lease.acquire("blogger_result_emails", 300000);
@@ -3206,6 +3261,11 @@ async function sendResultEmails(body, user) {
   if (!batch.length) {
     return { sent: 0, failed: 0, processed: 0, blocked: plan.blocked, remaining, done: remaining === 0, from, results: [], logged: 0 };
   }
+  const historyId = await beginRunHistory("result email chunk", body, {
+    total: plan.total, ready: plan.ready, held: plan.held, blocked: plan.blocked,
+    alreadySent: plan.sent, selected: batch.length, remaining,
+    skipped: plan.students.filter(s => s.state === "blocked" || s.state === "held").map(s => ({ row: s.row, name: s.fullName || "", reason: s.reason || s.state }))
+  }, user);
   /* the rows as they are now: a claim that never got its final word is put back */
   const prior = new Map(plan.tab.rows.map(r => [r.row, lib.text(r.emailStatus)]));
   const claimedAt = nowText();
@@ -3250,8 +3310,9 @@ async function sendResultEmails(body, user) {
   for (const s of batch) {
     close.push(...intakeCells(plan.tab.columns, s.row, finals.get(s.row) || { emailStatus: prior.get(s.row) || "" }));
   }
+  let finalStatusSaved = true;
   try { await writeCells({ raw: close, typed: [] }, intake.INTAKE_TAB); }
-  catch (_) { /* the claims stay: they block a resend until they are checked */ }
+  catch (_) { finalStatusSaved = false; /* claims stay: check the sender before retrying */ }
 
   /* the delivery log: one write for the whole batch */
   let logged = 0;
@@ -3266,6 +3327,7 @@ async function sendResultEmails(body, user) {
     logged = ledger.length;
   } catch (_) { /* the rows themselves are what matter */ }
 
+  await finishRunHistory(historyId, { sent, failed, attempted: results.length, blocked: plan.blocked, held: plan.held, remaining, finalStatusSaved, fatal: fatal ? lastError : "" });
   if (fatal) throw lib.fail(fatal.code, `${sent} e-mail(s) sent. Google then refused: ${lastError}`, fatal.status);
   await appendLog(user, "RESULT EMAILS", `${sent} sent, ${failed} failed`);
   return { sent, failed, processed: batch.length, blocked: plan.blocked, remaining, done: remaining === 0, from, results, logged };
@@ -3347,7 +3409,7 @@ function updateContent(content, row, item, picture) {
     photo: photo.url,
     finalGrade: lib.formatGrade(row.grade),
     membershipNo: lib.text(row.certNumber),
-    password: lib.text(row.pagePassword)
+    password: lib.text(item.password)
   }, { logoUrl: logoUrl() });
   out = details.content;
   fields.push(...details.fields);
@@ -3367,12 +3429,35 @@ function updateContent(content, row, item, picture) {
   return { content: out, fields, notes, changed: out !== String(content || "") };
 }
 
+/* Check the actual blog, including drafts, not just the workbook's page cache.
+   A failed or incomplete listing must never be treated as proof of absence. */
+async function livePageTitles() {
+  const byTitle = new Map();
+  const tokens = new Set();
+  let token = "";
+  do {
+    if (tokens.has(token) || tokens.size >= 100) throw lib.fail("pages_incomplete", "The Blogger page list could not be fully checked; no pages were changed.", 503);
+    tokens.add(token);
+    const query = "?maxResults=500&status=LIVE&status=DRAFT&fields=" + encodeURIComponent(PAGE_FIELDS) + (token ? "&pageToken=" + encodeURIComponent(token) : "");
+    const result = await bloggerCall("/pages" + query);
+    for (const page of (result.items || [])) {
+      const key = lib.normName(page.title);
+      if (!key || !page.id) continue;
+      if (!byTitle.has(key)) byTitle.set(key, []);
+      byTitle.get(key).push(page);
+    }
+    token = result.nextPageToken || "";
+  } while (token);
+  return byTitle;
+}
+
 /* What phase 3 would do with every student of the tab. */
 async function bloggerPlan(body) {
   const [tab, wb, view] = await Promise.all([readIntakeTab(), loadWorkbook(), emailView()]);
   const settings = wb.settings;
   const template = await templateContent();
   const publish = body.publish === true;
+  const actualTitles = (body.prepare === true || body.safePhase3 === true) ? await livePageTitles() : null;
   const items = [];
   for (const row of scopeRows(tab.rows, body)) {
     const result = lib.text(row.result).toUpperCase();
@@ -3388,6 +3473,9 @@ async function bloggerPlan(body) {
     if (!result && !preparing) { item.notes.push("no result yet: upload the results first"); continue; }
     const privacyHold = (row.warnings || []).find(w => w.code === "no_consent" || w.code === "dont_post");
     if (privacyHold) { item.notes.push(`${privacyHold.text}; no public page is made or updated`); continue; }
+    if (body.safePhase3 && /^REVIEW\b/i.test(lib.text(row.pageStatus))) {
+      item.notes.push("a previous write is uncertain; review the Blogger page and clear the review status before retrying"); continue;
+    }
     if (!row.program) { item.notes.push("no program"); continue; }
     if (!row.displayName) { item.notes.push("no name"); continue; }
     /* The title is worked out from the name every time, never taken from the
@@ -3397,6 +3485,11 @@ async function bloggerPlan(body) {
        doubled initial was fixed. Reading the name again is what heals the
        name on the page; the address of the page stays where it is (it is
        printed on a QR), so the title and the address are two questions. */
+    const matchingUpdates = wb.updates.rows.filter(u => lib.normEmail(u.email) === lib.normEmail(row.sourceEmail) &&
+      lib.normProgram(u.program) === lib.normProgram(row.program));
+    if (body.safePhase3 && matchingUpdates.length > 1) { item.notes.push("more than one BLOG UPDATES record matches this student and program; review before updating"); continue; }
+    item.update = matchingUpdates[0] || null;
+    item.password = pagePassword(row, item.update, settings);
     const title = intake.titleNameOf(row);
     item.title = title;
     item.url = intake.pageUrl(settings.BLOG_URL || "", title);
@@ -3413,7 +3506,22 @@ async function bloggerPlan(body) {
     item.until = dates.until;
     if (dates.from === "SETTINGS") item.notes.push("no row for this batch in BLOG DATES; the dates of SETTINGS are used");
     else if (!lib.sameBatch(row.batch, dates.batch) && lib.batchNumber(row.batch)) item.notes.push(`the dates of the BLOG DATES row "${dates.batch}" are used`);
-    const found = findExistingPage(row, title, wb);
+    let found = findExistingPage(row, title, wb);
+    if (actualTitles) {
+      const actual = actualTitles.get(lib.normName(title)) || [];
+      if (actual.length > 1) { item.notes.push("more than one Blogger page has this student and program title; review duplicates"); continue; }
+      if (actual.length === 1) {
+        if (body.prepare === true) { item.notes.push("the page already exists on Blogger"); continue; }
+        const id = String(actual[0].id);
+        const linked = [...wb.pages.rows, ...wb.updates.rows].filter(p => String(p.pageId || "") === id);
+        const conflicts = linked.some(p => (lib.text(p.email) && lib.normEmail(p.email) !== lib.normEmail(row.sourceEmail)) ||
+          (lib.text(p.program) && lib.normProgram(p.program) !== lib.normProgram(row.program)));
+        const verified = String(row.pageId || "") === id || linked.some(p =>
+          lib.normEmail(p.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(p.program) === lib.normProgram(row.program));
+        if (conflicts || !verified) { item.notes.push("matching Blogger title exists, but its student/program link is missing or conflicts; review before updating"); continue; }
+        found = { pageId: id, from: "Blogger title and student/program link", page: actual[0] };
+      }
+    }
     if (found.ambiguous) { item.notes.push("more than one page has this e-mail and program"); continue; }
     item.pageId = found.pageId;
     item.foundFrom = found.from;
@@ -3437,9 +3545,18 @@ async function bloggerPlan(body) {
       continue;
     }
     if (result === "FAILED") {
-      if (body.deleteFailed === true && found.pageId) item.action = "delete";
+      if (body.deleteFailed === true && found.pageId && !body.safePhase3) item.action = "delete";
       else item.notes.push(found.pageId ? "failed; the page is kept (delete is off)" : "failed");
       continue;
+    }
+    if (body.safePhase3) {
+      const missing = [];
+      if (result !== "PASSED") missing.push("saved PASSED result");
+      if (!lib.formatGrade(row.grade)) missing.push("valid grade");
+      if (!lib.text(row.certNumber) || /^FOR UPDATE$/i.test(lib.text(row.certNumber))) missing.push("certificate number");
+      if (!item.since || !item.until) missing.push("membership dates");
+      if (!found.pageId) missing.push("matching Blogger page (create it in Phase 1)");
+      if (missing.length) { item.notes.push("not updated: missing " + missing.join(", ")); continue; }
     }
     item.action = found.pageId ? "update" : "create";
     item.status = found.pageId ? "" : (publish ? "Published" : "Draft");
@@ -3452,7 +3569,22 @@ async function bloggerPlan(body) {
   await runPages(items, async (item) => {
     item.picture = await pagePicture(item.student, null);
     item.pictureFrom = item.picture.from;
+    if (body.safePhase3 && item.result === "PASSED" && item.pictureFrom !== "poster") {
+      item.posterMissing = true;
+      item.action = "skip";
+      item.notes.push(lib.text(item.student.posterUrl)
+        ? "poster link cannot be opened in Google Drive; not updated"
+        : "no poster found in the provided Google Drive link; not updated");
+    }
   });
+  if (body.safePhase3) {
+    for (const item of items) {
+      if (item.action === "update" && !item.picture) {
+        item.action = "skip";
+        item.notes.push("poster could not be checked; not updated");
+      }
+    }
+  }
   /* What would change on the pages that are already there */
   const updates = items.filter(i => i.action === "update");
   const pages = await runPages(updates, async (item) => {
@@ -3463,6 +3595,7 @@ async function bloggerPlan(body) {
     const page = pages[index];
     if (!page || page.error) {
       const status = page && page.error && page.error.status;
+      if (body.safePhase3) { item.action = "skip"; item.notes.push("Blogger page could not be read; check it before updating"); return; }
       if (status === 404) {
         item.action = "create";
         item.pageId = "";
@@ -3471,16 +3604,52 @@ async function bloggerPlan(body) {
       } else item.notes.push("the page could not be read: " + shortError(page && page.error));
       return;
     }
+    if (body.safePhase3 && lib.normName(page.title) !== lib.normName(item.title)) {
+      item.action = "skip";
+      item.notes.push("Blogger title does not match this student and program: " + lib.text(page.title));
+      return;
+    }
     item.page = page;
     item.url = lib.text(page.url) || item.url;
     item.status = pageStatusLabel(page.status);
     const next = updateContent(page.content, item.student, item, item.picture);
     item.fields = next.fields;
     item.notes.push(...next.notes);
+    const after = body.safePhase3 ? lib.readPageFields(next.content) : null;
+    const notWritable = after && [
+      ["picture", intake.driveFileId(after.photo) === intake.driveFileId(item.student.posterUrl)],
+      ["name", after.name === lib.text(item.student.displayName)],
+      ["grade", after.finalGrade === lib.formatGrade(item.student.grade)],
+      ["certificate number", after.membershipNo === lib.text(item.student.certNumber)],
+      ["password", !item.password || after.password === item.password],
+      ["since", after.since === item.since],
+      ["valid until", after.validUntil === item.until],
+      ["membership date", after.dateOfMembership === item.since]
+    ].filter(pair => !pair[1]).map(pair => pair[0]);
+    if (body.safePhase3 && notWritable.length) {
+      item.action = "skip";
+      item.notes.push("not updated: page fields cannot be verified: " + notWritable.join(", "));
+    } else if (body.safePhase3 && !next.changed && lib.text(page.title) === item.title && !(item.publish && !/^LIVE$/i.test(String(page.status || "")))) {
+      item.action = "skip";
+      item.notes.push("already up to date; no Blogger write needed");
+    }
   });
   const counts = { create: 0, update: 0, delete: 0, skip: 0 };
   for (const item of items) counts[item.action]++;
   return { tab, wb, settings, template: template.content, publish, items, counts };
+}
+
+/* Bind each confirmed write to the page and inputs actually previewed. */
+function phase3Fingerprint(item) {
+  const row = item.student || {};
+  return crypto.createHash("sha256").update(JSON.stringify({
+    row: item.row, pageId: item.pageId, title: item.title, pageTitle: item.page && item.page.title,
+    pageContent: item.page && item.page.content, pageStatus: item.page && item.page.status,
+    result: item.result, program: row.program, batch: row.batch, grade: row.grade,
+    certNumber: row.certNumber, password: item.password, name: row.displayName,
+    poster: row.posterUrl, since: item.since, until: item.until, programName: item.programName,
+    picture: item.picture && item.picture.url, publish: !!item.publish
+  })).digest("hex");
 }
 
 const bloggerItem = (item) => {
@@ -3488,6 +3657,8 @@ const bloggerItem = (item) => {
   delete out.student;
   delete out.page;
   delete out.picture;
+  delete out.update;
+  delete out.password;
   return out;
 };
 
@@ -3499,19 +3670,43 @@ async function nextRowOf(title) {
 
 async function bloggerRun(body, user) {
   if (body.confirm !== true) throw lib.fail("confirm_required", "Updating Blogger is confirmed with confirm: true.", 400);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail("blogger_lock_unavailable", "Shared Blogger write lock unavailable; nothing was changed.", 503);
+  let held;
+  try { held = await lease.acquire("blogger_page_writes", 600000); }
+  catch (_) { throw lib.fail("blogger_lock_unavailable", "The Blogger write lock is unavailable; nothing was changed.", 503); }
+  if (!held.ok) throw lib.fail("blogger_write_in_progress", "Another Blogger run is in progress. Wait for it to finish and preview again.", 409);
+  try { return await bloggerRunLocked(body, user); }
+  finally { try { await held.release(); } catch (_) { /* lease expires */ } }
+}
+
+async function bloggerRunLocked(body, user) {
   /* Preparing never publishes: the pages wait for the results, and publishing
      is a separate, confirmed step. A batch of 300 pages made a day early is
      the point; a batch published before the exam is a mistake. */
-  const plan = await bloggerPlan(body.prepare === true ? { ...body, prepare: true, publish: false } : body);
+  if (body.prepare !== true && (!lib.text(body.program) || !lib.text(body.batch))) throw lib.fail("scope_required", "Choose a program and batch before updating Blogger.", 400);
+  const plan = await bloggerPlan(body.prepare === true ? { ...body, prepare: true, publish: false } : { ...body, safePhase3: true });
   const { tab, wb, settings } = plan;
+  if (body.prepare !== true) {
+    if (!body.approved || typeof body.approved !== "object" || Array.isArray(body.approved)) {
+      throw lib.fail("preview_required", "Preview the selected program and batch before updating.", 400);
+    }
+    for (const item of plan.items) {
+      if (item.action !== "skip" && body.approved[String(item.row)] !== phase3Fingerprint(item)) {
+        item.action = "skip";
+        item.notes.push("page or data changed since preview; preview again before updating");
+      }
+    }
+    plan.counts = { create: 0, update: 0, delete: 0, skip: 0 };
+    for (const item of plan.items) plan.counts[item.action]++;
+  }
   const todo = plan.items.filter(i => i.action !== "skip");
   const batch = todo.slice(0, RUN_LIMIT(body.limit, BLOG_RUN));
   const remaining = todo.length - batch.length;
+  const historyId = await beginRunHistory(body.prepare === true ? "draft page chunk" : "Blogger update chunk", body, {
+    counts: plan.counts, selected: batch.length, remaining,
+    skipped: plan.items.filter(i => i.action === "skip").map(i => ({ row: i.row, name: i.student && (i.student.fullName || i.student.displayName) || "", reason: (i.notes || []).join("; ") }))
+  }, user);
   const state = { qr: null, posters: new Map(), shared: new Set() };
-  for (const item of plan.items) {
-    const id = item.picture && item.picture.facts && item.picture.facts.posterFileId;
-    if (id) state.posters.set(id, item.picture.facts);
-  }
   const next = { pages: 0, updates: 0 };
   const results = [];
   const summary = { created: 0, updated: 0, unchanged: 0, deleted: 0, errors: 0 };
@@ -3530,6 +3725,10 @@ async function bloggerRun(body, user) {
     try {
       /* the picture is checked again, and opened to anyone with the link */
       const photo = item.action === "delete" ? null : await pagePicture(row, state);
+      if (body.prepare !== true && item.action === "update" && (!photo || photo.from !== "poster" || photo.note)) {
+        result.pictureFrom = "";
+        throw new Error("Poster cannot be verified or shared for the page; no update was made. " + ((photo && photo.note) || ""));
+      }
       /* Which picture the page ends up with is the question this phase is
          really asked, so it is answered per student and kept: "poster" is the
          poster itself, "2x2" is the stand-in that says the poster is missing. */
@@ -3656,18 +3855,32 @@ async function bloggerRun(body, user) {
         const goLive = item.publish === true && !/^LIVE$/i.test(String(page.status || ""));
         const stillWaiting = /FOR UPDATE/i.test(String(nextContent.content || ""));
         if ((nextContent.changed || title !== lib.text(page.title) || goLive) && !(goLive && stillWaiting)) {
-          await savePageBackup(page, user.email, "blogger_run");   /* so this update can be put back */
+          const current = await getPage(item.pageId);
+          if (current.title !== page.title || current.content !== page.content || current.status !== page.status) {
+            throw new Error("Blogger page changed after the preview; preview again before updating");
+          }
+          await savePageBackup(page, user.email, "blogger_run");
+          /* The marker survives a timeout or a failed workbook write. Never
+             retry an uncertain Blogger PUT automatically. */
+          await writeCells({ raw: intakeCells(tab.columns, row.row, { pageStatus: "REVIEW - Blogger update in progress" }), typed: [] });
           const payload = { title, content: nextContent.content };
           if (goLive) payload.status = "LIVE";
           await putPage(item.pageId, payload);
+          if (body.prepare !== true) {
+            const verified = await getPage(item.pageId);
+            const actual = lib.readPageFields(verified.content);
+            const expected = lib.readPageFields(nextContent.content);
+            const fields = ["name", "membershipNo", "finalGrade", "password", "since", "validUntil", "dateOfMembership"];
+            if ((goLive && !/^LIVE$/i.test(String(verified.status || ""))) || intake.driveFileId(actual.photo) !== intake.driveFileId(row.posterUrl) || fields.some(key => actual[key] !== expected[key])) {
+              throw new Error("Blogger was written but the poster or required fields could not be verified on read-back; review the page before retrying");
+            }
+          }
           if (goLive) {
             result.published = true;
             result.status = "PUBLISHED";
-            summary.published = (summary.published || 0) + 1;
             result.notes.push("the page is live");
           } else {
             result.status = "UPDATED";
-            summary.updated++;
           }
         } else if (goLive && stillWaiting) {
           result.status = "NO CHANGE";
@@ -3678,7 +3891,7 @@ async function bloggerRun(body, user) {
           summary.unchanged++;
         }
         const url = lib.text(page.url) || item.url;
-        const status = pageStatusLabel(page.status);
+        const status = goLive && result.status === "PUBLISHED" ? "Published" : pageStatusLabel(page.status);
         result.url = url;
         result.title = title;
         cells.titleName = title;
@@ -3712,6 +3925,7 @@ async function bloggerRun(body, user) {
         const known = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(u.program) === lib.normProgram(row.program));
         const picture = photo.url;
         const values = { pageId: item.pageId, pageStatus: status, status: result.status, updatedAt: nowText(), finalGrade: lib.formatGrade(row.grade) };
+        if (item.password) values.password = item.password;
         /* the picture of the list is the picture of the page; a list without a picture leaves the column alone */
         if (full || picture) values.photo = picture;
         if (known) raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, known.row, values));
@@ -3749,6 +3963,8 @@ async function bloggerRun(body, user) {
       }
       raw.push(...intakeCells(tab.columns, row.row, cells));
       if (raw.length) await writeCells({ raw, typed: [] });
+      if (item.action === "update" && result.status === "UPDATED") summary.updated++;
+      if (item.action === "update" && result.status === "PUBLISHED") summary.published = (summary.published || 0) + 1;
     } catch (e) {
       if (e && e.fatal) throw e;
       result.status = "ERROR: " + shortSaid(e);
@@ -3768,9 +3984,27 @@ async function bloggerRun(body, user) {
      not only by the save that wrote the link. Without this, a poster pasted
      into the list before the page was written left a line waiting for a
      poster that was already on the page. */
-  const reached = results.filter(r => r.action !== "delete" && r.pictureFrom === "poster");
-  const settledByPage = await settleBlanks(reached, user);
+  const reached = results.filter(r => r.action !== "delete" && r.pictureFrom === "poster" && !r.error);
+  const alreadyOnPage = [];
+  if (body.prepare !== true) {
+    for (const i of plan.items.filter(x => x.action === "skip" && x.pictureFrom === "poster" && x.notes.includes("already up to date; no Blogger write needed"))) {
+      try {
+        const photo = await pagePicture(i.student, state);
+        const current = await getPage(i.pageId);
+        if (photo.from === "poster" && !photo.note && intake.driveFileId(lib.readPageFields(current.content).photo) === intake.driveFileId(i.student.posterUrl)) {
+          alreadyOnPage.push(studentBase(i.student));
+        }
+      } catch (_) { /* Leave the wait open when it cannot be verified. */ }
+    }
+  }
+  const settledByPage = await settleBlanks(reached.concat(alreadyOnPage), user);
   const notUpdated = results.filter(r => r.action !== "delete" && r.pictureFrom !== "poster");
+  if (body.prepare !== true) {
+    for (const i of plan.items.filter(x => x.posterMissing)) notUpdated.push({
+      ...studentBase(i.student), result: i.result, grade: i.student.grade, gradeScale: i.student.gradeScale,
+      pageId: i.pageId, posterMissing: true, status: "SKIPPED", lookedFor: lib.missingKeys(i.student)
+    });
+  }
   for (const r of notUpdated) r.posterMissing = true;
   const blanks = await recordBlanks(notUpdated.map(r => ({
     row: r.row,
@@ -3784,18 +4018,20 @@ async function bloggerRun(body, user) {
     gradeScale: r.gradeScale,
     pageId: r.pageId,
     hasPage: Boolean(r.pageId),
+    whatIsWritten: r.status === "SKIPPED" ? "not updated; check the existing page" : "",
     posterUrl: "",
     sourceEmail: r.email,
     lookedFor: r.lookedFor,
     note: /^ERROR/i.test(String(r.status))
       ? "the run could not touch this page, so no poster was written"
-      : "updated, but the picture on the page is the 2x2: no poster was found"
+      : (r.status === "SKIPPED" ? "not updated: no accessible poster found in the provided Google Drive link" : "updated, but the picture on the page is the 2x2: no poster was found")
   })), "", user);
   if (batch.length) {
     await appendLog(user, "BLOGGER",
       `${summary.created} created, ${summary.updated} updated, ${summary.unchanged} unchanged, ${summary.deleted} deleted, ${summary.errors} error(s)` +
       (blanks.added ? `; ${blanks.added} passer(s) written on ${intake.BLANK_TAB} without a poster` : ""));
   }
+  await finishRunHistory(historyId, { ...summary, processed: batch.length, remaining, skipped: plan.counts.skip });
   return {
     dryRun: false, counts: plan.counts, summary, processed: batch.length, remaining, done: remaining === 0,
     results, skipped: plan.items.filter(i => i.action === "skip").map(bloggerItem),
@@ -3907,10 +4143,6 @@ async function bloggerMakePages(body, user) {
   const batch = todo.slice(0, RUN_LIMIT(body.limit, NEW_PAGE_RUN));
   const remaining = todo.length - batch.length;
   const state = { qr: null, posters: new Map(), shared: new Set() };
-  for (const item of plan.items) {
-    const id = item.picture && item.picture.facts && item.picture.facts.posterFileId;
-    if (id) state.posters.set(id, item.picture.facts);
-  }
   const next = { pages: 0, updates: 0 };
   const results = [];
   const summary = { created: 0, published: 0, qr: 0, errors: 0 };
@@ -4129,20 +4361,19 @@ async function growGrid(title, row) {
 }
 
 async function bloggerPreview(body) {
-  const plan = await bloggerPlan(body);
-  /* Who of this batch has no poster is a warning the staff asked for: it is
-     said in one place, before anything is written, and it never stops the run
-     — a passer without a poster still gets a page with the 2x2 picture. */
+  if (body.prepare !== true && (!lib.text(body.program) || !lib.text(body.batch))) throw lib.fail("scope_required", "Choose a program and batch before previewing Blogger.", 400);
+  const plan = await bloggerPlan(body.prepare === true ? body : { ...body, safePhase3: true });
+  /* Missing or unreadable posters are skipped and shown before any write. */
   const missing = plan.items
-    .filter(i => i.action !== "skip" && !lib.text(i.student && i.student.posterUrl))
+    .filter(i => (i.action !== "skip" || i.posterMissing) && !lib.text(i.student && i.student.posterUrl))
     .map(i => ({
       row: i.row, fullName: i.fullName, email: i.email, program: i.program,
-      reason: "no poster link in the tab: use “Find the posters in Drive”, or the 2x2 picture is used"
+      reason: body.prepare === true ? "no poster link in the tab" : "no poster found in the provided Google Drive link; not updated"
     }));
   const unreadable = plan.items
-    .filter(i => i.action !== "skip" && lib.text(i.student && i.student.posterUrl) && i.pictureFrom !== "poster")
+    .filter(i => (i.action !== "skip" || i.posterMissing) && lib.text(i.student && i.student.posterUrl) && i.pictureFrom !== "poster")
     .map(i => ({ row: i.row, fullName: i.fullName, posterUrl: i.student.posterUrl,
-      reason: "the poster link cannot be opened, so the 2x2 picture is used" }));
+      reason: body.prepare === true ? "poster link cannot be opened" : "the poster link cannot be opened; not updated" }));
   /* What would be written on each page, before it is written: the number,
      the grade, the password and the picture, with the dates of the batch. A
      preview is read before 300 pages are touched, and a count of "27 to
@@ -4164,7 +4395,8 @@ async function bloggerPreview(body) {
      run and not after it. The link is the same one the page gets, asked for a
      thumbnail size: nothing new is written, and nothing has to be opened. */
   const pictures = new Map(plan.items.map(item => [item.row, smallPicture(item.picture && item.picture.url)]));
-  const items = plan.items.map(item => ({ ...bloggerItem(item), pictureUrl: pictures.get(item.row) || "", pictureKind: item.pictureFrom || "" }));
+  const items = plan.items.map(item => ({ ...bloggerItem(item), pictureUrl: pictures.get(item.row) || "", pictureKind: item.pictureFrom || "",
+    previewFingerprint: body.prepare !== true && item.action === "update" ? phase3Fingerprint(item) : "" }));
   return {
     dryRun: true, counts: plan.counts, items,
     missingPosters: missing, unreadablePosters: unreadable,
@@ -4992,6 +5224,13 @@ async function resultsLinkSave(body, user) {
     program: lib.text(body.program) || wanted.program,
     batch: lib.text(body.batch) || wanted.batch
   };
+  if (!lib.text(body.program) || !lib.text(body.batch)) {
+    throw lib.fail("scope_required", "Choose the program and batch before saving linked results.", 400);
+  }
+  const mismatch = source.rows.some(r =>
+    (lib.text(r.program) && lib.normProgram(r.program) !== lib.normProgram(body.program)) ||
+    (lib.text(r.batch) && !lib.sameBatch(r.batch, body.batch)));
+  if (mismatch) throw lib.fail("result_scope_mismatch", "The result link contains a different program or batch from the selection; nothing was saved.", 400);
   /* A result is written onto a student who is already in the tab, and the tab
      of a batch whose list was never saved holds nobody. The link carries the
      names too, so the list is saved from the same link first — once, and only
@@ -5244,6 +5483,19 @@ async function resultsView(body) {
   };
 }
 
+/* Legacy tools that write Blogger pages must serialize with the batch update.
+   External writers do not participate; this lease is not a Blogger-side CAS. */
+const PAGE_WRITE_ACTIONS = new Set(["update_details", "set_password", "update_dates", "apply_photos", "blogger_make_pages", "page_restore"]);
+async function runPageWriter(run, body, user) {
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail("blogger_lock_unavailable", "Shared Blogger write lock unavailable; nothing was changed.", 503);
+  let held;
+  try { held = await lease.acquire("blogger_page_writes", 600000); }
+  catch (_) { throw lib.fail("blogger_lock_unavailable", "The Blogger write lock is unavailable; nothing was changed.", 503); }
+  if (!held.ok) throw lib.fail("blogger_write_in_progress", "Another Blogger write is in progress. Wait and preview again.", 409);
+  try { return await run(body, user); }
+  finally { try { await held.release(); } catch (_) { /* lease expires */ } }
+}
+
 const ACTIONS = {
   update_details: updateDetails,
   inspect_row: inspectRow,
@@ -5350,7 +5602,9 @@ module.exports = async (req, res) => {
   if (!run) return json(res, 400, { error: "Unknown action.", code: "unknown_action" });
 
   try {
-    const result = await run(body, check.user);
+    const result = PAGE_WRITE_ACTIONS.has(action)
+      ? await runPageWriter(run, body, check.user)
+      : await run(body, check.user);
     cache = { data: null, at: 0 }; // the workbook changed: the next GET reads it again
     const s = result.summary;
     const meta = s && typeof s === "object"

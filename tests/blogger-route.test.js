@@ -287,9 +287,10 @@ function blogger(req, entry, url, pathname) {
     deleted.push(rest[2]);
     return { body: {} };
   }
-  assert.deepEqual(Object.keys(entry.json).sort(), ["content", "title"], "Blogger is only sent the title and the content");
+  assert.deepEqual(Object.keys(entry.json).sort(), entry.json.status ? ["content", "status", "title"] : ["content", "title"], "Blogger is sent the title, content and optional publish status");
   page.title = entry.json.title;
   page.content = entry.json.content;
+  if (entry.json.status) page.status = entry.json.status;
   puts.push(rest[2]);
   return { body: clone(page) };
 }
@@ -1711,6 +1712,15 @@ const withTab = async (env, list) => {
   return m;
 };
 
+/* Run Phase 3 exactly as the dashboard does: scope, preview, then confirm. */
+async function safePhase3Run(m, extra = {}) {
+  const scope = { program: "NCB", batch: "153", ...extra };
+  const preview = await post(m, { action: "blogger_preview", ...scope });
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  const approved = Object.fromEntries(preview.json.items.filter(x => x.previewFingerprint).map(x => [x.row, x.previewFingerprint]));
+  return post(m, { action: "blogger_run", ...scope, approved, confirm: true });
+}
+
 test("phase 1: the title and the QR picture of every student are made and written to the tab", async () => {
   const empty = await signedIn();
   const none = await post(empty, { action: "batch_generate" });
@@ -1928,8 +1938,9 @@ test("phase 3: a page with no certificate number is made as a draft, and the car
   const row = wb[TAB][1];
   const numberCol = 27;
   wb[TAB][1][numberCol] = "26CP10D00300";
-  const run = await post(m, { action: "blogger_run", confirm: true });
+  const run = await safePhase3Run(m);
   assert.equal(run.status, 200);
+  assert.equal(run.json.summary.updated, 0, "no poster means the page waits");
 });
 
 test("phase 1: SETTINGS names the QR folder instead of giving its id, and the folder that is configured is used", async () => {
@@ -2195,7 +2206,7 @@ test("phase 2: the program and the batch have to be chosen when the tab has more
   const ncb = await post(m, { action: "results_check", file: upload(RESULTS), program: "ncb", batch: "153" });
   assert.equal(ncb.status, 200);
   assert.equal(ncb.json.matched.length, 2);
-  const cblp = await post(m, { action: "results_check", file: upload("EMAIL,GRADE\r\nabo.khatrisse@gmail.com,91\r\n"), program: "CBLP" });
+  const cblp = await post(m, { action: "results_check", file: upload("EMAIL,GRADE\r\nabo.khatrisse@gmail.com,91\r\n"), program: "CBLP", batch: "01" });
   assert.equal(cblp.status, 200);
   assert.deepEqual(cblp.json.matched.map(r => [r.row, r.result]), [[5, "PASSED"]]);
   assert.deepEqual(cblp.json.failedByAbsence, []);
@@ -2281,7 +2292,7 @@ test("phase 2: the result e-mails are previewed, sent once, and only to the stud
   assert.equal(cell(TAB, "AN2"), "ERROR: Gmail refused the message: Request had insufficient authentication scopes.");
 });
 
-test("phase 2: the result e-mails take their text from the EMAIL TEMPLATES tab of the workbook when there is no EMAIL TEMPLATE tab", async () => {
+test("phase 2: non-CTP result e-mails use the shared default when the shared tab is missing", async () => {
   const m = await withTab();
   sheet["EMAIL TEMPLATES"] = [
     ["PROGRAM", "RESULT", "SUBJECT", "BODY"],
@@ -2305,9 +2316,11 @@ test("phase 2: the result e-mails take their text from the EMAIL TEMPLATES tab o
   assert.equal(preview.json.held, 1, "the failure waits for a human");
   assert.equal(preview.json.passed, 1);
   assert.equal(preview.json.failed, 2, "the failure in the file and the one marked by absence");
-  assert.equal(preview.json.students[2].reason, "the e-mail is missing: Grade, Exam Date");
-  assert.equal(preview.json.students[0].body, "Dear Mabelle Princess Castro,\nYou passed with 88.00% on November 29, 2026.\nhttp://tinyurl.com/ywyxp6wm\nncbi.membership@acti.ph");
-  assert.equal(preview.json.students[1].body, "Dear Khatrisse Joy U. Abo,\nYour grade is 70.00% on November 29, 2026.");
+  assert.match(preview.json.students[2].reason, /Grade/);
+  assert.match(preview.json.students[2].reason, /Exam Date/);
+  assert.equal(preview.json.students[0].templateSource, "code default (shared; tab missing)");
+  assert.doesNotMatch(preview.json.students[0].body, /You passed with 88/);
+  assert.doesNotMatch(preview.json.students[1].body, /Your grade is 70/);
 
   /* once the staff have their own EMAIL TEMPLATE tab, that one is used */
   const setup = await post(m, { action: "email_setup" });
@@ -2321,260 +2334,62 @@ test("phase 2: the result e-mails take their text from the EMAIL TEMPLATES tab o
   assert.equal(second.json.students[0].body, "Dear Mabelle Princess, your grade is 88.00%.");
 });
 
-test("phase 3: the preview says what would be done, and the run makes the pages, updates the one that is there and deletes the failed one", async () => {
+test("phase 3: only complete passers in scope are updated; failed pages are kept", async () => {
   const m = await withTab(undefined, PHASE3);
-  const made = await post(m, { action: "batch_generate" });
-  assert.equal(made.json.processed, 4);
-  await post(m, { action: "batch_posters", rows: [{ row: 3, posterUrl: "https://i.imgur.com/poster.png" }] });
-  const saved = await post(m, {
-    action: "results_save", mode: "all",
-    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
-  });
-  assert.equal(saved.json.saved, 4);
-  /* The failed student already has a page, and the page of Donan has another address */
-  sheet[TAB][3][19] = "9999999999999999999";
-  sheet["FOR BLOGGER"].push(["NO BODY, NCB", "NO BODY", "Published", "9999999999999999999", "https://www.acti-passers.com/p/no-body-ncb.html", "nobody@gmail.com", "NCB", ""]);
-  sheet["BLOG UPDATES"].push(["nobody@gmail.com", "NCB", "NO BODY", "BODY", "", "", "", "", "9999999999999999999", "Published", "UPDATED", ""]);
-  blogPages.get("2222222222222222222").url = "https://www.acti-passers.com/p/old-address.html";
-  const qrIds = (await get(m, "?view=intake")).json.rows.map(r => r.qrFileId);
-
-  const kept = await post(m, { action: "blogger_preview" });
-  assert.equal(kept.status, 200);
-  assert.equal(kept.json.dryRun, true);
-  assert.deepEqual(kept.json.counts, { create: 2, update: 1, delete: 0, skip: 1 });
-  assert.deepEqual(kept.json.items.map(i => [i.email, i.action, i.pageId, i.status]), [
-    ["castro.mpe@gmail.com", "create", "", "Draft"],
-    ["abo.khatrisse@gmail.com", "create", "", "Draft"],
-    ["nobody@gmail.com", "skip", "9999999999999999999", ""],
-    ["donanrosemay@gmail.com", "update", "2222222222222222222", "Draft"]
-  ]);
-  assert.deepEqual(kept.json.items[0].notes, ["no poster", 'the dates of the BLOG DATES row "NCB BATCH" are used']);
-  assert.equal(kept.json.items[0].url, "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
-  assert.equal(kept.json.items[0].programName, "National Certified Bookkeeper");
-  assert.deepEqual(kept.json.items[1].notes, ["the poster link is not a Google Drive link", 'the dates of the BLOG DATES row "NCB BATCH" are used']);
-  assert.deepEqual(kept.json.items[2].notes, ["no poster", "no 2x2 picture", 'the dates of the BLOG DATES row "NCB BATCH" are used', "failed; the page is kept (delete is off)"]);
-  assert.equal(kept.json.items[3].foundFrom, "FOR BLOGGER (e-mail)");
-  assert.deepEqual(kept.json.items[3].fields, ["picture", "final grade", "name", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
-  assert.deepEqual(kept.json.items[3].notes, ["no poster", 'the dates of the BLOG DATES row "NCB BATCH" are used']);
-  assert.equal(puts.length, 0, "a preview writes nothing");
-
-  const unconfirmed = await post(m, { action: "blogger_run", deleteFailed: true });
-  assert.equal(unconfirmed.status, 400);
-  assert.equal(unconfirmed.json.code, "confirm_required");
-
-  const res = await post(m, { action: "blogger_run", deleteFailed: true, confirm: true });
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.json.counts, { create: 2, update: 1, delete: 1, skip: 0 });
-  assert.deepEqual(res.json.summary, { created: 2, updated: 1, unchanged: 0, deleted: 1, errors: 0 });
-  assert.equal(res.json.done, true);
-  assert.deepEqual(res.json.results.map(r => [r.email, r.status, r.pageId]), [
-    ["castro.mpe@gmail.com", "CREATED", "7000000000000000001"],
-    ["abo.khatrisse@gmail.com", "CREATED", "7000000000000000002"],
-    ["nobody@gmail.com", "DELETED", "9999999999999999999"],
-    ["donanrosemay@gmail.com", "UPDATED", "2222222222222222222"]
-  ]);
-  assert.equal(lastLog()[2], "BLOGGER");
-
-  /* the two new pages */
-  const castro = pageFields("7000000000000000001");
-  assert.equal(castro.photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w1200");
-  assert.equal(castro.name, "MABELLE PRINCESS CASTRO");
-  assert.equal(castro.program, "National Certified Bookkeeper");
-  /* A page made before the result waits for the number. The password is the
-     membership password of SETTINGS until the number gives a derived one. */
-  assert.equal(castro.membershipNo, "FOR UPDATE");
-  assert.equal(castro.finalGrade, "88.00%");
-  assert.equal(castro.password, "123123");
-  assert.equal(castro.since, "December 15, 2026");
-  assert.equal(castro.validUntil, "December 15, 2028");
-  assert.equal(castro.dateOfMembership, "December 15, 2026");
-  assert.equal(castro.logo, "https://i.imgur.com/kcPdz7E.png", "the logo of the template is kept");
-  assert.equal(blogPages.get("7000000000000000001").status, "DRAFT");
-  assert.equal(blogPages.get("7000000000000000002").title, "KHATRISSE JOY U. ABO, NCB");
-  assert.equal(cell(TAB, "S2"), "MABELLE PRINCESS CASTRO, NCB");
-  assert.equal(cell(TAB, "T2"), "7000000000000000001");
-  assert.equal(cell(TAB, "U2"), "Draft");
-  assert.equal(cell(TAB, "V2"), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
-  assert.equal(cell(TAB, "AE2"), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
-  assert.equal(uploads.length, 5, "the address of the new page is the one the QR was made for; only the page with another address got a new QR");
-  assert.deepEqual(sheet["FOR BLOGGER"][sheet["FOR BLOGGER"].length - 2], [
-    "MABELLE PRINCESS CASTRO, NCB", "MABELLE PRINCESS CASTRO", "Draft", "7000000000000000001",
-    "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html", "castro.mpe@gmail.com", "NCB", "PASSED"
-  ]);
-  const added = sheet["BLOG UPDATES"].find(r => r[0] === "castro.mpe@gmail.com");
-  assert.deepEqual(added.slice(0, 10), [
-    "castro.mpe@gmail.com", "NCB", "MABELLE PRINCESS CASTRO", "Castro",
-    "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w1200", "", "88.00%", "", "7000000000000000001", "Draft"
-  ]);
-  assert.equal(added[10], "NEW PAGE");
-  assert.match(added[11], ADDED_AT);
-
-  /* the page that was already there */
-  const donan = pageFields("2222222222222222222");
-  assert.equal(donan.finalGrade, "85.00%");
-  assert.equal(donan.since, "December 15, 2026");
-  assert.equal(donan.validUntil, "December 15, 2028");
-  assert.equal(donan.photo, "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w1200", "the picture of the list is the picture of the page");
-  assert.equal(donan.name, "ROSE MAY DONAN");
-  assert.equal(donan.membershipNo, "pending");
-  assert.equal(cell(TAB, "T5"), "2222222222222222222");
-  assert.equal(cell(TAB, "U5"), "Draft");
-  assert.equal(cell(TAB, "V5"), "https://www.acti-passers.com/p/old-address.html");
-  assert.equal(cell(TAB, "AE5"), "https://www.acti-passers.com/p/old-address.html");
-  assert.equal(uploads.length, 5, "the QR picture was made again for the address of the page");
-  assert.equal(uploads[4].name, "DONAN.png");
-  assert.equal(uploads[4].id, qrIds[0], "the picture of the old address was written over: same file");
-  assert.equal(uploads[4].over, true);
-  assert.equal(uploads[4].description, "https://www.acti-passers.com/p/old-address.html");
-  assert.equal(readQr(driveFiles.find(f => f.id === qrIds[0]).png), "https://www.acti-passers.com/p/old-address.html");
-  assert.deepEqual(trashed, [qrIds[1]], "only the QR picture of the deleted page went to the trash");
-  assert.equal(sheet["FOR BLOGGER"][7][4], "https://www.acti-passers.com/p/old-address.html");
-  assert.equal(sheet["FOR BLOGGER"][7][2], "Draft");
-  const donanRow = sheet["BLOG UPDATES"].find(r => r[0] === "donanrosemay@gmail.com");
-  assert.deepEqual(donanRow.slice(0, 5), ["donanrosemay@gmail.com", "NCB", "ROSE MAY DONAN", "Donan", "https://lh3.googleusercontent.com/d/1MZIc2omsv1YtG6635u2zYrtl0NCHzOqe=w1200"]);
-  assert.equal(donanRow[6], "85.00%");
-  assert.equal(donanRow[8], "2222222222222222222");
-  assert.equal(donanRow[10], "UPDATED");
-
-  /* the failed student */
-  assert.equal(blogPages.has("9999999999999999999"), false);
-  assert.equal(cell(TAB, "U4"), "Deleted");
-  assert.equal(cell(TAB, "T4"), "");
-  assert.equal(cell(TAB, "V4"), "");
-  assert.equal(cell(TAB, "AB4"), "");
-  assert.equal(cell(TAB, "AC4"), "");
-  assert.equal(cell(TAB, "AE4"), "");
-  assert.equal(cell(TAB, "AD4"), "DELETED");
-  assert.equal(trashed[0], qrIds[1], "the QR picture of the deleted page went to the trash");
-  assert.equal(sheet["FOR BLOGGER"].find(r => r[5] === "nobody@gmail.com")[2], "Deleted");
-  const gone = sheet["BLOG UPDATES"].find(r => r[0] === "nobody@gmail.com");
-  assert.equal(gone[9], "Deleted");
-  assert.equal(gone[10], "DELETED");
-
-  /* A second run: every page is written once more, for the title the run
-     works out now. The page of DONAN was made by hand as "ROSE MAY G. DONAN,
-     NCB"; the list says "Rose May Donan", and the run used to copy the stale
-     TITLE NAME cell and leave the page as it was. The title is worked out
-     from the name every time, so the second run is the one that heals it —
-     the address of the page is not touched (a QR is printed with it). */
-  assert.equal(cell(TAB, "S5"), "ROSE MAY G. DONAN, NCB", "the cell of the tab was stale before the run");
-  const again = await post(m, { action: "blogger_run", deleteFailed: true, confirm: true });
-  assert.equal(again.status, 200);
-  assert.deepEqual(again.json.summary, { created: 0, updated: 1, unchanged: 2, deleted: 0, errors: 0 });
-  assert.deepEqual(again.json.results.map(r => [r.email, r.status]), [
-    ["castro.mpe@gmail.com", "NO CHANGE"], ["abo.khatrisse@gmail.com", "NO CHANGE"], ["donanrosemay@gmail.com", "UPDATED"]
-  ]);
-  assert.equal(blogPages.get("2222222222222222222").title, "ROSE MAY DONAN, NCB", "the title on the page follows the name in the list");
-  assert.equal(blogPages.get("2222222222222222222").url, "https://www.acti-passers.com/p/old-address.html", "the address is not moved: a QR points at it");
-  assert.equal(cell(TAB, "S5"), "ROSE MAY DONAN, NCB", "and the cell of the tab is healed too");
-  assert.equal(again.json.skipped.map(s => s.email).join(), "nobody@gmail.com");
-  assert.equal(uploads.length, 5);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const scope = { program: "NCB", batch: "153" };
+  const preview = await post(m, { action: "blogger_preview", ...scope, deleteFailed: true });
+  const castro = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(castro.action, "update");
+  assert.equal(preview.json.items.find(x => x.email === "abo.khatrisse@gmail.com").action, "skip");
+  assert.equal(preview.json.counts.delete, 0);
+  const failedPage = blogPages.get("9999999999999999999");
+  const run = await safePhase3Run(m, { deleteFailed: true });
+  assert.equal(run.json.summary.updated, 1);
+  assert.equal(run.json.summary.deleted, 0);
+  assert.deepEqual(blogPages.get("9999999999999999999"), failedPage);
 });
 
-test("phase 3: the poster is the picture of the page, and it is opened to anyone with the link", async () => {
+test("phase 3: poster is previewed, shared and verified on the page", async () => {
   const m = await withTab(undefined, PHASE3);
-  const links = await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }, { row: 5, posterUrl: POSTER }] });
-  assert.deepEqual(links.json.rows.map(r => [r.row, r.posterStatus]), [[2, "READY"], [5, "READY"]]);
-  await post(m, {
-    action: "results_save", mode: "all",
-    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
-  });
-  const poster = driveFiles.find(f => f.id === "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF");
-  const PICTURE = "https://lh3.googleusercontent.com/d/1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF=w1200";
-
-  const preview = await post(m, { action: "blogger_preview" });
-  assert.deepEqual(preview.json.items.map(i => [i.email, i.action, i.pictureFrom]), [
-    ["castro.mpe@gmail.com", "create", "poster"],
-    ["abo.khatrisse@gmail.com", "create", "2x2"],
-    ["nobody@gmail.com", "skip", ""],
-    ["donanrosemay@gmail.com", "update", "poster"]
-  ]);
-  assert.deepEqual(poster.permissions, [], "a preview opens nothing");
-  /* The picture the page would show is on the preview, at a size that fits a
-     row: the image on the screen names whose face the run is about to use,
-     without anybody opening Drive. */
-  assert.equal(preview.json.items.find(i => i.email === "castro.mpe@gmail.com").pictureUrl, PICTURE.replace("=w1200", "=w220"), "the row of the preview shows a small copy");
-  assert.equal(preview.json.items.find(i => i.email === "castro.mpe@gmail.com").pictureKind, "poster");
-  assert.equal(preview.json.items.find(i => i.email === "nobody@gmail.com").pictureUrl, "", "a skipped student has no picture to show");
-
-  const res = await post(m, { action: "blogger_run", confirm: true });
-  assert.equal(res.status, 200);
-  /* The answer of the run shows the picture each page ended with: "the picture
-     was not updated" is seen, not read. */
-  assert.equal(res.json.results.find(r => r.email === "castro.mpe@gmail.com").pictureUrl, PICTURE.replace("=w1200", "=w220"));
-  assert.equal(res.json.results.find(r => r.email === "abo.khatrisse@gmail.com").pictureUrl.length > 0, true, "the 2x2 is shown too, as what the page got");
-  assert.deepEqual(res.json.results.map(r => [r.email, r.status, r.pictureFrom]), [
-    ["castro.mpe@gmail.com", "CREATED", "poster"],
-    ["abo.khatrisse@gmail.com", "CREATED", "2x2"],
-    ["donanrosemay@gmail.com", "UPDATED", "poster"]
-  ]);
-  assert.deepEqual(res.json.skipped.map(r => [r.email, r.action, r.pictureFrom]), [["nobody@gmail.com", "skip", ""]]);
-  assert.equal(pageFields("7000000000000000001").photo, PICTURE, "the new page shows the poster");
-  assert.equal(pageFields("2222222222222222222").photo, PICTURE, "the page that was there shows the poster");
-  assert.equal(pageFields("7000000000000000002").photo, "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w1200", "without a poster the 2x2 picture is used");
-  assert.deepEqual(poster.permissions, [{ type: "anyone", role: "reader" }], "the poster was opened once");
-  assert.equal(sheet["BLOG UPDATES"].find(r => r[0] === "castro.mpe@gmail.com")[4], PICTURE);
-  assert.equal(sheet["BLOG UPDATES"].find(r => r[0] === "donanrosemay@gmail.com")[4], PICTURE);
-  assert.equal(sheet["BLOG UPDATES"].find(r => r[0] === "abo.khatrisse@gmail.com")[4], "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w1200");
-
-  /* a poster that cannot be opened: the 2x2 picture is used, and the tab says so */
-  poster.trashed = true;
-  const again = await post(m, { action: "blogger_run", confirm: true });
-  assert.deepEqual(again.json.results.map(r => [r.email, r.status, r.pictureFrom]), [
-    ["castro.mpe@gmail.com", "UPDATED", "2x2"],
-    ["abo.khatrisse@gmail.com", "NO CHANGE", "2x2"],
-    ["donanrosemay@gmail.com", "UPDATED", "2x2"]
-  ]);
-  assert.deepEqual(again.json.skipped.map(r => r.email), ["nobody@gmail.com"]);
-  assert.ok(again.json.results[0].notes.includes("the poster could not be opened; the 2x2 picture is used"));
-  assert.equal(pageFields("7000000000000000001").photo, "https://lh3.googleusercontent.com/d/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP=w1200");
-  assert.equal(cell(TAB, "AA2"), "CHECK LINK");
-  assert.equal(cell(TAB, "W2"), POSTER, "the link is kept, so that it can be fixed");
-
-  /* the poster is there again, but it cannot be opened to everyone */
-  poster.trashed = false;
-  modes.share = "forbidden";
-  const third = await post(m, { action: "blogger_run", confirm: true });
-  assert.deepEqual(third.json.results.slice(0, 2).map(r => [r.email, r.status, r.pictureFrom]), [
-    ["castro.mpe@gmail.com", "UPDATED", "poster"],
-    ["abo.khatrisse@gmail.com", "NO CHANGE", "2x2"]
-  ]);
-  assert.ok(third.json.results[0].notes.includes("the poster could not be opened to everyone with the link; it may not show on the page"));
-  assert.equal(pageFields("7000000000000000001").photo, PICTURE);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const poster = driveFiles.find(f => f.id === intake.driveFileId(POSTER));
+  const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  const student = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(student.pictureFrom, "poster");
+  assert.match(student.pictureUrl, /=w220$/);
+  assert.deepEqual(poster.permissions, []);
+  const run = await safePhase3Run(m);
+  const updated = run.json.results.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(updated.status, "UPDATED");
+  assert.equal(intake.driveFileId(pageFields(updated.pageId).photo), intake.driveFileId(POSTER));
   assert.deepEqual(poster.permissions, [{ type: "anyone", role: "reader" }]);
 });
 
-test("phase 3: a student without a result is skipped, a page that is gone is made again, and publish makes the page live", async () => {
+test("phase 3: no result or missing page is skipped, not recreated", async () => {
   const m = await withTab(undefined, PHASE1);
-  /* The file carries the numbers, because a page published without one would
-     print "FOR UPDATE" where a membership number belongs. */
   await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
-  sheet[TAB][1][19] = "3333333333333333333";   // a page that is no longer on the blog
-  const preview = await post(m, { action: "blogger_preview", publish: true });
-  assert.equal(preview.status, 200);
-  assert.deepEqual(preview.json.counts, { create: 2, update: 0, delete: 0, skip: 1 });
-  const [castro, abo, nobody] = preview.json.items;
-  assert.equal(castro.action, "create");
-  assert.equal(castro.status, "Published");
-  assert.ok(castro.notes.includes("the page the tab names is no longer on the blog; a new page is made"));
-  assert.equal(abo.status, "Published");
-  assert.deepEqual(nobody.notes, ["no result yet: upload the results first"]);
-
-  const res = await post(m, { action: "blogger_run", publish: true, confirm: true });
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.json.summary, { created: 2, updated: 0, unchanged: 0, deleted: 0, errors: 0 });
-  assert.equal(blogPages.get("7000000000000000001").status, "LIVE");
-  assert.equal(cell(TAB, "U2"), "Published");
-  assert.equal(uploads.length, 2, "the QR pictures were made for the pages that were created");
-  assert.deepEqual(uploads.map(u => u.name), ["CASTRO.png", "ABO.png"]);
-  assert.equal(cell(TAB, "AE2"), "https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html");
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const before = blogPages.size;
+  const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153", publish: true });
+  assert.equal(preview.json.items.find(x => x.email === "nobody@gmail.com").action, "skip");
+  const castro = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(castro.action, "skip");
+  assert.match(castro.notes.join(" "), /matching Blogger page/);
+  const run = await safePhase3Run(m, { publish: true });
+  assert.equal(run.json.summary.created, 0);
+  assert.equal(blogPages.size, before);
 });
 
 test("phase 3: a new page starts from the template page of the blog when one is configured", async () => {
   blogPages.get("9999999999999999999").content = fx.TEMPLATE.replace("Member Profile", "Member Profile of the template");
   const m = await withTab({ BLOGGER_TEMPLATE_PAGE_ID: "9999999999999999999" });
   await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\n") });
-  const res = await post(m, { action: "blogger_run", rows: [2], confirm: true });
+  const res = await post(m, { action: "blogger_run", rows: [2], prepare: true, confirm: true });
   assert.equal(res.status, 200);
   assert.equal(res.json.summary.created, 1);
   const page = blogPages.get("7000000000000000001");
@@ -2583,24 +2398,18 @@ test("phase 3: a new page starts from the template page of the blog when one is 
   assert.equal(pageFields("7000000000000000001").since, "December 15, 2026");
 });
 
-test("phase 3: a page that cannot be written is reported for that student alone", async () => {
-  const m = await withTab(undefined, PHASE1);
-  await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\n") });
-  respond = (req, entry) => {
-    if (entry.method === "POST" && /\/blogger\/v3\/blogs\/.+\/pages$/.test(decodeURIComponent(req.url.split("?")[0]))) {
-      const title = entry.json.title || "";
-      if (/ABO/.test(title)) return { status: 500, body: { error: { code: 500, message: "Backend Error" } } };
-    }
-    return googleDefault(req, entry);
-  };
-  const res = await post(m, { action: "blogger_run", confirm: true });
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.json.summary, { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 1 });
-  const [castro, abo] = res.json.results;
-  assert.equal(castro.status, "CREATED");
-  assert.equal(abo.status, "ERROR: Backend Error");
-  assert.equal(cell(TAB, "T2"), "7000000000000000001");
-  assert.equal(cell(TAB, "T3"), "", "nothing is written for a page that was not made");
+test("phase 3: a refused page write reports an error and holds it for review", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const original = respond;
+  respond = (req, entry) => entry.method === "PUT" && entry.url.includes("/blogger/")
+    ? { status: 500, body: { error: { message: "Backend Error" } } } : original(req, entry);
+  const run = await safePhase3Run(m);
+  assert.equal(run.json.summary.errors, 1);
+  assert.match(run.json.results[0].error, /Backend Error/);
+  assert.match(cell(TAB, "U2"), /^REVIEW/);
 });
 
 test("the connection check reads one thing per Google product and writes nothing", async () => {
@@ -2908,7 +2717,7 @@ test("phase 4: the same results can be saved from the link instead of an upload"
     ["26CP10D00300", "castro.mpe@gmail.com", "Mabelle Princess", "", "Castro", "PASSED"],
     ["26CP10D00301", "abo.khatrisse@gmail.com", "Khatrisse Joy", "U.", "Abo", "PASSED"]];
   const res = await post(m, {
-    action: "results_link_save", mode: "passers",
+    action: "results_link_save", mode: "passers", program: "NCB", batch: "153",
     link: "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit"
   });
   assert.equal(res.status, 200);
@@ -3150,7 +2959,8 @@ test("phase 3: the result fills a prepared page in and does not publish it", asy
     file: upload(RESULTS_WITH_NUMBERS) });
   assert.equal(saved.status, 200);
 
-  const filled = await post(m, { action: "blogger_run", confirm: true });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const filled = await safePhase3Run(m);
   assert.equal(filled.status, 200);
   const one = filled.json.results.find(r => r.email === "castro.mpe@gmail.com");
   assert.equal(one.action, "update");
@@ -3224,7 +3034,7 @@ test("phase 3: a call whose answer never came says Review, and is not tried agai
   const again = await post(m, { action: "blogger_preview", prepare: true });
   const left = again.json.items.find(i => i.email === "abo.khatrisse@gmail.com");
   assert.equal(left.action, "skip");
-  assert.match(left.notes.join(" "), /look at the blog/);
+  assert.match(left.notes.join(" "), /look at the blog|already exists on Blogger/);
 });
 
 test("phase 3: a refused page is an answer, not a mystery — it is tried again", async () => {
@@ -3248,21 +3058,18 @@ test("phase 3: a refused page is an answer, not a mystery — it is tried again"
   assert.equal(second.json.summary.created, 1, "the refused page is made on the next run");
 });
 
-test("phase 3: a page with no certificate number is not published, and the row says why", async () => {
+test("phase 3: no certificate number blocks both update and publication", async () => {
   const m = await withTab(undefined, PHASE1);
-  /* The results arrive without the numbers: the page is made, and it says
-     FOR UPDATE where the number belongs. Publishing that page would print the
-     waiting on a certificate that is handed to a passer. */
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
   await post(m, { action: "results_save", file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\n") });
-  const ran = await post(m, { action: "blogger_run", publish: true, confirm: true });
-  assert.equal(ran.status, 200);
-  const castro = ran.json.results.find(r => r.email === "castro.mpe@gmail.com");
-  assert.equal(castro.status, "CREATED");
-  assert.ok(castro.notes.some(n => /not published: the page waits for its certificate number/.test(n)), castro.notes.join(" | "));
-  assert.equal(blogPages.get(castro.pageId).status, "DRAFT");
-  assert.equal(cell(TAB, "U2"), "Draft", "the tab says Draft, not Published");
-  /* The QR is not pointed at the address of a page that is not live. */
-  assert.equal(cell(TAB, "AE2"), castro.url);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153", publish: true });
+  const row = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(row.action, "skip");
+  assert.match(row.notes.join(" "), /certificate number/);
+  const run = await safePhase3Run(m, { publish: true });
+  assert.equal(run.json.summary.updated, 0);
+  assert.equal(blogPages.get(cell(TAB, "T2")).status, "DRAFT");
 });
 
 /* ---------- the posters of a batch, found in Drive ---------- */
@@ -3339,16 +3146,18 @@ test("step 3: a passer with no file is in the warning, and the others are saved"
   assert.equal(twice.json.saved, 0);
 });
 
-test("step 3: the preview says who has no poster, and the run still goes on", async () => {
+test("step 3: missing posters are named and skipped without a 2x2 update", async () => {
   const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
   await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
-  const preview = await post(m, { action: "blogger_preview" });
-  assert.equal(preview.status, 200);
+  const before = clone([...blogPages.values()]);
+  const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
   assert.deepEqual(preview.json.missingPosters.map(x => x.fullName).sort(), ["KHATRISSE JOY U. ABO", "MABELLE PRINCESS CASTRO"]);
-  assert.match(preview.json.missingPosters[0].reason, /Find the posters in Drive/);
-  /* The warning does not stop the run: the pages are still made. */
-  const ran = await post(m, { action: "blogger_run", confirm: true });
-  assert.equal(ran.json.summary.created, 2);
+  assert.match(preview.json.missingPosters[0].reason, /not updated/);
+  const run = await safePhase3Run(m);
+  assert.equal(run.json.summary.updated, 0);
+  assert.equal(run.json.blanks.count, 2);
+  assert.deepEqual([...blogPages.values()], before);
 });
 
 test("step 3: a folder link that is a file link says so and writes nothing", async () => {
@@ -3425,7 +3234,7 @@ test("step 3: saving a poster does not write the page — the Blogger run does, 
   assert.deepEqual(saved.json.pageNeedsUpdate.map(x => x.fullName), ["MABELLE PRINCESS CASTRO"]);
 
   /* The run the staff presses next puts it there. */
-  const ran = await post(m, { action: "blogger_run", confirm: true });
+  const ran = await safePhase3Run(m);
   assert.equal(ran.status, 200);
   assert.equal(pageFields(pageId).photo, "https://lh3.googleusercontent.com/d/1CastroPoster00000000000=w1200");
 });
@@ -3905,12 +3714,14 @@ test("step 3: the scan says which names it looked for, so a poster can be named 
 
 test("step 3: the preview says what would be written on each page, not only how many", async () => {
   const m = await withTab();
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
   /* A result with a certificate number and a grade: both travel to the page. */
   await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
   const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153", confirm: true });
   assert.equal(preview.status, 200, JSON.stringify(preview.json));
   assert.ok(Array.isArray(preview.json.fields), "the values are in the answer");
-  assert.ok(preview.json.fields.length >= 2, "every page of the batch that would be touched");
+  assert.ok(preview.json.fields.length >= 1, "every page of the batch that would be touched");
   const castro = preview.json.fields.find(f => f.row === 2);
   assert.ok(castro, "the row of the first student");
   const byLabel = {};
@@ -3922,7 +3733,7 @@ test("step 3: the preview says what would be written on each page, not only how 
   /* The password is the one the e-mail would carry, whatever the rule makes
      of this batch: the preview must show it, not a blank. */
   assert.ok(byLabel["PASSWORD"], "the password the page will keep is shown");
-  assert.equal(byLabel["PICTURE"], "the 2x2");
+  assert.equal(byLabel["PICTURE"], "the poster");
   assert.ok(byLabel["SINCE / VALID UNTIL"], "the dates of the batch are shown");
   /* A preview still writes nothing to the blog. */
   assert.equal(preview.json.dryRun, true);
@@ -3992,12 +3803,12 @@ test("step 3: the run writes on the NO POSTER tab who was updated with the 2x2 i
   const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER });
   const one = scan.json.matches.find(x => x.row === 2);
   const saved = await post(m, { action: "posters_save", picks: [{ row: 2, fileId: one.fileId, posterUrl: one.posterUrl }] });
-  assert.equal(saved.json.blanksSettled, 1, "the wait of that student is over");
+  assert.equal(saved.json.blanksSettled, 0, "saving a link does not yet update the page");
   const after = sheet["NO POSTER"].slice(1).filter(r => r && r[0]);
   const castro = after.find(r => r[0] === "castro.mpe@gmail.com");
-  assert.ok(castro[7], "FOUND AT has the day the poster was saved");
+  assert.equal(castro[7], "", "FOUND AT waits for verified page update");
   const still = after.filter(r => !r[7]).map(r => r[0]).sort();
-  assert.deepEqual(still, ["abo.khatrisse@gmail.com"], "the other passer still waits");
+  assert.deepEqual(still, ["abo.khatrisse@gmail.com", "castro.mpe@gmail.com"], "both wait until the page is updated");
 });
 
 test("step 3: the standing list can be read, with its waiting and its found", async () => {
@@ -4209,8 +4020,8 @@ test("step 3: FOUND AT goes to the line of the NO POSTER tab, not to the student
   const scan = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER, program: "NCB", batch: "153" });
   const castroHit = scan.json.matches.find(x => /castro/i.test(x.fullName));
   const saved = await post(m, { action: "posters_save", picks: [{ row: castroHit.row, fileId: castroHit.fileId, posterUrl: castroHit.posterUrl }] });
-  assert.equal(saved.json.blanksSettled, 1);
-  assert.ok(sheet["NO POSTER"][5][7], "FOUND AT is on line 6, the line of that student");
+  assert.equal(saved.json.blanksSettled, 0);
+  assert.equal(sheet["NO POSTER"][5][7], "", "FOUND AT waits for the page update");
   assert.equal(sheet["NO POSTER"][2][7], "", "the line of the other student is untouched");
   assert.deepEqual(sheet["NO POSTER"][1], [], "the blank line stays blank");
 });
@@ -4251,8 +4062,8 @@ test("step 3: a pasted link is saved on the student's row and settles that line 
      the list — not on the tab. */
   const tab = await post(m, { action: "posters_blanks" });
   const after = tab.json.rows.find(r => /castro\.mpe/i.test(r.email));
-  assert.ok(after.foundAt, "the wait of that line is over");
-  assert.equal(tab.json.waitingCount, 1, "the other student still waits");
+  assert.ok(!after.foundAt, "the wait stays open until the page is updated");
+  assert.equal(tab.json.waitingCount, 2, "both students still wait");
 
   /* The page did not change: the answer says so, and the notice on the screen
      must say it too. */
@@ -4281,14 +4092,14 @@ test("step 3: a link pasted on a line that moved settles THAT line, not the stud
 
   /* Line 6 is where the wait ended; line 3 (Abo) is untouched; the two blank
      lines are still blank. */
-  assert.ok(sheet["NO POSTER"][5][7], "FOUND AT is on line 6");
+  assert.equal(sheet["NO POSTER"][5][7], "", "the saved link does not close the wait");
   assert.equal(sheet["NO POSTER"][2][7], "", "Abo still waits");
   assert.deepEqual(sheet["NO POSTER"][3], [], "the blank line is still blank");
   assert.deepEqual(sheet["NO POSTER"][4], []);
   /* And the wait of Castro alone is over. */
   const tab = await post(m, { action: "posters_blanks" });
-  assert.equal(tab.json.waitingCount, 1);
-  assert.ok(!tab.json.rows.find(r => /castro\.mpe/i.test(r.email)).waiting);
+  assert.equal(tab.json.waitingCount, 2);
+  assert.ok(tab.json.rows.find(r => /castro\.mpe/i.test(r.email)).waiting);
 });
 
 test("step 3: a pasted link Drive cannot find, or that is not a Drive link, saves nothing", async () => {
@@ -4341,13 +4152,13 @@ test("step 3: a run that puts the poster on the page settles the No poster line"
     picks: scan.json.matches.map(x => ({ row: x.row, fileId: x.fileId, posterUrl: x.posterUrl }))
   });
   assert.equal(saved.status, 200, JSON.stringify(saved.json));
-  assert.equal(saved.json.blanksSettled, 2, "saving the link settles the line, before the page moves");
+  assert.equal(saved.json.blanksSettled, 0, "the links alone do not settle the waits");
   const midway = await post(m, { action: "posters_blanks" });
-  assert.equal(midway.json.waitingCount, 0, "the list is clean once the link is saved");
-  assert.equal(midway.json.foundCount, 2);
+  assert.equal(midway.json.waitingCount, 2, "the waits remain until the page is updated");
+  assert.equal(midway.json.foundCount, 0);
 
   /* And a run keeps it clean: the page now shows the poster. */
-  const second = await post(m, { action: "blogger_run", confirm: true });
+  const second = await safePhase3Run(m);
   assert.equal(second.status, 200, JSON.stringify(second.json));
   const after = await post(m, { action: "posters_blanks" });
   assert.equal(after.json.waitingCount, 0, "the run does not put them back on the list");
@@ -4370,7 +4181,7 @@ test("step 3: a page that gets its poster from a paste and a run is settled by t
   assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
 
   /* A second run with the poster on the page leaves the list as it was. */
-  const second = await post(m, { action: "blogger_run", confirm: true });
+  const second = await safePhase3Run(m);
   assert.equal(second.status, 200, JSON.stringify(second.json));
   const after = await post(m, { action: "posters_blanks" });
   const line = after.json.rows.find(r => /abo\.khatrisse/i.test(r.email));
@@ -4402,7 +4213,7 @@ test("step 3: a run that puts a saved poster on the page settles the old line", 
   tab[abo][col("POSTER LINK")] = "https://drive.google.com/file/d/1PosterOnThePage0000/view";
   driveFiles.push({ id: "1PosterOnThePage0000", name: "ABO.jpg", folder: POSTER_FOLDER, modifiedTime: "2026-12-11T10:00:00.000Z", permissions: [] });
 
-  const run = await post(m, { action: "blogger_run", confirm: true });
+  const run = await safePhase3Run(m);
   assert.equal(run.status, 200, JSON.stringify(run.json));
   const settledByName = (run.json.results || []).find(r => /abo\.khatrisse/i.test(r.email));
   assert.equal(settledByName.pictureFrom, "poster", "the page was written with the poster");
@@ -4452,7 +4263,7 @@ test("step 3: a pasted link is cleaned, and a file Drive will not open is a ques
   assert.equal(anyway.json.posterStatus, "CHECK LINK");
   assert.match(anyway.json.warning, /CHECK LINK/);
   const after = await post(m, { action: "posters_blanks" });
-  assert.equal(after.json.waitingCount, 1, "the line that was already settled by the clean save stays settled");
+  assert.equal(after.json.waitingCount, 2, "neither link was verified on a page yet");
 });
 
 /* ---------- the picture a phone can show sharp ---------- */
@@ -4466,11 +4277,10 @@ const asOldWidth = (pageId, width) => {
 
 test("a page written when the picture was 400 wide is written again, once, at the width of the run", async () => {
   const m = await withTab(undefined, PHASE3);
-  await post(m, {
-    action: "results_save", mode: "all",
-    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
-  });
-  const made = await post(m, { action: "blogger_run", confirm: true });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const made = await safePhase3Run(m);
   assert.equal(made.status, 200, JSON.stringify(made.json));
   const pageId = made.json.results.find(r => r.email === "castro.mpe@gmail.com").pageId;
   assert.match(pageFields(pageId).photo, /=w1200$/, "a page written now asks for the wide picture");
@@ -4484,27 +4294,373 @@ test("a page written when the picture was 400 wide is written again, once, at th
   assert.ok(castro, "the page is in the answer: " + JSON.stringify(details.json.rows.map(r => [r.row, r.email, r.pageId])));
   assert.ok(castro.changes.includes("PICTURE"), "the width is a change, even though the face is the same");
 
-  const ran = await post(m, { action: "blogger_run", confirm: true });
+  const ran = await safePhase3Run(m);
   assert.equal(ran.status, 200, JSON.stringify(ran.json));
   assert.match(pageFields(pageId).photo, /=w1200$/, "the page asks for the picture at the width a phone shows sharp");
 
   /* and the run that follows has nothing left to do about it */
-  const again = await post(m, { action: "blogger_run", confirm: true });
-  const repeat = again.json.results.find(r => r.pageId === pageId);
-  assert.equal(repeat.status, "NO CHANGE", "the width is not written again and again");
+  const again = await safePhase3Run(m);
+  const repeat = again.json.skipped.find(r => r.pageId === pageId);
+  assert.match(repeat.notes.join(" "), /already up to date/, "the width is not written again and again");
 });
 
 test("a page whose picture is already wide enough is left alone", async () => {
   const m = await withTab(undefined, PHASE3);
-  await post(m, {
-    action: "results_save", mode: "all",
-    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
-  });
-  const made = await post(m, { action: "blogger_run", confirm: true });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const made = await safePhase3Run(m);
   const pageId = made.json.results.find(r => r.email === "castro.mpe@gmail.com").pageId;
   asOldWidth(pageId, 1200);
   const details = await post(m, { action: "blogger_details" });
   const castro = details.json.rows.find(r => r.email === "castro.mpe@gmail.com");
   assert.ok(castro, "the page is in the answer");
   assert.ok(!castro.changes.includes("PICTURE"), "nothing to write: the page already asks for the wide picture");
+});
+
+test("safe phase 3: scoped poster updates, missing poster queue, title safety and repeat", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const prep = await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  assert.equal(prep.status, 200);
+  const saved = await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  assert.equal(saved.status, 200);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const scope = { program: "NCB", batch: "153" };
+  const noScope = await post(m, { action: "blogger_run", confirm: true });
+  assert.equal(noScope.status, 400);
+  const wrong = await post(m, { action: "blogger_preview", program: "CBLP", batch: "10" });
+  assert.equal(wrong.json.items.length, 0);
+  const preview = await post(m, { action: "blogger_preview", ...scope });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.json.items.find(x => x.email === "castro.mpe@gmail.com").action, "update");
+  assert.equal(preview.json.items.find(x => x.email === "abo.khatrisse@gmail.com").posterMissing, true);
+  const approved = Object.fromEntries(preview.json.items.filter(x => x.previewFingerprint).map(x => [x.row, x.previewFingerprint]));
+  const run = await post(m, { action: "blogger_run", ...scope, approved, confirm: true });
+  assert.equal(run.status, 200);
+  assert.equal(run.json.summary.updated, 1);
+  assert.equal(run.json.blanks.added, 1);
+  const pageId = run.json.results[0].pageId;
+  assert.equal(intake.driveFileId(pageFields(pageId).photo), intake.driveFileId(POSTER));
+  assert.ok(sheet["NO POSTER"].some(r => r.includes("abo.khatrisse@gmail.com")));
+  const again = await post(m, { action: "blogger_run", ...scope, approved, confirm: true });
+  assert.equal(again.json.summary.updated, 0);
+  assert.equal(again.json.processed, 0);
+  blogPages.get(pageId).title = "MABELLE PRINCESS CASTRO, CBLP";
+  const mismatch = await post(m, { action: "blogger_preview", ...scope });
+  const row = mismatch.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(row.action, "skip");
+  assert.match(row.notes.join(" "), /title does not match/);
+});
+
+test("safe phase 3: same student in two programs and stale preview never write the other page", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const headers = sheet[TAB][0];
+  const ncb = sheet[TAB][1];
+  const cblp = ncb.slice();
+  const set = (h, v) => { cblp[headers.indexOf(h)] = v; };
+  set("PROGRAM", "CBLP"); set("BATCH", "10"); set("PAGE ID", "cblp-page");
+  set("TITLE NAME", "MABELLE PRINCESS CASTRO, CBLP");
+  sheet[TAB].push(cblp);
+  const ncbId = ncb[headers.indexOf("PAGE ID")];
+  blogPages.set("cblp-page", { ...clone(blogPages.get(ncbId)), id: "cblp-page", title: "MABELLE PRINCESS CASTRO, CBLP" });
+  const cblpBefore = clone(blogPages.get("cblp-page"));
+  const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  assert.ok(preview.json.items.every(x => x.program === "NCB"));
+  const approved = Object.fromEntries(preview.json.items.filter(x => x.previewFingerprint).map(x => [x.row, x.previewFingerprint]));
+  blogPages.get(ncbId).content += "<!-- changed after preview -->";
+  const stale = await post(m, { action: "blogger_run", program: "NCB", batch: "153", approved, confirm: true });
+  assert.equal(stale.json.summary.updated, 0);
+  assert.match(stale.json.skipped.find(x => x.email === "castro.mpe@gmail.com").notes.join(" "), /changed since preview/);
+  assert.deepEqual(blogPages.get("cblp-page"), cblpBefore);
+  const refreshed = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  const current = Object.fromEntries(refreshed.json.items.filter(x => x.previewFingerprint).map(x => [x.row, x.previewFingerprint]));
+  const run = await post(m, { action: "blogger_run", program: "NCB", batch: "153", approved: current, confirm: true });
+  assert.equal(run.json.summary.updated, 1);
+  assert.deepEqual(blogPages.get("cblp-page"), cblpBefore);
+});
+
+test("safe phase 3: poster sharing failure blocks the page write", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const scope = { program: "NCB", batch: "153" };
+  const preview = await post(m, { action: "blogger_preview", ...scope });
+  const item = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  const before = clone(blogPages.get(item.pageId));
+  modes.share = "forbidden";
+  const run = await post(m, { action: "blogger_run", ...scope, approved: { [item.row]: item.previewFingerprint }, confirm: true });
+  assert.equal(run.json.summary.errors, 1);
+  assert.deepEqual(blogPages.get(item.pageId), before);
+});
+
+test("safe phase 3: a saved poster stays on No poster until the page is verified", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const scope = { program: "NCB", batch: "153" };
+  const preview = await post(m, { action: "blogger_preview", ...scope });
+  assert.equal(preview.json.counts.update, 0);
+  await post(m, { action: "blogger_run", ...scope, approved: {}, confirm: true });
+  const noPoster = await post(m, { action: "posters_blanks" });
+  const waiting = noPoster.json.rows.find(r => r.email === "castro.mpe@gmail.com" && r.waiting);
+  assert.ok(waiting);
+  const saved = await post(m, { action: "posters_link", line: waiting.line, posterUrl: POSTER });
+  assert.equal(saved.json.blanksSettled, 0);
+  const stillWaiting = await post(m, { action: "posters_blanks" });
+  assert.ok(stillWaiting.json.rows.some(r => r.email === "castro.mpe@gmail.com" && r.waiting));
+  const next = await post(m, { action: "blogger_preview", ...scope });
+  const item = next.json.items.find(r => r.email === "castro.mpe@gmail.com");
+  const run = await post(m, { action: "blogger_run", ...scope, approved: { [item.row]: item.previewFingerprint }, confirm: true });
+  assert.equal(run.json.summary.updated, 1);
+  assert.equal(run.json.blanks.settled, 1);
+});
+
+test("phase 1 checks actual Blogger titles before creating duplicate drafts", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const existing = { id: "outside-workbook", title: "MABELLE PRINCESS CASTRO, NCB", content: "", status: "DRAFT", url: "https://example.com/page" };
+  blogPages.set(existing.id, existing);
+  const preview = await post(m, { action: "blogger_preview", prepare: true, program: "NCB", batch: "153" });
+  const row = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(row.action, "skip");
+  assert.match(row.notes.join(" "), /already exists on Blogger/);
+});
+
+test("safe phase 3: an uncertain Blogger PUT remains in review and is not retried", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const scope = { program: "NCB", batch: "153" };
+  const first = await post(m, { action: "blogger_preview", ...scope });
+  const row = first.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  const defaultRespond = respond;
+  let writes = 0;
+  respond = (req, entry) => {
+    if (entry.method === "PUT" && entry.url.includes("/blogger/") && entry.url.includes("/pages/")) {
+      writes++;
+      return { status: 503, body: { error: { message: "uncertain PUT outcome" } } };
+    }
+    return defaultRespond(req, entry);
+  };
+  const run = await post(m, { action: "blogger_run", ...scope, approved: { [row.row]: row.previewFingerprint }, confirm: true });
+  assert.equal(run.json.summary.errors, 1);
+  assert.equal(run.json.summary.updated, 0);
+  assert.match(cell(TAB, "U2"), /^REVIEW/);
+  const next = await post(m, { action: "blogger_preview", ...scope });
+  const blocked = next.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(blocked.action, "skip");
+  assert.match(blocked.notes.join(" "), /previous write is uncertain/);
+  await post(m, { action: "blogger_run", ...scope, approved: {}, confirm: true });
+  assert.equal(writes, 1, "no automatic retry after an uncertain write");
+});
+
+test("safe phase 3: concurrent update runs are serialized", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true, program: "NCB", batch: "153" });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const scope = { program: "NCB", batch: "153" };
+  const preview = await post(m, { action: "blogger_preview", ...scope });
+  const row = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  const req = { action: "blogger_run", ...scope, approved: { [row.row]: row.previewFingerprint }, confirm: true };
+  const [one, two] = await Promise.all([post(m, req), post(m, req)]);
+  assert.deepEqual([one.status, two.status].sort(), [200, 409]);
+  assert.equal([one, two].find(r => r.status === 409).json.code, "blogger_write_in_progress");
+});
+
+test("result import refuses a file from another program", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const result = await post(m, { action: "results_save", program: "NCB", batch: "153", mode: "all",
+    file: upload("EMAIL,PROGRAM,BATCH,GRADE,CERT. NO.\r\ncastro.mpe@gmail.com,CBLP,10,88,CBLP-123\r\n") });
+  assert.equal(result.status, 400);
+  assert.equal(result.json.code, "result_scope_mismatch");
+  assert.equal(cell(TAB, "AF2"), "");
+});
+
+test("No poster keeps the same student and program in separate batches", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  const headers = sheet[TAB][0];
+  const duplicate = sheet[TAB][1].slice();
+  duplicate[headers.indexOf("BATCH")] = "154";
+  sheet[TAB].push(duplicate);
+  const first = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER, program: "NCB", batch: "153" });
+  const second = await post(m, { action: "posters_scan", folderId: POSTER_FOLDER, program: "NCB", batch: "154" });
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  const list = await post(m, { action: "posters_blanks" });
+  const same = list.json.rows.filter(r => r.email === "castro.mpe@gmail.com" && r.waiting);
+  assert.deepEqual(same.map(r => r.batch).sort(), ["153", "154"]);
+  const target = same.find(r => r.batch === "154");
+  const saved = await post(m, { action: "posters_link", line: target.line, posterUrl: POSTER });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(sheet[TAB][sheet[TAB].length - 1][headers.indexOf("POSTER LINK")], POSTER);
+  assert.equal(sheet[TAB][1][headers.indexOf("POSTER LINK")] || "", "");
+});
+
+test("safe phase 3: previewed password is the password written to Blogger", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const row = sheet["BLOG UPDATES"].find(r => r[0] === "castro.mpe@gmail.com");
+  const headers = sheet["BLOG UPDATES"][0];
+  row[headers.indexOf("PASSWORD")] = "SafePass321";
+  const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  const shown = preview.json.fields.find(x => x.row === 2).list.find(x => x.label === "PASSWORD");
+  assert.equal(shown.value, "SafePass321");
+  const run = await safePhase3Run(m);
+  const result = run.json.results.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(result.status, "UPDATED");
+  assert.equal(pageFields(result.pageId).password, shown.value);
+});
+
+test("safe phase 3: confirmed publication is verified and recorded as published", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const run = await safePhase3Run(m, { publish: true });
+  assert.equal(run.json.summary.published, 1);
+  const result = run.json.results.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(result.status, "PUBLISHED");
+  assert.equal(blogPages.get(result.pageId).status, "LIVE");
+  assert.equal(cell(TAB, "U2"), "Published");
+});
+
+test("safe phase 3: unexpected read-back never reports a successful update", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const scope = { program: "NCB", batch: "153" };
+  const preview = await post(m, { action: "blogger_preview", ...scope });
+  const item = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  const defaultRespond = respond;
+  respond = (req, entry) => {
+    const out = defaultRespond(req, entry);
+    if (entry.method === "PUT" && entry.url.includes("/blogger/") && entry.url.includes("/pages/")) {
+      const page = blogPages.get(item.pageId);
+      page.content = page.content.replace(/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]+/, "lh3.googleusercontent.com/d/incorrectposter0000");
+    }
+    return out;
+  };
+  const run = await post(m, { action: "blogger_run", ...scope, approved: { [item.row]: item.previewFingerprint }, confirm: true });
+  assert.equal(run.json.summary.updated, 0);
+  assert.equal(run.json.summary.errors, 1);
+  assert.match(run.json.results[0].error, /could not be verified on read-back/);
+  assert.match(cell(TAB, "U2"), /^REVIEW/);
+});
+
+test("CTP email preview selects its own workbook template and blocks a missing CTP row", async () => {
+  const m = await withTab();
+  const saved = await post(m, { action: "results_save", mode: "all", file: upload(RESULTS) });
+  assert.equal(saved.status, 200);
+  const header = sheet[TAB][0];
+  const programCol = header.indexOf("PROGRAM");
+  assert.ok(programCol >= 0);
+  sheet[TAB][1][programCol] = "CTP";
+  sheet["EMAIL TEMPLATE"] = [["RESULT", "SUBJECT", "BODY"], ["PASSED", "General", "General [Name]"], ["FAILED", "General fail", "General fail"]];
+  sheet["EMAIL TEMPLATES"] = [["PROGRAM", "RESULT", "SUBJECT", "BODY"], ["CTP", "PASSED", "CTP special", "Special [Name] https://facebook.example/ctp"]];
+  let out = await post(m, { action: "results_email_preview", program: "CTP" });
+  assert.equal(out.status, 200);
+  assert.equal(out.json.students[0].subject, "CTP special");
+  assert.equal(out.json.students[0].templateSource, "EMAIL TEMPLATES (CTP)");
+  assert.match(out.json.students[0].body, /facebook\.example\/ctp/);
+  sheet["EMAIL TEMPLATES"].pop();
+  out = await post(m, { action: "results_email_preview", program: "CTP" });
+  assert.equal(out.json.students[0].state, "blocked");
+  assert.match(out.json.students[0].reason, /no PASSED template/);
+});
+
+test("run history records the before and after email chunk and survives a fresh module load", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload(RESULTS), mode: "all" });
+  const sent = await post(m, { action: "results_email_send", program: "NCB", batch: "153", confirm: true, limit: 1 });
+  assert.equal(sent.status, 200);
+  const fresh = await signedIn();
+  const view = await get(fresh, "?view=intake");
+  const entry = view.json.history.find(x => x.kind === "result email chunk");
+  assert.equal(entry.program, "NCB");
+  assert.equal(entry.batch, "153");
+  assert.equal(entry.before.selected, 1);
+  assert.equal(entry.outcome.sent, 1);
+  assert.equal(entry.state, "finished");
+});
+
+test("an unavailable history store prevents email before any message is sent", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload(RESULTS), mode: "all" });
+  const create = m.store.create;
+  m.store.create = async (collection, ...args) => {
+    if (collection === "blogger_run_history") throw new Error("offline");
+    return create(collection, ...args);
+  };
+  const answer = await post(m, { action: "results_email_send", program: "NCB", batch: "153", confirm: true });
+  assert.equal(answer.json.code, "history_unavailable");
+  assert.equal(sentMail.length, 0);
+});
+
+test("a failed final history write leaves an unfinished record, never a false success", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", file: upload(RESULTS), mode: "all" });
+  const update = m.store.update;
+  m.store.update = async (collection, ...args) => {
+    if (collection === "blogger_run_history") throw new Error("offline");
+    return update(collection, ...args);
+  };
+  const answer = await post(m, { action: "results_email_send", program: "NCB", batch: "153", confirm: true, limit: 1 });
+  assert.equal(answer.json.code, "history_outcome_unknown");
+  assert.equal(sentMail.length, 1);
+  const entries = await m.store.list("blogger_run_history");
+  assert.match(entries[0].state, /outcome requires review/);
+  assert.equal(entries[0].outcome, undefined);
+});
+
+test("CTP preview and send replace the legacy Facebook URL with the configured link", async () => {
+  const m = await withTab();
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS) });
+  sheet[TAB][1][sheet[TAB][0].indexOf("PROGRAM")] = "CTP";
+  sheet["EMAIL PROGRAMS"] = [email.HEADERS.programs, ["CTP", "Chartered Tax Professional", "CTP Examination", "CTP", "IBPTP", "", "", "", "https://facebook.example/new-group"]];
+  sheet["EMAIL TEMPLATES"] = [["PROGRAM", "RESULT", "SUBJECT", "BODY"], ["CTP", "PASSED", "CTP [Name]", "Dear [Name], https://www.facebook.com/groups/1805878252929333/?ref=share"]];
+  const preview = await post(m, { action: "results_email_preview", program: "CTP", batch: "153" });
+  assert.equal(preview.json.students[0].state, "ready");
+  assert.match(preview.json.students[0].body, /facebook\.example\/new-group/);
+  const sent = await post(m, { action: "results_email_send", program: "CTP", batch: "153", confirm: true });
+  assert.equal(sent.status, 200);
+  assert.match(sentMail[0].body, /facebook\.example\/new-group/);
+  assert.doesNotMatch(sentMail[0].body, /1805878252929333/);
+});
+
+test("serverless page writers fail closed when there is no shared store", async () => {
+  const m = await withTab();
+  process.env.VERCEL = "1";
+  try {
+    const run = await post(m, { action: "blogger_run", prepare: true, confirm: true });
+    assert.equal(run.json.code, "blogger_lock_unavailable");
+    const old = await post(m, { action: "update_details", confirm: true });
+    assert.equal(old.json.code, "blogger_lock_unavailable");
+    const mail = await post(m, { action: "results_email_send", confirm: true });
+    assert.equal(mail.json.code, "send_lock_unavailable");
+  } finally { delete process.env.VERCEL; }
+});
+
+test("Blogger update history preserves scope, skipped reasons and outcomes after reload", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const run = await safePhase3Run(m);
+  assert.equal(run.status, 200);
+  const fresh = await signedIn();
+  const view = await get(fresh, "?view=intake");
+  const record = view.json.history.find(r => r.kind === "Blogger update chunk");
+  assert.equal(record.program, "NCB");
+  assert.equal(record.batch, "153");
+  assert.equal(record.state, "finished");
+  assert.ok(record.before.skipped.length > 0);
+  assert.ok(record.before.skipped.some(s => s.reason));
+  assert.equal(record.outcome.updated, 0);
 });
