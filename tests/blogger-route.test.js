@@ -416,7 +416,7 @@ function drive(req, entry, url, pathname) {
     if (req.method === "GET" && /\bmimeType\b/.test(String(url.searchParams.get("fields") || ""))) {
       return { body: { id: file.id, name: file.name, mimeType: mimeOf(file) } };
     }
-    return { body: { id: file.id, name: file.name, parents: [file.folder], ...(file.trashed ? { trashed: true } : {}) } };
+    return { body: { id: file.id, name: file.name, parents: [file.folder], ...(file.description ? {description:file.description} : {}), ...(file.trashed ? { trashed: true } : {}) } };
   }
   return { status: 404, body: { error: { code: 404, message: "not found" } } };
 }
@@ -6498,4 +6498,26 @@ test('lost page lease blocks a previewed update and keeps its REVIEW marker', as
     assert.equal(puts.length, beforePuts); assert.deepEqual(blogPages.get(String(item.pageId)), before);
     assert.match(sheet[TAB][1][sheet[TAB][0].indexOf('PAGE STATUS')], /^REVIEW/);
   } finally { lock.acquire = acquire; }
+});
+
+test('failed QR review is read-only and requires matching result, unique ownership and Drive target', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153'});
+  await post(m, {action:'batch_generate', program:'NCB', batch:'153'});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  const h = sheet[TAB][0], row = sheet[TAB][3];
+  row[h.indexOf('GRADE')] = '60'; addFailedResultEvidence();
+  const scope = {program:'NCB', batch:'153', row:4};
+  let out = await post(m, {...scope, action:'failed_qr_review'});
+  assert.equal(out.status, 200, JSON.stringify(out.json));
+  assert.equal(out.json.status, 'candidate_only', JSON.stringify(out.json));
+  assert.ok(out.json.fingerprint); assert.equal(trashed.length, 0);
+  const dup = sheet[TAB][1]; dup[h.indexOf('QR FILE ID')] = row[h.indexOf('QR FILE ID')];
+  out = await post(m, {...scope, action:'failed_qr_review'});
+  assert.equal(out.json.status, 'held'); assert.match(out.json.reasons.join(' '), /another student/);
+  dup[h.indexOf('QR FILE ID')] = '';
+  driveFiles.find(f => f.id === row[h.indexOf('QR FILE ID')]).description = 'https://wrong.example/';
+  out = await post(m, {...scope, action:'failed_qr_review'});
+  assert.equal(out.json.status, 'held'); assert.match(out.json.reasons.join(' '), /target/);
+  assert.equal(trashed.length, 0);
 });

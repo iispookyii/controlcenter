@@ -5077,6 +5077,48 @@ async function failedPagesReview(body) {
     offset, remaining: Math.max(0, failed.length - offset - rows.length), nextOffset: offset + rows.length };
 }
 
+/* QR cleanup is deliberately independent of page existence: the page might
+   already have been removed, while its Drive QR remains. This preflight is
+   read-only and fails closed on ambiguous source or file ownership. */
+async function failedQrReview(body) {
+  const number = Number(body.row);
+  if (!lib.text(body.program) || !lib.text(body.batch) || !Number.isInteger(number) || number < 2) throw lib.fail("scope_required", "Choose a program, batch and student row.", 400);
+  const tab = await readIntakeTab();
+  const matches = scopeRows(tab.rows, {program:body.program, batch:body.batch, rows:[number]});
+  if (matches.length !== 1) throw lib.fail("qr_identity", "Exactly one matching student is required.", 409);
+  const row = matches[0], address = lib.normEmail(row.sourceEmail), fileId = lib.text(row.qrFileId);
+  const reasons = [];
+  if (!intake.isEmail(address) || !lib.text(row.displayName) || tab.rows.filter(r => lib.normEmail(r.sourceEmail) === address && lib.normProgram(r.program) === lib.normProgram(row.program)).length !== 1) reasons.push("Student identity is missing or ambiguous");
+  if (lib.text(row.result).toUpperCase() !== "FAILED") reasons.push("Saved result is not FAILED");
+  const grade = /^(\d+(?:\.\d+)?)%$/.exec(lib.formatGrade(row.grade, row.gradeScale));
+  if (!grade || Number(grade[1]) < 0 || Number(grade[1]) >= intake.PASSING_GRADE) reasons.push("Saved grade is missing or not below the passing grade");
+  if (!fileId || intake.driveFileId(row.qrUrl) !== fileId || !/^SAVED$/i.test(lib.text(row.qrStatus))) reasons.push("Saved QR file ID, link or status is missing or inconsistent");
+  if (!lib.text(row.liveUrl) || lib.text(row.qrPageUrl) !== lib.text(row.liveUrl)) reasons.push("QR target differs from the saved page URL");
+  if (fileId && tab.rows.some(r => r.row !== row.row && (String(r.qrFileId || "") === fileId || intake.driveFileId(r.qrUrl) === fileId))) reasons.push("The QR file is also referenced by another student");
+  let sourceLink = "";
+  try {
+    const links = (await readResultLinks()).filter(r => lib.normProgram(r.program) === lib.normProgram(row.program) && lib.sameBatch(r.batch, row.batch) && lib.text(r.link));
+    if (links.length !== 1) throw new Error("ambiguous results link");
+    sourceLink = lib.text(links[0].link);
+    const sources = (await resultsFromLink({link:sourceLink})).rows.filter(r => lib.normEmail(r.sourceEmail) === address);
+    const s = sources[0], sg = s && /^(\d+(?:\.\d+)?)%$/.exec(lib.formatGrade(s.grade, s.gradeScale));
+    if (sources.length !== 1 || !s || intake.resultOf(s, intake.PASSING_GRADE) !== "FAILED" || !grade || !sg || Number(sg[1]) !== Number(grade[1]) ||
+        !lib.text(s.fullName) || lib.normName(s.fullName) !== lib.normName(row.fullName || row.displayName) ||
+        (lib.text(s.program) && lib.normProgram(s.program) !== lib.normProgram(row.program)) || (lib.text(s.batch) && !lib.sameBatch(s.batch, row.batch))) throw new Error("conflicting source");
+  } catch (_) { reasons.push("A unique matching FAILED result and grade could not be verified in the saved results link"); }
+  let meta = null;
+  if (fileId) {
+    try {
+      meta = await via("drive", "get", `/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,parents,description,trashed&supportsAllDrives=true`);
+      if (!meta || String(meta.id) !== fileId || meta.trashed || lib.text(meta.description) !== lib.text(row.qrPageUrl)) reasons.push("Drive file metadata or QR target could not be verified");
+    } catch (_) { reasons.push("QR file could not be read from Drive"); }
+  }
+  const fingerprint = reasons.length ? "" : crypto.createHash("sha256").update(stableJson({row:number, address, program:row.program, batch:row.batch, result:row.result, grade:row.grade, sourceLink, fileId, qrUrl:row.qrUrl, qrPageUrl:row.qrPageUrl, liveUrl:row.liveUrl, meta})).digest("hex");
+  return {dryRun:true, student:studentBase(row), fileId, fileName:meta && lib.text(meta.name), qrUrl:row.qrUrl, qrPageUrl:row.qrPageUrl,
+    status:reasons.length ? "held" : "candidate_only", reasons, fingerprint,
+    note:"Read-only candidate review only. QR image contents have not been scanned; no delete action is available yet and no file was changed."};
+}
+
 /* One page per confirmed request. The browser may send further selected rows,
    but never retries an uncertain response. Every request re-plans under the
    shared page lock, takes a durable backup and leaves QR files untouched. */
@@ -7188,6 +7230,7 @@ const ACTIONS = {
   interrupted_page_inspect: interruptedPageInspect,
   interrupted_page_resolve: interruptedPageResolve,
   failed_pages_review: failedPagesReview,
+  failed_qr_review: failedQrReview,
   failed_page_delete: failedPageDelete,
   blogger_preview: bloggerPreview,
   blogger_details: bloggerDetails,
