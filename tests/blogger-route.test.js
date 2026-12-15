@@ -4227,8 +4227,17 @@ test("step 3: a run that puts the poster on the page settles the No poster line"
   assert.equal(midway.json.foundCount, 0);
 
   /* And a run keeps it clean: the page now shows the poster. */
-  const second = await safePhase3Run(m);
+  const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  const approved = Object.fromEntries(preview.json.items.filter(x => x.previewFingerprint).map(x => [x.row, x.previewFingerprint]));
+  const request = { action: "blogger_run", program: "NCB", batch: "153", approved, confirm: true };
+  const second = await post(m, request);
   assert.equal(second.status, 200, JSON.stringify(second.json));
+  assert.equal(second.json.processed, 1);
+  assert.equal(second.json.remaining, 1);
+  const third = await post(m, request);
+  assert.equal(third.status, 200, JSON.stringify(third.json));
+  assert.equal(third.json.processed, 1);
+  assert.equal(third.json.remaining, 0);
   const after = await post(m, { action: "posters_blanks" });
   assert.equal(after.json.waitingCount, 0, "the run does not put them back on the list");
 });
@@ -5024,8 +5033,12 @@ test("safe phase 3: an uncertain Blogger PUT remains in review and is not retrie
   await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
   await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
   const scope = { program: "NCB", batch: "153" };
+  /* Simulate an older student whose intake row has lost its page linkage. */
+  const originalPageId = cell(TAB, "T2");
+  sheet[TAB][1][sheet[TAB][0].indexOf("PAGE ID")] = "";
   const first = await post(m, { action: "blogger_preview", ...scope });
   const row = first.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(row.pageId, originalPageId);
   const defaultRespond = respond;
   let writes = 0;
   respond = (req, entry) => {
@@ -5039,6 +5052,7 @@ test("safe phase 3: an uncertain Blogger PUT remains in review and is not retrie
   assert.equal(run.json.summary.errors, 1);
   assert.equal(run.json.summary.updated, 0);
   assert.match(cell(TAB, "U2"), /^REVIEW/);
+  assert.equal(cell(TAB, "T2"), originalPageId, "the uncertain write identifies its page for reconciliation");
   const next = await post(m, { action: "blogger_preview", ...scope });
   const blocked = next.json.items.find(x => x.email === "castro.mpe@gmail.com");
   assert.equal(blocked.action, "skip");
@@ -5311,4 +5325,38 @@ test("picture repair never shares a 2x2 when the required poster is missing", as
   assert.equal(line.status, "NEEDS UPDATE", JSON.stringify(line));
   assert.match(line.why, /no poster/i);
   assert.deepEqual(abo.permissions, [], "2x2 must not be opened in place of a poster");
+});
+
+test("phase 3: explicit Facebook NO permits only a safe Blogger update; missing consent and do-not-post remain held", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const headers = sheet[TAB][0];
+  const consent = headers.indexOf("CONSENT");
+  const remarks = headers.indexOf("REMARKS");
+  assert.ok(consent >= 0 && remarks >= 0);
+  sheet[TAB][1][consent] = "NO";
+  let preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  let row = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(row.action, "update", JSON.stringify(row));
+  const posterColumn = headers.indexOf("POSTER LINK");
+  const savedPoster = sheet[TAB][1][posterColumn];
+  sheet[TAB][1][posterColumn] = "";
+  preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  row = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(row.action, "skip");
+  assert.match(row.notes.join(" "), /no poster/i);
+  sheet[TAB][1][posterColumn] = savedPoster;
+  sheet[TAB][1][remarks] = "DO NOT POST";
+  preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  row = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(row.action, "skip");
+  assert.match(row.notes.join(" "), /not to post/i);
+  sheet[TAB][1][remarks] = "";
+  sheet[TAB][1][consent] = "";
+  preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153" });
+  row = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
+  assert.equal(row.action, "skip");
+  assert.match(row.notes.join(" "), /consent/i);
 });

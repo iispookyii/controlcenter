@@ -2794,7 +2794,7 @@ async function posterBlanks() {
     program: r.program,
     batch: r.batch,
     intakeRow: Number(r.row || 0) || null,
-    whatIsWritten: r.whatIsWritten || "",
+    whatIsWritten: /^no page yet$/i.test(r.whatIsWritten || "") ? "no page ID recorded at the time of scan; page may exist" : (r.whatIsWritten || ""),
     lookedFor: String(r.lookedFor || "").split("|").map(x => x.trim()).filter(Boolean),
     foundAt: r.foundAt || "",
     foundOn: r.foundOn || "",
@@ -3741,6 +3741,14 @@ async function livePageTitles() {
   return byTitle;
 }
 
+/* The workbook's explicit NO answers the Facebook-sharing question, not the
+   separate Blogger update. A missing/unknown response and an explicit do-not-
+   post remark still require review. This exception applies only to updates. */
+function phase3PrivacyHold(row) {
+  const facebookNo = /^(no|n|false|0|hindi|no po|hindi po)$/i.test(lib.text(row.consent).trim());
+  return (row.warnings || []).find(w => w.code === "dont_post" || (w.code === "no_consent" && !facebookNo));
+}
+
 /* What phase 3 would do with every student of the tab. */
 async function bloggerPlan(body) {
   const [tab, wb, view] = await Promise.all([readIntakeTab(), loadWorkbook(), emailView()]);
@@ -3763,7 +3771,7 @@ async function bloggerPlan(body) {
        because Blogger's creation quota is not something a deadline waits for. */
     const preparing = body.prepare === true;
     if (!result && !preparing) { item.notes.push("no result yet: upload the results first"); continue; }
-    const privacyHold = (row.warnings || []).find(w => w.code === "no_consent" || w.code === "dont_post");
+    const privacyHold = body.safePhase3 ? phase3PrivacyHold(row) : (row.warnings || []).find(w => w.code === "no_consent" || w.code === "dont_post");
     if (privacyHold) { item.notes.push(`${privacyHold.text}; no public page is made or updated`); continue; }
     if (body.safePhase3 && /^REVIEW\b/i.test(lib.text(row.pageStatus))) {
       item.notes.push("a previous write is uncertain; review the Blogger page and clear the review status before retrying"); continue;
@@ -3996,10 +4004,13 @@ async function bloggerRunLocked(body, user) {
     for (const item of plan.items) plan.counts[item.action]++;
   }
   const todo = plan.items.filter(i => i.action !== "skip");
-  const batch = todo.slice(0, RUN_LIMIT(body.limit, BLOG_RUN));
+  // A single Phase 3 page per request limits the impact of a timeout.
+  const limit = body.prepare === true ? RUN_LIMIT(body.limit, BLOG_RUN) : 1;
+  const batch = todo.slice(0, limit);
   const remaining = todo.length - batch.length;
   const historyId = await beginRunHistory(body.prepare === true ? "draft page chunk" : "Blogger update chunk", body, {
     counts: plan.counts, selected: batch.length, remaining,
+    selectedPages: batch.map(i => ({ row: i.row, name: i.student && (i.student.fullName || i.student.displayName) || "", pageId: i.pageId, title: i.title })),
     skipped: plan.items.filter(i => i.action === "skip").map(i => ({ row: i.row, name: i.student && (i.student.fullName || i.student.displayName) || "", reason: (i.notes || []).join("; ") }))
   }, user);
   const state = { qr: null, posters: new Map(), shared: new Set() };
@@ -4162,7 +4173,7 @@ async function bloggerRunLocked(body, user) {
           await savePageBackup(page, user.email, "blogger_run");
           /* The marker survives a timeout or a failed workbook write. Never
              retry an uncertain Blogger PUT automatically. */
-          await writeCells({ raw: intakeCells(tab.columns, row.row, { pageStatus: "REVIEW - Blogger update in progress" }), typed: [] });
+          await writeCells({ raw: intakeCells(tab.columns, row.row, { pageId: item.pageId, liveUrl: lib.text(page.url) || item.url, pageStatus: "REVIEW - Blogger update in progress" }), typed: [] });
           const payload = { title, content: nextContent.content };
           if (goLive) payload.status = "LIVE";
           await putPage(item.pageId, payload);
@@ -4199,7 +4210,7 @@ async function bloggerRunLocked(body, user) {
         cells.pageStatus = status;
         cells.liveUrl = url;
         cells.qrPageUrl = url;
-        if (row.qrUrl && row.qrPageUrl !== url) {
+        if (body.prepare === true && row.qrUrl && row.qrPageUrl !== url) {
           state.qr = state.qr || await qrState(settings, plan.tab.rows);
           const qrMade = await saveQr(row, url, state.qr);
           cells.qrUrl = qrMade.qrUrl;
@@ -4889,7 +4900,7 @@ async function missingFields(body) {
     /* A page only exists for a passer who is not held back, and a failure is
        never on a public page: those rows answer for themselves and are not
        asked of Blogger. */
-    .filter(row => !(row.warnings || []).some(w => w.code === "no_consent" || w.code === "dont_post"))
+    .filter(row => !phase3PrivacyHold(row))
     .filter(row => intake.resultOf(row, intake.PASSING_GRADE) === "PASSED");
   const limit = Math.max(1, Math.min(SCAN_LIMIT, Number(body.limit) > 0 ? Number(body.limit) : SCAN_LIMIT));
   const from = Math.max(0, Math.floor(Number(body.from) || 0));
@@ -4915,7 +4926,7 @@ async function missingFields(body) {
       program: lib.text(row.program), batch: lib.text(row.batch), pageId,
       url: lib.text(row.liveUrl), missing: [], fields: [], status: ""
     };
-    if (!pageId) return { ...base, status: "NO PAGE", missing: ["page"], note: "the row has no page id: the page was never made" };
+    if (!pageId) return { ...base, status: "NO PAGE", missing: ["page"], note: "no page id is linked to this row; the page may already exist and needs review" };
     let page;
     try { page = await getPage(pageId); }
     catch (e) {
