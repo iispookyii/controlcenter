@@ -3635,7 +3635,8 @@ test("failed-page deletion honors exclusion, confirmation and stops on uncertain
   assert.equal(deleted[0].row, 2);
   assert.equal(deleted[0].confirmedCount, 2);
   assert.equal(deleted[0].confirm, true);
-  assert.match(t.confirms.at(-1), /Delete 2 verified failed page/);
+  assert.match(t.confirms[0], /Delete 2 verified failed page/);
+  assert.match(t.confirms[1], /Delete the Blogger page for Student A/);
   assert.match(t.root.innerHTML, /Student B: skipped/);
   assert.match(t.root.innerHTML, /Student C: not attempted/);
   assert.match(t.root.innerHTML, /Student A: uncertain/);
@@ -3759,4 +3760,26 @@ test('Phase 3 has a separate read-only eight-column existing page upload path', 
   assert.match(t.root.innerHTML, /read-only check/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-run"/);
   assert.equal(t.calls.length, before);
+});
+
+test('failed student QR review is separate, scoped, and read-only', async () => {
+  const scope = {program:'NCB', batch:'153'};
+  const t = load({reply: p => p.action === 'failed_pages_review' ? {
+    scope, total:1, offset:0, nextOffset:1, remaining:0,
+    rows:[{row:2, fullName:'Student A', result:'FAILED', status:'review', reason:'Needs page review'}]
+  } : p.action === 'failed_qr_review' ? {
+    student:{row:2, fullName:'Student A'}, status:'candidate_only', fileName:'a.png', reasons:[],
+    note:'Read-only candidate review only. No delete action is available yet.'
+  } : {ok:true}});
+  await t.api.mount(t.root, t.deps); await settle();
+  t.state.viewProgram = scope.program; t.state.viewBatch = scope.batch;
+  await phase(t, 3.5); t.click({'data-act':'review-pane', 'data-pane':'failed'});
+  t.click({'data-act':'failed-pages-check', 'data-offset':'0'}); await settle();
+  assert.match(t.root.innerHTML, /Review QR/);
+  t.click({'data-act':'failed-qr-check', 'data-row':'2'}); await settle();
+  const request = t.calls.find(c => c.action === 'failed_qr_review');
+  assert.equal(request.program, 'NCB'); assert.equal(request.batch, '153'); assert.equal(request.row, 2);
+  assert.match(t.root.innerHTML, /candidate_only/);
+  assert.match(t.root.innerHTML, /No delete action is available yet/);
+  assert.equal(t.calls.some(c => c.action === 'failed_page_delete' || /qr_delete/.test(c.action)), false);
 });

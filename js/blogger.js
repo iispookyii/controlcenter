@@ -180,6 +180,7 @@ var ACTIBlogger = (function (global) {
     posterBlanksLoaded: false,
     reviewPane: "overview",
     failedPagesReview: null,
+    failedQrReview: null,
     failedPagesAll: [],
     failedPagesExcluded: {},
     failedDeleteResults: null,
@@ -2905,18 +2906,22 @@ var ACTIBlogger = (function (global) {
     var table = rows.map(function (r) {
       var eligible = r.status === "verified_for_delete";
       var check = eligible ? '<input type="checkbox" aria-label="Include ' + esc(r.fullName || r.email) + '" data-change="failed-delete-select" data-row="' + Number(r.row) + '"' + (state.failedPagesExcluded[String(r.row)] ? '' : ' checked') + '>' : '—';
-      return '<tr><td>' + check + '</td><td>' + esc(r.fullName || r.email || '—') + '<div class="bl-sub">' + esc(r.email || '') + '</div></td><td>' + esc(r.result) + ' · ' + esc(r.grade || '—') + '</td><td>' + esc(r.title || '—') + (r.url ? '<div>' + link(r.url, 'View page') + '</div>' : '') + '</td><td>' + esc(r.reason) + '</td></tr>';
+      var qrButton = Number.isInteger(Number(r.row)) && Number(r.row) >= 2 ? '<br><button class="btn-sm" data-act="failed-qr-check" data-row="' + Number(r.row) + '"' + disabled() + '>Review QR</button>' : '';
+      return '<tr><td>' + check + '</td><td>' + esc(r.fullName || r.email || '—') + '<div class="bl-sub">' + esc(r.email || '') + '</div></td><td>' + esc(r.result) + ' · ' + esc(r.grade || '—') + '</td><td>' + esc(r.title || '—') + (r.url ? '<div>' + link(r.url, 'View page') + '</div>' : '') + '</td><td>' + esc(r.reason) + qrButton + '</td></tr>';
     }).join('');
     var outcomes = state.failedDeleteResults;
     if (outcomes && (!outcomes.scope || outcomes.scope.program !== scope.program || outcomes.scope.batch !== scope.batch)) outcomes = null;
     var out = outcomes ? '<h4>Deletion outcomes</h4><ul>' + outcomes.rows.map(function (r) { return '<li>' + esc(r.name || ('Row ' + r.row)) + ': ' + esc(r.status) + (r.reason ? ' — ' + esc(r.reason) : '') + '</li>'; }).join('') + '</ul>' : '';
+    var qr = state.failedQrReview;
+    if (qr && (!qr.scope || qr.scope.program !== scope.program || qr.scope.batch !== scope.batch)) qr = null;
+    var qrInfo = qr ? '<h4>Failed student QR · read-only</h4><p>' + esc(qr.student && qr.student.fullName || '') + ' · ' + esc(qr.status) + ' · ' + esc(qr.fileName || '') + '</p><p>' + esc((qr.reasons || []).join('; ')) + '</p><p class="hint">' + esc(qr.note) + '</p>' : '<p class="hint">QR deletion is not yet available. Use Review QR for a read-only check; it does not delete anything.</p>';
     return '<div class="card"><div class="card-header"><h3>Failed results · ' + esc(scope.program) + ' · Batch ' + esc(scope.batch) + '</h3><div class="card-actions">' +
       '<button class="btn-sm" data-act="failed-pages-check" data-offset="0"' + disabled() + '>Check pages</button>' +
       (review && review.remaining ? '<button class="btn-sm" data-act="failed-pages-check" data-offset="' + Number(review.nextOffset) + '"' + disabled() + '>Next 20</button>' : '') +
       (review && review.complete && selected.length ? '<button class="btn-sm" data-act="failed-delete-selected"' + disabled() + '>Delete ' + selected.length + ' verified failed page(s)</button>' : '') +
       '</div></div><div class="card-body"><p class="hint">Check every page before selecting deletion. Only rows with uniquely verified result, student, program and page evidence can be selected. QR files are never deleted. The original URL may not be restorable. Each selected page is rechecked and backed up; uncertain outcomes stop the run.</p>' +
       (review ? '<p>Reviewed ' + rows.length + ' of ' + review.total + ' failed results; ' + review.remaining + ' remain. ' + selected.length + ' selected for deletion.</p>' : '<p>Press Check pages to inspect this batch.</p>') +
-      (table ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Include</th><th>Student</th><th>Result / grade</th><th>Page</th><th>Review</th></tr></thead><tbody>' + table + '</tbody></table></div>' : '') + out + '</div></div>';
+      (table ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Include</th><th>Student</th><th>Result / grade</th><th>Page</th><th>Review</th></tr></thead><tbody>' + table + '</tbody></table></div>' : '') + qrInfo + out + '</div></div>';
   }
 
   function pageLinkCard(preview) {
@@ -3279,7 +3284,7 @@ var ACTIBlogger = (function (global) {
       if (!scope || !scope.program || !scope.batch) return null;
       var previous = state.failedPagesReview;
       if (offset && (!previous || !previous.scope || previous.scope.program !== scope.program || previous.scope.batch !== scope.batch || Number(previous.nextOffset) !== offset)) return null;
-      if (!offset) { state.failedPagesReview = null; state.failedPagesAll = []; state.failedPagesExcluded = {}; state.failedDeleteResults = null; }
+      if (!offset) { state.failedPagesReview = null; state.failedQrReview = null; state.failedPagesAll = []; state.failedPagesExcluded = {}; state.failedDeleteResults = null; }
       return call({ action: "failed_pages_review", program: scope.program, batch: scope.batch, offset: offset }, { toast: "Failed-results review loaded. Nothing was deleted." }).then(function (res) {
         if (!res || !res.scope || res.scope.program !== scope.program || res.scope.batch !== scope.batch || Number(res.offset) !== offset || (offset && res.total !== previous.total)) {
           state.failedPagesReview = null; state.failedPagesAll = []; paint(); return null;
@@ -3289,6 +3294,18 @@ var ACTIBlogger = (function (global) {
         if (new Set(keys).size !== keys.length) { state.failedPagesReview = null; state.failedPagesAll = []; paint(); return null; }
         state.failedPagesAll = combined;
         state.failedPagesReview = { ...res, complete: res.remaining === 0 && combined.length === Number(res.total) };
+        paint(); return res;
+      });
+    },
+    "failed-qr-check": function (el) {
+      var scope = phaseTwoScope(), row = Number(el.getAttribute('data-row'));
+      var review = state.failedPagesReview;
+      if (!scope || !review || !review.scope || review.scope.program !== scope.program || review.scope.batch !== scope.batch ||
+          !state.failedPagesAll.some(function (r) { return Number(r.row) === row && r.result === 'FAILED'; })) return null;
+      state.failedQrReview = null;
+      return call({action:'failed_qr_review', program:scope.program, batch:scope.batch, row:row}, {quiet:true}).then(function (res) {
+        var current = phaseTwoScope();
+        if (res && current && current.program === scope.program && current.batch === scope.batch) state.failedQrReview = {...res, scope:scope};
         paint(); return res;
       });
     },
@@ -3311,6 +3328,10 @@ var ACTIBlogger = (function (global) {
       function step(index) {
         if (index >= selected.length) return Promise.resolve(finish());
         var item = selected[index];
+        if (!ask("Delete the Blogger page for " + (item.fullName || item.email || ("row " + item.row)) + " (" + scope.program + " · Batch " + scope.batch + ")? The page will be backed up and rechecked; its URL may not be restorable. This does not delete the QR.")) {
+          selected.slice(index).forEach(function (r) { report.push({ row:r.row, name:r.fullName, status:"not attempted", reason:"individual confirmation declined" }); });
+          return Promise.resolve(finish());
+        }
         return deps.api.bloggerAction({ action: "failed_page_delete", program: scope.program, batch: scope.batch, row: item.row,
           fingerprint: item.fingerprint, confirmedCount: selected.length, confirm: true }).then(function (res) {
           report.push({ row: item.row, name: item.fullName, status: res.status || "uncertain", reason: res.reason || "" });
