@@ -3545,7 +3545,7 @@ async function resultsEmailSend(body, user) {
     if (mailTodo(plan).some(student => body.approved[String(student.row)] !== phaseOneMailFingerprint(plan.from, student))) {
       throw lib.fail("preview_changed", "A ready student or message changed since preview; preview again before sending.", 409);
     }
-    return await sendResultEmails(body, user, plan);
+    return await sendResultEmails(body, user, plan, held);
   } finally {
     try { await held.release(); } catch (_) { /* it expires by itself */ }
   }
@@ -3583,11 +3583,21 @@ async function singlePhaseOneMailSend(body, user) {
   try {
     const result = await singlePhaseOneMailPlan(body);
     if (result.student.state !== "ready" || result.fingerprint !== body.fingerprint) throw lib.fail("preview_changed", "The student, message, or delivery state changed; preview again.", 409);
-    return await sendResultEmails({ ...result.scope, rows:[result.student.row], sendFailedRows:[result.student.row], limit:1 }, user, result.plan);
+    return await sendResultEmails({ ...result.scope, rows:[result.student.row], sendFailedRows:[result.student.row], limit:1 }, user, result.plan, held);
   } finally { try { await held.release(); } catch (_) {} }
 }
 
-async function sendResultEmails(body, user, checkedPlan) {
+async function requireActiveLease(held, code, message) {
+  let renewed = false;
+  try { renewed = !!(held && await held.renew()); } catch (_) { /* fail closed */ }
+  if (!renewed) {
+    const error = lib.fail(code, message, 503);
+    error.fatal = true; // do not continue writing status or history under a lost lease
+    throw error;
+  }
+}
+
+async function sendResultEmails(body, user, checkedPlan, held) {
   const plan = checkedPlan || await mailPlan(body);
   const from = plan.from;
   if (!from.email) throw lib.fail("gmail_not_configured", "E-mail is not connected (GOOGLE_SENDER_EMAIL is missing).", 503);
@@ -3633,6 +3643,10 @@ async function sendResultEmails(body, user, checkedPlan) {
   let fatal = null;
   let lastError = "";
   for (const s of batch) {
+    // An expired/taken-over lease must not lead to another Gmail request.
+    // Leave all claims and the unfinished history for manual reconciliation:
+    // an earlier message in this chunk may already have been delivered.
+    await requireActiveLease(held, "delivery_lease_lost", "The delivery lock was lost. Stop and review all claimed rows and the sender before any retry; earlier messages may have been sent.");
     const at = nowText();
     let status = "SENT";
     let error = "";
@@ -4106,11 +4120,11 @@ async function bloggerRun(body, user) {
   try { held = await lease.acquire("blogger_page_writes", 600000); }
   catch (_) { throw lib.fail("blogger_lock_unavailable", "The Blogger write lock is unavailable; nothing was changed.", 503); }
   if (!held.ok) throw lib.fail("blogger_write_in_progress", "Another Blogger run is in progress. Wait for it to finish and preview again.", 409);
-  try { return await bloggerRunLocked(body, user); }
+  try { return await bloggerRunLocked(body, user, held); }
   finally { try { await held.release(); } catch (_) { /* lease expires */ } }
 }
 
-async function bloggerRunLocked(body, user) {
+async function bloggerRunLocked(body, user, held) {
   /* Preparing never publishes: the pages wait for the results, and publishing
      is a separate, confirmed step. A batch of 300 pages made a day early is
      the point; a batch published before the exam is a mistake. */
@@ -4223,6 +4237,7 @@ async function bloggerRunLocked(body, user) {
           result.notes.push("not published: the page waits for its certificate number; the results of this batch carry none");
         }
         let page;
+        await requireActiveLease(held, "blogger_lease_lost", "The Blogger write lock was lost. No page creation was attempted after the creating marker; review it before retrying.");
         try {
           page = await createPage({ title: item.title, content: made.content, status: live ? "LIVE" : "DRAFT" });
         } catch (e) {
@@ -4323,6 +4338,7 @@ async function bloggerRunLocked(body, user) {
           }
           const payload = { title, content: nextContent.content };
           if (goLive) payload.status = "LIVE";
+          await requireActiveLease(held, "blogger_lease_lost", "The Blogger write lock was lost. No page update was attempted after the review marker; inspect the workbook and page before retrying.");
           await putPage(item.pageId, payload);
           if (body.prepare !== true) {
             const verified = await getPage(item.pageId);
@@ -6748,6 +6764,7 @@ async function existingEmailSend(body, user) {
     if (prior) await store.update('blogger_existing_mail', id, record); else await store.create('blogger_existing_mail', record);
     const claim = await store.get('blogger_existing_mail', id);
     if (!claim || stableJson(claim) !== stableJson(record)) throw lib.fail('delivery_claim_uncertain', 'Delivery claim could not be verified; nothing sent. Check history.', 503);
+    await requireActiveLease(held, 'delivery_lease_lost', 'The delivery lock was lost. No Gmail request was made for this attempt; the SENDING claim requires review.');
     let status = 'SENT', error = '';
     try {
       await google.gmailSend(base64url(resultMime({from:preview.from.email, fromName:preview.from.name, to:student.email, subject:student.subject, text:student.body, replyTo:preview.from.replyTo})), google.bloggerClient());

@@ -6434,3 +6434,68 @@ test('page-list workbook chooses exactly one sheet with the eight headers', asyn
   out = await post(m, {...scope, action:'existing_page_list_preview', file:workbook([{title:'First',rows},{title:'Second',rows}])});
   assert.equal(out.status, 400); assert.equal(out.json.code, 'page_sheet_ambiguous');
 });
+
+test('lost email lease leaves claims for review and sends no Gmail request', async () => {
+  const m = await withTab();
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS)});
+  const scope = {program:'NCB', batch:'153', rows:[2]};
+  const preview = await post(m, {...scope, action:'results_email_preview'});
+  const approved = Object.fromEntries(preview.json.students.filter(s => s.state === 'ready').map(s => [s.row, s.previewFingerprint]));
+  const lock = require('../api/_lock'), acquire = lock.acquire;
+  lock.acquire = async (...args) => { const held = await acquire(...args); return held.ok ? {...held, renew:async () => false} : held; };
+  try {
+    const result = await post(m, {...scope, action:'results_email_send', confirm:true, approved});
+    assert.equal(result.json.code, 'delivery_lease_lost', JSON.stringify(result.json));
+    assert.equal(sentMail.length, 0);
+    assert.match(sheet[TAB][1][sheet[TAB][0].indexOf('EMAIL STATUS')], /^SENDING/);
+  } finally { lock.acquire = acquire; }
+});
+
+test('lost page lease blocks draft creation and leaves a marker for review', async () => {
+  const m = await withTab(undefined, PHASE3);
+  const lock = require('../api/_lock'), acquire = lock.acquire;
+  lock.acquire = async (...args) => { const held = await acquire(...args); return held.ok ? {...held, renew:async () => false} : held; };
+  try {
+    const before = blogPages.size;
+    const result = await post(m, {action:'blogger_run', prepare:true, confirm:true, rows:[2]});
+    assert.equal(result.json.code, 'blogger_lease_lost', JSON.stringify(result.json));
+    assert.equal(blogPages.size, before);
+    assert.match(sheet[TAB][1][sheet[TAB][0].indexOf('PAGE STATUS')], /^CREATING/i);
+  } finally { lock.acquire = acquire; }
+});
+
+test('lost independent email lease leaves a durable claim and cannot be retried', async () => {
+  const m = await signedIn(); const scope = await setupIndependentEmail(m);
+  const preview = await post(m, {...scope, action:'existing_email_preview'});
+  const student = preview.json.students[0];
+  const lock = require('../api/_lock'), acquire = lock.acquire;
+  lock.acquire = async (...args) => { const held = await acquire(...args); return held.ok ? {...held, renew:async () => false} : held; };
+  try {
+    const result = await post(m, {...scope, action:'existing_email_send', email:student.email, fingerprint:student.fingerprint, confirm:true});
+    assert.equal(result.json.code, 'delivery_lease_lost', JSON.stringify(result.json));
+    assert.equal(sentMail.length, 0);
+    const history = await m.store.list('blogger_existing_mail');
+    assert.equal(history.length, 1); assert.equal(history[0].status, 'SENDING');
+  } finally { lock.acquire = acquire; }
+  const after = await post(m, {...scope, action:'existing_email_preview'});
+  assert.equal(after.json.students[0].state, 'uncertain');
+});
+
+test('lost page lease blocks a previewed update and keeps its REVIEW marker', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2, posterUrl:POSTER}]});
+  const scope = {program:'NCB', batch:'153', rows:[2]};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  const item = preview.json.items[0]; assert.equal(item.action, 'update', JSON.stringify(item));
+  const before = structuredClone(blogPages.get(String(item.pageId))), beforePuts = puts.length;
+  const lock = require('../api/_lock'), acquire = lock.acquire;
+  lock.acquire = async (...args) => { const held = await acquire(...args); return held.ok ? {...held, renew:async () => false} : held; };
+  try {
+    const result = await post(m, {...scope, action:'blogger_run', approved:{[item.row]:item.previewFingerprint}, confirm:true});
+    assert.equal(result.json.code, 'blogger_lease_lost', JSON.stringify(result.json));
+    assert.equal(puts.length, beforePuts); assert.deepEqual(blogPages.get(String(item.pageId)), before);
+    assert.match(sheet[TAB][1][sheet[TAB][0].indexOf('PAGE STATUS')], /^REVIEW/);
+  } finally { lock.acquire = acquire; }
+});

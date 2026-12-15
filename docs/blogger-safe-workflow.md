@@ -46,7 +46,7 @@ REVIEW. The app rechecks the page and identity under the shared lock, records
 the decision and verifies the roster and page again; QR and the historical run
 are not changed. If a check differs, keep REVIEW and investigate. A read-back
 error may leave the outcome uncertain: check the workbook and Blogger before
-retrying. External edits are not fenced by the app's lease.
+retrying. The main batch page create/update path and both result-email send paths renew their lease immediately before each Blogger or Gmail request. A lost or unverifiable lease stops the operation and leaves markers for review; some earlier requests or Drive sharing may already have occurred. Renewal is not a fencing token, is not wired to every older administrative writer, and cannot prevent a delayed request or external edit from racing.
 
 ## Before CBLP Batch 10
 
