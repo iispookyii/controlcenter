@@ -2630,7 +2630,8 @@ async function postersLink(body, user) {
   const settled = 0; // Saving a link is not a Blogger update.
   /* What the page shows now: said plainly, because a saved link is not a
      written page. A page that cannot be read is the run's problem, not this. */
-  let pageNeedsUpdate = false;
+  // Until a matching page is read, never imply the poster is installed.
+  let pageNeedsUpdate = true;
   try {
     const wb = await loadWorkbook();
     const onPage = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(blank.email) && lib.normProgram(u.program) === lib.normProgram(blank.program));
@@ -2647,37 +2648,10 @@ async function postersLink(body, user) {
   };
 }
 
-/* A line of the standing list that is finished WITHOUT a poster link to paste:
-   the page already carries the poster, or the picture was found somewhere the
-   workbook cannot point at. Nothing is invented — no link, no file name — and
-   the page is not touched: the line is settled by hand, FOUND AT and FOUND ON
-   are the day it was said, and the note names who said it, so a closed wait
-   always has a person behind it. */
-async function postersDone(body, user) {
-  const line = Number(body.line);
-  if (!Number.isInteger(line) || line < 2) throw lib.fail("invalid_line", "Choose the student on the No poster list first.", 400);
-  if (body.confirm !== true) throw lib.fail("not_confirmed", "Say yes to mark that line done without a poster link.", 400);
-  const tab = await ensureBlankTab();
-  const blank = tab.rows.find(r => r.line === line);
-  if (!blank) throw lib.fail("invalid_line", "That line is no longer on the No poster tab. Press Read the list and try again.", 409);
-  const who = (user && user.email) ? ` by ${user.email}` : "";
-  if (blank.foundAt) {
-    /* Pressed twice, or on a line another press settled a moment ago: the day
-       that is already written is the truth, and nothing is written again. */
-    return {
-      line, email: blank.email, fullName: blank.student || blank.displayName || blank.fullName || "",
-      alreadyDone: true, foundAt: blank.foundAt, foundOn: blank.foundOn || blank.foundAt,
-      note: blank.note || "", settled: 0
-    };
-  }
-  const when = nowText();
-  const note = `marked done by hand${who}: no poster link was pasted`;
-  await writeCells({ raw: [{ range: blankRange(`H${line}:J${line}`), values: [[when, when, note]] }] }, intake.BLANK_TAB);
-  await appendLog(user, "POSTERS", `no poster line ${line} (${blank.fullName || blank.email}) marked done by hand`);
-  return {
-    line, email: blank.email, fullName: blank.student || blank.displayName || blank.fullName || "",
-    alreadyDone: false, foundAt: when, foundOn: when, note, settled: 1
-  };
+/* A manual assertion is not a verified page update. Keep legacy clients from
+   closing a wait without the authenticated Phase 3 check and read-back. */
+async function postersDone() {
+  throw lib.fail("poster_verification_required", "A poster wait cannot be closed by hand. Save an accessible poster, then preview and run Phase 3; it closes only after the page is verified.", 409);
 }
 
 /* FOUND AT on the standing list, for the people whose poster was just saved.
@@ -4038,8 +4012,8 @@ function phase3Fingerprint(item) {
   const row = item.student || {};
   return crypto.createHash("sha256").update(JSON.stringify({
     row: item.row, pageId: item.pageId, title: item.title, pageTitle: item.page && item.page.title,
-    pageContent: item.page && item.page.content, pageStatus: item.page && item.page.status,
-    result: item.result, program: row.program, batch: row.batch, grade: row.grade,
+    pageUrl: item.page && item.page.url, pageContent: item.page && item.page.content, pageStatus: item.page && item.page.status,
+    result: item.result, email: lib.normEmail(row.sourceEmail), program: row.program, batch: row.batch, grade: row.grade,
     certNumber: row.certNumber, password: item.password, name: row.displayName,
     poster: row.posterUrl, since: item.since, until: item.until, programName: item.programName,
     picture: item.picture && item.picture.url, publish: !!item.publish
@@ -4270,7 +4244,8 @@ async function bloggerRunLocked(body, user) {
         const stillWaiting = /FOR UPDATE/i.test(String(nextContent.content || ""));
         if ((nextContent.changed || title !== lib.text(page.title) || goLive) && !(goLive && stillWaiting)) {
           const current = await getPage(item.pageId);
-          if (current.title !== page.title || current.content !== page.content || current.status !== page.status) {
+          if (String(current.id || "") !== String(item.pageId) || current.title !== page.title || current.url !== page.url ||
+              current.content !== page.content || current.status !== page.status) {
             throw new Error("Blogger page changed after the preview; preview again before updating");
           }
           await savePageBackup(page, user.email, "blogger_run");

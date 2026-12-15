@@ -4802,67 +4802,18 @@ test("phase 3: a page with no picture of its own is said so, not opened", async 
   assert.match(one.why, /no picture/);
 });
 
-/* ---------- a wait that ends without a poster link ----------
-
-   Two students already have their poster on the page, but no Drive link of it
-   can be pasted (it was uploaded outside the folder, or the folder was never
-   shared). Before this press the only way off the list was a link, so those
-   two lines waited for ever. */
-
-test("step 3: a line can be marked done by hand, with the person who said so", async () => {
+test("No poster waits cannot be closed by manual assertion", async () => {
   const m = await withTab(undefined, PHASE1);
   await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
   await post(m, { action: "blogger_run", prepare: true, confirm: true });
-  const list = await post(m, { action: "posters_blanks" });
-  const target = list.json.rows.find(r => /guiling/i.test(r.fullName) || /castro\.mpe/i.test(r.email));
-  assert.ok(target, JSON.stringify(list.json));
-
-  /* Without a yes nothing is written: a closed wait always has a person. */
-  const unasked = await post(m, { action: "posters_done", line: target.line });
-  assert.equal(unasked.status, 400);
-  assert.equal(unasked.json.code, "not_confirmed");
-  const still = await post(m, { action: "posters_blanks" });
-  assert.equal(still.json.waitingCount, 2, "the line still waits");
-
-  const done = await post(m, { action: "posters_done", line: target.line, confirm: true });
-  assert.equal(done.status, 200, JSON.stringify(done.json));
-  assert.equal(done.json.settled, 1);
-  assert.ok(done.json.foundAt, "the day is written");
-  assert.match(done.json.note, /by hand/, "the note says how the wait ended");
-  assert.match(done.json.note, /@/, "and who said so");
-
+  const before = await post(m, { action: "posters_blanks" });
+  const target = before.json.rows.find(r => r.waiting);
+  assert.ok(target);
+  const result = await post(m, { action: "posters_done", line: target.line, confirm: true });
+  assert.equal(result.status, 409);
+  assert.equal(result.json.code, "poster_verification_required");
   const after = await post(m, { action: "posters_blanks" });
-  const line = after.json.rows.find(r => r.line === target.line);
-  assert.ok(line.foundAt, "the line stops waiting");
-  assert.equal(after.json.waitingCount, 1, "the other student still waits");
-
-  /* No link was invented, and the page of that student was not written. */
-  const tab = sheet[TAB];
-  const headers = tab[0].map(h => String(h || "").trim().toUpperCase());
-  const row = tab.find(r => r && String(r[0] || "").toLowerCase() === String(line.email).toLowerCase());
-  assert.ok(row, "the student's row of the list is found");
-  assert.equal(String(row[headers.indexOf("POSTER LINK")] || ""), "",
-    "a done line has no poster link it never had");
-  assert.equal(done.json.posterUrl, undefined);
-
-  /* Pressed again: nothing is written a second time, and the first day stays. */
-  const again = await post(m, { action: "posters_done", line: target.line, confirm: true });
-  assert.equal(again.status, 200, JSON.stringify(again.json));
-  assert.equal(again.json.alreadyDone, true);
-  assert.equal(again.json.settled, 0);
-  assert.equal(again.json.foundAt, done.json.foundAt, "the day it was marked done is kept");
-});
-
-test("step 3: a done line that is not on the tab is refused, not guessed", async () => {
-  const m = await withTab(undefined, PHASE1);
-  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
-  await post(m, { action: "blogger_run", prepare: true, confirm: true });
-  const gone = await post(m, { action: "posters_done", line: 99, confirm: true });
-  assert.equal(gone.status, 409);
-  assert.equal(gone.json.code, "invalid_line");
-  const bad = await post(m, { action: "posters_done", line: "x", confirm: true });
-  assert.equal(bad.status, 400);
-  assert.equal(bad.json.code, "invalid_line");
+  assert.equal(after.json.rows.find(r => r.line === target.line).waiting, true);
 });
 
 /* ---------- the picture a phone can show sharp ---------- */
@@ -6058,4 +6009,21 @@ test('interrupted resolution restores REVIEW when the page changes during roster
     const log = await m.store.list('blogger_run_history');
     assert.ok(log.some(x => x.kind === 'interrupted page review' && x.outcome.status === 'uncertain'));
   } finally { respond = normal; }
+});
+
+test('Phase 3 preview becomes stale if the target page URL changes', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2, posterUrl:POSTER}]});
+  const scope = {program:'NCB', batch:'153', rows:[2]};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  const item = preview.json.items[0];
+  assert.equal(item.action, 'update');
+  const page = blogPages.get(String(item.pageId));
+  page.url = 'https://www.acti-passers.com/p/changed-target.html';
+  const before = page.content;
+  const result = await post(m, {action:'blogger_run', ...scope, approved:{[item.row]:item.previewFingerprint}, confirm:true});
+  assert.equal(result.json.summary.updated, 0);
+  assert.equal(page.content, before);
 });

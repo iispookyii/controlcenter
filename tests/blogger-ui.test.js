@@ -3314,73 +3314,18 @@ test("Results: rows read by their grade are named, and a silent RESULT column is
   assert.match(html, /say neither a result nor a grade/);
 });
 
-test("No poster: Done closes a line without a link, after a question, and says the page did not change", async () => {
-  let saved = false;
-  const t = await openIntake({ reply: (p) => {
-    if (p.action === "posters_blanks") {
-      const rows = saved ? [] : [{ line: 4, row: 2, email: "guiling.juan@gmail.com", fullName: "JUAN GUILING", program: "NCB", batch: "153",
-        whatIsWritten: "no page yet", note: "", lookedFor: ["GUILING, JUAN"], waiting: true }];
-      return { ok: true, tab: "NO POSTER", waitingCount: rows.length, foundCount: saved ? 1 : 0, programs: 1,
-        rows: saved
-          ? [{ line: 4, row: 2, email: "guiling.juan@gmail.com", fullName: "JUAN GUILING", program: "NCB", batch: "153",
-              whatIsWritten: "no page yet", note: "marked done by hand", foundAt: "Dec 12, 2026 10:00 AM", foundOn: "Dec 12, 2026 10:00 AM", waiting: false }]
-          : rows,
-        waiting: rows, scopes: [] };
-    }
-    if (p.action === "posters_done") {
-      saved = true;
-      return { ok: true, line: p.line, email: "guiling.juan@gmail.com", fullName: "JUAN GUILING",
-        alreadyDone: false, foundAt: "Dec 12, 2026 10:00 AM", foundOn: "Dec 12, 2026 10:00 AM",
-        note: "marked done by hand by admin@acti.ph: no poster link was pasted", settled: 1 };
-    }
-    return null;
-  } });
+test("No poster does not offer unverified manual completion", async () => {
+  const t = await openIntake({ reply: p => p.action === "posters_blanks" ? {
+    rows:[{line:4,row:2,email:"student@example.com",fullName:"Test Student",program:"NCB",batch:"153",waiting:true}],
+    waiting:[{line:4,row:2,email:"student@example.com",fullName:"Test Student",program:"NCB",batch:"153",waiting:true}],
+    waitingCount:1,foundCount:0,programs:1,scopes:[]
+  } : null });
   await phase(t, 3);
-  t.click({ "data-act": "phase3-pane", "data-pane": "missing" });
+  t.click({"data-act":"phase3-pane","data-pane":"missing"});
   await settle();
-
-  /* Every waiting line offers the second way out beside its Save. */
-  let html = t.root.innerHTML;
-  assert.match(html, /data-act="blank-done" data-line="4"/);
-  assert.match(html, /Done<\/button>/);
-  assert.match(html, /closes this wait without a link/);
-
-  /* Pressed: the question names the student, and nothing is sent without it. */
-  t.click({ "data-act": "blank-done", "data-line": "4" });
-  await settle();
-  assert.match(t.confirms[t.confirms.length - 1], /Mark JUAN GUILING done without a poster link\?/);
-  const sent = t.calls.filter(c => c.action === "posters_done");
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].line, 4, "the line of the tab is what is sent");
-  assert.equal(sent[0].confirm, true);
-
-  /* The notice says what happened, and is clear that the page is untouched. */
-  html = t.root.innerHTML;
-  assert.match(html, /JUAN GUILING: the line is done/);
-  assert.match(html, /The page was not changed/);
-  /* The list was read again, so the line is in the found part, not waiting. */
-  assert.ok(t.calls.filter(c => c.action === "posters_blanks").length >= 2);
-  assert.match(html, /Nobody is waiting/);
-});
-
-test("No poster: a refused Done question writes nothing", async () => {
-  const t = await openIntake({
-    confirm: false,
-    reply: (p) => {
-      if (p.action === "posters_blanks") {
-        const rows = [{ line: 4, row: 2, email: "guiling.juan@gmail.com", fullName: "JUAN GUILING", program: "NCB", batch: "153",
-          whatIsWritten: "no page yet", note: "", lookedFor: ["GUILING, JUAN"], waiting: true }];
-        return { ok: true, tab: "NO POSTER", waitingCount: 1, foundCount: 0, programs: 1, rows, waiting: rows, scopes: [] };
-      }
-      return null;
-    }
-  });
-  await phase(t, 3);
-  t.click({ "data-act": "phase3-pane", "data-pane": "missing" });
-  await settle();
-  t.click({ "data-act": "blank-done", "data-line": "4" });
-  await settle();
-  assert.equal(t.calls.filter(c => c.action === "posters_done").length, 0, "a refused question sends nothing");
+  assert.doesNotMatch(t.root.innerHTML, /data-act="blank-done"/);
+  assert.match(t.root.innerHTML, /wait stays open until the page and poster are verified/);
+  assert.equal(t.calls.filter(c => c.action === "posters_done").length, 0);
 });
 
 test("Phase 3 groups batch results and page changes in one review card with separate read controls", async () => {

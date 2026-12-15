@@ -1377,11 +1377,6 @@ var ACTIBlogger = (function (global) {
       'value="' + esc(saved ? saved.posterUrl || "" : "") + '" placeholder="Paste the Drive link of the poster">' +
       '<button class="btn-sm' + (refused ? " teal" : "") + '" id="blBlankBtn' + r.line + '" data-act="blank-link" data-line="' + r.line + '"' +
       (saved ? " disabled>" + (saved.posterStatus === "CHECK LINK" ? "Check link" : "Updated") + "</button>" : disabled() + ">" + (refused ? "Save anyway" : "Save") + "</button>") +
-      /* The other way a wait ends: the page already carries the poster, or the
-         picture is somewhere this workbook cannot point at. Nothing is typed
-         and nothing is invented — the press names the student, the day and the
-         person who said so, and the page is not touched. */
-      ((saved && saved.posterStatus !== "CHECK LINK") ? "" : '<button class="btn-sm" id="blBlankDone' + r.line + '" data-act="blank-done" data-line="' + r.line + '"' + disabled() + ">Done</button>") +
       "</div>" +
       (saved
         ? '<div class="bl-sub">' + (saved.posterFileName || saved.posterStatus === "CHECK LINK" ? esc(saved.posterFileName || "CHECK LINK") + " · " : "") +
@@ -1390,7 +1385,7 @@ var ACTIBlogger = (function (global) {
             : "press <strong>Update Blogger</strong> (Preview first) to put it on the page") + "</div>"
         : refused
           ? '<div class="bl-sub">Drive has not opened this file — <strong>Save anyway</strong> writes it marked CHECK LINK, and the wait stays open</div>'
-          : '<div class="bl-sub">the page changes only after <strong>Update Blogger</strong>; <strong>Done</strong> closes this wait without a link, when the page already has the poster</div>') +
+          : '<div class="bl-sub">the page changes only after <strong>Update Blogger</strong>; the wait stays open until the page and poster are verified</div>') +
       "</td>";
   }
 
@@ -3784,34 +3779,6 @@ var ACTIBlogger = (function (global) {
         return call({ action: "posters_blanks" }, { into: "posterBlanks", quiet: true }).then(function () {
           /* The notice survives the re-read; the quiet call clears it. */
           state.notice = { text: savedText, error: !!res.warning };
-          paint();
-          return res;
-        });
-      });
-    },
-    /* Done on a waiting line: the wait of that person is over although there is
-       no poster link to paste — their page already shows the poster, or the
-       picture is somewhere the workbook cannot point at. The line of the tab is
-       sent, the answer names the student the question named, and the list is
-       read again because the line has stopped waiting. The page itself is not
-       touched: this says the wait is over, it does not write a picture. */
-    "blank-done": function (el) {
-      var line = Number(el.getAttribute("data-line"));
-      var list = state.posterBlanks || {};
-      var row = (list.rows || []).filter(function (r) { return r.line === line; })[0] || {};
-      var who = row.fullName || row.email || "this student";
-      if (!ask("Mark " + who + " done without a poster link? Their page is not changed; the line stops waiting.")) return null;
-      return call({ action: "posters_done", line: line, confirm: true }, { toast: "The line is done." }).then(function (res) {
-        if (!res) return null;
-        state.blankDone = state.blankDone || {};
-        state.blankDone[line] = { foundAt: res.foundAt || "", note: res.note || "" };
-        var saidAt = res.alreadyDone
-          ? who + " was already marked done" + (res.foundOn ? " on " + res.foundOn : "") + ". Nothing was written."
-          : who + ": the line is done" + (res.foundOn ? " on " + res.foundOn : "") + " and no longer waits. " +
-            "The page was not changed — use Update Blogger (Preview first) if its picture still has to change.";
-        return call({ action: "posters_blanks" }, { into: "posterBlanks", quiet: true }).then(function () {
-          /* The notice survives the re-read; the quiet call clears it. */
-          state.notice = { text: saidAt, error: false };
           paint();
           return res;
         });

@@ -24,6 +24,7 @@ valid grade, certificate number, membership dates or an accessible Drive poster
 is missing, or when consent, identity or the page template cannot be verified.
 A missing or inaccessible poster is also recorded in **No poster**. A link
 saved there does not close the wait; a confirmed update and read-back does.
+Manual assertion without page verification cannot close a No poster wait.
 Other complete students can proceed. If the No poster tab cannot be written,
 the run warns instead of claiming the record was saved.
 
