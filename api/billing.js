@@ -19,7 +19,7 @@
    The sheet must be shared with the service account as Editor.
    ========================================================================== */
 
-const { json, preflight, requireSession, readJson, logAudit } = require("./_lib");
+const { json, preflight, requireModule, readJson, logAudit } = require("./_lib");
 const google = require("./_google");
 const lib = require("./_billing");
 
@@ -187,7 +187,7 @@ const ACTIONS = { set_status: setStatus, save_invoice: saveInvoice, save_refund:
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, OPTIONS");
 
-  const check = await requireSession(req);
+  const check = await requireModule(req, "invoice");
   if (!check.ok) return json(res, check.status, { error: check.error, detail: check.detail });
 
   if (!google.isConfigured()) {

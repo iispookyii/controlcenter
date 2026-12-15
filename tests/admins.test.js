@@ -56,7 +56,7 @@ async function call(handler, method, url, sid, body) {
 /* A fresh database with a signed-in Super Admin */
 async function setup() {
   const m = load();
-  await m.store.create("sessions", { id: OWNER, userId: "u0", email: "actinst.admin@gmail.com" });
+  await m.store.create("sessions", { id: OWNER, userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
   return m;
 }
 

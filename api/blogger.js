@@ -307,6 +307,13 @@ function driveOps(token) {
       `/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`,
       { method: "POST", body: { type: "anyone", role: "reader" } }
     ),
+    /* Who can already open the file, and whether "anyone with the link" is one
+       of them. A page shows a picture only when the browser of a stranger can
+       fetch it, so this is the fact a broken image is made of. */
+    permissions: (fileId) => call(
+      `/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true` +
+        `&fields=${encodeURIComponent("permissions(id,type,role)")}`
+    ),
     list: (query, fields) => call(
       `/drive/v3/files?q=${encodeURIComponent(query)}&fields=${encodeURIComponent("nextPageToken," + (fields || "files(id,name)"))}` +
       "&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true"
@@ -734,8 +741,17 @@ function wantedPhoto(row) {
    state.posters remembers the files that were checked in this run and
    state.shared the files that were opened to anyone with the link, so that
    the page shows the picture to every visitor of the blog. */
-async function pagePicture(row, state) {
+async function pagePicture(row, state, options) {
+  const opts = options || {};
   const photo = wantedPhoto(row);
+  if (opts.savedPhotoOverride) {
+    return {
+      url: photo.url,
+      note: photo.note || (photo.url ? "the saved workbook 2x2 photo overrides the existing page picture" : "no saved Drive photo is available to override the page picture"),
+      from: photo.url ? "saved workbook photo" : "",
+      facts: null
+    };
+  }
   const id = intake.driveFileId(row.posterUrl);
   if (!id) {
     const note = row.posterUrl && photo.url ? "the 2x2 picture is used: the poster link is not a Google Drive link" : "";
@@ -759,6 +775,77 @@ async function pagePicture(row, state) {
     catch (_) { note = "the poster could not be opened to everyone with the link; it may not show on the page"; }
   }
   return { url: lib.normalizePhoto(row.posterUrl, photoWidth()).url, note, from: "poster", facts };
+}
+
+/* ---------- a picture on a page that nobody else can see ----------
+
+   The page of a student is read by strangers, and a poster is a file in a Drive
+   folder that is not public. A page that carries a picture whose file is only
+   open to the workshop shows a broken image — the little icon in a square the
+   owner sent — while the workbook says the poster is READY, because READY only
+   ever said "the workshop can open it".
+
+   This is the repair, per student, on press: the id in the page's <img> is
+   asked who may open it, and "anyone with the link" is added when the answer is
+   no. Nothing else on the page is touched, so a page that already works is not
+   rewritten. */
+
+const PICTURE_IN_PAGE = /lh3\.googleusercontent\.com\/d\/([A-Za-z0-9_-]{10,})/;
+
+/* What a page shows, and whether a stranger can load it. */
+async function pictureOfPage(content) {
+  const html = String(content || "");
+  const found = PICTURE_IN_PAGE.exec(html);
+  if (!found) return { fileId: "", url: "", open: false, why: "the page has no picture of a student on it" };
+  const fileId = found[1];
+  const url = `https://lh3.googleusercontent.com/d/${fileId}`;
+  let who = [];
+  try {
+    const list = await via("drive", "permissions", fileId);
+    who = (list && Array.isArray(list.permissions) ? list.permissions : []);
+  } catch (e) {
+    /* A file this account cannot even ask about is not a file it can open to
+       anybody: said as it is, never guessed as public. */
+    const mapped = driveError(e, "Reading who may open the picture failed");
+    return { fileId, url, open: false, why: mapped.message, unknown: true };
+  }
+  const anyone = who.some(p => p.type === "anyone" && /reader|writer|commenter/.test(String(p.role || "")));
+  return { fileId, url, open: anyone, why: anyone ? "" : "the picture is in a Drive folder only the workshop can open", who };
+}
+
+/* The runs before this fix marked a picture READY when the workshop could open
+   it. This says so, in one line, beside the list of who has no poster. */
+async function posterSharedReport(rows, limit) {
+  const out = [];
+  const seen = new Set();
+  for (const row of (rows || [])) {
+    if (out.length >= (limit || 30)) break;
+    const id = intake.driveFileId(row.posterUrl);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    try {
+      const facts = await posterFacts(row.posterUrl);
+      if (facts.posterStatus !== "READY") {
+        out.push({ row: row.row, fullName: row.fullName || row.displayName || "", email: row.sourceEmail || "",
+          pageId: lib.text(row.pageId), status: facts.posterStatus, shared: false,
+          why: "the file could not be opened by the workshop either" });
+        continue;
+      }
+      const who = await via("drive", "permissions", id);
+      const anyone = (who && Array.isArray(who.permissions) ? who.permissions : [])
+        .some(p => p.type === "anyone");
+      if (!anyone) {
+        out.push({ row: row.row, fullName: row.fullName || row.displayName || "", email: row.sourceEmail || "",
+          pageId: lib.text(row.pageId), status: "READY", shared: false,
+          why: "the poster is saved, but only the workshop can open it: the page shows a broken picture" });
+      }
+    } catch (e) {
+      out.push({ row: row.row, fullName: row.fullName || row.displayName || "", email: row.sourceEmail || "",
+        pageId: lib.text(row.pageId), status: "CHECK LINK", shared: false,
+        why: (driveError(e, "Reading the poster failed").message || "").slice(0, 200) });
+    }
+  }
+  return out;
 }
 
 async function updateOneRow(row, dryRun) {
@@ -1361,6 +1448,23 @@ function readUpload(body) {
   return { name: parsed.name, kind: parsed.kind, sheetName: parsed.sheetName || "", rows: list.rows, missingColumns };
 }
 
+function omitPosterPreviewRows(upload, rawLines) {
+  if (rawLines === undefined) return;
+  if (!Array.isArray(rawLines) || rawLines.length > LIST_LIMIT) {
+    throw lib.fail("bad_omissions", "The deleted preview rows could not be read. Generate the poster-list preview again.", 400);
+  }
+  const existing = new Set((upload.rows || []).map(row => Number(row.line)));
+  const omitted = new Set();
+  for (const raw of rawLines) {
+    const line = Number(raw);
+    if (!Number.isInteger(line) || line < 2 || !existing.has(line) || omitted.has(line)) {
+      throw lib.fail("bad_omissions", "A deleted preview row no longer matches the uploaded list. Generate the preview again.", 400);
+    }
+    omitted.add(line);
+  }
+  upload.rows = upload.rows.filter(row => !omitted.has(Number(row.line)));
+}
+
 function intakeSummary(upload, id, index, merged) {
   return {
     file: { name: upload.name, kind: upload.kind, sheetName: upload.sheetName, students: merged.students.length, missingColumns: upload.missingColumns },
@@ -1466,6 +1570,8 @@ function applyIntakeEdits(rows, edits) {
    already there is left alone and reported. */
 async function intakeSave(body, user) {
   const upload = readUpload(body);
+  omitPosterPreviewRows(upload, body.omitLines);
+  if (!upload.rows.length) throw lib.fail("empty_list", "Keep at least one student in the preview before saving for Poster.", 400);
   applyIntakeEdits(upload.rows, body.edits);
   const id = registrationSheetId(body);
   const index = await loadRegistration(id);
@@ -1580,6 +1686,51 @@ async function intakeView() {
     publicHold: parsed.rows.filter(r => r.publicHold).length,
     rows
   };
+}
+
+function blankIntakeRowRange(row) {
+  const last = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
+  return {
+    range: intakeRange(`A${row}:${last}${row}`),
+    values: [new Array(intake.INTAKE_HEADERS.length).fill("")]
+  };
+}
+
+/* The admin may remove saved poster-list rows. This clears only the workbook
+   record; Blogger pages and Drive files are left untouched. */
+async function intakeDelete(body, user) {
+  const requested = body && body.rows;
+  if (!Array.isArray(requested) || !requested.length || requested.length > INTAKE_VIEW_LIMIT) {
+    throw lib.fail("bad_deletions", `Choose between 1 and ${INTAKE_VIEW_LIMIT} saved row(s) to delete.`, 400);
+  }
+  const parsed = await readIntakeTab();
+  const existing = new Set(parsed.rows.map(row => Number(row.row)));
+  const rows = [];
+  const seen = new Set();
+  for (const raw of requested) {
+    const row = Number(raw);
+    if (!Number.isInteger(row) || row < 2 || !existing.has(row) || seen.has(row)) {
+      throw lib.fail("bad_deletions", "A saved poster-list row could not be identified. Refresh the list and try again.", 400);
+    }
+    seen.add(row);
+    rows.push(row);
+  }
+  await writeCells({ raw: rows.map(blankIntakeRowRange) });
+  await appendLog(user, "DELETE POSTER LIST", `${rows.length} row(s) removed from ${intake.INTAKE_TAB}`);
+  return intakeView();
+}
+
+/* Clears every saved student record from the poster-list tab, preserving its
+   headers. The caller asks for an explicit confirmation before this action. */
+async function intakeClearSaved(body, user) {
+  const parsed = await readIntakeTab();
+  if (!parsed.rows.length) return intakeView();
+  const rows = parsed.rows.map(row => Number(row.row));
+  for (let start = 0; start < rows.length; start += 200) {
+    await writeCells({ raw: rows.slice(start, start + 200).map(blankIntakeRowRange) });
+  }
+  await appendLog(user, "CLEAR POSTER LIST", `${rows.length} row(s) removed from ${intake.INTAKE_TAB}`);
+  return intakeView();
 }
 
 /* The admin may correct a saved poster-list row. Only the student/list
@@ -2466,6 +2617,39 @@ async function postersLink(body, user) {
   };
 }
 
+/* A line of the standing list that is finished WITHOUT a poster link to paste:
+   the page already carries the poster, or the picture was found somewhere the
+   workbook cannot point at. Nothing is invented — no link, no file name — and
+   the page is not touched: the line is settled by hand, FOUND AT and FOUND ON
+   are the day it was said, and the note names who said it, so a closed wait
+   always has a person behind it. */
+async function postersDone(body, user) {
+  const line = Number(body.line);
+  if (!Number.isInteger(line) || line < 2) throw lib.fail("invalid_line", "Choose the student on the No poster list first.", 400);
+  if (body.confirm !== true) throw lib.fail("not_confirmed", "Say yes to mark that line done without a poster link.", 400);
+  const tab = await ensureBlankTab();
+  const blank = tab.rows.find(r => r.line === line);
+  if (!blank) throw lib.fail("invalid_line", "That line is no longer on the No poster tab. Press Read the list and try again.", 409);
+  const who = (user && user.email) ? ` by ${user.email}` : "";
+  if (blank.foundAt) {
+    /* Pressed twice, or on a line another press settled a moment ago: the day
+       that is already written is the truth, and nothing is written again. */
+    return {
+      line, email: blank.email, fullName: blank.student || blank.displayName || blank.fullName || "",
+      alreadyDone: true, foundAt: blank.foundAt, foundOn: blank.foundOn || blank.foundAt,
+      note: blank.note || "", settled: 0
+    };
+  }
+  const when = nowText();
+  const note = `marked done by hand${who}: no poster link was pasted`;
+  await writeCells({ raw: [{ range: blankRange(`H${line}:J${line}`), values: [[when, when, note]] }] }, intake.BLANK_TAB);
+  await appendLog(user, "POSTERS", `no poster line ${line} (${blank.fullName || blank.email}) marked done by hand`);
+  return {
+    line, email: blank.email, fullName: blank.student || blank.displayName || blank.fullName || "",
+    alreadyDone: false, foundAt: when, foundOn: when, note, settled: 1
+  };
+}
+
 /* FOUND AT on the standing list, for the people whose poster was just saved.
    Only a line that was waiting is touched: a line of another program with the
    same e-mail is a different wait, and its key says so. */
@@ -2777,6 +2961,55 @@ function resultsFromLink(body) {
   }));
 }
 
+/* ---------- a results table whose RESULT column says nothing ----------
+
+   A sheet of results is not always finished: the names and the grades are
+   there, and the column headed REMARKS / RESULT / STATUS is still empty, or
+   says something no program can read ("for evaluation", "—"). The rows above
+   were then counted as "without a result", the save wrote nothing, and the
+   screen showed 0 passed of 237 rows in the file — a zero with no reason.
+
+   The grade is a result of its own: a grade at or above the passing mark is a
+   PASS, below it is a FAILURE. The owner asked for exactly this reading, so an
+   unreadable or empty RESULT column is judged by the grade instead of being
+   thrown away. Rows with neither a result nor a grade are still reported as
+   "without a result" — nothing is invented for them. */
+
+/* What the RESULT column of each row literally says, trimmed, when it is a
+   word that is not PASSED or FAILED. Kept short and de-duplicated: the screen
+   says "the RESULT column says: PENDING, FOR EVALUATION", which is what the
+   staff have to go and fix in the sheet. */
+function unreadableResults(rows) {
+  const seen = new Map();
+  for (const row of rows || []) {
+    if (intake.resultOf(row, PASS_MARK_FOR_REPORT) ) continue;
+    const said = lib.text(row.result);
+    if (!said) continue;
+    const key = said.toUpperCase().slice(0, 40);
+    if (!seen.has(key)) seen.set(key, said.slice(0, 60));
+  }
+  return [...seen.values()].slice(0, 6);
+}
+/* The mark the report above uses; the run's own passing mark is what decides
+   anything that is written. */
+const PASS_MARK_FOR_REPORT = 75;
+
+/* The same rows, judged by the grade when the RESULT column says nothing a
+   program can read. A row that keeps its own readable result is not touched:
+   "FAILED" beside a grade of 88 is still FAILED, because the sheet said so. */
+function readByGradeWhenTheResultIsSilent(rows, passing) {
+  let read = 0;
+  const out = (rows || []).map(row => {
+    const said = intake.normalizeResult(row.result);
+    if (said) return { ...row, result: said, source: row.source || "the RESULT column" };
+    const byGrade = intake.resultFromGrade(row.grade, passing, row.gradeScale);
+    if (!byGrade) return row;
+    read += 1;
+    return { ...row, result: byGrade, source: "the grade: the RESULT column is empty or says something else" };
+  });
+  return { rows: out, read };
+}
+
 /* The file against the tab: who passed, who failed, and who is not in the file. */
 async function resultsPlan(body, forWrite, source) {
   const upload = source || readResults(body);
@@ -2800,9 +3033,14 @@ async function resultsPlan(body, forWrite, source) {
     throw lib.fail("result_scope_mismatch", "The result file contains a different program or batch from the selected scope. Check the file and selection before saving.", 400);
   }
   const passing = Number(body.passing) > 0 ? Number(body.passing) : intake.PASSING_GRADE;
+  /* A finished grade is a result even when the RESULT column was left empty:
+     the owner's file had 237 names and grades and a silent status column, and
+     every row of it was thrown away as "no result". */
+  const judged = readByGradeWhenTheResultIsSilent(upload.rows, passing);
+  const rows = judged.rows;
   const withResult = [];
   const noResult = [];
-  for (const r of upload.rows) {
+  for (const r of rows) {
     const result = intake.resultOf(r, passing);
     if (result) withResult.push(r);
     /* The reason names the column that was really read, so a staff member who
@@ -2839,8 +3077,19 @@ async function resultsPlan(body, forWrite, source) {
   const mode = body.mode === "all" ? "all" : "passers";
   return {
     tab, mode, passing, inScope, sheet,
+    /* What the screen asked to write ONTO, kept beside the rows it found: a
+       cohort that is empty tells the screen to add its students, and the
+       answer has to say which cohort that is. */
+    asked: { program: lib.text(body.program), batch: lib.text(body.batch) },
     file: { name: upload.name, kind: upload.kind, students: upload.rows.length },
     total: upload.rows.length, passed: passed.length, failed: failed.length,
+    /* How many rows were read by their grade because the RESULT column said
+       nothing: a number the screen says out loud, so a silent column is known
+       instead of guessed at. */
+    readByGrade: judged.read,
+    /* What the RESULT column literally says on the rows that could not be read
+       at all (no grade either): the staff fix the sheet, not a guess. */
+    unreadableResults: unreadableResults(judged.rows.filter(r => !intake.resultOf(r, passing))),
     matched, failedByAbsence, noResult, unmatched: found.unmatched, ambiguous: found.ambiguous,
     /* What is written to the tab. A FAILURE is written too, and it has to be:
        the failures are in the FAILED tab of the workbook, and a failure that
@@ -2861,6 +3110,14 @@ async function resultsPlan(body, forWrite, source) {
 
 const resultsAnswer = (plan, dryRun, saved) => ({
   dryRun, mode: plan.mode, file: plan.file, passing: plan.passing,
+  /* The cohort the save was for, and whether the tab has any student in it:
+     with an empty cohort the press saves nothing, and the screen says why and
+     what adds the students instead of leaving a zero with no reason. */
+  scopeAsked: plan.asked || { program: "", batch: "" },
+  cohortRows: (plan.inScope || []).length,
+  cohortEmpty: (plan.inScope || []).length === 0,
+  readByGrade: plan.readByGrade || 0,
+  unreadableResults: plan.unreadableResults || [],
   total: plan.total, passed: plan.passed, failed: plan.failed,
   matched: plan.matched, failedByAbsence: plan.failedByAbsence, noResult: plan.noResult,
   unmatched: plan.unmatched, ambiguous: plan.ambiguous,
@@ -2988,9 +3245,36 @@ function mailFrom(settings) {
 /* SETTINGS EMAIL_APPEND_PASSWORD = ON adds the password of the page to the
    e-mail: the one in BLOG UPDATES, the one the rule makes from the last name
    and the membership number, or the membership password of SETTINGS. */
+/* The surname of a student of the tab. The row carries LAST NAME when the list
+   had the column; when it did not, the name the page shows ends in the surname,
+   and the surname is what the password is made of. */
+function surnameOf(row) {
+  const explicit = lib.text(row && row.lastName);
+  if (explicit) return explicit;
+  const shown = lib.text(row && (row.displayName || row.fullName));
+  const words = shown.split(/\s+/).filter(Boolean);
+  if (words.length < 2) return "";
+  const last = words[words.length - 1];
+  /* An initial is not a surname: "JUAN D." has one word before it. */
+  return /\.$/.test(last) && words.length < 3 ? "" : last;
+}
+
+/* The password of a page: the Del-rule password the staff already use — the
+   first three letters of the surname and the last three characters of the
+   certificate number ("Del123").
+
+   This is one answer, in one place. The page run wrote nothing at all when the
+   row carried no password of its own, while the check and the preview both
+   said a batch password was wanted: a page that was told "PASSWORD" stayed
+   told "PASSWORD", press after press, with NO CHANGE in between. The password
+   is never guessed: a row without a number has no password, and the page keeps
+   the one it has until the number arrives. */
 function pagePassword(row, update, settings) {
-  if (update && update.password) return lib.sanitizePassword(update.password);
-  if (update && update.membershipNo) return lib.sanitizePassword(lib.generatePassword(row.lastName, update.membershipNo));
+  const saved = lib.sanitizePassword(update && update.password);
+  if (saved) return saved;
+  const number = lib.text((update && update.membershipNo) || (row && row.certNumber));
+  const del = lib.sanitizePassword(lib.generatePassword(surnameOf(row), number));
+  if (del) return del;
   return lib.sanitizePassword(settings.MEMBERSHIP_PASSWORD || "");
 }
 
@@ -3397,7 +3681,8 @@ async function templateContent() {
    name, the program, the grade and the dates of the batch. The membership
    number and the password are left as they are: they come from the
    membership application, not from the list. */
-function updateContent(content, row, item, picture) {
+function updateContent(content, row, item, picture, opts) {
+  const options = opts || {};
   const notes = [];
   const fields = [];
   let out = String(content || "");
@@ -3405,6 +3690,11 @@ function updateContent(content, row, item, picture) {
   /* What step 3 fills in once the results are known: the certificate number,
      the grade and the password. A row without a result still reports what it
      holds; only a page whose result exists gets a number. */
+  /* The same password the preview and the check compare against: the Del-rule
+     password of the number, or the one the row keeps. It used to be read from a
+     column the tab does not have, so the run wrote the picture and the grade
+     around a password that stayed wrong. */
+  const password = pagePassword(row, item.update, options.settings);
   const details = lib.replaceDetails(out, {
     photo: photo.url,
     finalGrade: lib.formatGrade(row.grade),
@@ -3458,6 +3748,8 @@ async function bloggerPlan(body) {
   const template = await templateContent();
   const publish = body.publish === true;
   const actualTitles = (body.prepare === true || body.safePhase3 === true) ? await livePageTitles() : null;
+  const savedPhotoOverride = false;
+  if (body.savedPhotoOverride === true) throw lib.fail("poster_required", "Saved 2x2 override is disabled: an accessible poster is required.", 400);
   const items = [];
   for (const row of scopeRows(tab.rows, body)) {
     const result = lib.text(row.result).toUpperCase();
@@ -3525,6 +3817,10 @@ async function bloggerPlan(body) {
     if (found.ambiguous) { item.notes.push("more than one page has this e-mail and program"); continue; }
     item.pageId = found.pageId;
     item.foundFrom = found.from;
+    if (savedPhotoOverride && !found.pageId) {
+      item.notes.push("saved-photo override only updates existing CBLP Batch 10 pages; no new page is made");
+      continue;
+    }
     if (preparing) {
       /* A row that says a page was being made, or that its making is in doubt,
          is not made again by a machine. The owner's script stops on those too:
@@ -3567,7 +3863,7 @@ async function bloggerPlan(body) {
   }
   /* The picture every page would get: the poster when it can be opened */
   await runPages(items, async (item) => {
-    item.picture = await pagePicture(item.student, null);
+    item.picture = await pagePicture(item.student, null, { savedPhotoOverride });
     item.pictureFrom = item.picture.from;
     if (body.safePhase3 && item.result === "PASSED" && item.pictureFrom !== "poster") {
       item.posterMissing = true;
@@ -3612,7 +3908,7 @@ async function bloggerPlan(body) {
     item.page = page;
     item.url = lib.text(page.url) || item.url;
     item.status = pageStatusLabel(page.status);
-    const next = updateContent(page.content, item.student, item, item.picture);
+    const next = updateContent(page.content, item.student, item, item.picture, { settings });
     item.fields = next.fields;
     item.notes.push(...next.notes);
     const after = body.safePhase3 ? lib.readPageFields(next.content) : null;
@@ -3636,7 +3932,7 @@ async function bloggerPlan(body) {
   });
   const counts = { create: 0, update: 0, delete: 0, skip: 0 };
   for (const item of items) counts[item.action]++;
-  return { tab, wb, settings, template: template.content, publish, items, counts };
+  return { tab, wb, settings, template: template.content, publish, savedPhotoOverride, items, counts };
 }
 
 /* Bind each confirmed write to the page and inputs actually previewed. */
@@ -3758,7 +4054,11 @@ async function bloggerRunLocked(body, user) {
              guessed, because a wrong membership number is printed on a card. */
           membershipNo: lib.text(row.certNumber) || MEMBERSHIP_PLACEHOLDER,
           finalGrade: lib.formatGrade(row.grade),
-          password: settings.MEMBERSHIP_PASSWORD || "",
+          /* The password the check will look for on this page once it exists:
+             a page born with another password is "not updated" the moment it is
+             made. No number, no password: the page keeps the batch password
+             until the number arrives. */
+          password: pagePassword(row, null, settings),
           since: item.since,
           until: item.until
         }, { logoUrl: logoUrl(), template: plan.template });
@@ -3844,7 +4144,7 @@ async function bloggerRunLocked(body, user) {
       } else if (item.action === "update") {
         const page = item.page;
         const full = !!row.pageId;
-        const nextContent = updateContent(page.content, row, item, photo);
+        const nextContent = updateContent(page.content, row, item, photo, { settings });
         result.fields = nextContent.fields;
         result.notes.push(...nextContent.notes);
         const title = full ? item.title : lib.text(page.title);
@@ -4181,7 +4481,7 @@ async function bloggerMakePages(body, user) {
         programName: item.programName,
         membershipNo: lib.text(row.certNumber) || MEMBERSHIP_PLACEHOLDER,
         finalGrade: lib.formatGrade(row.grade),
-        password: settings.MEMBERSHIP_PASSWORD || "",
+        password: pagePassword(row, null, settings),
         since: item.since,
         until: item.until
       }, { logoUrl: logoUrl(), template: plan.template });
@@ -4422,6 +4722,8 @@ function pageFieldsOf(row, item, page, settings) {
   const grade = lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade);
   const number = lib.text(item.student && item.student.certNumber) || lib.text(row.certNumber);
   const password = pagePassword(row, item.update, settings);
+  const titleSizeReady = Boolean(page && lib.hasPageDisplayStyle(page.content));
+  const pictureSizeReady = Boolean(page && lib.hasCompactStudentImage(page.content));
   const wanted = {
     name: row.displayName || "",
     program: heading,
@@ -4429,6 +4731,8 @@ function pageFieldsOf(row, item, page, settings) {
     finalGrade: grade,
     password,
     picture: item.picture ? item.picture.url : "",
+    pageTitleSize: "20–24 px",
+    pictureDisplaySize: "max 240 px",
     since: item.since || "",
     validUntil: item.until || "",
     dateOfMembership: item.since || ""
@@ -4442,6 +4746,8 @@ function pageFieldsOf(row, item, page, settings) {
     finalGrade: onPage ? onPage.finalGrade : "",
     password: onPage ? onPage.password : "",
     picture: onPage ? onPage.photo : "",
+    pageTitleSize: titleSizeReady ? "20–24 px" : "current theme size",
+    pictureDisplaySize: pictureSizeReady ? "max 240 px" : "current display size",
     since: onPage ? onPage.since : "",
     validUntil: onPage ? onPage.validUntil : "",
     dateOfMembership: onPage ? onPage.dateOfMembership : ""
@@ -4472,6 +4778,8 @@ function pageFieldsOf(row, item, page, settings) {
     { key: "finalGrade", label: "FINAL GRADE", value: wanted.finalGrade, now: now.finalGrade, changed: !same("finalGrade") },
     { key: "password", label: "PASSWORD", value: wanted.password, now: now.password, changed: !same("password") },
     { key: "picture", label: "PICTURE", value: wanted.picture, now: now.picture, changed: !same("picture") },
+    { key: "pageTitleSize", label: "PAGE TITLE SIZE", value: wanted.pageTitleSize, now: now.pageTitleSize, changed: !titleSizeReady },
+    { key: "pictureDisplaySize", label: "PICTURE DISPLAY SIZE", value: wanted.pictureDisplaySize, now: now.pictureDisplaySize, changed: !pictureSizeReady },
     { key: "since", label: "SINCE", value: wanted.since, now: now.since, changed: !same("since") },
     { key: "validUntil", label: "VALID UNTIL", value: wanted.validUntil, now: now.validUntil, changed: !same("validUntil") },
     { key: "dateOfMembership", label: "DATE OF MEMBERSHIP", value: wanted.dateOfMembership, now: now.dateOfMembership, changed: !same("dateOfMembership") }
@@ -4531,9 +4839,406 @@ async function bloggerDetails(body) {
     ready: rows.length - dirty.length,
     fields: [
       "NAME", "CERTIFICATION PROGRAM", "MEMBERSHIP NUMBER", "FINAL GRADE",
-      "PASSWORD", "PICTURE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"
+      "PASSWORD", "PICTURE", "PAGE TITLE SIZE", "PICTURE DISPLAY SIZE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"
     ],
     note: "every field the run would write, with what the page says now; nothing is written here"
+  };
+}
+
+/* ---------- what is still missing on the pages of a whole program ----------
+
+   The question the owner actually asks is not "did the batch run?", it is
+   "which page still does not show the photo, the password, the grade?" — one
+   student at a time, for a whole program, across every batch of it. This reads
+   each page and says, per field, what the workbook wants and what the page
+   says now. It writes nothing and touches no page; the repair is the same
+   Preview-then-Update Blogger the staff already use.
+
+   The fields are the ones whose absence is visible to a passer: the picture,
+   the password they type, the grade, the number, the name, the dates. The two
+   layout fields (title size, picture size) are left out: a page written before
+   the style was added is not "not updated" in any way a passer can see, and
+   counting it would bury the ones that matter. */
+
+const SCAN_LIMIT = 40;   /* pages per press: Blogger is read one page at a time */
+const SCAN_FIELDS = ["picture", "password", "finalGrade", "membershipNo", "name", "since", "validUntil"];
+const SCAN_LABEL = {
+  picture: "PHOTO", password: "PASSWORD", finalGrade: "FINAL GRADE",
+  membershipNo: "MEMBERSHIP NUMBER", name: "NAME", since: "SINCE", validUntil: "VALID UNTIL"
+};
+
+/* A picture is the same picture when it is the same file, whatever size the
+   link asks for; a page that shows another poster is not updated, and a page
+   that shows the 2x2 has no poster on it at all. */
+function pictureMatches(nowUrl, wantedUrl) {
+  const nowId = intake.driveFileId(nowUrl);
+  const wantId = intake.driveFileId(wantedUrl);
+  return nowId === wantId;   /* both empty counts as the same: nothing to write */
+}
+
+/* The pages of a program (and, when given, of one batch), field by field.
+   `limit` pages per request, `from` where to start: a program is a thousand
+   passers, and Blogger is read one page at a time. */
+async function missingFields(body) {
+  const tab = await readIntakeTab();
+  const wb = await loadWorkbook();
+  const settings = wb.settings;
+  const program = lib.normProgram(body.program);
+  const batch = lib.normBatch(body.batch);
+  const all = scopeRows(tab.rows, { program: body.program, batch: body.batch })
+    /* A page only exists for a passer who is not held back, and a failure is
+       never on a public page: those rows answer for themselves and are not
+       asked of Blogger. */
+    .filter(row => !(row.warnings || []).some(w => w.code === "no_consent" || w.code === "dont_post"))
+    .filter(row => intake.resultOf(row, intake.PASSING_GRADE) === "PASSED");
+  const limit = Math.max(1, Math.min(SCAN_LIMIT, Number(body.limit) > 0 ? Number(body.limit) : SCAN_LIMIT));
+  const from = Math.max(0, Math.floor(Number(body.from) || 0));
+  const slice = all.slice(from, from + limit);
+  const remaining = Math.max(0, all.length - from - slice.length);
+
+  /* What BLOG UPDATES claims about each page. A row that says UPDATED is
+     skipped by the pending run and hidden from the previews, so a page that is
+     marked done and is not right is invisible work: this is the second half of
+     the answer, and it is why the staff ask "hindi naupdate, hindi malinaw". */
+  const marks = new Map(wb.updates.rows
+    .filter(u => lib.text(u.pageId))
+    .map(u => [String(lib.text(u.pageId)), u]));
+  /* The Drive files this read has already asked about: a poster checked for one
+     page is not asked again for the next, and the picture the read names is the
+     one the press will write. There is no `shared` here on purpose: this read
+     asks who may open a file and never opens one. */
+  const scanState = { posters: new Map() };
+  const rows = await runPages(slice, async (row) => {
+    const pageId = lib.text(row.pageId);
+    const base = {
+      row: row.row, fullName: row.displayName || row.fullName || "", email: row.sourceEmail || "",
+      program: lib.text(row.program), batch: lib.text(row.batch), pageId,
+      url: lib.text(row.liveUrl), missing: [], fields: [], status: ""
+    };
+    if (!pageId) return { ...base, status: "NO PAGE", missing: ["page"], note: "the row has no page id: the page was never made" };
+    let page;
+    try { page = await getPage(pageId); }
+    catch (e) {
+      if (e && e.fatal) throw e;
+      return { ...base, status: "UNREADABLE", missing: ["page"],
+        note: (driveError(e, "Reading the page failed").message || String(e && e.message || e)).slice(0, 200) };
+    }
+    const onPage = lib.readPageFields(page.content);
+    /* Only an accessible poster can satisfy Phase 3. A draft's 2x2 is not
+       a substitute, even if it is the picture currently shown on the page. */
+    const posterWanted = intake.driveFileId(row.posterUrl);
+    let pictureWanted = "";
+    let pictureNote = "";
+    if (posterWanted) {
+      const look = await pagePicture(row, scanState, {});
+      if (look.from === "poster" && !look.note) pictureWanted = look.url;
+      else pictureNote = "poster cannot be opened; this page cannot be updated until the poster is accessible";
+    } else {
+      pictureNote = "no poster found in the provided Google Drive link; this page cannot be updated";
+    }
+    const wanted = {
+      /* The password the run would write, not another one: the Del-rule
+         password of this student, and the batch password only when there is no
+         number to make it from. */
+      picture: pictureWanted, password: pagePassword(row, null, settings),
+      finalGrade: lib.formatGrade(row.grade, row.gradeScale) || lib.text(row.grade),
+      membershipNo: lib.text(row.certNumber), name: row.displayName || "",
+      since: "", validUntil: ""
+    };
+    const dates = datesFor(lib.dateRowFor(row.program, row.batch, wb.dates.rows), settings);
+    wanted.since = dates.since;
+    wanted.validUntil = dates.until;
+    const now = {
+      picture: onPage.photo, password: onPage.password, finalGrade: onPage.finalGrade,
+      membershipNo: onPage.membershipNo, name: onPage.name, since: onPage.since, validUntil: onPage.validUntil
+    };
+    const fields = [];
+    for (const key of SCAN_FIELDS) {
+      const want = lib.text(wanted[key]);
+      if (!want) continue;   /* nothing to compare against is not a fault */
+      const same = key === "picture"
+        ? pictureMatches(now.picture, wanted.picture)
+        : lib.text(now[key]).trim() === want.trim();
+      fields.push({ key, label: SCAN_LABEL[key], wanted: want, now: lib.text(now[key]), ok: same });
+      if (!same) base.missing.push(key);
+    }
+    /* A page whose picture is the 2x2 while the workbook names a poster is the
+       owner's "hindi naupdate ang photo": said in its own words, not as a URL
+       difference nobody can read. */
+    if (pictureNote) {
+      base.pictureProblem = pictureNote;
+      if (!base.missing.includes("picture")) base.missing.push("picture");
+    } else if (base.missing.includes("picture")) base.pictureProblem = "the page does not show the poster of the workbook";
+    /* The same read answers the second half of the question: a poster that is
+       on the page but that nobody else may open is a broken square, and a file
+       that cannot even be asked about is not something to try to open. Only a
+       picture that is the right one and closed is worth pressing "Open". */
+    const onPagePic = await pictureOfPage(page.content);
+    base.pictureFile = onPagePic.fileId || "";
+    base.pictureOpen = onPagePic.unknown ? null : Boolean(onPagePic.open);
+    base.pictureWhy = onPagePic.why || "";
+    base.pictureClosed = Boolean(onPagePic.fileId) && base.pictureOpen === false && !base.missing.includes("picture");
+    base.fields = fields;
+    base.checked = true;
+    base.status = base.missing.length ? "NOT UPDATED" : "UPDATED";
+    /* The record and the page are two different things. When the record says
+       done and the page says otherwise, that is said here, with the row of
+       BLOG UPDATES that says it, so it can be cleared. */
+    const mark = marks.get(String(pageId)) || null;
+    base.recorded = mark ? lib.text(mark.status) : "";
+    base.recordedAt = mark ? lib.text(mark.updatedAt) : "";
+    base.recordedDone = Boolean(mark) && PHASE3_DONE_STATUSES.has(base.recorded.toUpperCase());
+    base.recordedWrong = base.recordedDone && base.status === "NOT UPDATED";
+    return base;
+  });
+
+  const clean = rows.filter(r => r && r.checked);
+  return {
+    program: lib.text(body.program), batch: lib.text(body.batch),
+    total: all.length, checked: clean.length, from, nextFrom: from + slice.length, remaining,
+    done: remaining === 0,
+    updated: clean.filter(r => r.status === "UPDATED").length,
+    notUpdated: clean.filter(r => r.status === "NOT UPDATED").length,
+    noPage: rows.filter(r => r && r.status === "NO PAGE").length,
+    unreadable: rows.filter(r => r && r.status === "UNREADABLE").length,
+    /* The pictures a reader cannot open: the right picture on the page, and a
+       file only the workshop may open. One read answers both questions. */
+    closed: clean.filter(r => r.pictureClosed).length,
+    /* Pages the workbook calls done that are not done: the record to clear. */
+    recordedWrong: clean.filter(r => r.recordedWrong).length,
+    recordedPageIds: [...new Set(clean.filter(r => r.recordedWrong).map(r => r.pageId))],
+    closedFiles: [...new Set(clean.filter(r => r.pictureClosed).map(r => r.pictureFile))],
+    /* Which batch is behind: the owner runs Update Blogger a batch at a time,
+       so the answer has to say which batch to run. */
+    byBatch: [...clean.reduce((m, r) => {
+      const key = `${lib.text(r.program)}|${lib.text(r.batch)}`;
+      if (!m.has(key)) m.set(key, { program: r.program, batch: r.batch, pages: 0, updated: 0, notUpdated: 0, missing: {}, missingLabels: [] });
+      const g = m.get(key);
+      g.pages += 1;
+      if (r.status === "UPDATED") g.updated += 1; else g.notUpdated += 1;
+      if (r.pictureClosed) g.closed = (g.closed || 0) + 1;
+      for (const field of r.missing || []) {
+        g.missing[field] = (g.missing[field] || 0) + 1;
+        if (!g.missingLabels.includes(SCAN_LABEL[field] || field)) g.missingLabels.push(SCAN_LABEL[field] || field);
+      }
+      return m;
+    }, new Map()).values()].sort((a, b) =>
+      String(b.notUpdated - a.notUpdated) || String(a.batch).localeCompare(String(b.batch))),
+    /* how many pages are missing each thing, the way the owner counts it */
+    byField: SCAN_FIELDS.reduce((out, key) => {
+      out[key] = { label: SCAN_LABEL[key], count: clean.filter(r => (r.missing || []).includes(key)).length };
+      return out;
+    }, {}),
+    rows: rows.filter(Boolean),
+    note: "nothing was written and no page was touched: this is what each page still misses"
+  };
+}
+
+/* Clearing a "done" mark the page itself contradicts.
+
+   The staff's report — "may mga hindi naupdate pero hindi malinaw" — is this:
+   BLOG UPDATES says UPDATED for a page that still misses the grade, the number
+   or the picture. A pending run skips an UPDATED row and the previews hide it,
+   so the work becomes invisible and a press of Update Blogger writes nothing.
+   The repair is not a guess: the page was read, field by field, and it says
+   what is missing. The mark is set back to "NOT RUN" — never "UPDATED" — so the
+   next Preview names the page and the next run writes it. No page is touched.
+   The mark of a page the read found right is left exactly as it is. */
+async function recordsClear(body, user) {
+  const pageIds = (Array.isArray(body.pageIds) ? body.pageIds : []).map(id => lib.text(id)).filter(Boolean);
+  if (!pageIds.length) {
+    throw lib.fail("no_pages", "No page was named: press Check first, then clear the marks it found wrong.", 400);
+  }
+  const wb = await loadWorkbook();
+  const wanted = new Set(pageIds.map(String));
+  const rows = wb.updates.rows.filter(u => wanted.has(String(lib.text(u.pageId))));
+  const raw = [];
+  for (const u of rows) {
+    raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, u.row, { status: "NOT RUN", updatedAt: "" }));
+  }
+  if (raw.length) {
+    await writeCells({ raw, typed: [] });
+    await appendLog(user, "RECORDS", `${rows.length} page(s) were marked done by the workbook and cleared to NOT RUN`);
+  }
+  return {
+    cleared: rows.length,
+    pages: rows.map(u => ({ pageId: lib.text(u.pageId), email: lib.text(u.email), was: lib.text(u.status) })),
+    note: "the rows are marked NOT RUN again, so the next Preview names them; no page was written"
+  };
+}
+
+/* Opening the pictures a read already found closed: the file ids, and nothing
+   else. No page is read and no page is written, so a second press on the same
+   files does the work once and says so. */
+async function picturesOpen(body, user) {
+  const ids = (Array.isArray(body.fileIds) ? body.fileIds : [])
+    .map(id => lib.text(id)).filter(id => /^[A-Za-z0-9_-]{10,}$/.test(id)).slice(0, 40);
+  if (!ids.length) throw lib.fail("no_files", "No picture was named: press Check first, then open the pictures it found.", 400);
+  const opened = [];
+  const failed = [];
+  await runPages(ids, async (id) => {
+    try {
+      await via("drive", "share", id);
+      opened.push(id);
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      failed.push({ fileId: id, why: (driveError(e, "Opening the picture to anyone with the link failed").message || "").slice(0, 200) });
+    }
+  });
+  await appendLog(user, "PICTURES", `${opened.length} picture(s) opened to anyone with the link` + (failed.length ? `; ${failed.length} failed` : ""));
+  return {
+    opened, failed,
+    note: "the pictures are open; the pages were not rewritten, so open a page and press Ctrl+F5 to see it"
+  };
+}
+
+/* ---------- the pictures of a batch that a reader cannot open ----------
+
+   The owner's report: pages whose picture is a broken square. The page carries
+   the poster, the workbook says READY, and a stranger's browser gets nothing,
+   because the file lives in a folder only the workshop can open. READY always
+   meant "the workshop can open it" — this says the second thing, per student,
+   and opens the file when the staff press the repair.
+
+   Reading writes nothing and touches no page: it asks Drive who may open the
+   picture that is already on the page. The repair adds "anyone with the link"
+   and leaves the page exactly as it is — no HTML is rewritten, no picture is
+   swapped, so a page that already works cannot be broken by it. */
+
+const SHARE_LIMIT = 40;   /* pictures per press: Drive asks one file at a time */
+
+/* One line of the report, so the four places that push one cannot drift. */
+function pictureLine(row, pageId, extra) {
+  return {
+    row: row.row, fullName: row.displayName || row.fullName, email: row.sourceEmail,
+    pageId: lib.text(pageId), url: "", status: "", shared: false, why: "",
+    ...extra
+  };
+}
+
+/* A batch is three hundred passers, so the press walks it a page at a time:
+   `from` says where this request starts, and the answer says what is left.
+   Reading is done together for the whole page before anything is opened, so
+   the slow part (Drive asked one file at a time) costs one round per picture. */
+async function sharePictures(body, user) {
+  const dryRun = body.apply !== true;
+  const plan = await bloggerPlan({ ...body, prepare: true, publish: false });
+  /* Who has a page, and so who has a picture that may be broken: the row of the
+     tab may name it, and a page found on the blog counts too. */
+  const passers = plan.items.filter(i => lib.text(i.pageId || (i.student && i.student.pageId)));
+  const limit = Math.max(1, Math.min(SHARE_LIMIT, Number(body.limit) > 0 ? Number(body.limit) : SHARE_LIMIT));
+  const from = Math.max(0, Math.floor(Number(body.from) || 0));
+  const slice = passers.slice(from, from + limit);
+  const remaining = Math.max(0, passers.length - from - slice.length);
+
+  /* What each page of this slice shows. A page that cannot be read is reported,
+     never counted as fine. */
+  const read = await runPages(slice, async (item) => {
+    const pageId = lib.text(item.pageId || item.student.pageId);
+    /* The poster the workbook names for this student: the page is "updated"
+       when this file is the one it shows. Without this, an open picture of an
+       old poster or of the 2x2 stand-in looked exactly like a finished page. */
+    const wanted = lib.text(item.student && item.student.posterUrl);
+    const posterId = intake.driveFileId(wanted);
+    if (!pageId) return { item, pageId: "", picture: null, posterId, wanted };
+    try {
+      const page = item.page || await getPage(pageId);
+      return { item, pageId, page, picture: await pictureOfPage(page.content), posterId, wanted };
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      return { item, pageId, error: e, posterId, wanted };
+    }
+  });
+
+  const items = [];
+  /* Reading is finished for the whole slice before the first file is opened:
+     a half-read batch must not leave a half-fixed one behind. */
+  for (const entry of read) {
+    const row = entry.item.student;
+    const url = (entry.page && lib.text(entry.page.url)) || entry.item.url || "";
+    if (entry.error) {
+      items.push(pictureLine(row, entry.pageId, { url, status: "ERROR",
+        why: `the page could not be read: ${String(entry.error && entry.error.message || entry.error).slice(0, 160)}` }));
+      continue;
+    }
+    if (!entry.pageId) continue;
+    const picture = entry.picture || {};
+    if (!picture.fileId) {
+      items.push(pictureLine(row, entry.pageId, { url, status: "NO PICTURE", why: picture.why }));
+      continue;
+    }
+    /* A picture whose owner cannot even be read is not something to try to
+       open: Drive would refuse the share for the same reason it refused the
+       read, and a file that is gone cannot be made public. Said as it is. */
+    if (picture.unknown) {
+      items.push(pictureLine(row, entry.pageId, { url, fileId: picture.fileId, status: "ERROR",
+        why: picture.why, needsUpdate: true }));
+      continue;
+    }
+    /* Is the picture on the page the poster this student has in the workbook?
+       A page that still shows the 2x2 stand-in, or an older poster, is not
+       updated — and opening that file to anyone would not put the right face on
+       the page. It is said plainly, and the repair for it is Delete-and-Update
+       Blogger, which rewrites the page. */
+    const showsPoster = Boolean(entry.posterId) && picture.fileId === entry.posterId;
+    if (!showsPoster) {
+      items.push(pictureLine(row, entry.pageId, { url, fileId: picture.fileId,
+        pictureUrl: smallPicture(picture.url), status: "NEEDS UPDATE", shared: Boolean(picture.open),
+        needsUpdate: true,
+        why: entry.posterId
+          ? "the page does not show the poster saved in the workbook yet: press Update Blogger (Preview first) to put it there"
+          : "the workbook has no poster link for this student, so the page shows the 2x2 picture: save the poster on No poster, then Update Blogger" }));
+      continue;
+    }
+    /* A picture anyone may already open is left alone by an apply: only the
+       closed ones are opened, so a second press writes nothing. */
+    items.push(pictureLine(row, entry.pageId, { url, fileId: picture.fileId,
+      pictureUrl: smallPicture(picture.url),
+      status: picture.open ? "OPEN" : (dryRun ? "NOT SHARED" : "PENDING"),
+      shared: Boolean(picture.open), why: picture.why }));
+  }
+
+  let fixed = 0;
+  if (!dryRun) {
+    const closed = items.filter(i => i.status === "PENDING" && i.fileId);
+    await runPages(closed, async (line) => {
+      try {
+        await via("drive", "share", line.fileId);
+        line.status = "SHARED";
+        line.shared = true;
+        line.why = "";
+        fixed += 1;
+      } catch (e) {
+        if (e && e.fatal) throw e;
+        line.status = "FAILED";
+        line.shared = false;
+        line.why = (driveError(e, "Opening the picture to anyone with the link failed").message || "").slice(0, 200);
+      }
+    });
+  }
+  /* A picture that was already open is OPEN; one that was just opened says so. */
+  for (const line of items) {
+    if (line.status === "PENDING") line.status = line.shared ? "SHARED" : "FAILED";
+    else if (line.status === "NOT SHARED" && line.shared) line.status = "OPEN";
+  }
+
+  const broken = items.filter(i => !i.shared && i.status !== "NO PICTURE" && !i.needsUpdate).length;
+  const needsUpdate = items.filter(i => i.needsUpdate).length;
+  const updated = items.filter(i => i.status === "OPEN" || i.status === "SHARED" || (i.shared && !i.needsUpdate)).length;
+  if (!dryRun) {
+    await appendLog(user, "PICTURES", `${fixed} picture(s) opened to anyone with the link` +
+      (broken ? `; ${broken} still closed` : ""));
+  }
+  return {
+    dryRun, program: lib.text(body.program), batch: lib.text(body.batch),
+    total: passers.length, checked: items.length, from, nextFrom: from + slice.length,
+    remaining, done: remaining === 0,
+    fixed, broken, needsUpdate, updated,
+    open: items.filter(i => i.shared).length,
+    items,
+    note: dryRun
+      ? "nothing was written and no page was touched: this says, per student, whether the page shows the poster and who may open it"
+      : "the pictures that were closed are open; the pages were not rewritten, so open a page and press Ctrl+F5 to see it"
   };
 }
 
@@ -5240,6 +5945,10 @@ async function resultsLinkSave(body, user) {
      when the tab is empty. Nobody has to go back to Phase 1 to make Phase 2
      work. */
   const seeded = await seedListFromSource(source, body, user);
+  if (seeded && typeof seeded.refused === "string") {
+    throw lib.fail("scope_required",
+      `Could not safely save this new cohort: ${seeded.refused}. Choose the exact Program and Batch for this results file, then save again.`, 400);
+  }
   /* One save, after the list is in the tab: resultsPlan reads the tab it is
      about to write to, so seeding first is what makes the match see them. */
   /* One plan for the save and for the record: the link is read once, and the
@@ -5258,26 +5967,42 @@ async function resultsLinkSave(body, user) {
   return { ...answer, seeded: seeded || null, linkSaved: Boolean(record), scope, detected: wanted };
 }
 
-/* The names of the link, written to the tab when the tab has nobody in it and
-   the link is the whole answer (PASSED + FAILED). A list with a scope that is
-   already saved is left alone: this never duplicates a student. */
+/* The names in a results link also form a batch list. When Phase 1 was
+   skipped, add only the missing students in the selected program and batch;
+   other cohorts already in the workbook are left untouched. */
 async function seedListFromSource(source, body, user) {
   const tab = await readIntakeTab();
   const importing = body.importMissing === true;
   if (tab.rows.length && !importing) return null;
-  /* source.rows is already parsed by resultsFromRows: one student per row,
-     with a name and an e-mail. The raw cells of the link are not read again
-     here, so nothing has to agree with a second reading. */
-  const students = (source.rows || []).filter(r => r.sourceEmail || r.fullName)
-    /* The program and the batch are the ones the staff chose on the screen:
-       the FAILED tab of a workbook does not repeat them in every row, and a
-       student saved without a batch is a student no scope can find again. */
+  const program = lib.text(body.program);
+  const batch = lib.text(body.batch);
+  const wantedProgram = lib.normProgram(program);
+  const wantedBatch = lib.normBatch(batch);
+  /* source.rows is already parsed from the link: one student per row, with a
+     name and/or e-mail. Fill only absent scope cells, then add rows for this
+     cohort that are not already in the tab. The list's other batches are not
+     imported by this save. */
+  const sourceStudents = (source.rows || []).filter(r => r.sourceEmail || r.fullName)
     .map(r => ({
       ...r,
-      program: lib.text(r.program) || lib.text(body.program),
-      batch: lib.text(r.batch) || lib.text(body.batch)
+      program: lib.text(r.program) || program,
+      batch: lib.text(r.batch) || batch
     }));
-  if (!students.length) return { refused: "the link has no column that names a student" };
+  /* If the batch already exists and every result student is already present,
+     Phase 1 is unnecessary and no scope is needed to seed anything. Otherwise
+     refuse to create rows until both values are clear. */
+  if (!wantedProgram || !wantedBatch) {
+    const alreadyPresent = sourceStudents.length > 0 && sourceStudents.every(student => {
+      const email = lib.normEmail(student.sourceEmail);
+      return email && tab.rows.some(row => lib.normEmail(row.sourceEmail) === email &&
+        (!lib.text(student.program) || lib.normProgram(row.program) === lib.normProgram(student.program)) &&
+        (!lib.text(student.batch) || lib.sameBatch(row.batch, student.batch)));
+    });
+    if (alreadyPresent) return null;
+    return { refused: "the exact program and batch could not both be determined" };
+  }
+  const students = sourceStudents.filter(r => lib.normProgram(r.program) === wantedProgram && lib.normBatch(r.batch) === wantedBatch);
+  if (!students.length) return { refused: "the link has no named students in the selected program and batch" };
   const id = registrationSheetId(body);
   const index = await loadRegistration(id);
   // For an existing roster, only import a result when the email uniquely
@@ -5399,26 +6124,23 @@ async function recordResultLink(info, user) {
   }
 }
 
-/* The program and the batch of the batch a link belongs to. Three sources, the
-   narrowest first: the program column of the link, then a program the workbook
-   names (EMAIL PROGRAMS, the program tabs of the exam lists), then the batch
-   number in the name of the file — "CBLP 10 (1).xlsx" is CBLP Batch 10. The
-   link is read, and what the staff chose is only the tie-break: a batch whose
-   scope they never had to type is the whole point. */
+/* Determine the cohort without throwing away one half of the scope when the
+   other half came from a different source. Program and batch columns, the
+   workbook's known program codes, the file name, and the person's choice all
+   contribute; ambiguous values are left for the person to choose. */
 async function guessScope(rows, name, chosen) {
-  /* The program is read first: a link whose rows name exactly one program
-     needs nothing else. */
-  const named = new Map();
-  for (const r of rows || []) {
-    const code = lib.text(r.program);
-    if (!code) continue;
-    named.set(lib.normProgram(code), code);
-  }
-  if (named.size === 1) return { program: [...named.values()][0], from: "the link" };
-  if (named.size > 1) return { program: "", from: "" };
-  /* The name of the file, with the noise taken out: the extension, a "(1)" of
-     a copy, the word COPY, and a year. What is left is read word by word, so
-     "CBLP 10" is a program and a batch and not a string of letters and digits. */
+  const uniqueValues = (key) => {
+    const values = new Map();
+    for (const row of rows || []) {
+      const value = lib.text(row[key]);
+      if (value) values.set(key === "program" ? lib.normProgram(value) : lib.normBatch(value), value);
+    }
+    return [...values.values()];
+  };
+  const rowPrograms = uniqueValues("program");
+  const rowBatches = uniqueValues("batch");
+  const chosenProgram = lib.text(chosen && chosen.program);
+  const chosenBatch = lib.text(chosen && chosen.batch);
   const words = lib.text(name)
     .replace(/\.(xlsx|xls|csv)$/i, " ")
     .replace(/\([^)]*\)/g, " ")
@@ -5427,27 +6149,29 @@ async function guessScope(rows, name, chosen) {
     .toUpperCase()
     .split(/[^A-Z0-9]+/)
     .filter(Boolean);
-  /* The programs the workbook names, the way Phase 4 offers them. What is on
-     the screen is one of them too: a program chosen by a person is not a guess. */
   let known = [];
   try { known = await knownPrograms(); } catch (_) { known = []; }
-  for (const code of [lib.text(chosen && chosen.program)]) if (code) known.push(code);
-  const hits = known
-    .filter(code => {
-      const token = lib.normProgram(code);
-      return token && words.includes(String(code).toUpperCase().replace(/[^A-Z0-9]+/g, ""));
-    })
+  if (chosenProgram) known.push(chosenProgram);
+  const hits = [...new Map(known.map(code => [lib.normProgram(code), lib.text(code)]).filter(([key]) => key))]
+    .map(([, code]) => code)
+    .filter(code => words.includes(code.toUpperCase().replace(/[^A-Z0-9]+/g, "")))
     .sort((a, b) => String(b).length - String(a).length);
-  /* A word that is only digits is the batch; "BATCH 10" and "CBLP 10" both
-     end the same way. A word with letters in it (QUIZ1, Q2) is not a batch. */
-  const number = words.find(w => /^\d{1,4}$/.test(w)) || "";
-  const chosenProgram = lib.text(chosen && chosen.program);
-  const chosenBatch = lib.text(chosen && chosen.batch);
-  return {
-    program: hits.length ? hits[0] : chosenProgram,
-    batch: number || chosenBatch,
-    from: hits.length || number ? "the name of the file" : ""
-  };
+  const filenameProgram = hits[0] || "";
+  const filenameBatch = words.find(word => /^\d{1,4}$/.test(word)) || "";
+  const program = rowPrograms.length === 1
+    ? rowPrograms[0]
+    : rowPrograms.length > 1
+      ? (rowPrograms.find(value => lib.normProgram(value) === lib.normProgram(chosenProgram)) || "")
+      : (filenameProgram || chosenProgram);
+  const batch = rowBatches.length === 1
+    ? rowBatches[0]
+    : rowBatches.length > 1
+      ? (rowBatches.find(value => lib.normBatch(value) === lib.normBatch(chosenBatch)) || "")
+      : (filenameBatch || chosenBatch);
+  const from = rowPrograms.length === 1 || rowBatches.length === 1
+    ? "the link"
+    : (filenameProgram || filenameBatch ? "the name of the file" : "");
+  return { program, batch, from };
 }
 
 /* The program and the batch the saved results really landed in. The screen
@@ -5556,12 +6280,15 @@ const ACTIONS = {
   intake_check: intakeCheck,
   intake_save: intakeSave,
   intake_update: intakeUpdate,
+  intake_delete: intakeDelete,
+  intake_clear: intakeClearSaved,
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
   posters_scan: postersScan,
   posters_blanks: posterBlanks,
   posters_save: postersSave,
   posters_link: postersLink,
+  posters_done: postersDone,
   poster_decide: posterDecide,
   results_check: resultsCheck,
   results_save: resultsSave,
@@ -5576,6 +6303,10 @@ const ACTIONS = {
   results_email_send: resultsEmailSend,
   blogger_preview: bloggerPreview,
   blogger_details: bloggerDetails,
+  pictures_share: sharePictures,
+  missing_fields: missingFields,
+  pictures_open: picturesOpen,
+  records_clear: recordsClear,
   blogger_no_pages: bloggerNoPages,
   blogger_pages_view: bloggerPagesView,
   blogger_make_pages: bloggerMakePages,
@@ -5593,7 +6324,7 @@ const ACTIONS = {
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, OPTIONS");
 
-  const check = await requireAdmin(req);
+  const check = await requireAdmin(req, "blogger");
   if (!check.ok) return json(res, check.status, { error: check.error, detail: check.detail });
 
   if (req.method === "GET") {

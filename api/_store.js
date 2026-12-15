@@ -8,6 +8,7 @@
 const fs = require("fs");
 const path = require("path");
 const supa = require("./_supabase");
+const STAFF_ROSTER = require("../js/staffRoster.js");
 
 const DB_PATH = path.join(process.cwd(), "db.json");
 
@@ -25,7 +26,16 @@ const SEED = {
   // list to maintain.
   employees: [
     { id: "e0", email: "actinst.admin@gmail.com", name: "ACTI Admin", type: "super_admin", builtInAdmin: true, status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", salary: 50000, leaveBalance: 0, enrolled: true, leaveEntitlement: 5, leaveType: "paid" },
-    { id: "e6", email: "dcchamie25@gmail.com", name: "Chamie D.", type: "super_admin", builtInAdmin: true, status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", salary: 50000, leaveBalance: 0, enrolled: true, leaveEntitlement: 5, leaveType: "paid" }
+    { id: "e6", email: "dcchamie25@gmail.com", name: "Chamie D.", type: "super_admin", builtInAdmin: true, status: "Active", joinDate: "2022-01-01", contractStartDate: "2022-01-01", permanentDate: "2022-01-01", salary: 50000, leaveBalance: 0, enrolled: true, leaveEntitlement: 5, leaveType: "paid" },
+    ...STAFF_ROSTER.map(person => ({
+      ...person,
+      contractStartDate: person.joinDate,
+      permanentDate: person.joinDate,
+      annualEntitlement: 5,
+      salary: 0,
+      leaveBalance: 0,
+      enrolled: true
+    }))
   ],
   sessions: [],
   vouchers: [],
@@ -67,6 +77,16 @@ function save(data) {
   }
 }
 
+/* The client roster is also the bootstrap roster for a fresh database. Rows
+   already stored by an administrator win; explicit removals stay removed. */
+function withSeedEmployees(items, removedRows = []) {
+  const existing = Array.isArray(items) ? items : [];
+  const ids = new Set(existing.map(item => String(item.id)));
+  const removed = new Set((Array.isArray(removedRows) ? removedRows : []).map(item => String(item.email || "").trim().toLowerCase()));
+  const missing = SEED.employees.filter(item => !ids.has(String(item.id)) && !removed.has(String(item.email || "").trim().toLowerCase()));
+  return clone([...existing, ...missing]);
+}
+
 /* ---------- Collection API (Supabase when configured, JSON/in-memory otherwise) ---------- */
 
 function backend() {
@@ -74,9 +94,16 @@ function backend() {
 }
 
 async function list(collection) {
-  if (supa.enabled()) return supa.list(collection);
+  if (supa.enabled()) {
+    const items = await supa.list(collection);
+    if (collection !== "employees") return items;
+    let removed = [];
+    try { removed = await supa.list("removedStaff"); } catch (_) { /* use the unremoved default roster */ }
+    return withSeedEmployees(items, removed);
+  }
   const state = load();
-  return clone(Array.isArray(state[collection]) ? state[collection] : []);
+  const items = Array.isArray(state[collection]) ? state[collection] : [];
+  return collection === "employees" ? withSeedEmployees(items, state.removedStaff) : clone(items);
 }
 
 async function get(collection, id) {

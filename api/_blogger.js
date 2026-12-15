@@ -74,7 +74,7 @@ const PICTURE_WIDTH = 1200;
 const STUDENT_IMAGE_STYLE = {
   "width": "100% !important",
   "height": "auto !important",
-  "max-width": "100% !important",
+  "max-width": "240px !important",
   "max-height": "none !important",
   "display": "block !important",
   "margin": "0 auto !important"
@@ -713,6 +713,47 @@ function normalizePhoto(value, width) {
 
 const esc = (value) => text(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/* A calm, readable title size for the public member pages. This style lives
+   inside each page's content so it overrides Blogger theme headings only on
+   pages that have been updated; the general blog theme is left alone. */
+const PAGE_DISPLAY_STYLE_ID = "acti-page-display-overrides";
+const PAGE_DISPLAY_CSS = ".post-title, .post-title a, .entry-title, .entry-title a, .page-title { font-size: clamp(1.2rem, 3vw, 1.5rem) !important; line-height: 1.25 !important; }";
+function applyPageDisplayStyle(content) {
+  const original = String(content || "");
+  const wanted = `<style id="${PAGE_DISPLAY_STYLE_ID}">${PAGE_DISPLAY_CSS}</style>`;
+  const existing = new RegExp(`<style\\b[^>]*\\bid=[\"']${PAGE_DISPLAY_STYLE_ID}[\"'][^>]*>[\\s\\S]*?<\\/style>`, "i");
+  if (existing.test(original)) {
+    const next = original.replace(existing, wanted);
+    return { content: next, changed: next !== original };
+  }
+  const head = /<\/head>/i;
+  const next = head.test(original) ? original.replace(head, wanted + "</head>") : wanted + original;
+  return { content: next, changed: true };
+}
+function hasPageDisplayStyle(content) {
+  const re = new RegExp(`<style\\b[^>]*\\bid=[\"']${PAGE_DISPLAY_STYLE_ID}[\"'][^>]*>[\\s\\S]*?\\.post-title[\\s\\S]*?font-size:\\s*clamp\\(1\\.2rem,\\s*3vw,\\s*1\\.5rem\\)[\\s\\S]*?<\\/style>`, "i");
+  return re.test(String(content || ""));
+}
+function hasCompactStudentImage(content) {
+  const image = (String(content || "").match(STUDENT_IMAGE_TAG) || String(content || "").match(STUDENT_IMAGE_ALT) || [""])[0];
+  const style = getTagAttribute(image, "style");
+  return Boolean(image && /max-width:\s*240px\s*!important/i.test(style) && /height:\s*auto\s*!important/i.test(style));
+}
+
+/* Remove only the visible Notice of Rating download control. This is applied
+   to the template for new pages and during updates to existing page content. */
+function removeNoticeOfRatingButton(content) {
+  const original = String(content || "");
+  const out = original.replace(/<button\b([^>]*)>([\s\S]*?)<\/button\s*>/gi, (whole, attrs, inner) => {
+    const isRatingControl = /\bid\s*=\s*[\"']downloadBtn[\"']/i.test(attrs) ||
+      /\bclass\s*=\s*[\"'][^\"']*\bdownload-button\b[^\"']*[\"']/i.test(attrs) ||
+      /\bonclick\s*=\s*[\"'][^\"']*downloadNotice\s*\(/i.test(attrs) ||
+      /DOWNLOAD\s+NOTICE\s+OF\s+RATING/i.test(inner);
+    return isRatingControl ? "" : whole;
+  });
+  return { content: out, changed: out !== original };
+}
+
 function unesc(value) {
   return text(value)
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
@@ -937,6 +978,14 @@ function replaceDetails(content, data, options) {
     notes.push("the certification logo shows the student's picture; set BLOGGER_LOGO_URL to put the logo back");
   }
 
+  const ratingButton = removeNoticeOfRatingButton(out);
+  out = ratingButton.content;
+  if (ratingButton.changed) fields.push("Notice of Rating button");
+
+  const display = applyPageDisplayStyle(out);
+  out = display.content;
+  if (display.changed) fields.push("page title size");
+
   return { content: out, fields, notes, changed: out !== original };
 }
 
@@ -1022,6 +1071,7 @@ body { font-family: Arial, sans-serif; text-align: center; padding: 20px; backgr
 .certification-logo { display: block; width: 96px; height: 96px; margin: 10px auto; }
 #comments, .comments, .comments-block, .comment-thread, #comment-holder, .comment-form, .comment-replybox-thread, .comment-footer, #comment-post-message, iframe[src*='comment'] { display: none !important; }
 </style>
+<style id="acti-page-display-overrides">.post-title, .post-title a, .entry-title, .entry-title a, .page-title { font-size: clamp(1.2rem, 3vw, 1.5rem) !important; line-height: 1.25 !important; }</style>
 </head>
 <body>
 <div class="tabs">
@@ -1107,6 +1157,7 @@ function newPageContent(data, options) {
   const d = data || {};
   const notes = [];
   let out = String(opts.template || PAGE_TEMPLATE);
+  out = removeNoticeOfRatingButton(out).content;
 
   const picture = applyStudentPicture(out, text(d.photo) || BLANK_IMAGE);
   out = picture.content;
@@ -1321,6 +1372,12 @@ module.exports = {
   photoWidthOf,
   samePhoto,
   esc,
+  PAGE_DISPLAY_STYLE_ID,
+  PAGE_DISPLAY_CSS,
+  applyPageDisplayStyle,
+  removeNoticeOfRatingButton,
+  hasPageDisplayStyle,
+  hasCompactStudentImage,
   unesc,
   getTagAttribute,
   setTagAttribute,

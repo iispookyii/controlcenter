@@ -15,8 +15,13 @@
    ========================================================================== */
 
 const store = require("./_store");
-const { json, preflight, uid, readJson, requireSession, logAudit, SUPER_ADMINS } = require("./_lib");
+const { json, preflight, uid, readJson, requireSession, canAccessModule, logAudit, SUPER_ADMINS } = require("./_lib");
 
+const MODULE_BY_COLLECTION = {
+  users: "admin", vouchers: "voucher", cashflow: "cashflow", payroll: "payroll", blogs: "blogger",
+  leaves: "leave", overtime: "overtime", tasks: "tasks", audit: "audit", employees: "leave",
+  notifications: "dashboard", soaUploads: "cashflow", balanceAdjustments: "leave", removedStaff: "leave"
+};
 const ALLOWED = new Set(["users","vouchers","cashflow","payroll","blogs","leaves","overtime","tasks","audit","employees","notifications","soaUploads","balanceAdjustments","removedStaff"]);
 
 const isSuperAdmin = user => SUPER_ADMINS.includes(String(user && user.email || "").toLowerCase());
@@ -46,15 +51,45 @@ module.exports = async (req, res) => {
   const check = await requireSession(req);
   if (!check.ok) return json(res, check.status, { error: check.error, detail: check.detail });
   const user = check.user;
+  const moduleKey = MODULE_BY_COLLECTION[collection];
+  if (moduleKey && !(await canAccessModule(user, moduleKey))) {
+    return json(res, 403, { error: "This account does not have access to that module." });
+  }
 
   if (staffWriteRefused(collection, req.method, user)) {
     return json(res, 403, { error: STAFF_ONLY });
   }
+  const employee = user && user.role === "staff" ? user.employee : null;
+  const leadership = employee && (["manager", "supervisor"].includes(String(employee.type || "").toLowerCase()) ||
+    /manager|supervisor/i.test(String(employee.designation || "")));
+  const staffReadable = new Set(["employees", "leaves", "overtime", "tasks", "notifications", "balanceAdjustments"]);
+  if (employee && !staffReadable.has(collection)) return json(res, 403, { error: "This collection is not available to staff accounts." });
+  if (employee && req.method !== "GET") return json(res, 403, { error: "Staff changes must use the approved workflow." });
 
   try {
     // ---- GET list ----
     if (req.method === "GET" && !id) {
-      return json(res, 200, { ok: true, items: await store.list(collection) });
+      let items = await store.list(collection);
+      if (employee) {
+        const email = String(user.email || "").toLowerCase();
+        if (collection === "employees") items = items.map(item => { const safe = { ...item }; delete safe.salary; return safe; });
+        else if (collection === "leaves") items = leadership ? items : items.filter(item => String(item.employeeEmail || "").toLowerCase() === email);
+        else if (collection === "overtime" || collection === "tasks") items = leadership ? items : items.filter(item => String(item.employeeId || "") === String(employee.id));
+        else if (collection === "notifications") items = items.filter(item => String(item.userId || "") === String(user.id));
+        else if (collection === "balanceAdjustments") items = leadership ? items : [];
+      }
+      return json(res, 200, { ok: true, items });
+    }
+    if (req.method === "GET" && id && employee) {
+      const item = await store.get(collection, id);
+      if (!item) return json(res, 404, { error: "Not found" });
+      let visible = true;
+      if (collection === "employees") { delete item.salary; }
+      else if (collection === "leaves") visible = leadership || String(item.employeeEmail || "").toLowerCase() === String(user.email || "").toLowerCase();
+      else if (collection === "overtime" || collection === "tasks") visible = leadership || String(item.employeeId || "") === String(employee.id);
+      else if (collection === "notifications") visible = String(item.userId || "") === String(user.id);
+      else if (collection === "balanceAdjustments") visible = !!leadership;
+      return visible ? json(res, 200, { ok: true, item }) : json(res, 404, { error: "Not found" });
     }
 
     // ---- POST create ----

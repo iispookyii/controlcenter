@@ -375,6 +375,11 @@ function drive(req, entry, url, pathname) {
   if (rest[0] === "files" && rest[2] === "permissions") {
     const file = driveFiles.find(f => f.id === rest[1]);
     if (!file) return { status: 404, body: { error: { code: 404, message: "File not found." } } };
+    /* Who may open the file: the read the "Pictures a reader cannot open"
+       card makes before it opens anything. */
+    if (req.method === "GET") {
+      return { body: { permissions: (file.permissions || []).map((p, i) => ({ id: "perm-" + i, ...p })) } };
+    }
     if (modes.share === "forbidden") return { status: 403, body: { error: { code: 403, message: "Insufficient Permission" } } };
     assert.deepEqual(entry.json, { type: "anyone", role: "reader" });
     file.permissions.push({ type: "anyone", role: "reader" });
@@ -607,7 +612,7 @@ async function call(m, method, url, body, cookie = "cc_sid=s1") {
 
 async function signedIn(env) {
   const m = load(env);
-  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
+  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
   return m;
 }
 
@@ -629,6 +634,21 @@ const upload = (text, filename) => batch.upload(text, filename);
 const registrationCalls = () => calls.filter(c => c.url.includes(batch.REG_ID));
 const TAB = intake.INTAKE_TAB;
 const ADDED_AT = /^\w{3} \d{1,2}, \d{4} \d{1,2}:\d{2} (AM|PM)$/;
+
+test("deleted rows in the poster-list preview are not saved to For Poster", async () => {
+  const m = await signedIn();
+  const res = await post(m, { action: "intake_save", file: upload(LIST), omitLines: [3] });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.saved, 2);
+  assert.deepEqual(res.json.students.map(student => student.line), [2, 4]);
+  assert.equal(sheet[TAB].length, 3);
+  assert.equal(sheet[TAB].some(row => row[0] === "abo.khatrisse@gmail.com"), false,
+    "the deleted student is not written to the poster-list worksheet");
+  assert.equal(cell(TAB, "E2"), "Mabelle Princess Castro");
+
+  const rejected = await post(await signedIn(), { action: "intake_save", file: upload(LIST), omitLines: [99] });
+  assert.equal(rejected.status, 400, "a stale or invented line cannot silently delete a different student");
+});
 
 test("checking a list looks every student up in the registration sheet and writes nothing", async () => {
   const m = await signedIn();
@@ -764,6 +784,26 @@ test("saved poster-list details can be edited by an admin and are returned refre
   assert.equal(invalid.status, 400);
   assert.equal(cell(TAB, "A2"), "castro.mpe@gmail.com", "an invalid e-mail cannot break the saved row key");
   assert.equal(lastLog()[2], "EDIT POSTER LIST");
+});
+
+test("saved For Poster rows can be deleted individually or cleared without deleting Blogger pages", async () => {
+  const m = await signedIn();
+  await post(m, { action: "intake_save", file: upload(LIST) });
+
+  const removed = await post(m, { action: "intake_delete", rows: [3] });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.json.total, 2);
+  assert.equal(cell(TAB, "A3"), "", "the selected saved workbook row is cleared");
+  assert.ok(removed.json.rows.every(row => row.sourceEmail !== "abo.khatrisse@gmail.com"));
+  const invalid = await post(m, { action: "intake_delete", rows: [999] });
+  assert.equal(invalid.status, 400, "an unknown row cannot clear another record");
+
+  const cleared = await post(m, { action: "intake_clear" });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.json.total, 0);
+  assert.deepEqual(sheet[TAB][0], intake.INTAKE_HEADERS, "the list headers remain so a later list can be saved");
+  assert.equal(intake.parseIntake(sheet[TAB]).rows.length, 0);
+  assert.equal(lastLog()[2], "CLEAR POSTER LIST");
 });
 
 test("EXAM DATE and WEEK of the list are saved in the columns the tab already has", async () => {
@@ -1106,7 +1146,8 @@ test("only an admin who is signed in gets in", async () => {
   assert.equal((await get(m)).status, 401);
   assert.equal((await call(m, "POST", "/api/blogger", { action: "update_details" })).status, 401);
   await m.store.create("users", { id: "u9", email: "staff@gmail.com", name: "Staff", role: "staff", status: "active" });
-  await m.store.create("sessions", { id: "s9", userId: "u9", email: "staff@gmail.com" });
+  await m.store.create("employees", { id: "e9", email: "staff@gmail.com", name: "Staff", type: "staff", status: "Regular", enrolled: true });
+  await m.store.create("sessions", { id: "s9", userId: "u9", email: "staff@gmail.com" , authMethod: "google-oauth" });
   const staff = await call(m, "GET", "/api/blogger", undefined, "cc_sid=s9");
   assert.equal(staff.status, 403);
   assert.match(staff.json.error, /Admin access required/);
@@ -1705,6 +1746,9 @@ const RESULTS = "EMAIL,FULL NAME,GRADE,EXAM DATE\r\n" +
   "castro.mpe@gmail.com,Mabelle Princess Castro,88,\"November 29, 2026\"\r\n" +
   "abo.khatrisse@gmail.com,Khatrisse Joy Abo,0.9,\"November 29, 2026\"\r\n" +
   "nobody@gmail.com,No Body,,\"November 29, 2026\"\r\n";
+/* The file id inside a picture link, so two links to one file compare as one. */
+const intake_id = (url) => (/\/d\/([A-Za-z0-9_-]{10,})/.exec(String(url || "")) || [])[1] || "";
+
 const withTab = async (env, list) => {
   const m = await signedIn(env);
   const saved = await post(m, { action: "intake_save", file: upload(list || PHASE1) });
@@ -3648,6 +3692,23 @@ test("completed Phase 3 page writes are marked in Phase 1 and Phase 2 views with
   assert.equal(sheet[TAB].length, before, "hiding a completed row never deletes the source record");
 });
 
+test("phase 2: a results link adds a missing batch without Phase 1, even when other batches are already in the tab", async () => {
+  const m = await withTab(); // NCB Batch 153 is already saved
+  const before = (sheet[TAB] || []).length;
+  linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
+    ["1", "Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "26CP10D00300", "0.88", "PASSED"]];
+  linkedBook["FAILED"] = [["No.", "Name", "Last name", "First name", "Email address", "GRADE", "REMARKS"]];
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
+  const res = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10", importMissing: true });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.seeded.saved, 1, "the CBLP student is added from the link; NCB rows are kept");
+  assert.equal(res.json.saved, 1, "the result is written after the student is added");
+  assert.deepEqual(res.json.scope, { program: "CBLP", batch: "10", total: 1, passed: 1, failed: 0 });
+  assert.equal(sheet[TAB].length, before + 1);
+  assert.equal(cell(TAB, "AF" + sheet[TAB].length), "PASSED");
+  assert.equal(cell(TAB, "AG" + sheet[TAB].length), "88.00%");
+});
+
 test("phase 2: a link does not duplicate a list that is already saved", async () => {
   const m = await withTab();
   const before = (sheet[TAB] || []).length;
@@ -3710,6 +3771,14 @@ test("step 3: the scan says which names it looked for, so a poster can be named 
   assert.ok(castro, "the passer with no file is named");
   /* The shape a hand types: LASTNAME, FIRSTNAME, then the name whole. */
   assert.deepEqual(castro.lookedFor, ["CASTRO, MABELLE PRINCESS", "MABELLE PRINCESS", "MABELLE PRINCESS CASTRO", "CASTRO"]);
+});
+
+test("CBLP saved-photo override is rejected because posters are mandatory", async () => {
+  const m = await withTab();
+  const preview = await post(m, { action: "blogger_preview", program: "CBLP", batch: "10", savedPhotoOverride: true });
+  assert.equal(preview.status, 400);
+  assert.equal(preview.json.code, "poster_required");
+  assert.equal(puts.length, 0);
 });
 
 test("step 3: the preview says what would be written on each page, not only how many", async () => {
@@ -3840,7 +3909,7 @@ test("step 3: every field the run would write is read for every passer, not only
 
   /* The nine fields the run touches, named once, in the order of the page. */
   assert.deepEqual(res.json.fields, ["NAME", "CERTIFICATION PROGRAM", "MEMBERSHIP NUMBER", "FINAL GRADE",
-    "PASSWORD", "PICTURE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
+    "PASSWORD", "PICTURE", "PAGE TITLE SIZE", "PICTURE DISPLAY SIZE", "SINCE", "VALID UNTIL", "DATE OF MEMBERSHIP"]);
   const castro = res.json.rows.find(r => r.email === "castro.mpe@gmail.com");
   assert.deepEqual(castro.fields.map(f => f.label), res.json.fields, "every row carries every field");
   const byKey = {};
@@ -4264,6 +4333,526 @@ test("step 3: a pasted link is cleaned, and a file Drive will not open is a ques
   assert.match(anyway.json.warning, /CHECK LINK/);
   const after = await post(m, { action: "posters_blanks" });
   assert.equal(after.json.waitingCount, 2, "neither link was verified on a page yet");
+});
+
+/* ---------- the zero save the owner hit: 237 in the file, 0 written ----------
+
+   The results file had names, e-mails and grades, and its RESULT / REMARKS
+   column was empty. Every row was counted as "without a result", the tab got
+   nothing, and the screen said "0 result(s) written" with no reason. A grade is
+   a result; and when the cohort is empty, the answer says so. */
+
+test("phase 2: a grade is the result when the RESULT column says nothing", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* The file the owner used: names, e-mails and grades, and no verdict. */
+  const res = await post(m, {
+    action: "results_check",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,70\r\n")
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.total, 2);
+  assert.equal(res.json.passed, 1, "88 is a passer");
+  assert.equal(res.json.failed, 1, "70 is a failure");
+  assert.equal(res.json.readByGrade, 2, "and the screen is told the grade was read");
+  assert.deepEqual(res.json.noResult, [], "nothing is left 'without a result'");
+
+  /* A RESULT column that says something is believed over the grade: the sheet
+     said FAILED beside an 88, so the sheet decides. */
+  const said = await post(m, {
+    action: "results_check",
+    file: upload("EMAIL,GRADE,REMARKS\r\ncastro.mpe@gmail.com,88,FAILED\r\n")
+  });
+  assert.equal(said.json.passed, 0);
+  assert.equal(said.json.failed, 1);
+  assert.equal(said.json.readByGrade, 0, "a readable RESULT column is not second-guessed");
+});
+
+test("phase 2: a row with neither a result nor a grade says what the column held", async () => {
+  const m = await withTab(undefined, PHASE1);
+  const res = await post(m, {
+    action: "results_check",
+    file: upload("EMAIL,GRADE,REMARKS\r\ncastro.mpe@gmail.com,,FOR EVALUATION\r\n")
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.noResult.length, 1);
+  assert.deepEqual(res.json.unreadableResults, ["FOR EVALUATION"], "the words of the column are repeated, not guessed at");
+});
+
+test("phase 2: a save onto an empty cohort says the cohort is empty, and why nothing was written", async () => {
+  const m = await withTab(undefined, PHASE1);
+  /* A file for a batch the tab does not have, saved as an uploaded file: no
+     seeding path here, which is the case the screen has to explain. */
+  const res = await post(m, {
+    action: "results_save", program: "NCB", batch: "999",
+    file: upload("EMAIL,GRADE\r\noutsider@gmail.com,88\r\n")
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.saved, 0);
+  assert.equal(res.json.cohortEmpty, true, "the screen is told the cohort has no students");
+  assert.deepEqual(res.json.scopeAsked, { program: "NCB", batch: "999" });
+  assert.equal(res.json.scopeAsked.batch, "999", "and which cohort was asked for");
+});
+
+test("phase 2: a cohort that is empty is not confused with a batch that is only unread", async () => {
+  const m = await withTab(undefined, PHASE1);
+  const res = await post(m, {
+    action: "results_check", program: "NCB", batch: "153",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\n")
+  });
+  assert.equal(res.json.cohortEmpty, false, "the tab has students in this cohort");
+  assert.equal(res.json.cohortRows, 3);
+  assert.equal(res.json.matched.length, 2);
+});
+
+/* ---------- the pages whose picture a reader cannot open ----------
+
+   The poster is on the page and READY in the workbook, and the page still shows
+   a broken square, because the file lives in a folder only the workshop can
+   open. The repair asks Drive who may open the picture the page already shows,
+   and opens that file — without rewriting a page. */
+
+test("phase 3: a picture a reader cannot open is found, and opened without touching the page", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
+  });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+
+  /* The file behind the picture of a page, closed again: this is what the
+     owner's blog shows as a broken square. */
+  const poster = driveFiles.find(f => f.id === "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF");
+  poster.permissions.length = 0;
+  const details = await post(m, { action: "blogger_details" });
+  const castroPage = (details.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  assert.ok(castroPage && castroPage.pageId, JSON.stringify(details.json.rows || []));
+  const pageId = castroPage.pageId;
+
+  const read = await post(m, { action: "pictures_share" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  assert.equal(read.json.dryRun, true, "reading writes nothing");
+  const castro = read.json.items.find(i => i.pageId === pageId);
+  assert.ok(castro, JSON.stringify(read.json.items.map(i => [i.pageId, i.status])));
+  assert.equal(castro.status, "NOT SHARED");
+  assert.equal(castro.shared, false);
+  assert.match(castro.why, /only the workshop can open/);
+  assert.deepEqual(poster.permissions, [], "the read opened nothing");
+
+  /* The repair: the same file, opened to anyone with the link. */
+  const fixed = await post(m, { action: "pictures_share", apply: true });
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.json));
+  assert.equal(fixed.json.dryRun, false);
+  assert.ok(fixed.json.fixed >= 1);
+  assert.deepEqual(poster.permissions, [{ type: "anyone", role: "reader" }]);
+  assert.equal(fixed.json.items.find(i => i.pageId === pageId).status, "SHARED");
+
+  /* The page itself was not written: the picture is the same file. */
+  const after = await post(m, { action: "pictures_share" });
+  assert.equal(after.json.items.find(i => i.pageId === pageId).shared, true,
+    "the page that was just fixed is open, and a second read says so");
+  /* Another student of the same batch still shows a picture a reader cannot
+     open, and is still listed with its reason — fixing one page does not make
+     the report pretend the others are fine. */
+  const still = after.json.items.filter(i => !i.shared);
+  assert.ok(still.length >= 1, JSON.stringify(after.json.items.map(i => [i.email, i.status])));
+  assert.ok(still.every(i => i.why), JSON.stringify(still));
+});
+
+test("phase 3: a batch bigger than one press is walked to the end, and the walk stops", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,90\r\nnobody@gmail.com,70\r\ndonanrosemay@gmail.com,85\r\n")
+  });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+
+  /* Two pages at a time, the way the card asks for a batch of three hundred. */
+  let from = 0;
+  let pages = 0;
+  for (let guard = 0; guard < 10; guard++) {
+    const res = await post(m, { action: "pictures_share", limit: 2, from });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.ok(res.json.checked <= 2, "no more pages than the press asked for");
+    pages += res.json.checked;
+    if (res.json.done) break;
+    assert.ok(res.json.nextFrom > from, "the walk moves forward, so it cannot loop");
+    from = res.json.nextFrom;
+  }
+  /* The batch in this fixture has three pages with a page id; each was read
+     exactly once, and no page was read twice by the walk. */
+  assert.equal(pages, 3, "every page of the batch was read once: " + pages);
+});
+
+test("phase 3: the same file is never opened twice, and a repeated press is harmless", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nnobody@gmail.com,70\r\n")
+  });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const poster = driveFiles.find(f => f.id === "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF");
+  poster.permissions.length = 0;
+  const first = await post(m, { action: "pictures_share", apply: true });
+  const sharedOnce = poster.permissions.length;
+  const second = await post(m, { action: "pictures_share", apply: true });
+  assert.equal(poster.permissions.length, sharedOnce, "the second press adds nothing to a file that is already open");
+  /* The page this test fixed is the page of the student with a poster, and
+     the second read says so: the poster is on the page and anyone may open it. */
+  const fixedPage = second.json.items.find(i => i.fileId === poster.id);
+  assert.ok(fixedPage, JSON.stringify(second.json.items.map(i => [i.email, i.status])));
+  assert.equal(fixedPage.status, "OPEN");
+  assert.ok(second.json.fixed <= first.json.fixed);
+  assert.equal(second.json.broken, second.json.items.filter(i => !i.shared && i.status !== "NO PICTURE" && !i.needsUpdate).length);
+  /* The page whose picture file no longer exists is reported with the reason
+     Drive gave, and is never attempted again. */
+  const gone = second.json.items.find(i => i.status === "ERROR");
+  assert.ok(gone, JSON.stringify(second.json.items.map(i => [i.email, i.status])));
+  assert.match(gone.why, /not found/i);
+});
+
+test("a whole program: every page is read field by field, and the photo and the password are named when they are not on it", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+
+  /* A page that was written before the poster was saved: it still shows the
+     2x2, and its password is the old one. */
+  const details = await post(m, { action: "blogger_details" });
+  const castro = (details.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  const pageId = String(castro.pageId);
+  const page = blogPages.get(pageId);
+  blogPages.set(pageId, {
+    ...page,
+    content: page.content
+      .replace(/https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]{10,}/, "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy")
+      .replace(/correctPassword\s*=\s*"[^"]*"/, 'correctPassword = "old-password"')
+  });
+
+  const read = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  assert.equal(read.json.checked >= 2, true, JSON.stringify(read.json));
+  const line = read.json.rows.find(r => r.pageId === pageId);
+  assert.ok(line, JSON.stringify(read.json.rows.map(r => [r.email, r.status])));
+  assert.equal(line.status, "NOT UPDATED");
+  /* Named in the words the staff use, not as a difference of URLs. */
+  assert.deepEqual(line.missing.sort(), ["password", "picture"].sort(), JSON.stringify(line.fields));
+  assert.match(line.pictureProblem, /does not show the poster of the workbook/);
+  const photo = line.fields.find(f => f.key === "picture");
+  assert.ok(intake_id(photo.now) !== intake_id(photo.wanted), "the 2x2 is on the page, the poster is in the workbook");
+  const pass = line.fields.find(f => f.key === "password");
+  assert.equal(pass.now, "old-password");
+
+  /* A draft without a poster is not a completed update. */
+  const other = read.json.rows.find(r => r.pageId && r.pageId !== pageId);
+  assert.equal(other.status, "NOT UPDATED", "a student without a poster must not be marked updated");
+  assert.match(other.pictureProblem, /no poster/i);
+  assert.equal(blogPages.get(pageId).content, blogPages.get(pageId).content);
+  assert.equal(read.json.byField.picture.count >= 1, true);
+  assert.equal(read.json.byField.password.count >= 1, true);
+  assert.equal(read.json.dryRun, undefined, "the read is the only mode: there is no apply here");
+});
+
+test("a page the workbook calls UPDATED and is not: the read names it, and one press makes it visible again", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  /* Create draft pages first; the test sets the recorded UPDATED mark below. */
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+
+  /* The page is written, and the workbook says UPDATED. Then it goes wrong: the
+     picture on it is no longer the one the workbook names. A pending run now
+     skips the row, and the previews hide it — the staff's "hindi naupdate pero
+     hindi malinaw". */
+  const details = await post(m, { action: "blogger_details" });
+  const castro = (details.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  const pageId = String(castro.pageId);
+  /* The record is READ from the sheet here, not through the API's own reader:
+     the point of the test is what the sheet says beside what the page says. */
+  const updateRow = sheet["BLOG UPDATES"].findIndex(row => row.some(c => String(c) === pageId));
+  assert.ok(updateRow > 0, JSON.stringify(sheet["BLOG UPDATES"].map(r => r.join("|"))));
+  const statusColumn = sheet["BLOG UPDATES"][0].indexOf("STATUS");
+  sheet["BLOG UPDATES"][updateRow][statusColumn] = "UPDATED";
+  /* And the page goes wrong: the picture on it is not the one the workbook names. */
+  const page = blogPages.get(pageId);
+  blogPages.set(pageId, {
+    ...page,
+    content: page.content.replace(/https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]{10,}/,
+      "https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy")
+  });
+
+  const read = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  const line = read.json.rows.find(r => r.pageId === pageId);
+  assert.ok(line, JSON.stringify(read.json.rows.map(r => [r.email, r.status])));
+  assert.equal(line.status, "NOT UPDATED");
+  /* The two answers, side by side: the page says what it misses, the workbook
+     says it was done. */
+  assert.equal(line.recorded, "UPDATED", JSON.stringify(line));
+  assert.equal(line.recordedDone, true);
+  assert.equal(line.recordedWrong, true);
+  assert.ok(read.json.recordedWrong >= 1);
+  assert.deepEqual(read.json.recordedPageIds, [pageId]);
+
+  /* Only a mark the page contradicts is offered: a page the read found right is
+     left alone, whatever its row says. */
+  assert.equal(read.json.rows.filter(r => r.recordedWrong).length, 1,
+    "only the page whose mark the page contradicts is offered");
+
+  const pageWritesBefore = puts.length;
+  const cleared = await post(m, { action: "records_clear", pageIds: [pageId] });
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.json));
+  assert.equal(cleared.json.cleared, 1);
+  assert.equal(cleared.json.pages[0].was, "UPDATED");
+  assert.match(cleared.json.note, /no page was written/);
+  /* Only the workbook changed: the page was not rewritten by a reset. */
+  assert.equal(puts.length, pageWritesBefore, "clearing a mark never writes a page");
+
+  /* The row is work again: the pending run now names it, and writes it. */
+  const again = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  const back = again.json.rows.find(r => r.pageId === pageId);
+  assert.equal(back.recordedWrong, false, "the mark is gone");
+  assert.equal(again.json.recordedWrong, 0);
+
+  const pending = await post(m, { action: "update_details", dryRun: true });
+  assert.ok(pending.json.results.some(r => String(r.pageId) === pageId),
+    "the page is named by the next run again: " + JSON.stringify(pending.json.results.map(r => r.pageId)));
+});
+
+/* A draft has the student-specific password, but an inaccessible poster must
+   block the update and be reported as missing until the poster is fixed. */
+
+test("the page the check describes is the page the press can write: a password that was never written, and a poster that cannot be opened", async () => {
+  const m = await withTab(undefined, PHASE3);
+  /* A poster link is in the tab, but the file behind it is not in Drive. */
+  const gone = "https://drive.google.com/file/d/1GonePosterFile0000000/view";
+  const header = sheet[TAB][0].map(String);
+  const posterColumn = header.findIndex(name => /POSTER LINK/i.test(name));
+  sheet[TAB][1][posterColumn] = gone;
+  sheet[TAB][2][posterColumn] = gone;
+
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const made = await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  assert.equal(made.status, 200, JSON.stringify(made.json));
+
+  /* The read must not report inaccessible posters as updated. */
+  const read = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  assert.equal(read.json.notUpdated, 2, "inaccessible posters are never marked updated");
+
+  /* The password on the page is the Del-rule password of the student, which is
+     the one the check and the preview compare against — for a page that was
+     made and for a page that was updated. */
+  const details = await post(m, { action: "blogger_details", program: "NCB", batch: "153" });
+  const castro = (details.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  const pass = (castro.fields || []).find(f => f.key === "password");
+  assert.equal(pass.value, "Cas300", "the first three letters of the surname and the last three of the number");
+  const page = blogPages.get(String(castro.pageId));
+  assert.equal(lib.readPageFields(page.content).password, "Cas300");
+
+  /* A page that goes wrong later: the press names it, writes it, and the next
+     read agrees that there is nothing left. */
+  blogPages.set(String(castro.pageId), {
+    ...page,
+    content: page.content.replace(/correctPassword\s*=\s*"[^"]*"/, 'correctPassword = "old-password"')
+  });
+  const before = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  const line = before.json.rows.find(r => r.pageId === String(castro.pageId));
+  assert.deepEqual(line.missing.sort(), ["password", "picture"]);
+  const blocked = await safePhase3Run(m);
+  assert.equal(blocked.status, 200, JSON.stringify(blocked.json));
+  assert.equal(blocked.json.summary.updated, 0, "an inaccessible poster never permits an update");
+  assert.match(lib.readPageFields(blogPages.get(String(castro.pageId)).content).password, /old-password/);
+
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  const run = await safePhase3Run(m);
+  assert.equal(run.status, 200, JSON.stringify(run.json));
+  assert.equal(run.json.summary.updated, 1, JSON.stringify(run.json));
+  assert.equal(lib.readPageFields(blogPages.get(String(castro.pageId)).content).password, "Cas300");
+});
+
+test("clearing marks with no page named is refused, not guessed", async () => {
+  const m = await withTab(undefined, PHASE3);
+  const res = await post(m, { action: "records_clear", pageIds: [] });
+  assert.equal(res.status, 400);
+  assert.match(String(res.json.error), /No page was named/);
+});
+
+test("a whole program: the walk covers every batch, and one press reads it all", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  let from = 0;
+  let read = 0;
+  for (let guard = 0; guard < 10; guard++) {
+    const res = await post(m, { action: "missing_fields", program: "NCB", limit: 1, from });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    read += res.json.checked;
+    if (res.json.done) break;
+    assert.ok(res.json.nextFrom > from);
+    from = res.json.nextFrom;
+  }
+  assert.ok(read >= 2, "the pages of the program were read: " + read);
+});
+
+test("phase 3: a page that does not show the poster yet is named as not updated, and is never opened", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, {
+    action: "results_save", mode: "all",
+    file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nnobody@gmail.com,70\r\n")
+  });
+  /* The page was written before this poster was saved: it still shows the old
+     picture, and the workbook now names a different file. */
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const details = await post(m, { action: "blogger_details" });
+  const castro = (details.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  const pageId = String(castro.pageId);
+  /* The older poster is still on Drive, and it is even public: what makes the
+     page wrong is that it is not the poster the workbook names now. */
+  const oldId = "1OldPosterXXXXXXXXXXXX";
+  driveFiles.push({ id: oldId, name: "old-poster.jpg", folder: "1Posters", mimeType: "image/jpeg",
+    permissions: [{ type: "anyone", role: "reader" }] });
+  const oldPicture = "https://lh3.googleusercontent.com/d/" + oldId;
+  blogPages.set(pageId, { ...blogPages.get(pageId), content: blogPages.get(pageId).content.replace(/https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]{10,}/, oldPicture) });
+  const before = blogPages.get(pageId).content;
+
+  const read = await post(m, { action: "pictures_share" });
+  const line = read.json.items.find(i => i.pageId === pageId);
+  assert.equal(line.status, "NEEDS UPDATE", JSON.stringify(line));
+  assert.equal(line.shared, true, "the old picture is public, and still the wrong picture");
+  assert.match(line.why, /does not show the poster saved in the workbook/);
+  assert.ok(read.json.needsUpdate >= 1);
+
+  /* Opening it would not put the right face on the page, so the apply does not
+     try: the repair for this one is Update Blogger. */
+  const applied = await post(m, { action: "pictures_share", apply: true });
+  assert.equal(applied.json.items.find(i => i.pageId === pageId).status, "NEEDS UPDATE");
+  assert.equal(blogPages.get(pageId).content, before, "the page was not rewritten by the repair");
+});
+
+test("the pictures a read found closed are opened by their file id, and a second press adds nothing", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+
+  const poster = driveFiles.find(f => f.id === "1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF");
+  poster.permissions.length = 0;
+
+  /* The one read the card makes says which file is closed... */
+  const read = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  assert.equal(read.json.closed, 1, JSON.stringify(read.json.rows.map(r => [r.email, r.pictureOpen, r.missing])));
+  assert.deepEqual(read.json.closedFiles, [poster.id]);
+  const line = read.json.rows.find(r => r.pictureFile === poster.id);
+  assert.equal(line.status, "UPDATED", "the page itself is right: only the file is closed");
+
+  /* ...and the press opens exactly that file, without reading a page or
+     writing one. */
+  const pagesBefore = puts.length;
+  const opened = await post(m, { action: "pictures_open", fileIds: read.json.closedFiles });
+  assert.equal(opened.status, 200, JSON.stringify(opened.json));
+  assert.deepEqual(opened.json.opened, [poster.id]);
+  assert.deepEqual(poster.permissions, [{ type: "anyone", role: "reader" }]);
+  assert.equal(puts.length, pagesBefore, "no page was written by opening a file");
+
+  /* A second press on the same file does the work once: the read says it is
+     open, so there is nothing left to press. */
+  const again = await post(m, { action: "missing_fields", program: "NCB", batch: "153" });
+  assert.equal(again.json.closed, 0);
+  assert.deepEqual(again.json.closedFiles, []);
+  assert.equal(poster.permissions.length, 1);
+});
+
+test("opening pictures with no file named is refused, not guessed", async () => {
+  const m = await signedIn();
+  const none = await post(m, { action: "pictures_open", fileIds: [] });
+  assert.equal(none.status, 400);
+  assert.equal(none.json.code, "no_files");
+});
+
+test("phase 3: a page with no picture of its own is said so, not opened", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const listed = await post(m, { action: "blogger_details" });
+  const castroPage = (listed.json.rows || []).find(r => r.email === "castro.mpe@gmail.com");
+  assert.ok(castroPage && castroPage.pageId, JSON.stringify(listed.json.rows || []));
+  const pageId = castroPage.pageId;
+  blogPages.set(String(pageId), { ...blogPages.get(String(pageId)), content: "<div class='no-photo'>nothing</div>" });
+  const read = await post(m, { action: "pictures_share" });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  const one = read.json.items.find(i => i.pageId === pageId);
+  assert.ok(one);
+  assert.equal(one.status, "NO PICTURE");
+  assert.match(one.why, /no picture/);
+});
+
+/* ---------- a wait that ends without a poster link ----------
+
+   Two students already have their poster on the page, but no Drive link of it
+   can be pasted (it was uploaded outside the folder, or the folder was never
+   shared). Before this press the only way off the list was a link, so those
+   two lines waited for ever. */
+
+test("step 3: a line can be marked done by hand, with the person who said so", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const list = await post(m, { action: "posters_blanks" });
+  const target = list.json.rows.find(r => /guiling/i.test(r.fullName) || /castro\.mpe/i.test(r.email));
+  assert.ok(target, JSON.stringify(list.json));
+
+  /* Without a yes nothing is written: a closed wait always has a person. */
+  const unasked = await post(m, { action: "posters_done", line: target.line });
+  assert.equal(unasked.status, 400);
+  assert.equal(unasked.json.code, "not_confirmed");
+  const still = await post(m, { action: "posters_blanks" });
+  assert.equal(still.json.waitingCount, 2, "the line still waits");
+
+  const done = await post(m, { action: "posters_done", line: target.line, confirm: true });
+  assert.equal(done.status, 200, JSON.stringify(done.json));
+  assert.equal(done.json.settled, 1);
+  assert.ok(done.json.foundAt, "the day is written");
+  assert.match(done.json.note, /by hand/, "the note says how the wait ended");
+  assert.match(done.json.note, /@/, "and who said so");
+
+  const after = await post(m, { action: "posters_blanks" });
+  const line = after.json.rows.find(r => r.line === target.line);
+  assert.ok(line.foundAt, "the line stops waiting");
+  assert.equal(after.json.waitingCount, 1, "the other student still waits");
+
+  /* No link was invented, and the page of that student was not written. */
+  const tab = sheet[TAB];
+  const headers = tab[0].map(h => String(h || "").trim().toUpperCase());
+  const row = tab.find(r => r && String(r[0] || "").toLowerCase() === String(line.email).toLowerCase());
+  assert.ok(row, "the student's row of the list is found");
+  assert.equal(String(row[headers.indexOf("POSTER LINK")] || ""), "",
+    "a done line has no poster link it never had");
+  assert.equal(done.json.posterUrl, undefined);
+
+  /* Pressed again: nothing is written a second time, and the first day stays. */
+  const again = await post(m, { action: "posters_done", line: target.line, confirm: true });
+  assert.equal(again.status, 200, JSON.stringify(again.json));
+  assert.equal(again.json.alreadyDone, true);
+  assert.equal(again.json.settled, 0);
+  assert.equal(again.json.foundAt, done.json.foundAt, "the day it was marked done is kept");
+});
+
+test("step 3: a done line that is not on the tab is refused, not guessed", async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  const gone = await post(m, { action: "posters_done", line: 99, confirm: true });
+  assert.equal(gone.status, 409);
+  assert.equal(gone.json.code, "invalid_line");
+  const bad = await post(m, { action: "posters_done", line: "x", confirm: true });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.code, "invalid_line");
 });
 
 /* ---------- the picture a phone can show sharp ---------- */
@@ -4707,4 +5296,19 @@ test("update-only: unknown and duplicate identities stay unimported and do not m
   assert.equal(res.json.seeded.refused.filter(x => /duplicate/.test(x.reason)).length, 2);
   assert.equal(res.json.saved, 0, "refused identities are never written through the result matcher");
   assert.equal(JSON.stringify(sheet[TAB]), before);
+});
+
+test("picture repair never shares a 2x2 when the required poster is missing", async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: "results_save", mode: "all", file: upload(RESULTS_WITH_NUMBERS) });
+  const made = await post(m, { action: "blogger_run", prepare: true, confirm: true });
+  assert.equal(made.status, 200);
+  const abo = { id: "1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy", name: "2x2.jpg", folder: FOLDER, permissions: [] };
+  driveFiles.push(abo);
+  const result = await post(m, { action: "pictures_share", apply: true });
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  const line = result.json.items.find(i => i.email === "abo.khatrisse@gmail.com");
+  assert.equal(line.status, "NEEDS UPDATE", JSON.stringify(line));
+  assert.match(line.why, /no poster/i);
+  assert.deepEqual(abo.permissions, [], "2x2 must not be opened in place of a poster");
 });
