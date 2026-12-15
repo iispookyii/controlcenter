@@ -3991,6 +3991,15 @@ async function bloggerPlan(body) {
       item.notes.push("Blogger title does not match this student and program: " + lib.text(page.title));
       return;
     }
+    if (body.safePhase3) {
+      const existing = lib.readPageFields(page.content);
+      if (lib.text(existing.program) && item.programName && lib.normName(existing.program) !== lib.normName(item.programName)) {
+        item.action = "skip";
+        item.issues.push("page_match");
+        item.notes.push("the page content names a different certification program; verify identity before updating");
+        return;
+      }
+    }
     item.page = page;
     item.url = lib.text(page.url) || item.url;
     item.status = pageStatusLabel(page.status);
@@ -4001,6 +4010,7 @@ async function bloggerPlan(body) {
     const notWritable = after && [
       ["picture", intake.driveFileId(after.photo) === intake.driveFileId(item.student.posterUrl)],
       ["name", after.name === lib.text(item.student.displayName)],
+      ["program", !!lib.text(item.programName) && after.program === lib.text(item.programName)],
       ["grade", after.finalGrade === lib.formatGrade(item.student.grade)],
       ["certificate number", after.membershipNo === lib.text(item.student.certNumber)],
       ["password", !item.password || after.password === item.password],
@@ -4280,7 +4290,7 @@ async function bloggerRunLocked(body, user) {
             const verified = await getPage(item.pageId);
             const actual = lib.readPageFields(verified.content);
             const expected = lib.readPageFields(nextContent.content);
-            const fields = ["name", "membershipNo", "finalGrade", "password", "since", "validUntil", "dateOfMembership"];
+            const fields = ["name", "program", "membershipNo", "finalGrade", "password", "since", "validUntil", "dateOfMembership"];
             if (String(verified.id || "") !== String(item.pageId) || lib.text(verified.title) !== lib.text(title) ||
                 (lib.text(page.url) && lib.text(verified.url) !== lib.text(page.url)) ||
                 (goLive && !/^LIVE$/i.test(String(verified.status || ""))) || intake.driveFileId(actual.photo) !== intake.driveFileId(row.posterUrl) || fields.some(key => actual[key] !== expected[key])) {
@@ -4757,7 +4767,7 @@ async function bloggerPagesView(body) {
 /* A pasted URL is resolved only from the blog's own complete page listing;
    never fetch a URL supplied by the browser. Name/title alone are insufficient
    identity evidence: require the saved certificate number on the page too. */
-async function pageLinkPlan(body) {
+async function pageLinkPlan(body, options = {}) {
   if (!lib.text(body.program) || !lib.text(body.batch)) throw lib.fail("scope_required", "Choose a program and batch.", 400);
   const rowNumber = Number(body.row);
   if (!Number.isInteger(rowNumber) || rowNumber < 2 || !lib.text(body.url)) throw lib.fail("page_link_input", "Choose a student and paste an existing page URL.", 400);
@@ -4768,7 +4778,11 @@ async function pageLinkPlan(body) {
   const row = scopeRows(tab.rows, { program: body.program, batch: body.batch, rows: [rowNumber] })[0];
   if (!row) throw lib.fail("page_link_scope", "This student is not in the selected program and batch.", 409);
   if (lib.text(row.result).toUpperCase() !== "PASSED") throw lib.fail("page_link_result", "Only a saved PASSED result can use this page-link flow.", 409);
-  if (lib.text(row.pageId) || /^(REVIEW|CREATING)\b/i.test(lib.text(row.pageStatus))) throw lib.fail("page_link_existing", "This row already names a page or an uncertain write; review it manually.", 409);
+  if (options.interrupted) {
+    if (!/^REVIEW\b/i.test(lib.text(row.pageStatus))) throw lib.fail("review_status_required", "This inspection is only for a row marked REVIEW.", 409);
+  } else if (lib.text(row.pageId) || /^(REVIEW|CREATING)\b/i.test(lib.text(row.pageStatus))) {
+    throw lib.fail("page_link_existing", "This row already names a page or an uncertain write; review it manually.", 409);
+  }
   const email = lib.normEmail(row.sourceEmail), program = lib.normProgram(row.program);
   const cert = lib.text(row.certNumber);
   if (!intake.isEmail(email) || !lib.text(row.displayName) || !cert || /^FOR UPDATE$/i.test(cert)) throw lib.fail("page_link_identity", "A unique student email, name and saved certificate number are required.", 409);
@@ -4778,6 +4792,7 @@ async function pageLinkPlan(body) {
   const exact = titles.get(lib.normName(title)) || [];
   if (exact.length !== 1 || lib.text(exact[0].url) !== lib.text(body.url)) throw lib.fail("page_link_title", "The pasted URL must be the single exact student/program title on this blog; review conflicts manually.", 409);
   const id = String(exact[0].id);
+  if (options.interrupted && lib.text(row.pageId) && String(row.pageId) !== id) throw lib.fail("page_link_conflict", "The REVIEW row references a different page; investigate before proceeding.", 409);
   if (tab.rows.some(r => r.row !== row.row && String(r.pageId || "") === id)) throw lib.fail("page_link_conflict", "Another student row already references this page.", 409);
   const records = [...wb.pages.rows, ...wb.updates.rows];
   if (records.some(r => (String(r.pageId || "") === id && ((lib.text(r.email) && lib.normEmail(r.email) !== email) || (lib.text(r.program) && lib.normProgram(r.program) !== program))) ||
@@ -4795,6 +4810,36 @@ async function pageLinkPlan(body) {
   const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ row: row.row, email, program, batch: row.batch,
     result: row.result, cert, pageId: id, title: page.title, url: page.url, status: page.status, content: page.content })).digest("hex");
   return { tab, row, page, fingerprint };
+}
+
+/* Read-only investigation of an interrupted update. A match is evidence of
+   the current page, not proof of which request wrote it; REVIEW stays set. */
+async function interruptedPageInspect(body) {
+  const plan = await pageLinkPlan(body, { interrupted: true });
+  const [wb, view] = await Promise.all([loadWorkbook(), emailView()]);
+  const row = plan.row;
+  const matches = wb.updates.rows.filter(u => lib.normEmail(u.email) === lib.normEmail(row.sourceEmail) &&
+    lib.normProgram(u.program) === lib.normProgram(row.program));
+  if (matches.length > 1) throw lib.fail("page_link_ambiguous", "Multiple update records match this student and program; investigate manually.", 409);
+  const dates = datesFor(lib.dateRowFor(row.program, row.batch, wb.dates.rows), wb.settings);
+  const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program));
+  const fields = lib.readPageFields(plan.page.content);
+  const password = pagePassword(row, matches[0] || null, wb.settings);
+  const poster = await pagePicture(row, null, { savedPhotoOverride: false });
+  const check = (expected, actual) => !lib.text(expected) ? "unavailable" : (lib.text(expected) === lib.text(actual) ? "match" : "different");
+  const posterId = intake.driveFileId(row.posterUrl);
+  const checks = {
+    name: check(row.displayName, fields.name), program: check(program && program.programName, fields.program),
+    certificate: check(row.certNumber, fields.membershipNo), grade: check(lib.formatGrade(row.grade), fields.finalGrade),
+    since: check(dates.since, fields.since), validUntil: check(dates.until, fields.validUntil),
+    membershipDate: check(dates.since, fields.dateOfMembership), password: check(password, fields.password),
+    poster: !posterId || !poster || poster.from !== "poster" || poster.note ? "unavailable" :
+      (posterId === intake.driveFileId(fields.photo) ? "match" : "different")
+  };
+  return { scope: { program: lib.text(body.program), batch: lib.text(body.batch) }, student: studentBase(row),
+    page: { id: plan.page.id, title: plan.page.title, url: plan.page.url, status: plan.page.status }, checks,
+    allCheckedFieldsMatch: Object.values(checks).every(v => v === "match"), reviewCleared: false,
+    note: "Read-only inspection of the current authenticated page. The REVIEW marker and historical outcome remain unchanged; this cannot prove which request wrote the page." };
 }
 
 async function pageLinkPreview(body) {
@@ -6654,6 +6699,7 @@ const ACTIONS = {
   results_email_send: resultsEmailSend,
   page_link_preview: pageLinkPreview,
   page_link_confirm: pageLinkConfirm,
+  interrupted_page_inspect: interruptedPageInspect,
   failed_pages_review: failedPagesReview,
   failed_page_delete: failedPageDelete,
   blogger_preview: bloggerPreview,

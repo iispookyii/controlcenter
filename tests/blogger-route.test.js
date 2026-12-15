@@ -5921,3 +5921,70 @@ test('Phase 3 refuses Blogger PUT when the pre-write REVIEW marker cannot be rea
     assert.deepEqual(blogPages.get(String(item.pageId)), before);
   } finally { respond = normal; }
 });
+
+test('Phase 3 holds a page whose content names a different certification program', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2, posterUrl:POSTER}]});
+  const id = cell(TAB, 'T2'), page = blogPages.get(String(id));
+  page.content = lib.setCell(page.content, 'CERTIFICATION PROGRAM', 'Different Certification Program').content;
+  const before = page.content;
+  const scope = {program:'NCB', batch:'153', rows:[2]};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  assert.equal(preview.json.items[0].action, 'skip');
+  assert.ok(preview.json.items[0].issues.includes('page_match'));
+  const run = await post(m, {action:'blogger_run', ...scope, approved:{}, confirm:true});
+  assert.equal(run.json.summary.updated, 0);
+  assert.equal(blogPages.get(String(id)).content, before);
+});
+
+test('Phase 3 read-back detects a changed program and leaves REVIEW', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2, posterUrl:POSTER}]});
+  const scope = {program:'NCB', batch:'153', rows:[2]};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  const item = preview.json.items[0];
+  const normal = respond;
+  respond = (req, entry) => {
+    const out = normal(req, entry);
+    if (entry.method === 'PUT' && entry.url.includes('/blogger/') && entry.url.includes('/pages/')) {
+      const page = blogPages.get(String(item.pageId));
+      page.content = lib.setCell(page.content, 'CERTIFICATION PROGRAM', 'Different Certification Program').content;
+    }
+    return out;
+  };
+  try {
+    const run = await post(m, {action:'blogger_run', ...scope, approved:{[item.row]:item.previewFingerprint}, confirm:true});
+    assert.equal(run.json.summary.updated, 0);
+    assert.equal(run.json.summary.errors, 1);
+    assert.match(cell(TAB, 'U2'), /^REVIEW/);
+  } finally { respond = normal; }
+});
+
+test('interrupted page inspection is read-only, requires unique identity and never clears REVIEW', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2, posterUrl:POSTER}]});
+  const h = sheet[TAB][0], row = sheet[TAB][1];
+  const page = blogPages.get(String(row[h.indexOf('PAGE ID')]));
+  page.content = lib.setCell(page.content, 'MEMBERSHIP NUMBER', row[h.indexOf('CERT NO.')]).content;
+  row[h.indexOf('PAGE STATUS')] = 'REVIEW - Blogger update in progress';
+  const before = structuredClone(page);
+  const req = {action:'interrupted_page_inspect', program:'NCB', batch:'153', row:2, url:page.url};
+  const out = await post(m, req);
+  assert.equal(out.status, 200, JSON.stringify(out.json));
+  assert.equal(out.json.reviewCleared, false);
+  assert.equal(out.json.checks.certificate, 'match');
+  assert.equal(out.json.checks.grade, 'different');
+  assert.equal(out.json.allCheckedFieldsMatch, false);
+  assert.equal(row[h.indexOf('PAGE STATUS')], 'REVIEW - Blogger update in progress');
+  assert.deepEqual(page, before);
+  row[h.indexOf('PAGE ID')] = 'another-page-id';
+  assert.equal((await post(m, req)).json.code, 'page_link_conflict');
+  row[h.indexOf('PAGE STATUS')] = 'Published';
+  assert.equal((await post(m, req)).json.code, 'review_status_required');
+});

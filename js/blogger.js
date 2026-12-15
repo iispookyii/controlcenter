@@ -170,6 +170,9 @@ var ACTIBlogger = (function (global) {
     pageLinkRow: 0,
     pageLinkUrl: "",
     pageLinkPreview: null,
+    interruptedRow: 0,
+    interruptedUrl: "",
+    interruptedInspection: null,
     phaseThreeStep: 1,
     phaseThreeTransition: "",
     phaseThreeOptionsOpen: false,
@@ -2882,6 +2885,21 @@ var ACTIBlogger = (function (global) {
       '<p class="hint">Linking records the page ID and URL only. It does not update Blogger, publish a page, or change any QR. Preview Phase 3 again afterwards.</p></div></div>';
   }
 
+  function interruptedCard(preview) {
+    var selected = (preview.items || []).find(function (i) { return Number(i.row) === Number(state.interruptedRow) && (i.issues || []).indexOf("interrupted") >= 0; });
+    if (!selected) return '<p class="hint">Select an interrupted student to inspect their authenticated Blogger page. Nothing is changed.</p>';
+    var result = state.interruptedInspection;
+    if (result && (!result.student || Number(result.student.row) !== Number(selected.row) || !result.scope ||
+        result.scope.program !== preview.scope.program || result.scope.batch !== preview.scope.batch ||
+        !result.page || result.page.url !== state.interruptedUrl.trim())) result = null;
+    var checks = result ? Object.keys(result.checks || {}).map(function (key) { return '<li>' + esc(key) + ': ' + esc(result.checks[key]) + '</li>'; }).join('') : '';
+    return '<div class="card bl-confirm"><div class="card-header"><h4>Inspect interrupted page · ' + esc(selected.fullName || selected.email) + '</h4></div><div class="card-body">' +
+      '<label class="bl-field bl-field-wide"><span>Existing Blogger page URL</span><input class="bl-input" data-input="interrupted-url" value="' + esc(state.interruptedUrl) + '" placeholder="https://www.acti-passers.com/p/..."></label>' +
+      '<button class="btn-sm" data-act="interrupted-inspect"' + disabled() + '>Inspect authenticated page</button>' +
+      (result ? '<p>' + esc(result.page.title) + ' · ' + link(result.page.url, 'View page') + '</p><ul>' + checks + '</ul><p>' + esc(result.note) + '</p>' : '') +
+      '<p class="hint">Read only. Matching fields do not prove the interrupted request completed. REVIEW and history are not changed; no QR is changed.</p></div></div>';
+  }
+
   /* Review categories show the most recent scoped preview only. This is not
      a verified batch audit: skipped and interrupted work must remain visible. */
   function reviewCenter() {
@@ -2907,9 +2925,10 @@ var ACTIBlogger = (function (global) {
       if (state.reviewPane === "current") return issues.indexOf("already_current") >= 0;
       return false;
     });
-    var rows = items.map(function (item) { return '<tr><td>' + (state.reviewPane === "ready" && item.pictureUrl ? zoomFace(item.pictureUrl, item.fullName || 'Student poster') : '') + esc(item.fullName || item.email || '—') + '</td><td>' + esc(item.title || '—') + '</td><td>' + esc(item.action || '—') + '</td><td>' + esc((item.notes || []).join('; ') || '—') + (state.reviewPane === "missing-page" && (item.issues || []).indexOf("missing_page") >= 0 ? ' <button class="btn-sm" data-act="page-link-select" data-row="' + Number(item.row) + '">Link existing page</button>' : '') + (state.reviewPane === "ready" && item.previewFingerprint ? ' <button class="btn-sm" data-act="pilot-toggle" data-row="' + Number(item.row) + '" aria-pressed="' + (state.bloggerPilotRows[item.row] ? 'true' : 'false') + '">' + (state.bloggerPilotRows[item.row] ? 'Remove from pilot' : 'Select for pilot') + '</button>' : '') + '</td></tr>'; }).join('');
+    var rows = items.map(function (item) { return '<tr><td>' + (state.reviewPane === "ready" && item.pictureUrl ? zoomFace(item.pictureUrl, item.fullName || 'Student poster') : '') + esc(item.fullName || item.email || '—') + '</td><td>' + esc(item.title || '—') + '</td><td>' + esc(item.action || '—') + '</td><td>' + esc((item.notes || []).join('; ') || '—') + (state.reviewPane === "missing-page" && (item.issues || []).indexOf("missing_page") >= 0 ? ' <button class="btn-sm" data-act="page-link-select" data-row="' + Number(item.row) + '">Link existing page</button>' : '') + (state.reviewPane === "interrupted" && (item.issues || []).indexOf("interrupted") >= 0 ? ' <button class="btn-sm" data-act="interrupted-select" data-row="' + Number(item.row) + '">Inspect page</button>' : '') + (state.reviewPane === "ready" && item.previewFingerprint ? ' <button class="btn-sm" data-act="pilot-toggle" data-row="' + Number(item.row) + '" aria-pressed="' + (state.bloggerPilotRows[item.row] ? 'true' : 'false') + '">' + (state.bloggerPilotRows[item.row] ? 'Remove from pilot' : 'Select for pilot') + '</button>' : '') + '</td></tr>'; }).join('');
     return nav + '<div class="card"><div class="card-header"><h3>Selected preview: ' + esc((preview.scope && preview.scope.program) || '—') + ' · Batch ' + esc((preview.scope && preview.scope.batch) || '—') + '</h3></div><div class="card-body"><p class="hint">These categories are based on the latest preview, not a complete audit. Checks may stop at the first issue, so other issues can be hidden. Failed results do not establish a safe page match or authorize deletion. Always check All skipped and saved run history. A missing row does not prove the page is resolved. For Update All, return to Phase 3 and review the complete preview.</p>' +
       (state.reviewPane === "missing-page" ? '<p class="hint">QR checks use saved workbook status and target only; they do not verify the Drive file or scan the QR. Preserve existing QR files and inspect mismatched targets before repair. Linking a page does not create or alter a QR.</p>' + pageLinkCard(preview) : '') +
+      (state.reviewPane === "interrupted" ? interruptedCard(preview) : '') +
       (state.reviewPane === "current" ? '<p class="hint">These pages matched the checked fields at preview time; this is not proof that earlier issues were resolved or that the page has not changed since. For recorded outcomes, see Run history.</p>' : '') +
       (state.reviewPane === "ready" ? '<p class="hint">Optional pilot: first review each student’s poster and full page details in the Phase 3 preview, then select exactly 2 or 3 ready students here. The pilot writes only those selected rows; a fresh preview and confirmation are required.</p><button class="btn-sm" data-act="pilot-run"' + disabled() + '>Update selected pilot students</button>' : '') +
       (rows ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page title</th><th>Action</th><th>Review notes</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p>No matching rows in the latest preview.</p>') + '</div></div>';
@@ -3147,6 +3166,22 @@ var ACTIBlogger = (function (global) {
       if (state.tab === "emails" && state.emails === null) return emailsLoad(true);
       if (state.tab === "pages" && state.backups === null) return backupsLoad();
       return null;
+    },
+    "interrupted-select": function (el) {
+      state.interruptedRow = Number(el.getAttribute("data-row")) || 0;
+      state.interruptedUrl = "";
+      state.interruptedInspection = null;
+      paint();
+      return null;
+    },
+    "interrupted-inspect": function () {
+      var preview = state.blogger, scope = preview && preview.scope;
+      if (!preview || state.bloggerPreviewStale || !scope || !state.interruptedRow || !state.interruptedUrl.trim()) return null;
+      var item = (preview.items || []).find(function (i) { return Number(i.row) === Number(state.interruptedRow) && (i.issues || []).indexOf("interrupted") >= 0; });
+      if (!item) return null;
+      state.interruptedInspection = null;
+      return call({ action: "interrupted_page_inspect", program: scope.program, batch: scope.batch, row: state.interruptedRow, url: state.interruptedUrl.trim() },
+        { into: "interruptedInspection", toast: "Page inspected. REVIEW and history were not changed." });
     },
     "page-link-select": function (el) {
       state.pageLinkRow = Number(el.getAttribute("data-row")) || 0;
@@ -4502,6 +4537,7 @@ var ACTIBlogger = (function (global) {
       bucket[id][field] = String(el.value == null ? "" : el.value);
     },
     "page-link-url": function (el) { state.pageLinkUrl = String(el.value || ""); state.pageLinkPreview = null; },
+    "interrupted-url": function (el) { state.interruptedUrl = String(el.value || ""); state.interruptedInspection = null; },
     "details-search": function (el) {
       state.search = String(el.value || "");
       repaint("blDetailsList", detailsTable());

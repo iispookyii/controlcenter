@@ -30,11 +30,15 @@ the run warns instead of claiming the record was saved.
 The preview is tied to the selected page and inputs. If either changes before
 the write, that student is skipped until a fresh preview. An already correct
 page is not rewritten. Concurrent runs use a lease; a write whose outcome is
-uncertain leaves the row in **REVIEW** and is not automatically retried. A
-staff member must inspect the actual Blogger page and workbook, correct any
-mismatch, and clear that row's PAGE STATUS review marker only after resolving
-it. A read-back error can mean the page was changed even though the operation
-reports an error. Do not blindly repeat it.
+uncertain leaves the row in **REVIEW** and is not automatically retried. In
+Review and Fix, select an interrupted row and inspect its authenticated Blogger
+page using its URL. The read-only check requires a unique matching student,
+program and certificate; it compares current fields without showing the password.
+A match does not prove which request changed the page, and the check does not
+clear REVIEW or finish the historical run. Investigate any differences and
+resolve the uncertain outcome before clearing PAGE STATUS manually. A read-back
+error can mean the page was changed even though the operation reports an error.
+Do not blindly repeat it.
 
 ## Before CBLP Batch 10
 

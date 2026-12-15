@@ -3756,3 +3756,24 @@ test('pilot runs only two or three explicitly selected preview rows and stops af
   assert.match(t.confirms[0], /First, Second/);
   assert.match(t.root.innerHTML, /Stop and check Blogger/);
 });
+
+test('interrupted inspection is scoped and read-only, and warns REVIEW stays set', async () => {
+  const scope = {program:'NCB', batch:'153'}, url = 'https://example.com/student';
+  const t = await openIntake({ reply: p => p.action === 'interrupted_page_inspect'
+    ? {scope, student:{row:2}, page:{title:'Test Student, NCB', url}, checks:{grade:'match', password:'different'}, note:'REVIEW remains unchanged'}
+    : {ok:true} });
+  await phase(t, 3.5);
+  t.state.blogger = {dryRun:true, scope, items:[{row:2, fullName:'Test Student', action:'skip', issues:['interrupted'], notes:[]}]};
+  t.state.bloggerPreviewStale = false;
+  t.click({'data-act':'review-pane','data-pane':'interrupted'});
+  t.click({'data-act':'interrupted-select','data-row':'2'});
+  t.state.interruptedUrl = url;
+  t.click({'data-act':'interrupted-inspect'});
+  await settle();
+  const calls = t.calls.filter(x => x.action === 'interrupted_page_inspect');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].row, 2);
+  assert.match(t.root.innerHTML, /password: different/);
+  assert.match(t.root.innerHTML, /REVIEW remains unchanged/);
+  assert.equal(t.calls.filter(x => x.action === 'page_link_confirm' || x.action === 'blogger_run').length, 0);
+});
