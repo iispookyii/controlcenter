@@ -3748,3 +3748,15 @@ test('interrupted review resolution requires eligible inspection and explicit co
   assert.match(t.confirms.at(-1), /does not prove the earlier request completed/);
   assert.equal(t.state.bloggerPreviewStale, true);
 });
+
+test('Phase 3 has a separate read-only eight-column existing page upload path', async () => {
+  const t = await openIntake(); await phase(t, 3);
+  assert.match(t.root.innerHTML, /With Phase 1/);
+  const before = t.calls.length;
+  t.click({ 'data-act':'phase3-path', 'data-path':'upload-pages' });
+  assert.match(t.root.innerHTML, /Without Phase 1 · Existing Blogger page list/);
+  assert.match(t.root.innerHTML, /TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT/);
+  assert.match(t.root.innerHTML, /read-only check/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-run"/);
+  assert.equal(t.calls.length, before);
+});

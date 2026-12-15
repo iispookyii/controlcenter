@@ -113,6 +113,7 @@ const qr = require("./_qr");
 const xlsx = require("./_xlsx");
 const { summarizeBloggerRuns } = require("./_blogger_history");
 const { planExistingResults } = require("./_existing_results");
+const { HEADERS: EXISTING_PAGE_HEADERS, pageListPlan } = require("./_existing_pages");
 
 const TIMEOUT_MS = 20000;
 const CACHE_MS = 20 * 1000;
@@ -6509,6 +6510,54 @@ async function existingPhase3Review(body) {
   return {scope:batch.scope, students, note:"Read-only comparison only. No page, QR or roster is created or changed. Passing this comparison does not verify poster, page identity, or readiness to update."};
 }
 
+/* Check an uploaded FOR BLOGGER export against an independently saved cohort.
+   This is read-only; URL identity is confirmed through the authenticated
+   Blogger API rather than requesting arbitrary URLs from the uploaded file. */
+async function existingPageListPreview(body) {
+  const batch = (await existingResultsView(body)).batch;
+  if (!batch) throw lib.fail("batch_not_found", "Choose a saved independent program and batch first.", 404);
+  const file = uploadRows(body, "the existing Blogger page list");
+  if (file.kind === "xlsx") {
+    let sheets;
+    try { sheets = xlsx.readSheets(Buffer.from(body.file.base64 || "", "base64")); }
+    catch (e) { throw lib.fail("bad_file", e.message || "The workbook could not be read.", 400); }
+    const matching = sheets.filter(sheet => {
+      const heads = ((sheet.rows || [])[0] || []).map(lib.normHeader);
+      return EXISTING_PAGE_HEADERS.every(header => heads.filter(h => h === header).length === 1);
+    });
+    if (matching.length !== 1) throw lib.fail("page_sheet_ambiguous", "The workbook must contain exactly one sheet with all eight page-list headers; choose or export the correct sheet.", 400);
+    file.rows = matching[0].rows; file.sheetName = matching[0].sheetName;
+  }
+  const rows = pageListPlan(file.rows, batch);
+  if (!rows.length) throw lib.fail("empty_page_list", "No page entries were found in the list.", 400);
+  const programs = (await emailView()).programs;
+  const check = rows.filter(row => row.state === "needs_page_verification");
+  await runPages(check, async row => {
+    try {
+      const page = await getPage(row.pageId);
+      const fields = lib.readPageFields(page.content);
+      const program = programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program));
+      const reasons = [];
+      if (String(page.id || "") !== row.pageId) reasons.push("Blogger page ID differs");
+      if (lib.text(page.url) !== row.url) reasons.push("Blogger URL differs from uploaded URL");
+      if (!/^LIVE$/i.test(lib.text(page.status))) reasons.push("Blogger page is not live");
+      if (lib.normName(page.title) !== lib.normName(row.title)) reasons.push("Blogger page title differs from uploaded title");
+      if (!lib.text(fields.name) || lib.normName(fields.name) !== lib.normName(row.student.fullName)) reasons.push("Blogger page name differs or is missing");
+      if (!program || !lib.text(fields.program) || lib.normName(fields.program) !== lib.normName(program.programName)) reasons.push("Blogger page program differs or is missing");
+      if (!lib.text(fields.membershipNo) || lib.text(fields.membershipNo) !== lib.text(row.student.certNumber)) reasons.push("Blogger page certificate number differs or is missing");
+      row.reasons.push(...reasons);
+      row.state = reasons.length ? "held" : "page_verified_poster_not_checked";
+    } catch (_) {
+      row.state = "held";
+      row.reasons.push("Blogger page could not be authenticated and read");
+    }
+  });
+  const inFile = new Set(rows.map(row => row.email));
+  const missing = batch.students.filter(s => !inFile.has(lib.normEmail(s.email))).map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:"student not in uploaded page list"}));
+  return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ""}, rows, missing,
+    note:"Read-only page verification only. Poster, complete update details, update readiness and writes are not implemented in this upload workflow. No page, QR, email or roster was created or changed."};
+}
+
 /* Email preview for the independent batch. Individual sends use a verified
    durable claim; uncertain attempts remain held for later reconciliation. */
 async function existingEmailPreview(body) {
@@ -7072,6 +7121,7 @@ const ACTIONS = {
   existing_results_save: existingResultsSave,
   existing_results_add_ready: existingResultsAddReady,
   existing_phase3_review: existingPhase3Review,
+  existing_page_list_preview: existingPageListPreview,
   results_link_save: resultsLinkSave,
   results_view: resultsView,
   results_clear: resultsClear,

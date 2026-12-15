@@ -6363,3 +6363,42 @@ test('QR generation never guesses a page URL and rejects a mismatched Blogger pa
   assert.equal(mismatch.json.summary.qrFailed, 1, JSON.stringify(mismatch.json));
   assert.equal(uploads.length, 0); assert.match(row[h.indexOf('QR STATUS')], /^ERROR/);
 });
+
+test('eight-column Blogger page upload checks authenticated page against independent results without writing', async () => {
+  const m = await signedIn();
+  linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'],
+    ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
+  linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
+  const scope = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'};
+  const p = await post(m, {...scope, action:'existing_results_preview'});
+  const saved = await post(m, {...scope, action:'existing_results_save', fingerprint:p.json.fingerprint, confirmCount:1, confirm:true});
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  const s = saved.json.batch.students[0], id = '7123456789012345678', url = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html';
+  const title = intake.titleNameOf({fullName:s.fullName, program:s.program});
+  const content = fx.TEMPLATE.replace('LINY O. YSITA', s.fullName).replace('<td>pending</td>', '<td>CERT123</td>');
+  blogPages.set(id, {id, title, url, status:'LIVE', content});
+  const csv = ['TITLE NAME,FULL NAME,PAGE STATUS,PAGE ID,LIVE URL,EMAIL,PROGRAM,RESULT',
+    `"${title}","${s.fullName}",Published,${id},${url},${s.email},NCB,PASSED`].join('\r\n');
+  const beforePages = blogPages.size, beforePuts = puts.length, beforeUploads = uploads.length;
+  let result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv)});
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  assert.equal(result.json.rows[0].state, 'page_verified_poster_not_checked', JSON.stringify(result.json.rows[0]));
+  assert.equal(result.json.missing.length, 0); assert.equal(result.json.dryRun, true);
+  blogPages.get(id).title = 'A DIFFERENT PERSON, NCB';
+  result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv)});
+  assert.equal(result.json.rows[0].state, 'held'); assert.match(result.json.rows[0].reasons.join(' '), /title differs/);
+  assert.equal(blogPages.size, beforePages); assert.equal(puts.length, beforePuts); assert.equal(uploads.length, beforeUploads);
+  assert.equal(sentMail.length, 0);
+});
+
+test('page-list workbook chooses exactly one sheet with the eight headers', async () => {
+  const m = await signedIn(); const scope = await setupIndependentEmail(m);
+  const xlsx = require('../api/_xlsx');
+  const headers = ['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT'];
+  const workbook = (sheets) => ({filename:'pages.xlsx', base64:xlsx.writeXlsx(sheets).toString('base64')});
+  const rows = [headers, ['MABELLE PRINCESS CASTRO, NCB','MABELLE PRINCESS CASTRO','Published','1234567890123456789','https://example.com/p/student.html','castro.mpe@gmail.com','NCB','PASSED']];
+  let out = await post(m, {...scope, action:'existing_page_list_preview', file:workbook([{title:'Other',rows:[['EMAIL','GRADE']]},{title:'Pages',rows}])});
+  assert.equal(out.status, 200, JSON.stringify(out.json)); assert.equal(out.json.file.sheet, 'Pages');
+  out = await post(m, {...scope, action:'existing_page_list_preview', file:workbook([{title:'First',rows},{title:'Second',rows}])});
+  assert.equal(out.status, 400); assert.equal(out.json.code, 'page_sheet_ambiguous');
+});

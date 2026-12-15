@@ -126,6 +126,11 @@ var ACTIBlogger = (function (global) {
     existingPreview: null,
     existingSaved: null,
     existingPhase3Review: null,
+    phaseThreePane: "with-phase1",
+    pageListFile: null,
+    pageListProgram: "",
+    pageListBatch: "",
+    pageListPreview: null,
     existingMail: null,
     existingCorrections: {},
     resultsScopes: null,    // { programs, batches } as the tab really spells them
@@ -1006,6 +1011,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseStepGuide() {
+    if (state.phase === 3 && state.phaseThreePane === "upload-pages") return '<p class="hint">Choose the independently saved program and batch, upload the existing Blogger page list, and review. This upload path is read-only for now.</p>';
     var steps = PHASE_STEPS[state.phase] || [];
     var currentStep = state.phase === 3 ? Number(state.phaseThreeStep) || 1 : 0;
     var ariaLabel = state.phase === 3 ? "Update Blogger steps" : "Steps to follow in this phase";
@@ -1036,7 +1042,7 @@ var ACTIBlogger = (function (global) {
   function phaseFoot() {
     /* Keep the guided footer controls with the sequential Update Blogger flow.
        Other phases remain reachable from the top phase bar. */
-    return state.phase === 3 ? phaseThreeFoot() : "";
+    return state.phase === 3 && state.phaseThreePane !== "upload-pages" ? phaseThreeFoot() : "";
   }
 
   /* Moving from one step to the next sends nothing and writes nothing. */
@@ -2818,8 +2824,21 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseThree() {
-    /* intakeTab() renders the sticky guide once for every phase. */
-    return phaseThreeStepContent();
+    var nav = '<div class="bl-subtabs">' + [["with-phase1", "With Phase 1"], ["upload-pages", "Without Phase 1 · Upload URLs"]].map(function (item) {
+      return '<button class="bl-subtab' + (state.phaseThreePane === item[0] ? ' active' : '') + '" data-act="phase3-path" data-path="' + item[0] + '">' + item[1] + '</button>';
+    }).join('') + '</div>';
+    if (state.phaseThreePane !== 'upload-pages') return nav + phaseThreeStepContent();
+    var p = state.pageListPreview;
+    return nav + '<div class="card"><div class="card-header"><h3>Without Phase 1 · Existing Blogger page list</h3></div><div class="card-body">' +
+      '<p class="hint">Use a saved independent results batch. This is currently a read-only check; page updates and poster matching are not yet available here. No page or QR will be created.</p>' +
+      '<p class="hint">Required columns: TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT. Export PAGE ID as text. Batch is selected below, not in the file.</p>' +
+      '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" data-input="page-list-program" value="' + esc(state.pageListProgram) + '"></label>' +
+      '<label class="bl-field"><span>Batch</span><input class="bl-input" data-input="page-list-batch" value="' + esc(state.pageListBatch) + '"></label></div>' +
+      '<label class="bl-field"><span>Blogger page list</span><input type="file" data-change="existing-page-file" accept="' + FILE_ACCEPT + '"></label>' + fileBadge(state.pageListFile) +
+      '<button class="btn-sm teal" data-act="existing-page-preview"' + disabled() + '>Check uploaded page list</button>' +
+      (p ? '<p class="hint">' + esc(p.note) + '</p><div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page ID / URL</th><th>Check / issues</th></tr></thead><tbody>' +
+        (p.rows || []).map(function (r) { return '<tr><td>' + esc(r.fullName) + '<br>' + esc(r.email) + '</td><td>' + esc(r.pageId) + '<br>' + esc(r.url) + '</td><td>' + esc(r.state) + '<br>' + esc((r.reasons || []).join('; ')) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+        ((p.missing || []).length ? '<p>Not in uploaded list: ' + (p.missing || []).map(function (s) { return esc(s.fullName || s.email); }).join(', ') + '</p>' : '') : '') + '</div></div>';
   }
 
   function phaseFour() {
@@ -3338,6 +3357,12 @@ var ACTIBlogger = (function (global) {
       return moved;
     },
 
+    "phase3-path": function (el) { state.phaseThreePane = el.getAttribute('data-path') === 'upload-pages' ? 'upload-pages' : 'with-phase1'; paint(); },
+    "existing-page-preview": function () {
+      if (!state.pageListFile || !state.pageListProgram || !state.pageListBatch) { state.notice = {text:'Choose the page list, program and batch first.', error:true}; paint(); return null; }
+      state.pageListPreview = null;
+      return call({action:'existing_page_list_preview', file:state.pageListFile, program:state.pageListProgram, batch:state.pageListBatch}, {into:'pageListPreview', quiet:true}).then(function (r) { paint(); return r; });
+    },
     "phase2-pane": function (el) { state.phaseTwoPane = el.dataset.pane === 'existing' ? 'existing' : 'phase1'; paint(); },
     "existing-preview": function () {
       if (!state.existingLink || !state.existingProgram || !state.existingBatch) { state.notice = { text: 'Enter the results link, program and batch first.', error: true }; paint(); return null; }
@@ -4680,6 +4705,8 @@ var ACTIBlogger = (function (global) {
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     "results-link": function (el) { state.resultsLink = String(el.value || ""); state.linkCheck = null; },
+    "page-list-program": function (el) { state.pageListProgram = String(el.value || ''); state.pageListPreview = null; },
+    "page-list-batch": function (el) { state.pageListBatch = String(el.value || ''); state.pageListPreview = null; },
     "existing-review-evidence": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].evidence = String(el.value || ''); },
     "existing-correct-address": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].address = String(el.value || ''); },
     "existing-correct-reason": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].reason = String(el.value || ''); },
@@ -4725,6 +4752,7 @@ var ACTIBlogger = (function (global) {
     "photos-all": function (el) { state.photosAll = !!el.checked; },
     "photos-pick": function (el) { state.picks[el.getAttribute("data-row")] = String(el.value || ""); },
     "intake-file": function (el) { return intakeFileChosen(el); },
+    "existing-page-file": function (el) { state.pageListPreview = null; return fileChosen(el, "pageListFile", "Choose a saved program and batch, then check the list."); },
     "poster-file": function (el) { return fileChosen(el, "posterFile", "Press “Save the poster links”."); },
     "results-mode": function (el) { state.resultsMode = el.value === "all" ? "all" : "passers"; },
     "results-import-missing": function (el) { state.resultsImportMissing = !!el.checked; },
