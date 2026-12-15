@@ -86,3 +86,7 @@ information, and an accessible poster. A missing or ambiguous link is skipped,
 not replaced with a newly created page. A roster lock covers the two app paths
 that append students, but external edits do not participate. This option is not
 a substitute for testing live data or a verified production deployment.
+
+### Phase 2 existing students — work in progress
+
+The separate Existing students tab currently provides a **read-only preview** from a results link and the registration workbook. It holds duplicate or missing email identities, duplicate registrations, name/scope mismatches, unrecognized or conflicting results and invalid grades. The preview does not use or create FOR POSTER rows, pages or QR codes, and sends no mail. It is not a saved batch: independent durable results storage, a fresh preview/confirmation at save, read-back, and the separate email preview/confirmation and delivery history still need implementation and testing. Do not use the older import-to-FOR-POSTER option as a substitute for that independent workflow. No live testing is implied by the mocked tests.

@@ -112,6 +112,7 @@ const email = require("./_email");
 const qr = require("./_qr");
 const xlsx = require("./_xlsx");
 const { summarizeBloggerRuns } = require("./_blogger_history");
+const { planExistingResults } = require("./_existing_results");
 
 const TIMEOUT_MS = 20000;
 const CACHE_MS = 20 * 1000;
@@ -1397,7 +1398,7 @@ function registrationError(e) {
 /* Every response tab of the registration sheet, by e-mail address. Only the
    columns that are needed are read: the header row first, then the block
    from the first to the last of those columns. */
-async function loadRegistration(id) {
+async function loadRegistration(id, options) {
   let sheets;
   try { sheets = await via("sheets", "metaIn", id); }
   catch (e) { throw registrationError(e); }
@@ -1407,7 +1408,10 @@ async function loadRegistration(id) {
     if (!title) continue;
     let head;
     try { head = await via("sheets", "readIn", id, title, REGISTRATION_HEAD, "FORMATTED_STRING"); }
-    catch (e) { continue; }                       // a chart or a tab that cannot be read as values
+    catch (e) {
+      if (options && options.strict) throw registrationError(e);
+      continue; // a chart or a tab that cannot be read as values
+    }
     const headerAt = intake.registrationHeaderRow(head);
     if (headerAt < 0) continue;
     const cols = intake.findRegistrationColumns(head[headerAt]);
@@ -6358,6 +6362,16 @@ async function resultsLinkCheck(body) {
    parsed once, and the same plan and the same save run from there. A batch
    saved from a link and a batch saved from a file end up identical in the tab,
    and the check a moment before says exactly what the save will do. */
+/* Preview an existing-student cohort independently of FOR POSTER. This first
+   stage does not save results or send mail; mismatches must stay on hold. */
+async function existingResultsPreview(body) {
+  if (!lib.text(body.program) || !lib.text(body.batch)) throw lib.fail("scope_required", "Choose an exact program and batch before previewing existing students.", 400);
+  const [source, registration] = await Promise.all([resultsFromLink(body), loadRegistration(registrationSheetId(body), { strict:true })]);
+  const plan = planExistingResults(source.rows, registration, { program: body.program, batch: body.batch });
+  return { dryRun:true, scope: { program:lib.text(body.program), batch:lib.text(body.batch) }, source:{ name:source.name, kind:source.kind },
+    ...plan, note:"Read-only independent preview. Results are not yet saved and no email, Blogger page or QR was created." };
+}
+
 async function resultsLinkSave(body, user) {
   if (body.importMissing === true && body.mode === "all") {
     throw lib.fail("import_mode", "When importing missing students, do not mark absent students as failed. Choose the normal results-only mode.", 400);
@@ -6744,6 +6758,7 @@ const ACTIONS = {
   certificates_scopes: certificatesScopes,
   certificates_export: certificatesExport,
   results_link_check: resultsLinkCheck,
+  existing_results_preview: existingResultsPreview,
   results_link_save: resultsLinkSave,
   results_view: resultsView,
   results_clear: resultsClear,

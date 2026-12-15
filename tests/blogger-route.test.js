@@ -6052,3 +6052,21 @@ test('QR save requires a verified in-progress marker and holds uncertain retries
   assert.match(retry.json.skipped[0].reason, /failed or is uncertain/);
   assert.equal(uploads.length, count);
 });
+
+test('existing-student result preview does not create FOR POSTER rows, pages, QR or emails', async () => {
+  const m = await signedIn();
+  const beforeTab = clone(sheet[TAB] || []);
+  const beforePages = blogPages.size, beforeUploads = uploads.length, beforeMail = sentMail.length;
+  linkedBook['PASSED'] = [['Name','Last name','First name','Email address','GRADE','REMARKS'],
+    ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED']];
+  linkedBook['FAILED'] = [['Name','Last name','First name','Email address','GRADE','REMARKS']];
+  const out = await post(m, {action:'existing_results_preview', link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'});
+  assert.equal(out.status, 200, JSON.stringify(out.json));
+  assert.equal(out.json.dryRun, true);
+  assert.equal(out.json.ready, 1, JSON.stringify(out.json));
+  assert.equal(out.json.students[0].result, 'PASSED');
+  assert.deepEqual(sheet[TAB] || [], beforeTab);
+  assert.equal(blogPages.size, beforePages);
+  assert.equal(uploads.length, beforeUploads);
+  assert.equal(sentMail.length, beforeMail);
+});
