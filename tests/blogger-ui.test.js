@@ -2096,12 +2096,10 @@ test("New Batch step 3: a batch that cannot be written stops the run instead of 
   await phase(t, 3);
   t.click({ "data-act": "blogger-prepare" });
   await idle(t);
-  /* The first batch is always tried. The second one is where the run can see
-     that nothing moved, and there it stops: it does not loop for ever. */
-  assert.ok(rounds <= 2, "a run that does not bring the count down stops (" + rounds + " batches)");
-  assert.equal(rounds, 2);
+  /* A failed page may have had an uncertain write, so stop immediately. */
+  assert.equal(rounds, 1);
   assert.equal(t.state.busy, false);
-  assert.match(t.root.innerHTML, /5 left: press the button again to go on/);
+  assert.match(t.root.innerHTML, /5 left. Stop and check Blogger/);
 });
 
 test("New Batch step 3: a lost answer stops the run for review, without an automatic retry", async () => {
@@ -3713,4 +3711,48 @@ test('Phase 3.5 verified-current pane only shows pages checked in the current pr
   t.state.bloggerPreviewStale = true;
   t.click({'data-act': 'review-pane', 'data-pane': 'current'});
   assert.match(t.root.innerHTML, /Choose a program and batch/);
+});
+
+test('Phase 3.5 missing page / QR shows QR-only issues without a link-page action', async () => {
+  const t = await openIntake();
+  await phase(t, 3.5);
+  t.state.blogger = { dryRun: true, scope: {program: 'NCB', batch: '153'}, items: [
+    {row: 2, fullName: 'QR Student', action: 'update', issues: ['missing_qr'], notes: ['QR missing']},
+    {row: 3, fullName: 'Missing Page', action: 'skip', issues: ['missing_page'], notes: []}
+  ] };
+  t.state.bloggerPreviewStale = false;
+  t.click({'data-act': 'review-pane', 'data-pane': 'missing-page'});
+  assert.match(t.root.innerHTML, /QR Student/);
+  assert.match(t.root.innerHTML, /Missing Page/);
+  assert.match(t.root.innerHTML, /do not verify the Drive file/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="page-link-select" data-row="2"/);
+  assert.match(t.root.innerHTML, /data-act="page-link-select" data-row="3"/);
+});
+
+test('pilot runs only two or three explicitly selected preview rows and stops after an error', async () => {
+  const t = await openIntake({ reply: p => p.action === 'blogger_run'
+    ? {processed: 1, remaining: 1, summary: {updated: 0, errors: 1}, results: [{row: 2, status: 'ERROR'}]}
+    : {ok: true} });
+  t.state.viewProgram = 'NCB'; t.state.viewBatch = '153';
+  await phase(t, 3.5);
+  t.state.blogger = { dryRun: true, scope: {program: 'NCB', batch: '153'}, items: [
+    {row: 2, fullName: 'First', action: 'update', previewFingerprint: 'fingerprint-2', issues: [], notes: []},
+    {row: 3, fullName: 'Second', action: 'update', previewFingerprint: 'fingerprint-3', issues: [], notes: []},
+    {row: 4, fullName: 'Third', action: 'update', previewFingerprint: 'fingerprint-4', issues: [], notes: []}
+  ]};
+  t.state.bloggerPreviewStale = false;
+  t.click({'data-act':'review-pane','data-pane':'ready'});
+  t.click({'data-act':'pilot-toggle','data-row':'2'});
+  t.click({'data-act':'pilot-run'});
+  assert.equal(t.calls.filter(x => x.action === 'blogger_run').length, 0);
+  t.click({'data-act':'pilot-toggle','data-row':'3'});
+  t.click({'data-act':'pilot-run'});
+  await settle();
+  const calls = t.calls.filter(x => x.action === 'blogger_run');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Array.from(calls[0].rows), [2, 3]);
+  assert.equal(calls[0].pilot, true);
+  assert.deepEqual(Object.keys(calls[0].approved).sort(), ['2', '3']);
+  assert.match(t.confirms[0], /First, Second/);
+  assert.match(t.root.innerHTML, /Stop and check Blogger/);
 });

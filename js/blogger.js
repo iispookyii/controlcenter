@@ -135,6 +135,7 @@ var ACTIBlogger = (function (global) {
     mailConfirmed: "",      // the scope that passed both questions
     blogger: null,          // the last blogger_preview / blogger_run answer
     bloggerPreviewStale: true,   // true until a Preview has been read for this run
+    bloggerPilotRows: {},       // explicit 2–3 row pilot choices for the current preview
     /* the poster on the screen, big, while it is pressed open */
     posterZoom: null,
     /* the long cards: which are slid open (a folded card is only its head) */
@@ -1163,7 +1164,11 @@ var ACTIBlogger = (function (global) {
         paint();
         /* A batch that does not bring the number left down (a student whose page
            cannot be written, say) stops the run instead of trying for ever. */
-        if (res.remaining > 0 && res.processed > 0 && res.remaining < lastRemaining && rounds < RUN_ROUNDS_MAX) {
+        // A failed page may have reached Blogger even when the response was
+        // received. Stop the entire run for reconciliation, never move on or
+        // automatically retry after a potentially uncertain write.
+        var pageError = action === "blogger_run" && res.summary && Number(res.summary.errors) > 0;
+        if (!pageError && res.remaining > 0 && res.processed > 0 && res.remaining < lastRemaining && rounds < RUN_ROUNDS_MAX) {
           lastRemaining = res.remaining;
           rounds++;
           if (body.batchRunId) body.chunkIndex++;
@@ -1175,7 +1180,7 @@ var ACTIBlogger = (function (global) {
         state.busy = false;
         state.progress = null;
         var said = finish(out);
-        if (out.remaining > 0) said.text += " " + out.remaining + " left: press the button again to go on.";
+        if (out.remaining > 0) said.text += pageError ? " " + out.remaining + " left. Stop and check Blogger, the workbook and history before any retry." : " " + out.remaining + " left: preview again before continuing.";
         state.notice = { text: said.text, error: said.error };
         toast(said.text, said.error ? "error" : "ok");
         paint();
@@ -2881,7 +2886,7 @@ var ACTIBlogger = (function (global) {
      a verified batch audit: skipped and interrupted work must remain visible. */
   function reviewCenter() {
     var panes = [["overview", "Overview"], ["ready", "Ready to update"], ["skipped", "All skipped"], ["poster", "No poster"],
-      ["missing-page", "Missing page"], ["match", "Page match / duplicates"], ["details", "Incomplete details"],
+      ["missing-page", "Missing page / QR"], ["match", "Page match / duplicates"], ["details", "Incomplete details"],
       ["interrupted", "Interrupted / failed"], ["failed", "Failed students’ pages"], ["current", "Verified current"], ["history", "Run history"]];
     var nav = '<div class="bl-subtabs" role="tablist" aria-label="Review and Fix">' + panes.map(function (p) {
       return '<button class="bl-subtab' + (state.reviewPane === p[0] ? ' active' : '') + '" data-act="review-pane" data-pane="' + p[0] + '" role="tab" aria-selected="' + (state.reviewPane === p[0] ? 'true' : 'false') + '">' + esc(p[1]) + '</button>';
@@ -2895,17 +2900,18 @@ var ACTIBlogger = (function (global) {
       if (state.reviewPane === "ready") return item.action === "update";
       if (state.reviewPane === "skipped") return item.action === "skip";
       if (state.reviewPane === "poster") return issues.indexOf("no_poster") >= 0;
-      if (state.reviewPane === "missing-page") return issues.indexOf("missing_page") >= 0;
+      if (state.reviewPane === "missing-page") return issues.indexOf("missing_page") >= 0 || issues.indexOf("missing_qr") >= 0 || issues.indexOf("qr_mismatch") >= 0;
       if (state.reviewPane === "match") return issues.indexOf("page_match") >= 0;
       if (state.reviewPane === "details") return issues.indexOf("missing_details") >= 0;
       if (state.reviewPane === "interrupted") return issues.indexOf("interrupted") >= 0 || issues.indexOf("page_read_failed") >= 0;
       if (state.reviewPane === "current") return issues.indexOf("already_current") >= 0;
       return false;
     });
-    var rows = items.map(function (item) { return '<tr><td>' + esc(item.fullName || item.email || '—') + '</td><td>' + esc(item.title || '—') + '</td><td>' + esc(item.action || '—') + '</td><td>' + esc((item.notes || []).join('; ') || '—') + (state.reviewPane === "missing-page" ? ' <button class="btn-sm" data-act="page-link-select" data-row="' + Number(item.row) + '">Link existing page</button>' : '') + '</td></tr>'; }).join('');
+    var rows = items.map(function (item) { return '<tr><td>' + (state.reviewPane === "ready" && item.pictureUrl ? zoomFace(item.pictureUrl, item.fullName || 'Student poster') : '') + esc(item.fullName || item.email || '—') + '</td><td>' + esc(item.title || '—') + '</td><td>' + esc(item.action || '—') + '</td><td>' + esc((item.notes || []).join('; ') || '—') + (state.reviewPane === "missing-page" && (item.issues || []).indexOf("missing_page") >= 0 ? ' <button class="btn-sm" data-act="page-link-select" data-row="' + Number(item.row) + '">Link existing page</button>' : '') + (state.reviewPane === "ready" && item.previewFingerprint ? ' <button class="btn-sm" data-act="pilot-toggle" data-row="' + Number(item.row) + '" aria-pressed="' + (state.bloggerPilotRows[item.row] ? 'true' : 'false') + '">' + (state.bloggerPilotRows[item.row] ? 'Remove from pilot' : 'Select for pilot') + '</button>' : '') + '</td></tr>'; }).join('');
     return nav + '<div class="card"><div class="card-header"><h3>Selected preview: ' + esc((preview.scope && preview.scope.program) || '—') + ' · Batch ' + esc((preview.scope && preview.scope.batch) || '—') + '</h3></div><div class="card-body"><p class="hint">These categories are based on the latest preview, not a complete audit. Checks may stop at the first issue, so other issues can be hidden. Failed results do not establish a safe page match or authorize deletion. Always check All skipped and saved run history. A missing row does not prove the page is resolved. For Update All, return to Phase 3 and review the complete preview.</p>' +
-      (state.reviewPane === "missing-page" ? pageLinkCard(preview) : '') +
+      (state.reviewPane === "missing-page" ? '<p class="hint">QR checks use saved workbook status and target only; they do not verify the Drive file or scan the QR. Preserve existing QR files and inspect mismatched targets before repair. Linking a page does not create or alter a QR.</p>' + pageLinkCard(preview) : '') +
       (state.reviewPane === "current" ? '<p class="hint">These pages matched the checked fields at preview time; this is not proof that earlier issues were resolved or that the page has not changed since. For recorded outcomes, see Run history.</p>' : '') +
+      (state.reviewPane === "ready" ? '<p class="hint">Optional pilot: first review each student’s poster and full page details in the Phase 3 preview, then select exactly 2 or 3 ready students here. The pilot writes only those selected rows; a fresh preview and confirmation are required.</p><button class="btn-sm" data-act="pilot-run"' + disabled() + '>Update selected pilot students</button>' : '') +
       (rows ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page title</th><th>Action</th><th>Review notes</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p>No matching rows in the latest preview.</p>') + '</div></div>';
   }
 
@@ -4049,12 +4055,43 @@ var ACTIBlogger = (function (global) {
         state.notice = { text: "Choose the program and batch under The results of this batch before previewing.", error: true }; paint(); return null;
       }
       state.bloggerPreviewStale = true;
+      state.bloggerPilotRows = {};
       return call({ action: "blogger_preview", program: scope.program, batch: scope.batch, publish: state.bloggerPublish }, { into: "blogger", toast: "Preview ready. Nothing was changed." }).then(function (res) {
         var current = phaseTwoScope();
         if (res && current && current.program === scope.program && current.batch === scope.batch &&
             (!res.scope || (res.scope.program === scope.program && res.scope.batch === scope.batch))) state.bloggerPreviewStale = false;
         paint();
         return res;
+      });
+    },
+    "pilot-toggle": function (el) {
+      var row = Number(el.getAttribute("data-row"));
+      var preview = state.blogger;
+      var item = preview && (preview.items || []).find(function (x) { return Number(x.row) === row && x.action === "update" && x.previewFingerprint; });
+      if (state.bloggerPreviewStale || !preview || !preview.dryRun || !item) return null;
+      if (state.bloggerPilotRows[row]) delete state.bloggerPilotRows[row];
+      else if (Object.keys(state.bloggerPilotRows).length < 3) state.bloggerPilotRows[row] = true;
+      else { state.notice = { text: "Select at most 3 students for a pilot.", error: true }; }
+      paint(); return null;
+    },
+    "pilot-run": function () {
+      var preview = state.blogger, scope = phaseTwoScope();
+      if (state.bloggerPreviewStale || !preview || !preview.dryRun || !preview.scope || !scope ||
+          preview.scope.program !== scope.program || preview.scope.batch !== scope.batch) {
+        state.notice = { text: "Preview this program and batch again before a pilot.", error: true }; paint(); return null;
+      }
+      var selected = (preview.items || []).filter(function (x) { return state.bloggerPilotRows[x.row] && x.action === "update" && x.previewFingerprint; });
+      if (selected.length < 2 || selected.length > 3 || selected.length !== Object.keys(state.bloggerPilotRows).length) {
+        state.notice = { text: "Select exactly 2 or 3 ready students from the current preview.", error: true }; paint(); return null;
+      }
+      var approved = {}, rows = selected.map(function (x) { approved[String(x.row)] = x.previewFingerprint; return Number(x.row); });
+      var names = selected.map(function (x) { return x.fullName || x.email || ("row " + x.row); }).join(", ");
+      if (!ask("Pilot update for " + scope.program + " · Batch " + scope.batch + ": " + selected.length + " students: " + names + ". Only these rows will be updated." + (state.bloggerPublish ? " Publishing is enabled." : " Nothing will be published.") + " Continue?")) return null;
+      state.bloggerPilotRows = {};
+      state.bloggerPreviewStale = true;
+      return runLoop("blogger_run", { program: scope.program, batch: scope.batch, rows: rows, pilot: true, approved: approved, publish: state.bloggerPublish, confirm: true }, "blogger", true, function (r) {
+        var s = r.summary || {};
+        return { text: "Pilot: " + (s.updated || 0) + " updated, " + (s.errors || 0) + " errors. Review each result and history before continuing.", error: !!s.errors };
       });
     },
     "blogger-run": function () {

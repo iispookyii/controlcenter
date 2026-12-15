@@ -5788,3 +5788,136 @@ test('Phase 3 read-back rejects a changed page title after the update', async ()
   assert.equal(run.json.summary.errors, 1);
   assert.match(cell(TAB, 'U2'), /^REVIEW/);
 });
+
+test('Phase 3.5 lists missing or mismatched QR independently of page updates', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: 'blogger_run', prepare: true, confirm: true, program: 'NCB', batch: '153' });
+  await post(m, { action: 'results_save', mode: 'all', file: upload(RESULTS_WITH_NUMBERS) });
+  const headers = sheet[TAB][0], row = sheet[TAB][1];
+  row[headers.indexOf('QR STATUS')] = '';
+  const scope = { program: 'NCB', batch: '153' };
+  const first = await post(m, { action: 'blogger_preview', ...scope });
+  const item = first.json.items.find(x => x.email === 'castro.mpe@gmail.com');
+  assert.ok(item.issues.includes('missing_qr'));
+  row[headers.indexOf('QR STATUS')] = 'SAVED';
+  row[headers.indexOf('QR LINK')] = 'https://drive.google.com/file/d/1qrreference/view';
+  row[headers.indexOf('QR PAGE URL')] = 'https://www.acti-passers.com/p/different-page.html';
+  const second = await post(m, { action: 'blogger_preview', ...scope });
+  assert.ok(second.json.items.find(x => x.email === 'castro.mpe@gmail.com').issues.includes('qr_mismatch'));
+});
+
+test('QR repair failure keeps existing references and target for review', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, { action: 'blogger_run', prepare: true, confirm: true, program: 'NCB', batch: '153', rows: [2] });
+  const h = sheet[TAB][0], row = sheet[TAB][1];
+  const keys = ['QR LINK', 'QR FILE ID', 'QR PAGE URL'];
+  const previous = keys.map(k => row[h.indexOf(k)]);
+  assert.ok(previous.every(Boolean));
+  const normal = respond;
+  respond = (req, entry) => entry.url.includes('/upload/drive/v3/files')
+    ? { status: 503, body: { error: { message: 'QR upload failed' } } } : normal(req, entry);
+  const out = await post(m, { action: 'batch_generate', program: 'NCB', batch: '153', rows: [2], force: true, requirePage: true });
+  assert.equal(out.json.summary.qrFailed, 1, JSON.stringify(out.json));
+  assert.deepEqual(keys.map(k => row[h.indexOf(k)]), previous);
+  assert.match(row[h.indexOf('QR STATUS')], /^ERROR/);
+  respond = normal;
+  const retry = await post(m, { action: 'batch_generate', program: 'NCB', batch: '153', rows: [2], force: true, requirePage: true });
+  assert.equal(retry.json.processed, 0);
+  assert.match(retry.json.skipped[0].reason, /previous QR save failed or is uncertain/);
+});
+
+test('pilot rejects invalid, duplicate or unpreviewed row selections before work', async () => {
+  const m = await withTab(undefined, PHASE3);
+  for (const rows of [[], [2], [2,2], [2,3,4,5], ['2',3]]) {
+    const result = await post(m, {action:'blogger_run', program:'NCB', batch:'153', pilot:true, rows, approved:{2:'x',3:'y'}, confirm:true});
+    assert.equal(result.status, 400, JSON.stringify(result.json));
+    assert.equal(result.json.code, 'pilot_scope_required');
+  }
+  assert.equal(deleted.length, 0);
+});
+
+test('dummy integration: selected pilot updates only two pages and saves a consolidated history', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153'});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2, posterUrl:POSTER}, {row:3, posterUrl:POSTER}]});
+  const scope = {program:'NCB', batch:'153'};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  const ready = preview.json.items.filter(x => [2,3].includes(x.row));
+  assert.ok(ready.every(x => x.action === 'update' && x.previewFingerprint), JSON.stringify(ready));
+  const approved = Object.fromEntries(ready.map(x => [x.row, x.previewFingerprint]));
+  const outside = cell(TAB, 'T4'), before = structuredClone(blogPages.get(outside));
+  const common = {action:'blogger_run', ...scope, rows:[2,3], pilot:true, approved, confirm:true, batchRunId:'dummy_pilot_1234'};
+  const first = await post(m, {...common, chunkIndex:0});
+  const second = await post(m, {...common, chunkIndex:1});
+  assert.equal(first.json.summary.updated, 1, JSON.stringify(first.json));
+  assert.equal(first.json.remaining, 1);
+  assert.equal(second.json.summary.updated, 1, JSON.stringify(second.json));
+  assert.equal(second.json.remaining, 0);
+  assert.deepEqual(blogPages.get(outside), before);
+  const history = await get(m, '?view=intake');
+  const run = history.json.runSummaries.find(x => x.batchRunId === common.batchRunId);
+  assert.equal(run.state, 'finished');
+  assert.equal(run.counts.updated, 2);
+  assert.deepEqual(run.results.map(x => x.row).sort(), [2,3]);
+});
+
+test('QR replacement never trashes the previously referenced file in another folder', async () => {
+  const m = await withTab();
+  const old = '1OldQrInDifferentFolder00000';
+  driveFiles.push({ id: old, name: 'old.png', folder: '1OtherFolder000000000000', permissions: [], png: Buffer.from('existing') });
+  const header = sheet[TAB][0], row = sheet[TAB][1];
+  row[header.indexOf('QR FILE ID')] = old;
+  row[header.indexOf('QR LINK')] = `https://drive.google.com/file/d/${old}/view`;
+  const result = await post(m, {action:'batch_generate', rows:[2], force:true});
+  assert.equal(result.json.summary.qrSaved, 1, JSON.stringify(result.json));
+  assert.notEqual(result.json.students[0].qrFileId, old);
+  assert.deepEqual(trashed, []);
+  assert.equal(driveFiles.find(f => f.id === old).trashed, undefined);
+});
+
+test('Phase 3 update preserves the actual recorded QR target and reports a mismatch', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2, posterUrl:POSTER}]});
+  const h = sheet[TAB][0], row = sheet[TAB][1];
+  const oldTarget = 'https://www.acti-passers.com/p/old-address.html';
+  row[h.indexOf('QR PAGE URL')] = oldTarget;
+  const scope = {program:'NCB', batch:'153', rows:[2]};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  const item = preview.json.items[0];
+  assert.equal(item.action, 'update', JSON.stringify(item));
+  assert.ok(item.issues.includes('qr_mismatch'));
+  const run = await post(m, {action:'blogger_run', ...scope, approved:{[item.row]:item.previewFingerprint}, confirm:true});
+  assert.equal(run.json.summary.updated, 1, JSON.stringify(run.json));
+  assert.equal(row[h.indexOf('QR PAGE URL')], oldTarget);
+  const after = await post(m, {action:'blogger_preview', ...scope});
+  assert.ok(after.json.items[0].issues.includes('qr_mismatch'));
+});
+
+test('Phase 3 refuses Blogger PUT when the pre-write REVIEW marker cannot be read back', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2, posterUrl:POSTER}]});
+  const scope = {program:'NCB', batch:'153', rows:[2]};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  const item = preview.json.items[0];
+  const before = structuredClone(blogPages.get(String(item.pageId)));
+  const normal = respond;
+  respond = (req, entry) => {
+    const out = normal(req, entry);
+    if (entry.url.includes('values:batchUpdate') && JSON.stringify(entry.json).includes('REVIEW - Blogger update in progress')) {
+      const h = sheet[TAB][0];
+      sheet[TAB][1][h.indexOf('PAGE STATUS')] = 'Published';
+    }
+    return out;
+  };
+  try {
+    const run = await post(m, {action:'blogger_run', ...scope, approved:{[item.row]:item.previewFingerprint}, confirm:true});
+    assert.equal(run.json.summary.errors, 1, JSON.stringify(run.json));
+    assert.match(run.json.results[0].error, /pre-update review marker/);
+    assert.deepEqual(blogPages.get(String(item.pageId)), before);
+  } finally { respond = normal; }
+});

@@ -2177,7 +2177,7 @@ async function qrState(settings, rows) {
    batch. A picture that is already in the folder under the student's name is
    written over: it keeps its id, so every link to it shows the new picture,
    and Drive keeps the old bytes in the file's history. The picture the
-   student's row pointed to before goes to the trash. */
+   student's row pointed to before is retained if a different file is saved. */
 async function saveQr(row, url, state) {
   const folderName = qrFolderName(row.program, row.batch);
   let folderId = state.folders.get(folderName);
@@ -2205,9 +2205,8 @@ async function saveQr(row, url, state) {
       : await via("drive", "upload", { folderId, name, mimeType: "image/png", content: picture.png, description: url });
   } catch (e) { throw driveError(e, "Saving the QR picture failed"); }
   try { await via("drive", "share", file.id); } catch (_) { /* the staff can still open it */ }
-  if (row.qrFileId && String(row.qrFileId) !== String(file.id)) {
-    try { await via("drive", "trash", row.qrFileId); } catch (_) { /* the old picture stays in Drive */ }
-  }
+  // Preserve previous QR files even when a different file was saved. Printed
+  // codes may still depend on them; cleanup must never be automatic.
   state.used.set(name.toLowerCase(), intake.intakeKey(row));
   const listed = files.find(f => String(f.id) === String(file.id));
   if (listed) { listed.description = url; listed.name = name; }
@@ -2251,6 +2250,10 @@ async function batchGenerate(body, user) {
        page is published its real address is written over qrPageUrl, and only
        then is the picture made again — once. */
     const pageExists = Boolean(row.pageId);
+    if (/^ERROR\b/i.test(lib.text(row.qrStatus))) {
+      skipped.push({ ...base, reason: "previous QR save failed or is uncertain; inspect the existing Drive file and target before retrying" });
+      continue;
+    }
     const made = row.qrStatus === "SAVED" && row.qrUrl;
     if (!force && made && (row.qrPageUrl === url || pageExists)) {
       skipped.push({ ...base, reason: pageExists && row.qrPageUrl !== url
@@ -2268,7 +2271,8 @@ async function batchGenerate(body, user) {
   let qrFailed = 0;
   for (const item of batch) {
     const { row, base, title, url } = item;
-    const cells = { titleName: title, qrPageUrl: url };
+    // Do not change the saved QR target until the new image is safely saved.
+    const cells = { titleName: title };
     const notes = [];
     if (!row.photoFileId) notes.push("no 2x2 picture");
     if (!row.posterUrl) notes.push("no poster");
@@ -2277,14 +2281,15 @@ async function batchGenerate(body, user) {
       cells.qrUrl = made.qrUrl;
       cells.qrFileId = made.qrFileId;
       cells.qrStatus = made.qrStatus;
+      cells.qrPageUrl = url;
       if (made.tookOver) notes.push("the picture already in the folder was written over");
       qrSaved++;
       students.push({ ...base, title, url, status: "SAVED", qrUrl: made.qrUrl, qrFileId: made.qrFileId, fileName: made.fileName, folder: made.folder, notes });
     } catch (e) {
       if (e && e.fatal) throw e;
       const said = shortSaid(e);
-      cells.qrUrl = "";
-      cells.qrFileId = "";
+      // Keep existing references and the recorded target: a failed upload may
+      // have changed the file or may not have reached Drive. Require review.
       cells.qrStatus = "ERROR: " + said;
       qrFailed++;
       students.push({ ...base, title, url, status: "ERROR: " + said, notes });
@@ -3801,6 +3806,16 @@ async function bloggerPlan(body) {
     const item = { ...base, action: "skip", pageId: "", title: "", url: "", status: "", fields: [], notes: [],
       issues: body.safePhase3 && result === "FAILED" ? ["failed_result"] : [], student: row };
     items.push(item);
+    if (body.safePhase3 && result === "PASSED") {
+      const savedQr = /^SAVED$/i.test(lib.text(row.qrStatus)) && lib.text(row.qrUrl);
+      if (!savedQr) {
+        item.issues.push("missing_qr");
+        item.notes.push("QR is missing or its saved status requires review; the QR file was not verified");
+      } else if (lib.text(row.liveUrl) && lib.text(row.qrPageUrl) !== lib.text(row.liveUrl)) {
+        item.issues.push("qr_mismatch");
+        item.notes.push("saved QR target differs from the recorded page URL; inspect before changing any QR");
+      }
+    }
     // These checks are independent of page matching and privacy holds. Keep
     // all observable issues visible even when a later safety check stops the
     // write plan early; do not interpret an absent issue as verification.
@@ -4053,6 +4068,13 @@ async function bloggerRunLocked(body, user) {
      is a separate, confirmed step. A batch of 300 pages made a day early is
      the point; a batch published before the exam is a mistake. */
   if (body.prepare !== true && (!lib.text(body.program) || !lib.text(body.batch))) throw lib.fail("scope_required", "Choose a program and batch before updating Blogger.", 400);
+  if (body.pilot === true) {
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    const valid = rows.length >= 2 && rows.length <= 3 && rows.every(n => Number.isInteger(n) && n >= 2) && new Set(rows).size === rows.length;
+    if (!valid || !body.approved || rows.some(n => !lib.text(body.approved[String(n)]))) {
+      throw lib.fail("pilot_scope_required", "Choose 2 or 3 distinct previewed student rows for a pilot.", 400);
+    }
+  }
   const plan = await bloggerPlan(body.prepare === true ? { ...body, prepare: true, publish: false } : { ...body, safePhase3: true });
   const { tab, wb, settings } = plan;
   if (body.prepare !== true) {
@@ -4186,11 +4208,10 @@ async function bloggerRunLocked(body, user) {
         cells.pageId = pageId;
         cells.pageStatus = status;
         cells.liveUrl = url;
-        cells.qrPageUrl = url;
-        // Persist the page identity before QR/Drive work. If that later work
-        // fails, staff can repair the QR without creating a duplicate page.
+        // Persist the page identity before QR/Drive work, but never claim the
+        // QR target changed until the QR image was saved successfully.
         await writeCells({ raw: intakeCells(tab.columns, row.row, {
-          titleName: item.title, pageId, pageStatus: status, liveUrl: url, qrPageUrl: url
+          titleName: item.title, pageId, pageStatus: status, liveUrl: url
         }), typed: [] });
         if (!url) throw new Error("Blogger did not return a page URL; the page ID was saved, but QR requires review");
         if (!row.qrUrl || row.qrPageUrl !== url) {
@@ -4199,6 +4220,7 @@ async function bloggerRunLocked(body, user) {
           cells.qrUrl = qrMade.qrUrl;
           cells.qrFileId = qrMade.qrFileId;
           cells.qrStatus = qrMade.qrStatus;
+          cells.qrPageUrl = url;
           result.qrUrl = qrMade.qrUrl;
           result.qrFileName = qrMade.fileName;
           result.notes.push(row.qrUrl ? "the QR picture was made again for the address of the page" : "the QR picture was made");
@@ -4245,6 +4267,12 @@ async function bloggerRunLocked(body, user) {
           /* The marker survives a timeout or a failed workbook write. Never
              retry an uncertain Blogger PUT automatically. */
           await writeCells({ raw: intakeCells(tab.columns, row.row, { pageId: item.pageId, liveUrl: lib.text(page.url) || item.url, pageStatus: "REVIEW - Blogger update in progress" }), typed: [] });
+          const marked = (await readIntakeTab()).rows.find(r => r.row === row.row);
+          if (!marked || !/^REVIEW\b/i.test(lib.text(marked.pageStatus)) || String(marked.pageId || "") !== String(item.pageId) ||
+              lib.normEmail(marked.sourceEmail) !== lib.normEmail(row.sourceEmail) || lib.normProgram(marked.program) !== lib.normProgram(row.program) ||
+              !lib.sameBatch(marked.batch, row.batch)) {
+            throw new Error("Could not verify the pre-update review marker and student identity; no Blogger update was attempted");
+          }
           const payload = { title, content: nextContent.content };
           if (goLive) payload.status = "LIVE";
           await putPage(item.pageId, payload);
@@ -4282,13 +4310,13 @@ async function bloggerRunLocked(body, user) {
         cells.pageId = item.pageId;
         cells.pageStatus = status;
         cells.liveUrl = url;
-        cells.qrPageUrl = url;
         if (body.prepare === true && row.qrUrl && row.qrPageUrl !== url) {
           state.qr = state.qr || await qrState(settings, plan.tab.rows);
           const qrMade = await saveQr(row, url, state.qr);
           cells.qrUrl = qrMade.qrUrl;
           cells.qrFileId = qrMade.qrFileId;
           cells.qrStatus = qrMade.qrStatus;
+          cells.qrPageUrl = url;
           result.qrUrl = qrMade.qrUrl;
           result.qrFileName = qrMade.fileName;
           result.notes.push("the QR picture was made again for the address of the page");
@@ -4349,14 +4377,19 @@ async function bloggerRunLocked(body, user) {
      not only by the save that wrote the link. Without this, a poster pasted
      into the list before the page was written left a line waiting for a
      poster that was already on the page. */
-  const reached = results.filter(r => r.action !== "delete" && r.pictureFrom === "poster" && !r.error);
+  // Only a verified Phase 3 update can settle a poster wait. A draft creation,
+  // a no-change result or a failed operation is not proof of installation.
+  const reached = body.prepare === true ? [] : results.filter(r => r.action === "update" &&
+    (r.status === "UPDATED" || r.status === "PUBLISHED") && r.pictureFrom === "poster" && !r.error);
   const alreadyOnPage = [];
   if (body.prepare !== true) {
     for (const i of plan.items.filter(x => x.action === "skip" && x.pictureFrom === "poster" && x.notes.includes("already up to date; no Blogger write needed"))) {
       try {
         const photo = await pagePicture(i.student, state);
         const current = await getPage(i.pageId);
-        if (photo.from === "poster" && !photo.note && intake.driveFileId(lib.readPageFields(current.content).photo) === intake.driveFileId(i.student.posterUrl)) {
+        if (photo.from === "poster" && !photo.note && i.page && String(current.id) === String(i.pageId) &&
+            current.title === i.page.title && current.url === i.page.url && current.status === i.page.status &&
+            current.content === i.page.content && intake.driveFileId(lib.readPageFields(current.content).photo) === intake.driveFileId(i.student.posterUrl)) {
           alreadyOnPage.push(studentBase(i.student));
         }
       } catch (_) { /* Leave the wait open when it cannot be verified. */ }
@@ -4577,7 +4610,6 @@ async function bloggerMakePages(body, user) {
       cells.pageId = pageId;
       cells.pageStatus = status;
       cells.liveUrl = url;
-      cells.qrPageUrl = url;
       /* The QR picture is the second half of this press: the address of the
          page that was just made is the address of the code. */
       state.qr = state.qr || await qrState(settings, plan.tab.rows);
@@ -4586,6 +4618,7 @@ async function bloggerMakePages(body, user) {
         cells.qrUrl = qrMade.qrUrl;
         cells.qrFileId = qrMade.qrFileId;
         cells.qrStatus = qrMade.qrStatus;
+        cells.qrPageUrl = url;
         result.qrUrl = qrMade.qrUrl;
         result.qrFileName = qrMade.fileName;
         summary.qr++;

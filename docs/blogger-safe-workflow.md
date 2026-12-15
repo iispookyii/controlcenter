@@ -38,19 +38,25 @@ reports an error. Do not blindly repeat it.
 
 ## Before CBLP Batch 10
 
-- Deploy and validate this branch through the normal release process; it is not
-  live just because tests passed. Confirm Google permissions, workbook backup,
-  and the shared Supabase lease configuration. When Supabase is not configured,
-  the local in-memory lease does **not** protect separate server instances.
+- Verify which commit is deployed and validate it through the normal release
+  process; local changes are not live just because tests passed. Confirm Google
+  permissions, workbook backup, and the shared Supabase lease configuration.
+  When Supabase is not configured, the local in-memory lease does **not** protect
+  separate server instances. The lease does not fence external or manual edits,
+  so avoid editing the same pages outside the app during a run.
 - Confirm CBLP / Batch 10 is selected in both results and Blogger. Ensure the
   source link is the intended batch and all Drive posters are approved and
   accessible. Drive sharing may make a poster available to anyone with its link.
-- Try a few approved rows first. Compare the preview, the published/draft page,
-  the visible image in a separate browser, and the saved status. Resolve any
-  skipped or REVIEW rows before continuing. No live test or send has been done
-  as part of these code changes.
+- After the scoped pilot changes are deployed, select exactly two or three ready
+  rows in Review and Fix, inspect each full Phase 3 preview, and confirm the
+  pilot. Compare the preview, the published/draft page, the visible image in a
+  separate browser, and the saved status. Resolve skipped or REVIEW rows before
+  continuing. A public page alone does not verify its complete authenticated
+  contents or prove an interrupted update finished.
 - Use this batch workflow for the run. Older administrative tools are separate
-  actions and do not all enforce this Phase 3 preview/validation policy.
+  actions and do not all enforce this Phase 3 preview/validation policy. Do not
+  delete live pages without a separate confirmation, a verified backup and the
+  scoped failed-page review.
 
 ## Existing students / update-only (not yet deployed)
 
