@@ -195,7 +195,6 @@ var ACTIBlogger = (function (global) {
     phaseThreePane: "work", // kept as the legacy alias for the No poster pane
     bloggerDeleteFailed: false,
     bloggerPublish: false,
-    bloggerSavedPhotoOverride: false,
     connection: null,       // the last connection_check answer
     emails: null,           // the e-mail template, the programs and the institutes
     emailsLoading: false,
@@ -2444,7 +2443,7 @@ var ACTIBlogger = (function (global) {
       helpMore("What Update Blogger does", [
         "Preview reads each page and shows the grade, number, password, picture and dates beside what the page says now. Nothing is written.",
         "Update Blogger writes only the pages whose preview named a change; a page that is already right is left alone and counted as unchanged.",
-        "The result and the saved consent decide which pages may be made public; publishing is a separate press.",
+        "The saved result and applicable privacy checks govern updates; Facebook NO alone does not block Blogger. Publishing is a separate choice.",
         "A picture that is on the page but closed to strangers is not a page update: the card below opens it."
       ]);
   }
@@ -2454,9 +2453,6 @@ var ACTIBlogger = (function (global) {
      been read, so nothing on the screen looks like an update that is already
      waiting to happen. Ticking either one asks for the preview again. */
   function afterPreviewRow() {
-    if (state.bloggerSavedPhotoOverride) {
-      return '<p class="hint">This saved-photo override is update-only: publishing and deleting are disabled for this CBLP Batch 10 run.</p>';
-    }
     return '<div class="bl-btnrow">' +
       '<span class="bl-btnrow-label">Publishing</span>' +
       '<span class="hint">Choose whether to publish in the preview, then use Update Blogger.</span>' +
@@ -2468,12 +2464,6 @@ var ACTIBlogger = (function (global) {
 
       '<label class="bl-check"><input type="checkbox" data-change="blogger-publish"' + (state.bloggerPublish ? " checked" : "") + "> publish the new pages right away</label>" +
       "</div>";
-  }
-
-  function bloggerSavedPhotoPayload() {
-    return state.bloggerSavedPhotoOverride
-      ? { program: "CBLP", batch: "10", savedPhotoOverride: true, deleteFailed: false, publish: false }
-      : { deleteFailed: state.bloggerDeleteFailed, publish: state.bloggerPublish };
   }
 
   /* What every page of a program still misses — the photo, the password, the
@@ -4275,13 +4265,9 @@ var ACTIBlogger = (function (global) {
       var scope = phaseTwoScope();
       if (!scope || !scope.program || !scope.batch) { state.bloggerPreviewStale = true; paint(); return null; }
       var c = state.blogger && state.blogger.counts;
-      var what = state.bloggerSavedPhotoOverride
-        ? "override saved photos on " + (c.update || 0) + " existing CBLP Batch 10 page(s)"
-        : c.create + " page(s) created, " + c.update + " updated" + (c.delete ? ", " + c.delete + " deleted" : "");
-      /* Publishing is asked about on its own, in its own words, because it is
-         the only part of the run that the public sees. Saved-photo override is
-         explicitly a scoped content refresh: it cannot publish or delete. */
-      var goesLive = !state.bloggerSavedPhotoOverride && state.bloggerPublish
+      var what = c.create + " page(s) created, " + c.update + " updated" + (c.delete ? ", " + c.delete + " deleted" : "");
+      /* Publishing remains a separate, explicit choice. */
+      var goesLive = state.bloggerPublish
         ? " " + ((c && (c.create + c.update)) || "The") + " page(s) go live."
         : " Nothing is published.";
       if (!ask("Update Blogger for " + scope.program + " · Batch " + scope.batch + ": " + what + "?" + goesLive)) return null;
@@ -4801,15 +4787,6 @@ var ACTIBlogger = (function (global) {
     "blogger-publish": function (el) {
       state.bloggerPublish = !!el.checked;
       state.bloggerPreviewStale = true;
-      paint();
-    },
-    "blogger-saved-photo-override": function (el) {
-      state.bloggerSavedPhotoOverride = !!el.checked;
-      state.bloggerPreviewStale = true;
-      if (state.bloggerSavedPhotoOverride) {
-        state.bloggerDeleteFailed = false;
-        state.bloggerPublish = false;
-      }
       paint();
     },
     "email-program": function (el) {

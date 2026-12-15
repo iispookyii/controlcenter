@@ -747,17 +747,8 @@ function wantedPhoto(row) {
    state.posters remembers the files that were checked in this run and
    state.shared the files that were opened to anyone with the link, so that
    the page shows the picture to every visitor of the blog. */
-async function pagePicture(row, state, options) {
-  const opts = options || {};
+async function pagePicture(row, state) {
   const photo = wantedPhoto(row);
-  if (opts.savedPhotoOverride) {
-    return {
-      url: photo.url,
-      note: photo.note || (photo.url ? "the saved workbook 2x2 photo overrides the existing page picture" : "no saved Drive photo is available to override the page picture"),
-      from: photo.url ? "saved workbook photo" : "",
-      facts: null
-    };
-  }
   const id = intake.driveFileId(row.posterUrl);
   if (!id) {
     const note = row.posterUrl && photo.url ? "the 2x2 picture is used: the poster link is not a Google Drive link" : "";
@@ -3837,7 +3828,7 @@ async function bloggerPlan(body) {
   const template = await templateContent();
   const publish = body.publish === true;
   const actualTitles = (body.prepare === true || body.safePhase3 === true) ? await livePageTitles() : null;
-  const savedPhotoOverride = false;
+  // Keep rejecting this legacy flag; Phase 3 never uses a 2x2 as a poster.
   if (body.savedPhotoOverride === true) throw lib.fail("poster_required", "Saved 2x2 override is disabled: an accessible poster is required.", 400);
   const items = [];
   // Different roster rows can produce the same Blogger title, even across
@@ -3945,10 +3936,6 @@ async function bloggerPlan(body) {
     if (found.ambiguous) { if (body.safePhase3) item.issues.push("page_match"); item.notes.push("more than one page has this e-mail and program"); continue; }
     item.pageId = found.pageId;
     item.foundFrom = found.from;
-    if (savedPhotoOverride && !found.pageId) {
-      item.notes.push("saved-photo override only updates existing CBLP Batch 10 pages; no new page is made");
-      continue;
-    }
     if (preparing) {
       /* A row that says a page was being made, or that its making is in doubt,
          is not made again by a machine. The owner's script stops on those too:
@@ -3997,7 +3984,7 @@ async function bloggerPlan(body) {
   }
   /* The picture every page would get: the poster when it can be opened */
   await runPages(items, async (item) => {
-    item.picture = await pagePicture(item.student, null, { savedPhotoOverride });
+    item.picture = await pagePicture(item.student, null);
     item.pictureFrom = item.picture.from;
     if (body.safePhase3 && item.result === "PASSED" && item.pictureFrom !== "poster") {
       item.posterMissing = true;
@@ -4081,7 +4068,7 @@ async function bloggerPlan(body) {
   });
   const counts = { create: 0, update: 0, delete: 0, skip: 0 };
   for (const item of items) counts[item.action]++;
-  return { tab, wb, settings, template: template.content, publish, savedPhotoOverride, items, counts };
+  return { tab, wb, settings, template: template.content, publish, items, counts };
 }
 
 /* Bind each confirmed write to the page and inputs actually previewed. */
@@ -4879,7 +4866,7 @@ async function interruptedPagePlan(body) {
   const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program));
   const fields = lib.readPageFields(plan.page.content);
   const password = pagePassword(row, matches[0] || null, wb.settings);
-  const poster = await pagePicture(row, null, { savedPhotoOverride: false });
+  const poster = await pagePicture(row, null);
   const check = (expected, actual) => !lib.text(expected) ? "unavailable" : (lib.text(expected) === lib.text(actual) ? "match" : "different");
   const posterId = intake.driveFileId(row.posterUrl);
   const checks = {
@@ -5481,7 +5468,7 @@ async function missingFields(body) {
     let pictureWanted = "";
     let pictureNote = "";
     if (posterWanted) {
-      const look = await pagePicture(row, scanState, {});
+      const look = await pagePicture(row, scanState);
       if (look.from === "poster" && !look.note) pictureWanted = look.url;
       else pictureNote = "poster cannot be opened; this page cannot be updated until the poster is accessible";
     } else {
