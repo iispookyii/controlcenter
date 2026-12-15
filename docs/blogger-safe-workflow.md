@@ -102,7 +102,7 @@ The editable PASSED and FAILED templates live in Control Center and apply to **e
 
 `batch_generate` now requires a saved page ID and actual URL for every caller, including older clients that omit `requirePage`. After writing its QR-review marker it re-reads the row, then reads the authenticated Blogger page and checks ID, student/program title, URL and LIVE/DRAFT status before any QR upload. A mismatch or read failure is held for review; QR files are not automatically deleted. This does not itself validate an existing QR image or prevent a manual external edit after the check.
 
-For Phase 1-linked result emails, the UI now supports preview and explicit confirmation for an individual student. It also passes per-student message fingerprints for a batch send. The server re-reads SENDING markers and message inputs before invoking Gmail. Bulk resend is disabled to avoid repeated sends across chunks; uncertain/error attempts stay held. Older direct clients that do not supply batch preview fingerprints are not yet required to do so, and the Phase 1 legacy Review & Fix/correction path remains incomplete.
+For Phase 1-linked result emails, the UI supports preview and explicit confirmation for an individual student. Batch send requests must also supply per-student preview fingerprints, including direct API clients; the server re-plans and rejects missing or changed ready messages. Fingerprints detect stale inputs, not authorization. The server re-reads SENDING markers and message inputs before invoking Gmail. Bulk resend is disabled to avoid repeated sends across chunks; uncertain/error attempts stay held. The Phase 1 legacy Review & Fix/correction path remains incomplete.
 
 ### Existing Blogger page-list upload (Phase 3, in progress)
 

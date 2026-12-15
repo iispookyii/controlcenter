@@ -3539,11 +3539,11 @@ async function resultsEmailSend(body, user) {
   if (!held.ok) throw lib.fail("send_in_progress", "Another result e-mail run is still going on. Wait for it to finish, then try again.", 409);
   try {
     const plan = await mailPlan(body);
-    if (body.approved !== undefined) {
-      if (!body.approved || typeof body.approved !== "object" || Array.isArray(body.approved) ||
-          mailTodo(plan).some(student => body.approved[String(student.row)] !== phaseOneMailFingerprint(plan.from, student))) {
-        throw lib.fail("preview_changed", "A ready student or message changed since preview; preview again before sending.", 409);
-      }
+    if (!body.approved || typeof body.approved !== "object" || Array.isArray(body.approved)) {
+      throw lib.fail("preview_required", "Preview and confirm the messages before sending; nothing was sent.", 400);
+    }
+    if (mailTodo(plan).some(student => body.approved[String(student.row)] !== phaseOneMailFingerprint(plan.from, student))) {
+      throw lib.fail("preview_changed", "A ready student or message changed since preview; preview again before sending.", 409);
     }
     return await sendResultEmails(body, user, plan);
   } finally {

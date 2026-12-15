@@ -618,6 +618,13 @@ async function signedIn(env) {
 
 const get = (m, query) => call(m, "GET", "/api/blogger" + (query || ""));
 const post = (m, body) => call(m, "POST", "/api/blogger", body);
+// Exercise the same preview-then-confirm protocol required of clients.
+async function sendWithPreview(m, body) {
+  const preview = await post(m, {...body, action:"results_email_preview"});
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  const approved = Object.fromEntries(preview.json.students.filter(s => s.state === "ready").map(s => [String(s.row), s.previewFingerprint]));
+  return post(m, {...body, approved});
+}
 /* cell("BLOG UPDATES", "K2") -> what the sheet holds there */
 const cell = (tab, a1) => {
   const values = readRange(sheet[tab], a1);
@@ -2310,7 +2317,7 @@ test("phase 2: the result e-mails are previewed, sent once, and only to the stud
   assert.equal(unconfirmed.status, 400);
   assert.equal(unconfirmed.json.code, "confirm_required");
 
-  const first = await post(m, { action: "results_email_send", confirm: true, limit: 1 });
+  const first = await sendWithPreview(m, { action: "results_email_send", confirm: true, limit: 1 });
   assert.equal(first.status, 200);
   assert.deepEqual({ sent: first.json.sent, failed: first.json.failed, processed: first.json.processed, blocked: first.json.blocked, remaining: first.json.remaining, done: first.json.done },
     { sent: 1, failed: 0, processed: 1, blocked: 1, remaining: 1, done: false });
@@ -2325,13 +2332,13 @@ test("phase 2: the result e-mails are previewed, sent once, and only to the stud
   assert.equal(cell(TAB, "AN4"), "", "a blocked student is not sent anything");
   assert.equal(lastLog()[2], "RESULT EMAILS");
 
-  const second = await post(m, { action: "results_email_send", confirm: true });
+  const second = await sendWithPreview(m, { action: "results_email_send", confirm: true });
   assert.equal(second.json.sent, 1);
   assert.equal(second.json.done, true);
   assert.equal(sentMail.length, 2);
   assert.equal(sentMail[1].headers.to, "abo.khatrisse@gmail.com");
 
-  const third = await post(m, { action: "results_email_send", confirm: true });
+  const third = await sendWithPreview(m, { action: "results_email_send", confirm: true });
   assert.equal(third.json.processed, 0, "an e-mail is sent once");
   assert.equal(sentMail.length, 2);
   const previewAgain = await post(m, { action: "results_email_preview" });
@@ -2355,7 +2362,7 @@ test("phase 2: the result e-mails are previewed, sent once, and only to the stud
   sheet[TAB][1][sheet[TAB][0].indexOf("EMAIL STATUS")] = "";
   sheet[TAB][2][sheet[TAB][0].indexOf("EMAIL STATUS")] = "";
   modes.gmail = "forbidden";
-  const refused = await post(withPassword, { action: "results_email_send", confirm: true });
+  const refused = await sendWithPreview(withPassword, { action: "results_email_send", confirm: true });
   assert.equal(refused.status, 403);
   assert.equal(refused.json.code, "gmail_forbidden");
   assert.match(refused.json.error, /^0 e-mail\(s\) sent\. Google then refused: Gmail refused the message: Request had insufficient authentication scopes\.$/);
@@ -3359,7 +3366,7 @@ test("a send with no choice sends the passers and leaves the failures where they
     action: "results_save", mode: "passers",
     file: upload("EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\nabo.khatrisse@gmail.com,60\r\n")
   });
-  const run = await post(m, { action: "results_email_send", confirm: true });
+  const run = await sendWithPreview(m, { action: "results_email_send", confirm: true });
   assert.equal(run.status, 200);
   assert.equal(run.json.sent, 1, "the passer alone");
   assert.deepEqual(run.json.results.map(r => r.email), ["castro.mpe@gmail.com"]);
@@ -3385,7 +3392,7 @@ test("a send that asks for the failures sends them, and only then", async () => 
   const preview = await post(m, { action: "results_email_preview", sendFailed: true });
   assert.equal(preview.json.held, 0, "nothing is held when the failures are chosen");
   assert.equal(preview.json.ready, 2);
-  const run = await post(m, { action: "results_email_send", sendFailed: true, confirm: true });
+  const run = await sendWithPreview(m, { action: "results_email_send", sendFailed: true, confirm: true });
   assert.equal(run.status, 200);
   assert.equal(run.json.sent, 2);
   assert.deepEqual(run.json.results.map(r => [r.email, r.result]).sort(), [
@@ -3423,7 +3430,7 @@ test("each failure is chosen on its own: one ticked, one held", async () => {
   assert.equal(other.state, "held", "the failure nobody chose does not go");
 
   /* And a send with that one row sends exactly the passer and that failure. */
-  const run = await post(m, { action: "results_email_send", sendFailedRows: [one.row], confirm: true });
+  const run = await sendWithPreview(m, { action: "results_email_send", sendFailedRows: [one.row], confirm: true });
   assert.equal(run.status, 200);
   assert.deepEqual(run.json.results.map(r => r.email).sort(), ["abo.khatrisse@gmail.com", "castro.mpe@gmail.com"].sort());
   assert.equal(run.json.sent, 2);
@@ -5401,7 +5408,7 @@ test("CTP uses the same Control Center template and ignores linked per-program t
 test("run history records the before and after email chunk and survives a fresh module load", async () => {
   const m = await withTab();
   await post(m, { action: "results_save", file: upload(RESULTS), mode: "all" });
-  const sent = await post(m, { action: "results_email_send", program: "NCB", batch: "153", confirm: true, limit: 1 });
+  const sent = await sendWithPreview(m, { action: "results_email_send", program: "NCB", batch: "153", confirm: true, limit: 1 });
   assert.equal(sent.status, 200);
   const fresh = await signedIn();
   const view = await get(fresh, "?view=intake");
@@ -5421,7 +5428,7 @@ test("an unavailable history store prevents email before any message is sent", a
     if (collection === "blogger_run_history") throw new Error("offline");
     return create(collection, ...args);
   };
-  const answer = await post(m, { action: "results_email_send", program: "NCB", batch: "153", confirm: true });
+  const answer = await sendWithPreview(m, { action: "results_email_send", program: "NCB", batch: "153", confirm: true });
   assert.equal(answer.json.code, "history_unavailable");
   assert.equal(sentMail.length, 0);
 });
@@ -5434,7 +5441,7 @@ test("a failed final history write leaves an unfinished record, never a false su
     if (collection === "blogger_run_history") throw new Error("offline");
     return update(collection, ...args);
   };
-  const answer = await post(m, { action: "results_email_send", program: "NCB", batch: "153", confirm: true, limit: 1 });
+  const answer = await sendWithPreview(m, { action: "results_email_send", program: "NCB", batch: "153", confirm: true, limit: 1 });
   assert.equal(answer.json.code, "history_outcome_unknown");
   assert.equal(sentMail.length, 1);
   const entries = await m.store.list("blogger_run_history");
@@ -5452,7 +5459,7 @@ test("CTP preview and send use unified template and configured Facebook link", a
   const preview = await post(m, {action:"results_email_preview", program:"CTP", batch:"153"});
   assert.equal(preview.json.students[0].state, "ready");
   assert.match(preview.json.students[0].body, /facebook\.example\/new-group/);
-  const sent = await post(m, {action:"results_email_send", program:"CTP", batch:"153", confirm:true});
+  const sent = await sendWithPreview(m, {action:"results_email_send", program:"CTP", batch:"153", confirm:true});
   assert.equal(sent.status, 200);
   assert.match(sentMail[0].body, /facebook\.example\/new-group/);
 });
@@ -6316,7 +6323,7 @@ test('Phase 1 result email stops before Gmail if a claimed student changes on re
     return response;
   };
   try {
-    const result = await post(m, {action:'results_email_send', rows:[2], program:'NCB', batch:'153', confirm:true});
+    const result = await sendWithPreview(m, {action:'results_email_send', rows:[2], program:'NCB', batch:'153', confirm:true});
     assert.equal(result.status, 409, JSON.stringify(result.json)); assert.equal(result.json.code, 'email_claim_uncertain');
     assert.equal(sentMail.length, 0); assert.match(row[h.indexOf('EMAIL STATUS')], /^SENDING/);
   } finally { respond = normal; }
@@ -6347,6 +6354,9 @@ test('Phase 1 batch email with approvals refuses new or changed ready messages',
   const m = await withTab();
   await post(m, {action:'results_save', mode:'all', file:upload(RESULTS)});
   const scope = {program:'NCB', batch:'153'};
+  const missing = await post(m, {action:'results_email_send', ...scope, confirm:true});
+  assert.equal(missing.status, 400); assert.equal(missing.json.code, 'preview_required');
+  assert.equal(sentMail.length, 0);
   const p = await post(m, {action:'results_email_preview', ...scope});
   const approved = Object.fromEntries(p.json.students.filter(s => s.state === 'ready').map(s => [s.row, s.previewFingerprint]));
   assert.ok(Object.keys(approved).length);
