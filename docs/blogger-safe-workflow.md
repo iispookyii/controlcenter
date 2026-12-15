@@ -26,7 +26,10 @@ A missing or inaccessible poster is also recorded in **No poster**. A link
 saved there does not close the wait; a confirmed update and read-back does.
 Manual assertion without page verification cannot close a No poster wait.
 Other complete students can proceed. If the No poster tab cannot be written,
-the run warns instead of claiming the record was saved.
+the run warns instead of claiming the record was saved. QR generation first
+sets and verifies an in-progress REVIEW marker; a failed or interrupted save
+must be inspected before retrying. Existing QR references are retained. The
+saved target and Drive metadata are not proof that the QR image scans correctly.
 
 The preview is tied to the selected page and inputs. If either changes before
 the write, that student is skipped until a fresh preview. An already correct

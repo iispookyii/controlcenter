@@ -6027,3 +6027,28 @@ test('Phase 3 preview becomes stale if the target page URL changes', async () =>
   assert.equal(result.json.summary.updated, 0);
   assert.equal(page.content, before);
 });
+
+test('QR save requires a verified in-progress marker and holds uncertain retries', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  const h = sheet[TAB][0], row = sheet[TAB][1], original = row[h.indexOf('QR FILE ID')];
+  const count = uploads.length, normal = respond;
+  respond = (req, entry) => {
+    const result = normal(req, entry);
+    if (entry.url.includes('values:batchUpdate') && JSON.stringify(entry.json).includes('REVIEW - QR save in progress')) {
+      row[h.indexOf('QR STATUS')] = 'SAVED';
+    }
+    return result;
+  };
+  try {
+    const out = await post(m, {action:'batch_generate', program:'NCB', batch:'153', rows:[2], force:true, requirePage:true});
+    assert.equal(out.json.summary.qrFailed, 1, JSON.stringify(out.json));
+    assert.equal(uploads.length, count);
+    assert.equal(row[h.indexOf('QR FILE ID')], original);
+  } finally { respond = normal; }
+  row[h.indexOf('QR STATUS')] = 'REVIEW - QR save in progress';
+  const retry = await post(m, {action:'batch_generate', program:'NCB', batch:'153', rows:[2], force:true, requirePage:true});
+  assert.equal(retry.json.processed, 0);
+  assert.match(retry.json.skipped[0].reason, /failed or is uncertain/);
+  assert.equal(uploads.length, count);
+});

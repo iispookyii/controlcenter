@@ -2250,7 +2250,7 @@ async function batchGenerate(body, user) {
        page is published its real address is written over qrPageUrl, and only
        then is the picture made again — once. */
     const pageExists = Boolean(row.pageId);
-    if (/^ERROR\b/i.test(lib.text(row.qrStatus))) {
+    if (/^(ERROR|REVIEW)\b/i.test(lib.text(row.qrStatus))) {
       skipped.push({ ...base, reason: "previous QR save failed or is uncertain; inspect the existing Drive file and target before retrying" });
       continue;
     }
@@ -2277,6 +2277,16 @@ async function batchGenerate(body, user) {
     if (!row.photoFileId) notes.push("no 2x2 picture");
     if (!row.posterUrl) notes.push("no poster");
     try {
+      // An interrupted Drive upload can modify an existing file even when no
+      // response reaches us. Persist and verify a hold before touching Drive.
+      const markerRange = lib.cellRange(intake.INTAKE_TAB, tab.columns, row.row, "qrStatus");
+      if (!markerRange) throw new Error("QR status column is missing; no QR save was attempted");
+      await writeCells({ raw: intakeCells(tab.columns, row.row, { qrStatus: "REVIEW - QR save in progress" }), typed: [] });
+      const marked = (await readIntakeTab()).rows.find(r => r.row === row.row);
+      if (!marked || lib.text(marked.qrStatus) !== "REVIEW - QR save in progress" ||
+          lib.normEmail(marked.sourceEmail) !== lib.normEmail(row.sourceEmail) || lib.normProgram(marked.program) !== lib.normProgram(row.program) ||
+          !lib.sameBatch(marked.batch, row.batch) || lib.text(marked.qrFileId) !== lib.text(row.qrFileId) ||
+          lib.text(marked.liveUrl) !== lib.text(row.liveUrl)) throw new Error("QR review marker or student identity could not be verified; no QR save was attempted");
       const made = await saveQr(row, url, state);
       cells.qrUrl = made.qrUrl;
       cells.qrFileId = made.qrFileId;
