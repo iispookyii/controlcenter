@@ -6368,8 +6368,83 @@ async function existingResultsPreview(body) {
   if (!lib.text(body.program) || !lib.text(body.batch)) throw lib.fail("scope_required", "Choose an exact program and batch before previewing existing students.", 400);
   const [source, registration] = await Promise.all([resultsFromLink(body), loadRegistration(registrationSheetId(body), { strict:true })]);
   const plan = planExistingResults(source.rows, registration, { program: body.program, batch: body.batch });
-  return { dryRun:true, scope: { program:lib.text(body.program), batch:lib.text(body.batch) }, source:{ name:source.name, kind:source.kind },
-    ...plan, note:"Read-only independent preview. Results are not yet saved and no email, Blogger page or QR was created." };
+  if (plan.students.length > 500) throw lib.fail("batch_too_large", "This preview is limited to 500 students; split the results into smaller batches.", 400);
+  const scope = { program:lib.text(body.program), batch:lib.text(body.batch) };
+  const fingerprint = crypto.createHash("sha256").update(JSON.stringify({scope, students:plan.students})).digest("hex");
+  return { dryRun:true, scope, source:{ name:source.name, kind:source.kind }, fingerprint,
+    ...plan, note:"Read-only preview. Results are not yet saved and no email, Blogger page or QR was created." };
+}
+
+const EXISTING_RESULTS = "blogger_existing_results";
+function stableJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']';
+  if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + stableJson(value[k])).join(',') + '}';
+  return JSON.stringify(value);
+}
+function existingBatchId(program, batch) {
+  if (!lib.normProgram(program) || !lib.normBatch(batch)) throw lib.fail("scope_required", "Choose a program and batch.", 400);
+  return crypto.createHash("sha256").update(JSON.stringify([lib.normProgram(program), lib.normBatch(batch)])).digest("hex");
+}
+async function existingResultsView(body) {
+  const record = await store.get(EXISTING_RESULTS, existingBatchId(body.program, body.batch));
+  return { batch:record || null };
+}
+async function existingResultsSave(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail("confirm_required", "Preview and confirm the exact results before saving.", 400);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail("storage_unavailable", "Durable shared storage is unavailable; nothing saved.", 503);
+  let held;
+  try { held = await lease.acquire("blogger_existing_results", 300000); }
+  catch (_) { throw lib.fail("storage_lock_unavailable", "The shared results lock is unavailable; nothing saved.", 503); }
+  if (!held.ok) throw lib.fail("results_in_progress", "Another results save is running; preview again later.", 409);
+  try {
+    const id = existingBatchId(body.program, body.batch);
+    if (await store.get(EXISTING_RESULTS, id)) throw lib.fail("existing_batch", "This program and batch already has independent results. They cannot be overwritten; review the saved batch.", 409);
+    const plan = await existingResultsPreview(body);
+    if (body.fingerprint !== plan.fingerprint || Number(body.confirmCount) !== plan.ready) throw lib.fail("preview_changed", "The source or registration changed, or the count differs. Preview and confirm again.", 409);
+    if (!plan.ready) throw lib.fail("nothing_ready", "No unambiguous results are ready to save.", 409);
+    const record = { id, scope:plan.scope, source:plan.source, fingerprint:plan.fingerprint, createdAt:new Date().toISOString(), createdBy:lib.text(user && (user.email || user.name)), students:plan.students.filter(s => s.status === "ready"), held:plan.students.filter(s => s.status === "held") };
+    await store.create(EXISTING_RESULTS, record);
+    const verified = await store.get(EXISTING_RESULTS, id);
+    if (!verified || stableJson(verified) !== stableJson(record)) throw lib.fail("save_uncertain", "The save could not be verified. Check the saved batch before trying again.", 503);
+    return { batch:verified, saved:verified.students.length, held:verified.held.length, verified:true };
+  } finally { try { await held.release(); } catch (_) {} }
+}
+
+/* Email review for the independent batch. Rendering is read-only; sending is
+   deliberately not wired until durable per-student claims and uncertain-send
+   reconciliation are in place. */
+async function existingEmailPreview(body) {
+  const batch = (await existingResultsView(body)).batch;
+  if (!batch) throw lib.fail("batch_not_found", "Save or select an independent batch first.", 404);
+  const [view, wb, own, logRows] = await Promise.all([emailView(), loadWorkbook(), workbookTemplates(), readMailLog()]);
+  const from = mailFrom(wb.settings);
+  const append = /^(1|true|yes|on)$/i.test(lib.text(wb.settings.EMAIL_APPEND_PASSWORD));
+  const sent = new Set(logRows.filter(r => /^SENT$/i.test(r.status)).map(r => mailLogKey(r.email, r.program, r.result)));
+  const students = batch.students.map(s => {
+    const reasons = [];
+    const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(s.program));
+    const isCTP = lib.normProgram(s.program) === "CTP";
+    let template = isCTP ? (own.get(`CTP|${s.result}`) || {}) : (view.template[s.result.toLowerCase()] || {});
+    const legacyFb = "https://www.facebook.com/groups/1805878252929333/?ref=share";
+    if (isCTP && String(template.body || "").includes(legacyFb)) {
+      if (!program || !lib.text(program.fbGroupLink)) reasons.push("CTP Facebook group link is not configured");
+      else template = { ...template, body:String(template.body).split(legacyFb).join(program.fbGroupLink) };
+    }
+    if (!intake.isEmail(s.email)) reasons.push("invalid email");
+    if (!program) reasons.push("program email settings not found");
+    if (!lib.text(template.subject) || !lib.text(template.body)) reasons.push("result template missing");
+    if (!from.email) reasons.push("sender email not configured");
+    if (append) reasons.push("page password setting is enabled; an independent student has no verified page password");
+    const logged = sent.has(mailLogKey(s.email, s.program, s.result));
+    let rendered = {subject:"", body:"", missing:[]};
+    if (program && template.subject && template.body) {
+      const institute = view.institutes.find(i => i.institute === program.institute) || {};
+      rendered = email.render(template, { result:s.result, student:{ name:s.fullName, firstName:intake.firstNameOf({fullName:s.fullName}), grade:s.grade, examDate:s.examDate }, program, institute });
+      if (rendered.missing.length) reasons.push("missing: " + rendered.missing.join(", "));
+    }
+    return { line:s.line, fullName:s.fullName, email:s.email, result:s.result, grade:s.grade, state:logged ? "sent_in_legacy_log" : reasons.length ? "blocked" : "preview_only", reasons, subject:rendered.subject, body:rendered.body };
+  });
+  return { scope:batch.scope, from, students, note:"Preview only. Independent email sending and correction are not yet available." };
 }
 
 async function resultsLinkSave(body, user) {
@@ -6759,6 +6834,9 @@ const ACTIONS = {
   certificates_export: certificatesExport,
   results_link_check: resultsLinkCheck,
   existing_results_preview: existingResultsPreview,
+  existing_results_view: existingResultsView,
+  existing_email_preview: existingEmailPreview,
+  existing_results_save: existingResultsSave,
   results_link_save: resultsLinkSave,
   results_view: resultsView,
   results_clear: resultsClear,

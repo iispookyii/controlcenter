@@ -124,6 +124,8 @@ var ACTIBlogger = (function (global) {
     existingProgram: "",
     existingBatch: "",
     existingPreview: null,
+    existingSaved: null,
+    existingMail: null,
     resultsScopes: null,    // { programs, batches } as the tab really spells them
     posterFolderMissing: false,  // the scan was pressed with no folder link
     mail: null,             // the last results_email_preview answer
@@ -2684,11 +2686,15 @@ var ACTIBlogger = (function (global) {
     if (state.phaseTwoPane !== 'existing') return nav + resultsCard() + mailCard();
     var p = state.existingPreview;
     return nav + '<div class="card"><div class="card-header"><h3>Existing students · Results preview</h3></div><div class="card-body">' +
-      '<p class="hint">Read-only preview. This separate workflow is being built: saving results and sending emails are not yet available here. It does not require FOR POSTER, a page or QR.</p>' +
+      '<p class="hint">Independent results: no FOR POSTER, page or QR is created. E-mail delivery is not yet available in this workflow.</p>' +
       '<label class="bl-field bl-field-wide"><span>Results link</span><input class="bl-input" data-input="existing-link" value="' + esc(state.existingLink) + '"></label>' +
       '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" data-input="existing-program" value="' + esc(state.existingProgram) + '"></label>' +
       '<label class="bl-field"><span>Batch</span><input class="bl-input" data-input="existing-batch" value="' + esc(state.existingBatch) + '"></label></div>' +
-      '<button class="btn-sm teal" data-act="existing-preview"' + disabled() + '>Preview existing students</button>' +
+      '<button class="btn-sm teal" data-act="existing-preview"' + disabled() + '>Preview existing students</button> ' +
+      '<button class="btn-sm" data-act="existing-view"' + disabled() + '>View saved batch</button> ' +
+      (p && p.ready ? '<button class="btn-sm" data-act="existing-save"' + disabled() + '>Confirm and save ready results</button>' : '') +
+      (state.existingSaved ? '<p>Saved independently: ' + esc((state.existingSaved.students || []).length) + ' student(s); ' + esc((state.existingSaved.held || []).length) + ' held at save. Existing batches cannot yet be amended.</p><button class="btn-sm" data-act="existing-email-preview"' + disabled() + '>Preview result emails</button>' : '') +
+      (state.existingMail ? '<h4>Email review · preview only</h4><p class="hint">Sending and address correction are not yet available here. Legacy sent-log matches are held against duplicates.</p><div style="max-height:400px;overflow:auto">' + (state.existingMail.students || []).map(function (s) { return '<details><summary>' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</summary><p>' + esc((s.reasons || []).join('; ')) + '</p><strong>' + esc(s.subject) + '</strong><pre style="white-space:pre-wrap">' + esc(s.body) + '</pre></details>'; }).join('') + '</div>' : '') +
       (p ? '<p>' + esc(p.ready) + ' ready · ' + esc(p.held) + ' held. Nothing saved.</p><div style="max-height:400px;overflow:auto"><table><thead><tr><th>Student</th><th>Email</th><th>Result</th><th>Grade</th><th>Status / reasons</th></tr></thead><tbody>' +
         (p.students || []).map(function (s) { return '<tr><td>' + esc(s.fullName) + '</td><td>' + esc(s.email) + '</td><td>' + esc(s.result) + '</td><td>' + esc(s.grade) + '</td><td>' + esc(s.status) + ' ' + esc((s.reasons || []).join('; ')) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') +
       '</div></div>';
@@ -3320,6 +3326,20 @@ var ACTIBlogger = (function (global) {
       if (!state.existingLink || !state.existingProgram || !state.existingBatch) { state.notice = { text: 'Enter the results link, program and batch first.', error: true }; paint(); return null; }
       state.existingPreview = null;
       return call({ action:'existing_results_preview', link:state.existingLink, program:state.existingProgram, batch:state.existingBatch }, { into:'existingPreview', quiet:true }).then(function (r) { paint(); return r; });
+    },
+    "existing-view": function () {
+      if (!state.existingProgram || !state.existingBatch) { state.notice = { text:'Enter the program and batch.', error:true }; paint(); return null; }
+      return call({ action:'existing_results_view', program:state.existingProgram, batch:state.existingBatch }, { quiet:true }).then(function (r) { state.existingSaved = r && r.batch || null; if (r && !r.batch) state.notice = {text:'No independent batch is saved for this scope.', error:false}; paint(); return r; });
+    },
+    "existing-email-preview": function () {
+      state.existingMail = null;
+      return call({action:'existing_email_preview', program:state.existingProgram, batch:state.existingBatch}, {into:'existingMail', quiet:true}).then(function (r) { paint(); return r; });
+    },
+    "existing-save": function () {
+      var p = state.existingPreview;
+      if (!p || !p.fingerprint || !p.ready) return null;
+      if (!ask('Save ' + p.ready + ' ready result(s) for ' + p.scope.program + ' · Batch ' + p.scope.batch + '? ' + p.held + ' held student(s) will not be saved as ready. No e-mails will be sent.')) return null;
+      return call({action:'existing_results_save', link:state.existingLink, program:state.existingProgram, batch:state.existingBatch, fingerprint:p.fingerprint, confirmCount:p.ready, confirm:true}, {quiet:true}).then(function (r) { if (r && r.batch) { state.existingSaved = r.batch; state.existingPreview = null; state.notice = {text:'Results saved and read back.', error:false}; } paint(); return r; });
     },
     "phase1-pane": function (el) {
       var pane = el.getAttribute("data-pane");
@@ -4578,8 +4598,8 @@ var ACTIBlogger = (function (global) {
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     "results-link": function (el) { state.resultsLink = String(el.value || ""); state.linkCheck = null; },
     "existing-link": function (el) { state.existingLink = String(el.value || ''); state.existingPreview = null; },
-    "existing-program": function (el) { state.existingProgram = String(el.value || ''); state.existingPreview = null; },
-    "existing-batch": function (el) { state.existingBatch = String(el.value || ''); state.existingPreview = null; },
+    "existing-program": function (el) { state.existingProgram = String(el.value || ''); state.existingPreview = null; state.existingSaved = null; state.existingMail = null; },
+    "existing-batch": function (el) { state.existingBatch = String(el.value || ''); state.existingPreview = null; state.existingSaved = null; state.existingMail = null; },
     "view-program": function (el) {
       state.viewProgram = String(el.value || "");
       if (!state.viewProgram) state.resultsProgram = "";

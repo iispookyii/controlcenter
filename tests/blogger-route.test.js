@@ -6070,3 +6070,32 @@ test('existing-student result preview does not create FOR POSTER rows, pages, QR
   assert.equal(uploads.length, beforeUploads);
   assert.equal(sentMail.length, beforeMail);
 });
+
+test('independent batch save requires fresh confirmed preview, verifies storage and refuses overwrite', async () => {
+  const m = await signedIn();
+  linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS'],
+    ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED']];
+  linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS']];
+  const body = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'};
+  const p = await post(m, {...body, action:'existing_results_preview'});
+  assert.equal(p.status, 200, JSON.stringify(p.json)); assert.equal(p.json.ready, 1);
+  let r = await post(m, {...body, action:'existing_results_save', confirm:true, confirmCount:0, fingerprint:p.json.fingerprint});
+  assert.equal(r.status, 409);
+  linkedBook.PASSED[1][4] = '0.90';
+  r = await post(m, {...body, action:'existing_results_save', confirm:true, confirmCount:1, fingerprint:p.json.fingerprint});
+  assert.equal(r.status, 409);
+  linkedBook.PASSED[1][4] = '0.88';
+  r = await post(m, {...body, action:'existing_results_save', confirm:true, confirmCount:1, fingerprint:p.json.fingerprint});
+  assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.verified, true);
+  const saved = await post(m, {...body, action:'existing_results_view'});
+  assert.equal(saved.json.batch.students[0].grade, '88.00%');
+  const mailBefore = sentMail.length;
+  const previewMail = await post(m, {...body, action:'existing_email_preview'});
+  assert.equal(previewMail.status, 200, JSON.stringify(previewMail.json));
+  assert.equal(previewMail.json.students.length, 1);
+  assert.equal(previewMail.json.students[0].result, 'PASSED');
+  assert.equal(sentMail.length, mailBefore);
+  r = await post(m, {...body, action:'existing_results_save', confirm:true, confirmCount:1, fingerprint:p.json.fingerprint});
+  assert.equal(r.status, 409);
+  assert.equal(sheet[TAB], undefined);
+});
