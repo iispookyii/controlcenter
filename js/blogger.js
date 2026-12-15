@@ -128,6 +128,7 @@ var ACTIBlogger = (function (global) {
     existingPhase3Review: null,
     phaseThreePane: "with-phase1",
     pageListFile: null,
+    pageListLink: "",
     pageListProgram: "",
     pageListBatch: "",
     pageListPosterFolder: "",
@@ -2827,7 +2828,8 @@ var ACTIBlogger = (function (global) {
       '<p class="hint">Required columns: TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT. Export PAGE ID as text. Batch is selected below, not in the file.</p>' +
       '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" data-input="page-list-program" value="' + esc(state.pageListProgram) + '"></label>' +
       '<label class="bl-field"><span>Batch</span><input class="bl-input" data-input="page-list-batch" value="' + esc(state.pageListBatch) + '"></label></div>' +
-      '<label class="bl-field"><span>Blogger page list</span><input type="file" data-change="existing-page-file" accept="' + FILE_ACCEPT + '"></label>' + fileBadge(state.pageListFile) +
+      '<label class="bl-field"><span>Shared Google Sheets page-list link (or upload a file below)</span><input class="bl-input" data-input="page-list-link" value="' + esc(state.pageListLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…"></label>' +
+      '<label class="bl-field"><span>Blogger page list file</span><input type="file" data-change="existing-page-file" accept="' + FILE_ACCEPT + '"></label>' + fileBadge(state.pageListFile) +
       '<label class="bl-field"><span>Poster Drive folder (optional for read-only scan)</span><input class="bl-input" data-input="page-list-poster-folder" value="' + esc(state.pageListPosterFolder) + '" placeholder="https://drive.google.com/drive/folders/…"></label>' +
       '<button class="btn-sm teal" data-act="existing-page-preview"' + disabled() + '>Check uploaded page list</button>' +
       (p ? '<p class="hint">' + esc(p.note) + '</p><div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page ID / URL</th><th>Check / issues</th></tr></thead><tbody>' +
@@ -3395,9 +3397,12 @@ var ACTIBlogger = (function (global) {
 
     "phase3-path": function (el) { state.phaseThreePane = el.getAttribute('data-path') === 'upload-pages' ? 'upload-pages' : 'with-phase1'; paint(); },
     "existing-page-preview": function () {
-      if (!state.pageListFile || !state.pageListProgram || !state.pageListBatch) { state.notice = {text:'Choose the page list, program and batch first.', error:true}; paint(); return null; }
+      var link = state.pageListLink.trim();
+      if ((!state.pageListFile && !link) || (state.pageListFile && link) || !state.pageListProgram || !state.pageListBatch) { state.notice = {text:'Choose either a shared Sheets link or a page-list file, plus program and batch.', error:true}; paint(); return null; }
       state.pageListPreview = null;
-      return call({action:'existing_page_list_preview', file:state.pageListFile, program:state.pageListProgram, batch:state.pageListBatch, posterFolder:state.pageListPosterFolder}, {into:'pageListPreview', quiet:true}).then(function (r) { paint(); return r; });
+      var payload = {action:'existing_page_list_preview', program:state.pageListProgram, batch:state.pageListBatch, posterFolder:state.pageListPosterFolder};
+      if (link) payload.pageListLink = link; else payload.file = state.pageListFile;
+      return call(payload, {into:'pageListPreview', quiet:true}).then(function (r) { paint(); return r; });
     },
     "phase2-pane": function (el) { state.phaseTwoPane = el.dataset.pane === 'existing' ? 'existing' : 'phase1'; paint(); },
     "existing-preview": function () {
@@ -4737,6 +4742,7 @@ var ACTIBlogger = (function (global) {
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     "results-link": function (el) { state.resultsLink = String(el.value || ""); state.linkCheck = null; },
+    "page-list-link": function (el) { state.pageListLink = String(el.value || ''); state.pageListPreview = null; },
     "page-list-program": function (el) { state.pageListProgram = String(el.value || ''); state.pageListPreview = null; },
     "page-list-batch": function (el) { state.pageListBatch = String(el.value || ''); state.pageListPreview = null; },
     "page-list-poster-folder": function (el) { state.pageListPosterFolder = String(el.value || ''); state.pageListPreview = null; },

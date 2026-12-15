@@ -6399,6 +6399,20 @@ test('eight-column Blogger page upload checks authenticated page against indepen
   assert.equal(result.status, 200, JSON.stringify(result.json));
   assert.equal(result.json.rows[0].state, 'page_verified_poster_not_checked', JSON.stringify(result.json.rows[0]));
   assert.equal(result.json.missing.length, 0); assert.equal(result.json.dryRun, true);
+  linkedBook['FOR BLOGGER'] = [['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT'],
+    [title, s.fullName, 'Published', id, url, s.email, 'NCB', '']];
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  assert.equal(result.json.file.kind, 'google-sheet'); assert.equal(result.json.file.sheet, 'FOR BLOGGER');
+  assert.equal(result.json.rows[0].state, 'page_verified_poster_not_checked');
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', file:upload(csv)});
+  assert.equal(result.status, 400); assert.equal(result.json.code, 'page_source_ambiguous');
+  linkedBook['Duplicate Pages'] = structuredClone(linkedBook['FOR BLOGGER']);
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
+  assert.equal(result.status, 400); assert.equal(result.json.code, 'page_sheet_ambiguous');
+  delete linkedBook['Duplicate Pages'];
+  result = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:url});
+  assert.equal(result.status, 400); assert.equal(result.json.code, 'bad_link');
   posterFixtures();
   result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv), posterFolder:POSTER_FOLDER});
   assert.equal(result.status, 200, JSON.stringify(result.json));

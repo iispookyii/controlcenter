@@ -3799,3 +3799,18 @@ test('fresh-start inventory is scoped and does not perform a reset', async () =>
   assert.match(t.root.innerHTML, /Student/); assert.match(t.root.innerHTML, /no backup or deletion/);
   assert.equal(t.calls.some(c => c.action === 'intake_clear' || c.action === 'intake_delete'), false);
 });
+
+test('existing page preview accepts a shared Sheets link instead of upload', async () => {
+  const t = await openIntake(); await phase(t, 3);
+  t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram = 'CBLP'; t.state.pageListBatch = '10';
+  t.state.pageListLink = 'https://docs.google.com/spreadsheets/d/1ExampleSheet0000000000/edit';
+  t.click({'data-act':'existing-page-preview'}); await settle();
+  const calls = t.calls.filter(c => c.action === 'existing_page_list_preview');
+  assert.equal(calls.length, 1); assert.equal(calls[0].pageListLink, t.state.pageListLink);
+  assert.equal(calls[0].file, undefined);
+  t.state.pageListFile = {filename:'pages.csv', base64:'abcd'};
+  t.click({'data-act':'existing-page-preview'}); await settle();
+  assert.equal(t.calls.filter(c => c.action === 'existing_page_list_preview').length, 1);
+  assert.match(t.root.innerHTML, /Choose either a shared Sheets link or a page-list file/);
+});

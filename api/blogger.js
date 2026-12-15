@@ -6591,7 +6591,27 @@ async function existingPhase3Review(body) {
 async function existingPageListPreview(body) {
   const batch = (await existingResultsView(body)).batch;
   if (!batch) throw lib.fail("batch_not_found", "Choose a saved independent program and batch first.", 404);
-  const file = uploadRows(body, "the existing Blogger page list");
+  const sourceLink = lib.text(body.pageListLink);
+  if (sourceLink && body.file) throw lib.fail("page_source_ambiguous", "Choose either a shared Google Sheets link or an uploaded page list, not both.", 400);
+  let file;
+  if (sourceLink) {
+    const id = intake.sheetIdFrom(sourceLink);
+    if (!id) throw lib.fail("bad_link", "Enter a Google Sheets link or spreadsheet ID, not a Blogger page URL.", 400);
+    let tabs;
+    try { tabs = await via("sheets", "metaIn", id); }
+    catch (e) { throw sheetsError(e, "The shared page-list workbook could not be opened"); }
+    const names = tabs.map(t => lib.text((t.properties || t).title)).filter(Boolean);
+    if (names.length > 100) throw lib.fail("page_sheet_limit", "This workbook has more than 100 tabs; use a smaller workbook or upload a page list.", 400);
+    const matching = [];
+    for (const name of names) {
+      const header = await via("sheets", "readIn", id, name, "A1:ZZ1", "FORMATTED_STRING");
+      const heads = ((header || [])[0] || []).map(lib.normHeader);
+      if (EXISTING_PAGE_HEADERS.every(h => heads.filter(x => x === h).length === 1)) matching.push(name);
+    }
+    if (matching.length !== 1) throw lib.fail("page_sheet_ambiguous", "The linked workbook must contain exactly one sheet with all eight page-list headers.", 400);
+    const rows = await via("sheets", "readIn", id, matching[0], "A1:ZZ", "FORMATTED_STRING");
+    file = {kind:"google-sheet", name:matching[0], sheetName:matching[0], rows:rows || []};
+  } else file = uploadRows(body, "the existing Blogger page list");
   if (file.kind === "xlsx") {
     let sheets;
     try { sheets = xlsx.readSheets(Buffer.from(body.file.base64 || "", "base64")); }
