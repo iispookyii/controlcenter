@@ -125,7 +125,9 @@ var ACTIBlogger = (function (global) {
     existingBatch: "",
     existingPreview: null,
     existingSaved: null,
+    existingPhase3Review: null,
     existingMail: null,
+    existingCorrections: {},
     resultsScopes: null,    // { programs, batches } as the tab really spells them
     posterFolderMissing: false,  // the scan was pressed with no folder link
     mail: null,             // the last results_email_preview answer
@@ -2685,6 +2687,8 @@ var ACTIBlogger = (function (global) {
     }).join('') + '</div>';
     if (state.phaseTwoPane !== 'existing') return nav + resultsCard() + mailCard();
     var p = state.existingPreview;
+    var savedEmails = (state.existingSaved && state.existingSaved.students || []).map(function (s) { return String(s.email || '').toLowerCase(); });
+    var newlyReady = p && state.existingSaved ? (p.students || []).filter(function (s) { return s.status === 'ready' && savedEmails.indexOf(String(s.email || '').toLowerCase()) < 0; }).length : 0;
     return nav + '<div class="card"><div class="card-header"><h3>Existing students · Results preview</h3></div><div class="card-body">' +
       '<p class="hint">Independent results: no FOR POSTER, page or QR is created. Each email must be previewed and confirmed individually.</p>' +
       '<label class="bl-field bl-field-wide"><span>Results link</span><input class="bl-input" data-input="existing-link" value="' + esc(state.existingLink) + '"></label>' +
@@ -2692,9 +2696,12 @@ var ACTIBlogger = (function (global) {
       '<label class="bl-field"><span>Batch</span><input class="bl-input" data-input="existing-batch" value="' + esc(state.existingBatch) + '"></label></div>' +
       '<button class="btn-sm teal" data-act="existing-preview"' + disabled() + '>Preview existing students</button> ' +
       '<button class="btn-sm" data-act="existing-view"' + disabled() + '>View saved batch</button> ' +
-      (p && p.ready ? '<button class="btn-sm" data-act="existing-save"' + disabled() + '>Confirm and save ready results</button>' : '') +
-      (state.existingSaved ? '<p>Saved independently: ' + esc((state.existingSaved.students || []).length) + ' student(s); ' + esc((state.existingSaved.held || []).length) + ' held at save. Existing batches cannot yet be amended.</p><button class="btn-sm" data-act="existing-email-preview"' + disabled() + '>Preview result emails</button>' : '') +
-      (state.existingMail ? '<h4>Email review · individual send</h4><p class="hint">Confirm each student separately. Prior or uncertain attempts are held to avoid duplicates. Address correction is not yet available.</p><div style="max-height:400px;overflow:auto">' + (state.existingMail.students || []).map(function (s) { return '<details><summary>' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</summary><p>' + esc((s.reasons || []).join('; ')) + '</p><strong>' + esc(s.subject) + '</strong><pre style="white-space:pre-wrap">' + esc(s.body) + '</pre>' + (s.state === 'ready' ? '<button class="btn-sm" data-act="existing-email-send" data-email="' + esc(s.email) + '"' + disabled() + '>Confirm and send this email</button>' : '') + '</details>'; }).join('') + '</div>' : '') +
+      (p && p.ready && !state.existingSaved ? '<button class="btn-sm" data-act="existing-save"' + disabled() + '>Confirm and save ready results</button>' : '') +
+      (newlyReady ? '<button class="btn-sm" data-act="existing-add-ready"' + disabled() + '>Add ' + newlyReady + ' newly ready student(s)</button>' : '') +
+      (state.existingSaved ? '<p>Saved independently: ' + esc((state.existingSaved.students || []).length) + ' student(s); ' + esc((state.existingSaved.held || []).length) + ' held. Fix source or registration, then preview again to add newly ready students. Saved results cannot be overwritten.</p><button class="btn-sm" data-act="existing-email-preview"' + disabled() + '>Preview result emails</button> <button class="btn-sm" data-act="existing-phase3-review"' + disabled() + '>Check Phase 3 compatibility</button>' : '') +
+      (state.existingSaved && (state.existingSaved.held || []).length ? '<details><summary>Held students · review and fix source/registration (' + esc(state.existingSaved.held.length) + ')</summary>' + state.existingSaved.held.map(function (s) { return '<p>' + esc(s.fullName || 'Unnamed') + ' · ' + esc(s.email) + ' · ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') + '</details>' : '') +
+      (state.existingPhase3Review ? '<h4>Phase 3 compatibility · read-only</h4><p class="hint">This checks roster alignment only. It does not verify pages or posters, and cannot yet update independent students without a Phase 1 row.</p>' + (state.existingPhase3Review.students || []).map(function (s) { return '<p>' + esc(s.fullName) + ' · ' + esc(s.state) + ' ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') : '') +
+      (state.existingMail ? '<h4>Email review · individual send</h4><p class="hint">Confirm each student separately. Prior or uncertain attempts are held to avoid duplicates. Address correction is allowed only before any delivery attempt; verify ownership independently.</p><div style="max-height:400px;overflow:auto">' + (state.existingMail.students || []).map(function (s) { return '<details><summary>' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</summary><p>' + esc((s.reasons || []).join('; ')) + '</p>' + ((s.correctionHistory || []).length ? '<p>Address history: ' + (s.correctionHistory || []).map(function (h) { return esc(h.from) + ' → ' + esc(h.to) + ' (' + esc(h.at) + ' · ' + esc(h.by) + ' · ' + esc(h.reason) + ')'; }).join('<br>') + '</p>' : '') + (s.delivery ? '<p>Attempt: ' + esc(s.delivery.status) + ' · ' + esc(s.delivery.startedAt || '') + ' · ' + esc(s.delivery.error || '') + (s.delivery.review ? '<br>Staff-attested review: ' + esc(s.delivery.review.evidence) + ' · ' + esc(s.delivery.review.by) : '') + '</p>' : '') + (s.state === 'uncertain' && s.delivery && s.delivery.id ? '<label class="bl-field"><span>Evidence found in sender mailbox (20+ characters)</span><input class="bl-input" data-input="existing-review-evidence" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-review-sent" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Record reviewed as sent</button><p class="hint">Staff attestation only; Control Center does not verify Gmail. Absence from Sent does not prove non-delivery and cannot unlock a retry.</p>' : '') + '<strong>' + esc(s.subject) + '</strong><pre style="white-space:pre-wrap">' + esc(s.body) + '</pre>' + (['ready','blocked'].indexOf(s.state) >= 0 ? '<label class="bl-field"><span>Corrected address</span><input class="bl-input" data-input="existing-correct-address" data-email="' + esc(s.originalEmail) + '"></label><label class="bl-field"><span>Reason / identity check</span><input class="bl-input" data-input="existing-correct-reason" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-email-correct" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Confirm corrected address</button>' : '') + (s.state === 'ready' ? '<button class="btn-sm" data-act="existing-email-send" data-email="' + esc(s.email) + '"' + disabled() + '>Confirm and send this email</button>' : '') + '</details>'; }).join('') + '</div>' : '') +
       (p ? '<p>' + esc(p.ready) + ' ready · ' + esc(p.held) + ' held. Nothing saved.</p><div style="max-height:400px;overflow:auto"><table><thead><tr><th>Student</th><th>Email</th><th>Result</th><th>Grade</th><th>Status / reasons</th></tr></thead><tbody>' +
         (p.students || []).map(function (s) { return '<tr><td>' + esc(s.fullName) + '</td><td>' + esc(s.email) + '</td><td>' + esc(s.result) + '</td><td>' + esc(s.grade) + '</td><td>' + esc(s.status) + ' ' + esc((s.reasons || []).join('; ')) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') +
       '</div></div>';
@@ -3331,9 +3338,37 @@ var ACTIBlogger = (function (global) {
       if (!state.existingProgram || !state.existingBatch) { state.notice = { text:'Enter the program and batch.', error:true }; paint(); return null; }
       return call({ action:'existing_results_view', program:state.existingProgram, batch:state.existingBatch }, { quiet:true }).then(function (r) { state.existingSaved = r && r.batch || null; if (r && !r.batch) state.notice = {text:'No independent batch is saved for this scope.', error:false}; paint(); return r; });
     },
+    "existing-add-ready": function () {
+      var p = state.existingPreview, saved = state.existingSaved;
+      if (!p || !saved) return null;
+      var addresses = (saved.students || []).map(function (s) { return String(s.email || '').toLowerCase(); });
+      var count = (p.students || []).filter(function (s) { return s.status === 'ready' && addresses.indexOf(String(s.email || '').toLowerCase()) < 0; }).length;
+      if (!count || !ask('Add ' + count + ' newly ready student(s) to ' + p.scope.program + ' · Batch ' + p.scope.batch + '? Previously saved results will not be overwritten.')) return null;
+      return call({action:'existing_results_add_ready', link:state.existingLink, program:state.existingProgram, batch:state.existingBatch, fingerprint:p.fingerprint, confirmCount:count, confirm:true}, {quiet:true}).then(function (r) { if (r && r.batch) { state.existingSaved = r.batch; state.existingPreview = null; state.existingMail = null; state.notice = {text:'Newly ready results added and read back.', error:false}; } paint(); return r; });
+    },
+    "existing-phase3-review": function () {
+      state.existingPhase3Review = null;
+      return call({action:'existing_phase3_review', program:state.existingProgram, batch:state.existingBatch}, {into:'existingPhase3Review', quiet:true}).then(function (r) { paint(); return r; });
+    },
     "existing-email-preview": function () {
       state.existingMail = null;
       return call({action:'existing_email_preview', program:state.existingProgram, batch:state.existingBatch}, {into:'existingMail', quiet:true}).then(function (r) { paint(); return r; });
+    },
+    "existing-review-sent": function (el) {
+      var original = String(el.dataset.email || '');
+      var s = state.existingMail && (state.existingMail.students || []).find(function (item) { return item.originalEmail === original; });
+      var evidence = (state.existingCorrections[original] || {}).evidence || '';
+      if (!s || evidence.trim().length < 20) { state.notice = {text:'Enter specific evidence from the sender mailbox (at least 20 characters).', error:true}; paint(); return null; }
+      if (!ask('Did you personally check the sender mailbox and find evidence that the result email to ' + s.email + ' was sent? This records your attestation, not automated Gmail verification. No email will be sent.')) return null;
+      return call({action:'existing_email_attest_sent', program:state.existingProgram, batch:state.existingBatch, originalEmail:original, fingerprint:s.fingerprint, evidence:evidence, checkedSender:true, confirm:true}, {quiet:true}).then(function (r) { if (r && r.attested) { state.existingMail = null; state.existingCorrections = {}; state.notice = {text:'Staff attestation saved. Refresh email review for history.', error:false}; } paint(); return r; });
+    },
+    "existing-email-correct": function (el) {
+      var original = String(el.dataset.email || '');
+      var s = state.existingMail && (state.existingMail.students || []).find(function (item) { return item.originalEmail === original; });
+      var edit = state.existingCorrections[original] || {};
+      if (!s || !edit.address || !edit.reason) { state.notice = {text:'Enter the corrected address and how the identity was checked.', error:true}; paint(); return null; }
+      if (!ask('Confirm ' + s.fullName + ': change recipient from ' + s.email + ' to ' + edit.address + '? Verify this address belongs to this student. No email will be sent now.')) return null;
+      return call({action:'existing_email_correct', program:state.existingProgram, batch:state.existingBatch, originalEmail:original, correctedEmail:edit.address, reason:edit.reason, fingerprint:s.fingerprint, confirm:true}, {quiet:true}).then(function (r) { if (r && r.corrected) { state.existingMail = null; state.existingCorrections = {}; state.notice = {text:'Address saved and read back. Preview the email again before sending.', error:false}; } paint(); return r; });
     },
     "existing-email-send": function (el) {
       var address = String(el.dataset.email || '');
@@ -4608,9 +4643,12 @@ var ACTIBlogger = (function (global) {
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     "results-link": function (el) { state.resultsLink = String(el.value || ""); state.linkCheck = null; },
+    "existing-review-evidence": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].evidence = String(el.value || ''); },
+    "existing-correct-address": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].address = String(el.value || ''); },
+    "existing-correct-reason": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].reason = String(el.value || ''); },
     "existing-link": function (el) { state.existingLink = String(el.value || ''); state.existingPreview = null; },
-    "existing-program": function (el) { state.existingProgram = String(el.value || ''); state.existingPreview = null; state.existingSaved = null; state.existingMail = null; },
-    "existing-batch": function (el) { state.existingBatch = String(el.value || ''); state.existingPreview = null; state.existingSaved = null; state.existingMail = null; },
+    "existing-program": function (el) { state.existingProgram = String(el.value || ''); state.existingPreview = null; state.existingSaved = null; state.existingPhase3Review = null; state.existingMail = null; },
+    "existing-batch": function (el) { state.existingBatch = String(el.value || ''); state.existingPreview = null; state.existingSaved = null; state.existingPhase3Review = null; state.existingMail = null; },
     "view-program": function (el) {
       state.viewProgram = String(el.value || "");
       if (!state.viewProgram) state.resultsProgram = "";

@@ -6148,3 +6148,88 @@ test('independent email rejects a preview if its template changes before sending
   const result = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
   assert.equal(result.status, 409); assert.equal(sentMail.length, 0);
 });
+
+test('independent held students can be added only after fresh re-preview without changing saved students', async () => {
+  const m = await signedIn();
+  linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS'],
+    ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED'],
+    ['Abo, Khatrisse Joy','Abo','Khatrisse Joy','abo.khatrisse@gmail.com','0.60','PASSED']];
+  linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS']];
+  const body = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'};
+  const p = await post(m, {...body, action:'existing_results_preview'});
+  assert.equal(p.json.ready, 1, JSON.stringify(p.json)); assert.equal(p.json.held, 1);
+  const saved = await post(m, {...body, action:'existing_results_save', confirm:true, confirmCount:1, fingerprint:p.json.fingerprint});
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  linkedBook.PASSED[2][4] = '0.88';
+  const again = await post(m, {...body, action:'existing_results_preview'});
+  assert.equal(again.json.ready, 2, JSON.stringify(again.json));
+  const wrong = await post(m, {...body, action:'existing_results_add_ready', confirm:true, confirmCount:2, fingerprint:again.json.fingerprint});
+  assert.equal(wrong.status, 409);
+  const added = await post(m, {...body, action:'existing_results_add_ready', confirm:true, confirmCount:1, fingerprint:again.json.fingerprint});
+  assert.equal(added.status, 200, JSON.stringify(added.json)); assert.equal(added.json.added, 1);
+  assert.equal(added.json.batch.students.length, 2); assert.equal(added.json.batch.revisions.length, 1);
+});
+
+test('corrected recipient keeps original identity and blocks corrections after a send', async () => {
+  const m = await signedIn(); const body = await setupIndependentEmail(m);
+  let p = await post(m, {...body, action:'existing_email_preview'}); let s = p.json.students[0];
+  const corrected = await post(m, {...body, action:'existing_email_correct', originalEmail:s.originalEmail, correctedEmail:'new.address@example.com', reason:'Verified with student directly', fingerprint:s.fingerprint, confirm:true});
+  assert.equal(corrected.status, 200, JSON.stringify(corrected.json));
+  p = await post(m, {...body, action:'existing_email_preview'}); s = p.json.students[0];
+  assert.equal(s.originalEmail, 'castro.mpe@gmail.com'); assert.equal(s.email, 'new.address@example.com'); assert.equal(s.correctionHistory.length, 1);
+  const sent = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  assert.equal(sent.json.sent, true, JSON.stringify(sent.json)); assert.equal(sentMail[0].headers.to, 'new.address@example.com');
+  p = await post(m, {...body, action:'existing_email_preview'}); s = p.json.students[0];
+  const denied = await post(m, {...body, action:'existing_email_correct', originalEmail:s.originalEmail, correctedEmail:'other@example.com', reason:'Verified with student directly', fingerprint:s.fingerprint, confirm:true});
+  assert.equal(denied.status, 409); assert.equal(sentMail.length, 1);
+});
+
+test('uncertain independent delivery can be attested sent with evidence but never auto-retried', async () => {
+  const m = await signedIn(); const body = await setupIndependentEmail(m);
+  let p = await post(m, {...body, action:'existing_email_preview'}); let s = p.json.students[0];
+  modes.gmail = 'forbidden';
+  await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  modes.gmail = 'ok';
+  p = await post(m, {...body, action:'existing_email_preview'}); s = p.json.students[0];
+  assert.equal(s.state, 'uncertain');
+  const refused = await post(m, {...body, action:'existing_email_attest_sent', originalEmail:s.originalEmail, fingerprint:s.fingerprint, confirm:true, checkedSender:true, evidence:'short'});
+  assert.equal(refused.status, 400);
+  const reviewed = await post(m, {...body, action:'existing_email_attest_sent', originalEmail:s.originalEmail, fingerprint:s.fingerprint, confirm:true, checkedSender:true, evidence:'Found matching message in sender Sent folder'});
+  assert.equal(reviewed.status, 200, JSON.stringify(reviewed.json)); assert.equal(reviewed.json.delivery.status, 'SENT_REVIEWED');
+  assert.match(reviewed.json.note, /attestation only/); assert.equal(sentMail.length, 0);
+  p = await post(m, {...body, action:'existing_email_preview'}); s = p.json.students[0];
+  assert.equal(s.state, 'sent_staff_attested'); assert.equal(s.delivery.status, 'SENT_REVIEWED');
+  const retry = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  assert.equal(retry.status, 409);
+});
+
+test('independent Phase 3 bridge is read-only and holds students with no roster', async () => {
+  const m = await signedIn(); const body = await setupIndependentEmail(m);
+  const beforePages = blogPages.size, beforeTab = clone(sheet[TAB] || []);
+  const out = await post(m, {...body, action:'existing_phase3_review'});
+  assert.equal(out.status, 200, JSON.stringify(out.json));
+  assert.equal(out.json.students.length, 1); assert.equal(out.json.students[0].state, 'held');
+  assert.match(out.json.students[0].reasons.join(' '), /no matching Phase 1 roster row/);
+  assert.deepEqual(sheet[TAB] || [], beforeTab); assert.equal(blogPages.size, beforePages);
+});
+
+test('held-student addition refuses modifications to previously saved records', async () => {
+  const m = await signedIn(); const body = await setupIndependentEmail(m);
+  linkedBook.PASSED[1][4] = '0.90';
+  const p = await post(m, {...body, action:'existing_results_preview'});
+  const out = await post(m, {...body, action:'existing_results_add_ready', fingerprint:p.json.fingerprint, confirmCount:0, confirm:true});
+  assert.equal(out.status, 409); assert.equal(out.json.code, 'saved_student_changed');
+  const view = await post(m, {...body, action:'existing_results_view'});
+  assert.equal(view.json.batch.students[0].grade, '88.00%');
+});
+
+test('recipient correction is refused when an uncertain delivery already exists', async () => {
+  const m = await signedIn(); const body = await setupIndependentEmail(m);
+  let p = await post(m, {...body, action:'existing_email_preview'}); let s = p.json.students[0];
+  modes.gmail = 'forbidden';
+  await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  modes.gmail = 'ok';
+  p = await post(m, {...body, action:'existing_email_preview'}); s = p.json.students[0];
+  const out = await post(m, {...body, action:'existing_email_correct', originalEmail:s.originalEmail, correctedEmail:'new@example.com', reason:'Confirmed with student directly', fingerprint:s.fingerprint, confirm:true});
+  assert.equal(out.status, 409); assert.equal(sentMail.length, 0);
+});
