@@ -1080,7 +1080,7 @@ const phaseReply = () => {
         { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", grade: "60.00%", state: failState(3), canSend: true, chosen: picked.includes(3), reason: "" }
       ],
       students: [
-        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", state: "ready", reason: "", subject: "Exam Result — NCB (PASSED)", body: "Dear Mabelle Princess Castro,\n\nYou passed." },
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", state: "ready", previewFingerprint:"preview-row-2", reason: "", subject: "Exam Result — NCB (PASSED)", body: "Dear Mabelle Princess Castro,\n\nYou passed." },
         { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", result: "FAILED", state: failState(3), reason: "", subject: "Exam Result — NCB (FAILED)", body: "Dear Khatrisse Joy U. Abo,\n\nYour grade is 60.00%." }
       ]
     };
@@ -1438,8 +1438,8 @@ test("New Batch step 2: the e-mails are previewed and sent, and a failure never 
 
   t.click({ "data-act": "mail-yes-bank" });
   await idle(t);
-  assert.deepEqual(t.calls[2], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailedRows: [], confirm: true });
-  assert.deepEqual(t.calls[3], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailedRows: [], confirm: true }, "the sending goes on until nothing is left");
+  assert.deepEqual(t.calls[2], { action: "results_email_send", program: "NCB", batch: "153", approved: {"2":"preview-row-2"}, sendFailedRows: [], confirm: true });
+  assert.deepEqual(t.calls[3], { action: "results_email_send", program: "NCB", batch: "153", approved: {"2":"preview-row-2"}, sendFailedRows: [], confirm: true }, "the sending goes on until nothing is left");
   /* The answer of the last round is on the card, and the two rounds are added
      up in the run's own notice. */
   assert.match(t.root.innerHTML, /2 e-mail\(s\) sent, 1 could not be sent\./, "the two batches are added up");

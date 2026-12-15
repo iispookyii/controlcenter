@@ -1754,6 +1754,21 @@ const withTab = async (env, list) => {
   return m;
 };
 
+// QR generation tests start from saved page IDs and URLs, as Phase 1 now
+// requires. These are mock sheet records; no real Blogger pages are touched.
+function markMockPagesForQr() {
+  const header = sheet[TAB][0];
+  for (const student of intake.parseIntake(sheet[TAB]).rows) {
+    const row = sheet[TAB][student.row - 1];
+    const id = "mock-page-" + student.row;
+    const title = intake.titleNameOf(student);
+    const url = intake.pageUrl("https://www.acti-passers.com", title);
+    row[header.indexOf("PAGE ID")] = id;
+    row[header.indexOf("LIVE URL")] = url;
+    blogPages.set(id, {id, title, url, status:"DRAFT", content:fx.TEMPLATE});
+  }
+}
+
 /* Run Phase 3 exactly as the dashboard does: scope, preview, then confirm. */
 async function safePhase3Run(m, extra = {}) {
   const scope = { program: "NCB", batch: "153", ...extra };
@@ -1770,6 +1785,7 @@ test("phase 1: the title and the QR picture of every student are made and writte
   assert.equal(none.json.code, "no_batch");
 
   const m = await withTab();
+  markMockPagesForQr();
   const res = await post(m, { action: "batch_generate" });
   assert.equal(res.status, 200);
   assert.equal(res.json.processed, 3);
@@ -1845,7 +1861,8 @@ test("phase 3: the passers with no page are listed first, and one press makes th
   const m = await withTab();
   /* the titles and the pictures of Phase 1, then the results of Phase 2 */
   const made = await post(m, { action: "batch_generate" });
-  assert.equal(made.json.processed, 3);
+  assert.equal(made.json.processed, 0);
+  assert.ok(made.json.skipped.every(s => /verify the Blogger page/.test(s.reason)));
   /* the file of passers carries the number of the certificate: a page made now
      is complete, and a complete page goes live */
   await post(m, {
@@ -1946,7 +1963,7 @@ test("phase 1: the pages a batch already has are listed with their QR folder, an
   assert.equal(after.json.withPage, 1, "the Phase 1 view reports the page created for this student");
   assert.equal(after.json.withoutPage, after.json.total - 1);
   assert.equal(after.json.batches[0].withPage, 1);
-  assert.equal(after.json.batches[0].withQr, 3);
+  assert.equal(after.json.batches[0].withQr, 1);
   const castro = after.json.pages.find(p => p.email === "castro.mpe@gmail.com");
   assert.match(castro.pageId, /^7\d{18}$/);
   assert.equal(castro.pageStatus, "Published");
@@ -1987,6 +2004,7 @@ test("phase 3: a page with no certificate number is made as a draft, and the car
 
 test("phase 1: SETTINGS names the QR folder instead of giving its id, and the folder that is configured is used", async () => {
   const named = await withTab();
+  markMockPagesForQr();
   sheet.SETTINGS = sheet.SETTINGS.map(r => (r[0] === "QR_FOLDER_ID" ? [r[0], "QR UPLOADING"] : r));
   const res = await post(named, { action: "batch_generate" });
   assert.equal(res.status, 200);
@@ -2003,6 +2021,7 @@ test("phase 1: the picture already in the batch folder under the student's name 
   const m = await withTab(undefined, batch.csv([...PHASE1_ROWS,
     { "SOURCE EMAIL": "fourth@gmail.com", "FIRST NAME": "Fourth", "LAST NAME": "Student", CONSENT: "", PROGRAM: "NCB", BATCH: "153" }
   ]));
+  markMockPagesForQr();
   const SUB = "1BatchFolder00000000000000";
   const OLD = { castro: "1OldCastro00000000000000000", abo: "1OtherAbo000000000000000000", body: "1OtherBody0000000000000000" };
   driveFolders = [{ id: SUB, name: "NCB BATCH 153", folder: QR_FOLDER }];
@@ -2038,6 +2057,7 @@ test("phase 1: the picture already in the batch folder under the student's name 
 
 test("phase 1: with QR_REPLACE_EXISTING off the picture already in the folder stays, and the new one is saved beside it", async () => {
   const m = await withTab();
+  markMockPagesForQr();
   sheet.SETTINGS.push(["QR_REPLACE_EXISTING", "OFF"]);
   const SUB = "1BatchFolder00000000000000";
   const OLD = "1OldCastro00000000000000000";
@@ -2055,6 +2075,7 @@ test("phase 1: with QR_REPLACE_EXISTING off the picture already in the folder st
   /* the environment has its say before the tab */
   resetFixture();
   const on = await withTab({ BLOGGER_QR_REPLACE: "1" });
+  markMockPagesForQr();
   sheet.SETTINGS.push(["QR_REPLACE_EXISTING", "OFF"]);
   driveFolders = [{ id: SUB, name: "NCB BATCH 153", folder: QR_FOLDER }];
   driveFiles.push({ id: OLD, name: "CASTRO.png", folder: SUB, mimeType: "image/png", permissions: [], bytes: 900, png: Buffer.from("old tool") });
@@ -2067,6 +2088,7 @@ test("phase 1: with QR_REPLACE_EXISTING off the picture already in the folder st
 
 test("phase 1: the size of the picture comes from SETTINGS or the environment, and is never under 200 pixels", async () => {
   const m = await withTab();
+  markMockPagesForQr();
   sheet.SETTINGS = sheet.SETTINGS.map(r => (r[0] === "QR_SIZE" ? [r[0], "1000"] : r));
   const res = await post(m, { action: "batch_generate" });
   assert.equal(res.status, 200);
@@ -2089,6 +2111,7 @@ test("phase 1: a student without a name, a program or the consent is left out, a
     { "SOURCE EMAIL": "nobody@gmail.com", "FIRST NAME": "No", "LAST NAME": "Body", CONSENT: "YES", BATCH: "153" },
     { "SOURCE EMAIL": "", "FIRST NAME": "No", "LAST NAME": "Mail", CONSENT: "YES", PROGRAM: "NCB", BATCH: "153" }
   ]));
+  markMockPagesForQr();
   const res = await post(m, { action: "batch_generate" });
   assert.equal(res.status, 200);
   assert.equal(res.json.processed, 2);
@@ -2316,8 +2339,9 @@ test("phase 2: the result e-mails are previewed, sent once, and only to the stud
   assert.equal(previewAgain.json.ready, 0);
 
   const resend = await post(m, { action: "results_email_send", confirm: true, resend: true });
-  assert.equal(resend.json.sent, 2);
-  assert.equal(sentMail.length, 4);
+  assert.equal(resend.status, 409);
+  assert.equal(resend.json.code, "bulk_resend_disabled");
+  assert.equal(sentMail.length, 2);
 
   const withPassword = await signedIn();
   sheet.SETTINGS.push(["EMAIL_APPEND_PASSWORD", "ON"], ["EMAIL_REPLY_TO", "examresults@acti.ph"]);
@@ -2326,8 +2350,12 @@ test("phase 2: the result e-mails are previewed, sent once, and only to the stud
   assert.equal(password.json.from.replyTo, "examresults@acti.ph");
   assert.match(password.json.students[0].body, /\n\nPassword: 123123$/);
 
+  // A fresh mock delivery has no prior sent records; refusal is tested separately.
+  delete sheet["EMAIL LOG"];
+  sheet[TAB][1][sheet[TAB][0].indexOf("EMAIL STATUS")] = "";
+  sheet[TAB][2][sheet[TAB][0].indexOf("EMAIL STATUS")] = "";
   modes.gmail = "forbidden";
-  const refused = await post(withPassword, { action: "results_email_send", confirm: true, resend: true });
+  const refused = await post(withPassword, { action: "results_email_send", confirm: true });
   assert.equal(refused.status, 403);
   assert.equal(refused.json.code, "gmail_forbidden");
   assert.match(refused.json.error, /^0 e-mail\(s\) sent\. Google then refused: Gmail refused the message: Request had insufficient authentication scopes\.$/);
@@ -5789,6 +5817,7 @@ test('dummy integration: selected pilot updates only two pages and saves a conso
 
 test('QR replacement never trashes the previously referenced file in another folder', async () => {
   const m = await withTab();
+  markMockPagesForQr();
   const old = '1OldQrInDifferentFolder00000';
   driveFiles.push({ id: old, name: 'old.png', folder: '1OtherFolder000000000000', permissions: [], png: Buffer.from('existing') });
   const header = sheet[TAB][0], row = sheet[TAB][1];
@@ -6232,4 +6261,105 @@ test('recipient correction is refused when an uncertain delivery already exists'
   p = await post(m, {...body, action:'existing_email_preview'}); s = p.json.students[0];
   const out = await post(m, {...body, action:'existing_email_correct', originalEmail:s.originalEmail, correctedEmail:'new@example.com', reason:'Confirmed with student directly', fingerprint:s.fingerprint, confirm:true});
   assert.equal(out.status, 409); assert.equal(sentMail.length, 0);
+});
+
+test('independent retry requires attested positive evidence, explicit retry confirmation, and preserves attempt history', async () => {
+  const m = await signedIn(); const body = await setupIndependentEmail(m);
+  let p = await post(m, {...body, action:'existing_email_preview'}); let s = p.json.students[0];
+  modes.gmail = 'forbidden';
+  await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  modes.gmail = 'ok';
+  p = await post(m, {...body, action:'existing_email_preview'}); s = p.json.students[0];
+  let r = await post(m, {...body, action:'existing_email_attest_nondelivery', originalEmail:s.originalEmail, fingerprint:s.fingerprint, evidence:'A specific hard bounce confirms mailbox was rejected', confirm:true, checkedBounce:true});
+  assert.equal(r.status, 400); assert.equal(sentMail.length, 0);
+  r = await post(m, {...body, action:'existing_email_attest_nondelivery', originalEmail:s.originalEmail, fingerprint:s.fingerprint, evidence:'A specific hard bounce confirms mailbox was rejected', confirm:true, checkedBounce:true, acceptDuplicateRisk:true});
+  assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.delivery.status, 'NONDELIVERY_REVIEWED');
+  p = await post(m, {...body, action:'existing_email_preview'}); s = p.json.students[0]; assert.equal(s.state, 'retry_ready');
+  r = await post(m, {...body, action:'existing_email_correct', originalEmail:s.originalEmail, correctedEmail:'retry.address@example.com', reason:'Verified with student directly', fingerprint:s.fingerprint, confirm:true});
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  p = await post(m, {...body, action:'existing_email_preview'}); s = p.json.students[0];
+  assert.equal(s.state, 'retry_ready'); assert.equal(s.email, 'retry.address@example.com');
+  r = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true});
+  assert.equal(r.status, 409); assert.equal(sentMail.length, 0);
+  r = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true, confirmRetry:true});
+  assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.sent, true);
+  assert.equal(r.json.delivery.attempts.length, 1); assert.equal(r.json.delivery.attempts[0].status, 'NONDELIVERY_REVIEWED');
+  assert.equal(r.json.delivery.attempts[0].email, 'castro.mpe@gmail.com'); assert.equal(sentMail[0].headers.to, 'retry.address@example.com');
+  r = await post(m, {...body, action:'existing_email_send', email:s.email, fingerprint:s.fingerprint, confirm:true, confirmRetry:true});
+  assert.equal(r.status, 409); assert.equal(sentMail.length, 1);
+});
+
+test('QR save refuses a changed page ID after the review marker', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB', batch:'153', rows:[2]});
+  const h = sheet[TAB][0], row = sheet[TAB][1], count = uploads.length, normal = respond;
+  respond = (req, entry) => {
+    const result = normal(req, entry);
+    if (entry.url.includes('values:batchUpdate') && JSON.stringify(entry.json).includes('REVIEW - QR save in progress')) row[h.indexOf('PAGE ID')] = 'changed-page-id';
+    return result;
+  };
+  try {
+    const out = await post(m, {action:'batch_generate', program:'NCB', batch:'153', rows:[2], force:true, requirePage:true});
+    assert.equal(out.json.summary.qrFailed, 1, JSON.stringify(out.json));
+    assert.equal(uploads.length, count);
+    assert.match(row[h.indexOf('QR STATUS')], /^ERROR/);
+  } finally { respond = normal; }
+});
+
+test('Phase 1 result email stops before Gmail if a claimed student changes on read-back', async () => {
+  const m = await withTab();
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS)});
+  const normal = respond, h = sheet[TAB][0], row = sheet[TAB][1];
+  respond = (req, entry) => {
+    const response = normal(req, entry);
+    if (entry.url.includes('values:batchUpdate') && JSON.stringify(entry.json).includes('SENDING ')) row[h.indexOf('SOURCE EMAIL')] = 'different@example.com';
+    return response;
+  };
+  try {
+    const result = await post(m, {action:'results_email_send', rows:[2], program:'NCB', batch:'153', confirm:true});
+    assert.equal(result.status, 409, JSON.stringify(result.json)); assert.equal(result.json.code, 'email_claim_uncertain');
+    assert.equal(sentMail.length, 0); assert.match(row[h.indexOf('EMAIL STATUS')], /^SENDING/);
+  } finally { respond = normal; }
+});
+
+test('Phase 1 single-student email requires a fresh matching preview and sends only that student', async () => {
+  const m = await withTab();
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS)});
+  const body = {program:'NCB', batch:'153', row:2};
+  const preview = await post(m, {...body, action:'results_email_single_preview'});
+  assert.equal(preview.status, 200, JSON.stringify(preview.json)); assert.equal(preview.json.student.state, 'ready');
+  const old = preview.json.fingerprint;
+  let out = await post(m, {...body, action:'results_email_single_send', fingerprint:'stale', confirm:true});
+  assert.equal(out.status, 409); assert.equal(sentMail.length, 0);
+  out = await post(m, {...body, action:'results_email_single_send', fingerprint:old, confirm:true});
+  assert.equal(out.status, 200, JSON.stringify(out.json)); assert.equal(out.json.sent, 1);
+  assert.equal(sentMail.length, 1); assert.equal(sentMail[0].headers.to, preview.json.student.email);
+  out = await post(m, {...body, action:'results_email_single_send', fingerprint:old, confirm:true});
+  assert.equal(out.status, 409); assert.equal(sentMail.length, 1);
+});
+
+test('Phase 1 batch email with approvals refuses new or changed ready messages', async () => {
+  const m = await withTab();
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS)});
+  const scope = {program:'NCB', batch:'153'};
+  const p = await post(m, {action:'results_email_preview', ...scope});
+  const approved = Object.fromEntries(p.json.students.filter(s => s.state === 'ready').map(s => [s.row, s.previewFingerprint]));
+  assert.ok(Object.keys(approved).length);
+  const h = sheet[TAB][0]; sheet[TAB][1][h.indexOf('GRADE')] = '77%';
+  const out = await post(m, {action:'results_email_send', ...scope, approved, confirm:true});
+  assert.equal(out.status, 409, JSON.stringify(out.json)); assert.equal(out.json.code, 'preview_changed');
+  assert.equal(sentMail.length, 0);
+});
+
+test('QR generation never guesses a page URL and rejects a mismatched Blogger page', async () => {
+  const m = await withTab();
+  const noPage = await post(m, {action:'batch_generate', rows:[2]});
+  assert.equal(noPage.json.processed, 0); assert.equal(uploads.length, 0);
+  assert.match(noPage.json.skipped[0].reason, /verify the Blogger page/);
+  markMockPagesForQr();
+  const h = sheet[TAB][0], row = sheet[TAB][1];
+  blogPages.get(row[h.indexOf('PAGE ID')]).title = 'ANOTHER STUDENT, NCB';
+  const mismatch = await post(m, {action:'batch_generate', rows:[2], force:true});
+  assert.equal(mismatch.json.summary.qrFailed, 1, JSON.stringify(mismatch.json));
+  assert.equal(uploads.length, 0); assert.match(row[h.indexOf('QR STATUS')], /^ERROR/);
 });

@@ -2245,11 +2245,11 @@ async function batchGenerate(body, user) {
   for (const row of inScope) {
     const base = studentBase(row);
     const title = intake.titleNameOf(row);
-    const url = body.requirePage === true ? lib.text(row.liveUrl) : intake.pageUrl(blogUrl, title);
+    const url = lib.text(row.liveUrl);
     if (!row.posterUrl) noPoster.push(base);
     const stop = row.warnings.find(w => ["no_email", "bad_email", "no_name", "no_program"].includes(w.code)) || phase3PrivacyHold(row);
     if (stop) { skipped.push({ ...base, reason: stop.text.toLowerCase() }); continue; }
-    if (body.requirePage === true && (!row.pageId || !url)) {
+    if (!row.pageId || !url) {
       skipped.push({ ...base, reason: "create or verify the Blogger page and its URL before making its QR" });
       continue;
     }
@@ -2295,7 +2295,12 @@ async function batchGenerate(body, user) {
       if (!marked || lib.text(marked.qrStatus) !== "REVIEW - QR save in progress" ||
           lib.normEmail(marked.sourceEmail) !== lib.normEmail(row.sourceEmail) || lib.normProgram(marked.program) !== lib.normProgram(row.program) ||
           !lib.sameBatch(marked.batch, row.batch) || lib.text(marked.qrFileId) !== lib.text(row.qrFileId) ||
-          lib.text(marked.liveUrl) !== lib.text(row.liveUrl)) throw new Error("QR review marker or student identity could not be verified; no QR save was attempted");
+          lib.text(marked.pageId) !== lib.text(row.pageId) || lib.text(marked.liveUrl) !== lib.text(row.liveUrl)) throw new Error("QR review marker or student identity could not be verified; no QR save was attempted");
+      const verifiedPage = await getPage(row.pageId);
+      if (String(verifiedPage.id || "") !== String(row.pageId) || lib.text(verifiedPage.url) !== url ||
+          lib.normName(verifiedPage.title) !== lib.normName(title) || !/^(LIVE|DRAFT)$/i.test(lib.text(verifiedPage.status))) {
+        throw new Error("The authenticated Blogger page does not match the saved student, program and URL; no QR save was attempted");
+      }
       const made = await saveQr(row, url, state);
       cells.qrUrl = made.qrUrl;
       cells.qrFileId = made.qrFileId;
@@ -3356,7 +3361,7 @@ async function mailPlan(body) {
       students.push({ ...base, state: "blocked", reason: reasons.join("; "), subject: mail.subject, body: mail.body });
       continue;
     }
-    const independentAttempt = independentLog.find(r => (mailLogKey(r.email, r.program, r.result) === mailLogKey(row.sourceEmail, row.program, result) || mailLogKey(r.originalEmail, r.program, r.result) === mailLogKey(row.sourceEmail, row.program, result)));
+    const independentAttempt = independentLog.find(r => [r, ...(r.attempts || [])].some(a => mailLogKey(a.email, r.program, r.result) === mailLogKey(row.sourceEmail, row.program, result) || mailLogKey(a.originalEmail, r.program, r.result) === mailLogKey(row.sourceEmail, row.program, result)));
     if (independentAttempt) {
       students.push({ ...base, state:/^SENT(?:_REVIEWED)?$/.test(independentAttempt.status) ? 'sent' : 'blocked', reason:'An independent-batch delivery attempt already exists; review its history before sending.', subject:mail.subject, body:mail.body });
       continue;
@@ -3448,9 +3453,15 @@ async function requireMailScope(body) {
   }
 }
 
+function phaseOneMailFingerprint(from, student) {
+  return crypto.createHash("sha256").update(stableJson({from, student})).digest("hex");
+}
 async function resultsEmailPreview(body) {
   await requireMailScope(body);
-  return mailAnswer(await mailPlan(body));
+  const plan = await mailPlan(body);
+  const answer = mailAnswer(plan);
+  answer.students = answer.students.map(student => ({ ...student, previewFingerprint:phaseOneMailFingerprint(plan.from, student) }));
+  return answer;
 }
 
 function mimeHeader(value) {
@@ -3512,6 +3523,7 @@ function mailFatal(e) {
    same time. Three writes per run also keep the Sheets write quota in view. */
 async function resultsEmailSend(body, user) {
   if (body.confirm !== true) throw lib.fail("confirm_required", "Sending the results is confirmed with confirm: true.", 400);
+  if (body.resend === true) throw lib.fail("bulk_resend_disabled", "Bulk resend is disabled: it could send duplicates. Review individual delivery history instead.", 409);
   await requireMailScope(body);
   if (process.env.VERCEL && !supa.enabled()) throw lib.fail("send_lock_unavailable", "Shared delivery lock unavailable; nothing was sent.", 503);
   let held;
@@ -3525,14 +3537,51 @@ async function resultsEmailSend(body, user) {
   }
   if (!held.ok) throw lib.fail("send_in_progress", "Another result e-mail run is still going on. Wait for it to finish, then try again.", 409);
   try {
-    return await sendResultEmails(body, user);
+    const plan = await mailPlan(body);
+    if (body.approved !== undefined) {
+      if (!body.approved || typeof body.approved !== "object" || Array.isArray(body.approved) ||
+          mailTodo(plan).some(student => body.approved[String(student.row)] !== phaseOneMailFingerprint(plan.from, student))) {
+        throw lib.fail("preview_changed", "A ready student or message changed since preview; preview again before sending.", 409);
+      }
+    }
+    return await sendResultEmails(body, user, plan);
   } finally {
     try { await held.release(); } catch (_) { /* it expires by itself */ }
   }
 }
 
-async function sendResultEmails(body, user) {
-  const plan = await mailPlan(body);
+/* A single Phase 1 result message requires its own current preview. FAILED is
+   selected explicitly by this single-student action; resend is never inferred. */
+async function singlePhaseOneMailPlan(body) {
+  const row = Number(body.row);
+  if (!lib.text(body.program) || !lib.text(body.batch) || !Number.isInteger(row) || row < 2) throw lib.fail("scope_required", "Choose the exact program, batch and student row.", 400);
+  const scope = {program:lib.text(body.program), batch:lib.text(body.batch)};
+  const plan = await mailPlan({ ...scope, rows:[row], sendFailedRows:[row], resend:false });
+  if (plan.students.length !== 1 || plan.students[0].row !== row) throw lib.fail("student_not_found", "Exactly one matching student with a saved result is required.", 409);
+  const student = plan.students[0];
+  const fingerprint = crypto.createHash("sha256").update(stableJson({scope, from:plan.from, student})).digest("hex");
+  return { scope, plan, student, fingerprint };
+}
+async function singlePhaseOneMailPreview(body) {
+  const result = await singlePhaseOneMailPlan(body);
+  return {scope:result.scope, from:result.plan.from, student:result.student, fingerprint:result.fingerprint, dryRun:true};
+}
+async function singlePhaseOneMailSend(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail("confirm_required", "Preview and confirm this student's message first.", 400);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail("send_lock_unavailable", "Shared delivery lock unavailable; nothing sent.", 503);
+  let held;
+  try { held = await lease.acquire("blogger_result_emails", 300000); }
+  catch (_) { throw lib.fail("send_lock_unavailable", "The delivery lock is unavailable; nothing sent.", 503); }
+  if (!held.ok) throw lib.fail("send_in_progress", "Another result email operation is running.", 409);
+  try {
+    const result = await singlePhaseOneMailPlan(body);
+    if (result.student.state !== "ready" || result.fingerprint !== body.fingerprint) throw lib.fail("preview_changed", "The student, message, or delivery state changed; preview again.", 409);
+    return await sendResultEmails({ ...result.scope, rows:[result.student.row], sendFailedRows:[result.student.row], limit:1 }, user, result.plan);
+  } finally { try { await held.release(); } catch (_) {} }
+}
+
+async function sendResultEmails(body, user, checkedPlan) {
+  const plan = checkedPlan || await mailPlan(body);
   const from = plan.from;
   if (!from.email) throw lib.fail("gmail_not_configured", "E-mail is not connected (GOOGLE_SENDER_EMAIL is missing).", 503);
   const todo = mailTodo(plan);
@@ -3549,10 +3598,25 @@ async function sendResultEmails(body, user) {
   /* the rows as they are now: a claim that never got its final word is put back */
   const prior = new Map(plan.tab.rows.map(r => [r.row, lib.text(r.emailStatus)]));
   const claimedAt = nowText();
+  if (!lib.cellRange(intake.INTAKE_TAB, plan.tab.columns, batch[0].row, "emailStatus")) throw lib.fail("email_claim_missing", "Email status column is missing; no email was sent.", 409);
   await writeCells({
     raw: batch.map(s => intakeCells(plan.tab.columns, s.row, { emailStatus: "SENDING " + claimedAt })).flat(),
     typed: []
   }, intake.INTAKE_TAB);
+  // A write response alone does not prove that the claim still belongs to the
+  // same student. Re-read every claim and its message inputs before Gmail.
+  const claimed = await readIntakeTab();
+  const inputKeys = ["sourceEmail", "program", "batch", "fullName", "firstName", "middleName", "lastName", "result", "grade", "examDate", "certNumber"];
+  const safe = batch.every(s => {
+    const before = plan.tab.rows.find(row => row.row === s.row);
+    const now = claimed.rows.filter(row => row.row === s.row);
+    return before && now.length === 1 && lib.text(now[0].emailStatus) === "SENDING " + claimedAt &&
+      inputKeys.every(key => lib.text(now[0][key]) === lib.text(before[key]));
+  });
+  if (!safe) {
+    await finishRunHistory(historyId, { sent:0, attempted:0, state:"claim verification failed; review statuses before retry", uncertain:true });
+    throw lib.fail("email_claim_uncertain", "The in-progress marker or student details could not be verified. No emails were sent; review every claimed row before retrying.", 409);
+  }
 
   const results = [];
   const finals = new Map();
@@ -6474,9 +6538,11 @@ async function existingEmailPreview(body) {
       if (rendered.missing.length) reasons.push("missing: " + rendered.missing.join(", "));
     }
     const deliveryId = existingMailId(batch.id, s.email);
-    const delivery = ledger.find(item => item.id === deliveryId) || ledger.find(item => addresses.some(address => mailLogKey(item.email, item.program, item.result) === mailLogKey(address, s.program, s.result) || mailLogKey(item.originalEmail, item.program, item.result) === mailLogKey(address, s.program, s.result)));
+    const matchingDelivery = item => [item, ...(item.attempts || [])].some(attempt => addresses.some(address => mailLogKey(attempt.email, item.program, item.result) === mailLogKey(address, s.program, s.result) || mailLogKey(attempt.originalEmail, item.program, item.result) === mailLogKey(address, s.program, s.result)));
+    const otherDelivery = ledger.find(item => item.id !== deliveryId && matchingDelivery(item));
+    const delivery = ledger.find(item => item.id === deliveryId) || otherDelivery;
     const legacyAttempt = logRows.some(item => addresses.some(address => mailLogKey(item.email, item.program, item.result) === mailLogKey(address, s.program, s.result)) && /^ERROR/i.test(item.status)) || legacyTab.rows.some(item => addresses.some(address => mailLogKey(item.sourceEmail, item.program, item.result) === mailLogKey(address, s.program, s.result)) && /^(SENDING|ERROR|SENT)/i.test(item.emailStatus));
-    const state = delivery ? (delivery.status === 'SENT_REVIEWED' ? 'sent_staff_attested' : delivery.status === 'SENT' ? 'sent' : 'uncertain') : logged ? 'sent_in_legacy_log' : legacyAttempt ? 'legacy_attempt_review' : reasons.length ? 'blocked' : 'ready';
+    const state = delivery ? (delivery.status === 'SENT_REVIEWED' ? 'sent_staff_attested' : delivery.status === 'SENT' ? 'sent' : delivery.status === 'NONDELIVERY_REVIEWED' && delivery.id === deliveryId && !logged && !legacyAttempt && !otherDelivery ? (reasons.length ? 'retry_blocked' : 'retry_ready') : 'uncertain') : logged ? 'sent_in_legacy_log' : legacyAttempt ? 'legacy_attempt_review' : reasons.length ? 'blocked' : 'ready';
     const message = { line:s.line, fullName:s.fullName, originalEmail:s.email, email:recipient, result:s.result, grade:s.grade, state, reasons, subject:rendered.subject, body:rendered.body };
     return { ...message, fingerprint:crypto.createHash('sha256').update(stableJson({scope:batch.scope, from, message})).digest('hex'), delivery:delivery || null, correctionHistory:correction ? correction.history : [] };
   });
@@ -6511,6 +6577,33 @@ async function existingEmailAttestSent(body, user) {
   } finally { try { await held.release(); } catch (_) {} }
 }
 
+/* Retry is never inferred from a missing Sent message. The administrator must
+   attest to positive, recipient-specific non-delivery evidence (e.g. a hard
+   bounce) and accept duplicate risk. This is not verification by Gmail. */
+async function existingEmailAttestNonDelivery(body, user) {
+  const evidence = lib.text(body.evidence);
+  if (body.confirm !== true || body.checkedBounce !== true || body.acceptDuplicateRisk !== true || !lib.text(body.fingerprint) || evidence.length < 30) throw lib.fail("confirmation_required", "Confirm positive non-delivery evidence for this exact attempt, describe it, and acknowledge duplicate risk.", 400);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail("storage_unavailable", "Shared storage unavailable; nothing changed.", 503);
+  let held;
+  try { held = await lease.acquire("blogger_result_emails", 300000); }
+  catch (_) { throw lib.fail("send_lock_unavailable", "The email lock is unavailable.", 503); }
+  if (!held.ok) throw lib.fail("send_in_progress", "Another email operation is in progress.", 409);
+  try {
+    const preview = await existingEmailPreview(body);
+    const matches = preview.students.filter(s => lib.normEmail(s.originalEmail) === lib.normEmail(body.originalEmail));
+    const student = matches.length === 1 ? matches[0] : null;
+    const id = existingMailId(existingBatchId(body.program, body.batch), body.originalEmail);
+    if (!student || student.fingerprint !== body.fingerprint || student.state !== "uncertain" || !student.delivery || student.delivery.id !== id) throw lib.fail("review_changed", "The student's delivery state changed; preview again.", 409);
+    const prior = await store.get("blogger_existing_mail", id);
+    if (!prior || !["SENDING", "UNCERTAIN"].includes(prior.status) || stableJson(prior) !== stableJson(student.delivery)) throw lib.fail("review_changed", "Delivery history changed; preview again.", 409);
+    const reviewed = { ...prior, status:"NONDELIVERY_REVIEWED", review:{at:new Date().toISOString(), by:lib.text(user && (user.email || user.name)), evidence:evidence.slice(0, 500), verification:"staff attestation of positive non-delivery evidence; not independently verified", duplicateRiskAcknowledged:true} };
+    await store.update("blogger_existing_mail", id, reviewed);
+    const checked = await store.get("blogger_existing_mail", id);
+    if (!checked || stableJson(checked) !== stableJson(reviewed)) throw lib.fail("review_uncertain", "Review could not be verified; refresh history.", 503);
+    return { delivery:checked, attested:true, note:"Staff attestation only; Control Center did not verify Gmail. No retry or email was sent." };
+  } finally { try { await held.release(); } catch (_) {} }
+}
+
 /* Changing a recipient never changes the student's saved result identity.
    After any delivery attempt, correction stays blocked pending reconciliation. */
 async function existingEmailCorrect(body, user) {
@@ -6526,14 +6619,14 @@ async function existingEmailCorrect(body, user) {
     const preview = await existingEmailPreview(body);
     const selected = preview.students.filter(s => lib.normEmail(s.originalEmail) === lib.normEmail(body.originalEmail));
     const student = selected.length === 1 ? selected[0] : null;
-    if (!student || student.fingerprint !== body.fingerprint || !["ready", "blocked"].includes(student.state)) throw lib.fail("review_required", "The student changed or a prior delivery needs review; preview again.", 409);
+    if (!student || student.fingerprint !== body.fingerprint || !["ready", "blocked", "retry_ready", "retry_blocked"].includes(student.state)) throw lib.fail("review_required", "The student changed or a prior delivery needs review; preview again.", 409);
     if (target === lib.normEmail(student.email)) throw lib.fail("same_address", "The corrected email is unchanged.", 400);
     if (preview.students.some(s => s !== student && (lib.normEmail(s.email) === target || lib.normEmail(s.originalEmail) === target))) throw lib.fail("address_conflict", "The corrected email belongs to another student in this batch.", 409);
     const [logs, ledger, tab, registration] = await Promise.all([readMailLog(), store.list("blogger_existing_mail"), readIntakeTab(), loadRegistration(registrationSheetId(body), { strict:true })]);
     const registered = registration.byEmail.get(target);
     if (registration.duplicates.includes(target) || (registered && intake.nameDiscrepancy(registered, {fullName:student.fullName}).length)) throw lib.fail("address_identity_conflict", "The corrected address matches another or ambiguous registration identity.", 409);
     if (logs.some(r => mailLogKey(r.email, r.program, r.result) === mailLogKey(target, body.program, student.result)) ||
-        ledger.some(r => mailLogKey(r.email, r.program, r.result) === mailLogKey(target, body.program, student.result) || mailLogKey(r.originalEmail, r.program, r.result) === mailLogKey(target, body.program, student.result)) ||
+        ledger.some(r => [r, ...(r.attempts || [])].some(a => mailLogKey(a.email, r.program, r.result) === mailLogKey(target, body.program, student.result) || mailLogKey(a.originalEmail, r.program, r.result) === mailLogKey(target, body.program, student.result))) ||
         tab.rows.some(r => mailLogKey(r.sourceEmail, r.program, r.result) === mailLogKey(target, body.program, student.result) && lib.text(r.emailStatus))) {
       throw lib.fail("address_attempt_exists", "A delivery attempt for this address and result already exists; review it first.", 409);
     }
@@ -6559,11 +6652,14 @@ async function existingEmailSend(body, user) {
     const preview = await existingEmailPreview(body);
     const matches = preview.students.filter(s => lib.normEmail(s.email) === lib.normEmail(body.email));
     const student = matches.length === 1 ? matches[0] : null;
-    if (!student || student.state !== 'ready' || student.fingerprint !== body.fingerprint) throw lib.fail('preview_changed', 'Student, message or delivery status changed; review and preview again.', 409);
+    if (!student || !['ready','retry_ready'].includes(student.state) || student.fingerprint !== body.fingerprint || (student.state === 'retry_ready' && body.confirmRetry !== true)) throw lib.fail('preview_changed', 'Student, message or delivery status changed; review and preview again.', 409);
     const id = existingMailId(existingBatchId(body.program, body.batch), student.originalEmail);
-    if (await store.get('blogger_existing_mail', id)) throw lib.fail('delivery_exists', 'An attempt already exists; review it before any retry.', 409);
-    const record = { id, batchId:existingBatchId(body.program, body.batch), program:preview.scope.program, batch:preview.scope.batch, originalEmail:student.originalEmail, email:student.email, fullName:student.fullName, result:student.result, status:'SENDING', startedAt:new Date().toISOString(), actor:lib.text(user && (user.email || user.name)), fingerprint:student.fingerprint };
-    await store.create('blogger_existing_mail', record);
+    const prior = await store.get('blogger_existing_mail', id);
+    if (prior && (student.state !== 'retry_ready' || prior.status !== 'NONDELIVERY_REVIEWED' || !student.delivery || stableJson(prior) !== stableJson(student.delivery))) throw lib.fail('delivery_exists', 'An attempt already exists; review it before any retry.', 409);
+    if (!prior && student.state === 'retry_ready') throw lib.fail('review_changed', 'The prior attempt is missing; do not retry.', 409);
+    const oldAttempts = prior ? [...(prior.attempts || []), Object.fromEntries(Object.entries(prior).filter(([key]) => key !== 'attempts'))] : [];
+    const record = { ...(prior || {}), id, batchId:existingBatchId(body.program, body.batch), program:preview.scope.program, batch:preview.scope.batch, originalEmail:student.originalEmail, email:student.email, fullName:student.fullName, result:student.result, status:'SENDING', startedAt:new Date().toISOString(), finishedAt:'', error:'', review:null, actor:lib.text(user && (user.email || user.name)), fingerprint:student.fingerprint, attempts:oldAttempts };
+    if (prior) await store.update('blogger_existing_mail', id, record); else await store.create('blogger_existing_mail', record);
     const claim = await store.get('blogger_existing_mail', id);
     if (!claim || stableJson(claim) !== stableJson(record)) throw lib.fail('delivery_claim_uncertain', 'Delivery claim could not be verified; nothing sent. Check history.', 503);
     let status = 'SENT', error = '';
@@ -6972,6 +7068,7 @@ const ACTIONS = {
   existing_email_send: existingEmailSend,
   existing_email_correct: existingEmailCorrect,
   existing_email_attest_sent: existingEmailAttestSent,
+  existing_email_attest_nondelivery: existingEmailAttestNonDelivery,
   existing_results_save: existingResultsSave,
   existing_results_add_ready: existingResultsAddReady,
   existing_phase3_review: existingPhase3Review,
@@ -6980,6 +7077,8 @@ const ACTIONS = {
   results_clear: resultsClear,
   results_email_preview: resultsEmailPreview,
   results_email_send: resultsEmailSend,
+  results_email_single_preview: singlePhaseOneMailPreview,
+  results_email_single_send: singlePhaseOneMailSend,
   page_link_preview: pageLinkPreview,
   page_link_confirm: pageLinkConfirm,
   interrupted_page_inspect: interruptedPageInspect,

@@ -132,6 +132,7 @@ var ACTIBlogger = (function (global) {
     posterFolderMissing: false,  // the scan was pressed with no folder link
     mail: null,             // the last results_email_preview answer
     mailSend: null,         // the last results_email_send answer
+    mailSingle: null,       // individual result email preview
     mailResend: false,
     /* The failures ticked ONE BY ONE: row -> true. There is no "send all the
        failures" switch, on purpose: a failure is a decision about one student,
@@ -1824,7 +1825,7 @@ var ACTIBlogger = (function (global) {
           return "<tr><td><div class=\"bl-main\">" + esc(s.fullName || "—") + '</div><div class="bl-sub">' + esc(s.email) + "</div></td>" +
             "<td>" + esc(s.result) + "</td><td>" + mailState(s) + (s.reason ? '<div class="bl-sub">' + esc(s.reason) + "</div>" : "") + "</td>" +
             "<td>" + esc(s.subject || "—") + (s.templateSource ? '<div class="bl-sub">Source: ' + esc(s.templateSource) + "</div>" : "") + "</td>" +
-            '<td><details class="bl-mail-body"><summary>read</summary><pre class="bl-email">' + esc(s.body || "") + "</pre></details></td></tr>";
+            '<td><details class="bl-mail-body"><summary>read</summary><pre class="bl-email">' + esc(s.body || "") + '</pre></details>' + ((s.state === 'ready' || s.state === 'held') ? '<button class="btn-sm" data-act="mail-single-preview" data-row="' + esc(s.row) + '"' + disabled() + '>Preview only this student</button>' : '') + '</td></tr>';
         }).join("") + "</tbody></table></div>" : "");
   }
 
@@ -1868,6 +1869,15 @@ var ACTIBlogger = (function (global) {
       }).join("") + "</select>";
   }
 
+  function mailSingleView() {
+    var p = state.mailSingle, s = p && p.student;
+    if (!s) return '';
+    return '<div class="card bl-confirm"><div class="card-header"><h3>Single-student email preview</h3></div><div class="card-body">' +
+      '<p>' + esc(p.scope.program) + ' · Batch ' + esc(p.scope.batch) + ' · ' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</p>' +
+      '<p>' + esc(s.reason || '') + '</p><strong>' + esc(s.subject) + '</strong><pre class="bl-email">' + esc(s.body) + '</pre>' +
+      (s.state === 'ready' ? '<button class="btn-sm teal" data-act="mail-single-send"' + disabled() + '>Confirm and send only this student</button>' : '') + '</div></div>';
+  }
+
   function mailCard() {
     return '<div class="card"><div class="card-header"><h3>Step 2 · Result e-mails</h3>' +
       '<div class="card-actions">' +
@@ -1879,7 +1889,7 @@ var ACTIBlogger = (function (global) {
       '<p class="hint">Choose the <strong>program</strong> and the <strong>batch</strong> below: they decide who is sent to, ' +
       "and which bank account the e-mail carries.</p>" +
       mailScopeView() +
-      '<label class="bl-check"><input type="checkbox" data-change="mail-resend"' + (state.mailResend ? " checked" : "") + "> send again to the students who already received it</label>" +
+      '<p class="hint">Bulk resend is disabled to prevent duplicate messages. Review each prior attempt before any retry.</p>' +
       '<p class="hint">A <strong>FAILED</strong> result never goes on a press of “Send the e-mails”: it is held back until its own tick is set below.</p>' +
       helpMore("Who is sent to, and how a send is remembered", [
         "Every student with a result in that program and batch gets the e-mail of their program (Email Templates tab).",
@@ -1888,7 +1898,7 @@ var ACTIBlogger = (function (global) {
         "Every attempt is written to the EMAIL LOG tab of the workbook, which remembers a send even after the results are cleared.",
         "The failures of a batch are the students whose result is really FAILED (the FAILED tab), not the students who are simply not in the file."
       ]) +
-      mailConfirmView() +
+      mailConfirmView() + mailSingleView() +
       failPickView(state.mail) +
       mailView(state.mail) + mailSendView(state.mailSend) + "</div></div>";
   }
@@ -2701,7 +2711,7 @@ var ACTIBlogger = (function (global) {
       (state.existingSaved ? '<p>Saved independently: ' + esc((state.existingSaved.students || []).length) + ' student(s); ' + esc((state.existingSaved.held || []).length) + ' held. Fix source or registration, then preview again to add newly ready students. Saved results cannot be overwritten.</p><button class="btn-sm" data-act="existing-email-preview"' + disabled() + '>Preview result emails</button> <button class="btn-sm" data-act="existing-phase3-review"' + disabled() + '>Check Phase 3 compatibility</button>' : '') +
       (state.existingSaved && (state.existingSaved.held || []).length ? '<details><summary>Held students · review and fix source/registration (' + esc(state.existingSaved.held.length) + ')</summary>' + state.existingSaved.held.map(function (s) { return '<p>' + esc(s.fullName || 'Unnamed') + ' · ' + esc(s.email) + ' · ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') + '</details>' : '') +
       (state.existingPhase3Review ? '<h4>Phase 3 compatibility · read-only</h4><p class="hint">This checks roster alignment only. It does not verify pages or posters, and cannot yet update independent students without a Phase 1 row.</p>' + (state.existingPhase3Review.students || []).map(function (s) { return '<p>' + esc(s.fullName) + ' · ' + esc(s.state) + ' ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') : '') +
-      (state.existingMail ? '<h4>Email review · individual send</h4><p class="hint">Confirm each student separately. Prior or uncertain attempts are held to avoid duplicates. Address correction is allowed only before any delivery attempt; verify ownership independently.</p><div style="max-height:400px;overflow:auto">' + (state.existingMail.students || []).map(function (s) { return '<details><summary>' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</summary><p>' + esc((s.reasons || []).join('; ')) + '</p>' + ((s.correctionHistory || []).length ? '<p>Address history: ' + (s.correctionHistory || []).map(function (h) { return esc(h.from) + ' → ' + esc(h.to) + ' (' + esc(h.at) + ' · ' + esc(h.by) + ' · ' + esc(h.reason) + ')'; }).join('<br>') + '</p>' : '') + (s.delivery ? '<p>Attempt: ' + esc(s.delivery.status) + ' · ' + esc(s.delivery.startedAt || '') + ' · ' + esc(s.delivery.error || '') + (s.delivery.review ? '<br>Staff-attested review: ' + esc(s.delivery.review.evidence) + ' · ' + esc(s.delivery.review.by) : '') + '</p>' : '') + (s.state === 'uncertain' && s.delivery && s.delivery.id ? '<label class="bl-field"><span>Evidence found in sender mailbox (20+ characters)</span><input class="bl-input" data-input="existing-review-evidence" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-review-sent" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Record reviewed as sent</button><p class="hint">Staff attestation only; Control Center does not verify Gmail. Absence from Sent does not prove non-delivery and cannot unlock a retry.</p>' : '') + '<strong>' + esc(s.subject) + '</strong><pre style="white-space:pre-wrap">' + esc(s.body) + '</pre>' + (['ready','blocked'].indexOf(s.state) >= 0 ? '<label class="bl-field"><span>Corrected address</span><input class="bl-input" data-input="existing-correct-address" data-email="' + esc(s.originalEmail) + '"></label><label class="bl-field"><span>Reason / identity check</span><input class="bl-input" data-input="existing-correct-reason" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-email-correct" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Confirm corrected address</button>' : '') + (s.state === 'ready' ? '<button class="btn-sm" data-act="existing-email-send" data-email="' + esc(s.email) + '"' + disabled() + '>Confirm and send this email</button>' : '') + '</details>'; }).join('') + '</div>' : '') +
+      (state.existingMail ? '<h4>Email review · individual send</h4><p class="hint">Confirm each student separately. Uncertain attempts stay held unless staff attest to positive non-delivery evidence. Corrections require an identity check; retries can still duplicate an email if the evidence is wrong.</p><div style="max-height:400px;overflow:auto">' + (state.existingMail.students || []).map(function (s) { return '<details><summary>' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</summary><p>' + esc((s.reasons || []).join('; ')) + '</p>' + ((s.correctionHistory || []).length ? '<p>Address history: ' + (s.correctionHistory || []).map(function (h) { return esc(h.from) + ' → ' + esc(h.to) + ' (' + esc(h.at) + ' · ' + esc(h.by) + ' · ' + esc(h.reason) + ')'; }).join('<br>') + '</p>' : '') + (s.delivery ? '<p>Attempt: ' + esc(s.delivery.status) + ' · ' + esc(s.delivery.startedAt || '') + ' · ' + esc(s.delivery.error || '') + (s.delivery.review ? '<br>Staff-attested review: ' + esc(s.delivery.review.evidence) + ' · ' + esc(s.delivery.review.by) : '') + ((s.delivery.attempts || []).length ? '<br>Earlier attempts: ' + s.delivery.attempts.map(function (a) { return esc(a.status) + ' · ' + esc(a.email) + ' · ' + esc(a.startedAt) + (a.review ? ' · ' + esc(a.review.evidence) : ''); }).join('<br>') : '') + '</p>' : '') + (s.state === 'uncertain' && s.delivery && s.delivery.id ? '<label class="bl-field"><span>Evidence found in sender mailbox (20+ characters)</span><input class="bl-input" data-input="existing-review-evidence" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-review-sent" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Record reviewed as sent</button> <button class="btn-sm" data-act="existing-review-nondelivery" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Record positive non-delivery evidence</button><p class="hint">Staff attestation only; Control Center does not verify Gmail. Absence from Sent alone is not proof. Retry can duplicate a message if the evidence is wrong.</p>' : '') + '<strong>' + esc(s.subject) + '</strong><pre style="white-space:pre-wrap">' + esc(s.body) + '</pre>' + (['ready','blocked','retry_ready','retry_blocked'].indexOf(s.state) >= 0 ? '<label class="bl-field"><span>Corrected address</span><input class="bl-input" data-input="existing-correct-address" data-email="' + esc(s.originalEmail) + '"></label><label class="bl-field"><span>Reason / identity check</span><input class="bl-input" data-input="existing-correct-reason" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-email-correct" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Confirm corrected address</button>' : '') + (['ready','retry_ready'].indexOf(s.state) >= 0 ? '<button class="btn-sm" data-act="existing-email-send" data-email="' + esc(s.email) + '"' + disabled() + '>Confirm and send this email</button>' : '') + '</details>'; }).join('') + '</div>' : '') +
       (p ? '<p>' + esc(p.ready) + ' ready · ' + esc(p.held) + ' held. Nothing saved.</p><div style="max-height:400px;overflow:auto"><table><thead><tr><th>Student</th><th>Email</th><th>Result</th><th>Grade</th><th>Status / reasons</th></tr></thead><tbody>' +
         (p.students || []).map(function (s) { return '<tr><td>' + esc(s.fullName) + '</td><td>' + esc(s.email) + '</td><td>' + esc(s.result) + '</td><td>' + esc(s.grade) + '</td><td>' + esc(s.status) + ' ' + esc((s.reasons || []).join('; ')) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') +
       '</div></div>';
@@ -3362,6 +3372,15 @@ var ACTIBlogger = (function (global) {
       if (!ask('Did you personally check the sender mailbox and find evidence that the result email to ' + s.email + ' was sent? This records your attestation, not automated Gmail verification. No email will be sent.')) return null;
       return call({action:'existing_email_attest_sent', program:state.existingProgram, batch:state.existingBatch, originalEmail:original, fingerprint:s.fingerprint, evidence:evidence, checkedSender:true, confirm:true}, {quiet:true}).then(function (r) { if (r && r.attested) { state.existingMail = null; state.existingCorrections = {}; state.notice = {text:'Staff attestation saved. Refresh email review for history.', error:false}; } paint(); return r; });
     },
+    "existing-review-nondelivery": function (el) {
+      var original = String(el.dataset.email || '');
+      var s = state.existingMail && (state.existingMail.students || []).find(function (item) { return item.originalEmail === original; });
+      var evidence = (state.existingCorrections[original] || {}).evidence || '';
+      if (!s || evidence.trim().length < 30) { state.notice = {text:'Describe positive evidence such as a hard bounce for this exact recipient and attempt (30 characters minimum).', error:true}; paint(); return null; }
+      if (!ask('Did you personally find positive evidence that the message to ' + s.email + ' was NOT delivered, such as its specific hard bounce? A missing Sent item alone is not proof.')) return null;
+      if (!ask('This is your attestation, NOT an automated Gmail check. If the evidence is wrong, a later retry may duplicate the email. Accept this risk and record the evidence? No email will be sent now.')) return null;
+      return call({action:'existing_email_attest_nondelivery', program:state.existingProgram, batch:state.existingBatch, originalEmail:original, fingerprint:s.fingerprint, evidence:evidence, checkedBounce:true, acceptDuplicateRisk:true, confirm:true}, {quiet:true}).then(function (r) { if (r && r.attested) { state.existingMail = null; state.existingCorrections = {}; state.notice = {text:'Non-delivery attestation saved. Preview again; no email was sent.', error:false}; } paint(); return r; });
+    },
     "existing-email-correct": function (el) {
       var original = String(el.dataset.email || '');
       var s = state.existingMail && (state.existingMail.students || []).find(function (item) { return item.originalEmail === original; });
@@ -3373,9 +3392,10 @@ var ACTIBlogger = (function (global) {
     "existing-email-send": function (el) {
       var address = String(el.dataset.email || '');
       var s = state.existingMail && (state.existingMail.students || []).find(function (item) { return item.email === address; });
-      if (!s || s.state !== 'ready') return null;
+      if (!s || ['ready','retry_ready'].indexOf(s.state) < 0) return null;
+      if (s.state === 'retry_ready' && !ask('This is a RETRY after a staff-attested non-delivery. Control Center did not verify the evidence; a duplicate is possible. Continue?')) return null;
       if (!ask('Send the previewed ' + s.result + ' email to ' + s.fullName + ' at ' + s.email + '? Confirm the student, result and message first.')) return null;
-      return call({action:'existing_email_send', program:state.existingProgram, batch:state.existingBatch, email:s.email, fingerprint:s.fingerprint, confirm:true}, {quiet:true}).then(function (r) {
+      return call({action:'existing_email_send', program:state.existingProgram, batch:state.existingBatch, email:s.email, fingerprint:s.fingerprint, confirm:true, confirmRetry:s.state === 'retry_ready'}, {quiet:true}).then(function (r) {
         state.existingMail = null;
         if (r) state.notice = {text:r.sent ? 'Email sent and delivery recorded.' : 'Delivery uncertain. Do not retry; review sender and history.', error:!r.sent};
         paint(); return r;
@@ -4101,6 +4121,19 @@ var ACTIBlogger = (function (global) {
         return r;
       });
     },
+    "mail-single-preview": function (el) {
+      if (!state.mailProgram || !state.mailBatch) { state.notice = {text:'Choose the exact program and batch.', error:true}; paint(); return null; }
+      var row = Number(el.getAttribute('data-row'));
+      state.mailSingle = null;
+      return call({action:'results_email_single_preview', program:state.mailProgram, batch:state.mailBatch, row:row}, {into:'mailSingle', quiet:true}).then(function (r) { paint(); return r; });
+    },
+    "mail-single-send": function () {
+      var p = state.mailSingle, s = p && p.student;
+      if (!s || s.state !== 'ready') return null;
+      if (!ask('Send the previewed ' + s.result + ' email ONLY to ' + s.fullName + ' at ' + s.email + ' for ' + p.scope.program + ' · Batch ' + p.scope.batch + '?')) return null;
+      state.mailSingle = null;
+      return call({action:'results_email_single_send', program:p.scope.program, batch:p.scope.batch, row:s.row, fingerprint:p.fingerprint, confirm:true}, {into:'mailSend', quiet:true}).then(function (r) { state.mail = null; if (r) state.notice = {text:(r.sent || 0) + ' email(s) sent; review delivery history.', error:!!r.failed}; paint(); return r; });
+    },
     "mail-send": function () {
       if (!state.mailProgram && !state.mailBatch) {
         state.notice = { text: "Choose the program and the batch these e-mails are for first.", error: true };
@@ -4136,10 +4169,14 @@ var ACTIBlogger = (function (global) {
     "mail-yes-bank": function () {
       if (state.mailStep !== 2) return null;
       var ready = state.mail ? state.mail.ready : 0;
+      var approved = {};
+      ((state.mail && state.mail.students) || []).forEach(function (student) {
+        if (student.state === 'ready' && student.previewFingerprint) approved[String(student.row)] = student.previewFingerprint;
+      });
       state.mailStep = 3;
       state.mailConfirmed = (state.mailProgram || "") + "|" + (state.mailBatch || "");
       paint();
-      return runLoop("results_email_send", { program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, sendFailedRows: failPickedRows(), confirm: true }, "mailSend", false, function (r) {
+      return runLoop("results_email_send", { program: state.mailProgram, batch: state.mailBatch, approved:approved, sendFailedRows: failPickedRows(), confirm: true }, "mailSend", false, function (r) {
         return {
           text: r.sent + " e-mail(s) sent" + (r.failed ? ", " + r.failed + " failed" : "") + (r.blocked ? ", " + r.blocked + " could not be sent" : "") + ".",
           error: r.failed > 0
@@ -4707,13 +4744,13 @@ var ACTIBlogger = (function (global) {
        different bank: the preview is dropped, and so are the answers. */
     "mail-program": function (el) {
       state.mailProgram = String(el.value || "");
-      state.mail = null;
+      state.mail = null; state.mailSingle = null;
       state.mailStep = 0;
       state.mailConfirmed = "";
     },
     "mail-batch": function (el) {
       state.mailBatch = String(el.value || "");
-      state.mail = null;
+      state.mail = null; state.mailSingle = null;
       state.mailStep = 0;
       state.mailConfirmed = "";
     },
