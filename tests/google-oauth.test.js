@@ -11,13 +11,14 @@ const http = require("node:http");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
-const FILES = ["api/_google.js", "api/_mailer.js", "api/google.js"].map(p => path.join(ROOT, p));
+const FILES = ["api/_google.js", "api/_mailer.js", "api/google.js", "api/auth.js"].map(p => path.join(ROOT, p));
 const ENV_KEYS = [
   "GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SERVICE_ACCOUNT_EMAIL", "GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY",
   "GOOGLE_SENDER_EMAIL", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET",
   "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_OAUTH_REDIRECT_URI", "CRON_SECRET", "CONCERNS_CRON_SECRET",
   "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "CONCERNS_FROM_NAME", "CONCERNS_REPLY_TO",
-  "BLOGGER_OAUTH_CLIENT_ID", "BLOGGER_OAUTH_CLIENT_SECRET", "BLOGGER_OAUTH_REFRESH_TOKEN"
+  "BLOGGER_OAUTH_CLIENT_ID", "BLOGGER_OAUTH_CLIENT_SECRET", "BLOGGER_OAUTH_REFRESH_TOKEN",
+  "VERCEL", "VERCEL_ENV"
 ];
 
 const SENDER = "management@actinst.com";
@@ -56,6 +57,7 @@ function googleDefault(req, entry) {
   }
   if (req.url === "/gmail/v1/users/me/messages/send") return { body: { id: "msg-1", threadId: "th-1" } };
   if (req.url === "/gmail/v1/users/me/profile") return { body: { emailAddress: SENDER } };
+  if (req.url === "/oauth2/v2/userinfo") return { body: { email: "actinst.admin@gmail.com", verified_email: true, name: "ACTI Admin" } };
   if (String(req.url).startsWith("/drive/v3/about")) return { body: { user: { emailAddress: SENDER, displayName: "ACTI Management" } } };
   return { status: 404, body: { error: { message: "not found" } } };
 }
@@ -95,7 +97,8 @@ function load(env) {
   return {
     google: require(path.join(ROOT, "api/_google.js")),
     mailer: require(path.join(ROOT, "api/_mailer.js")),
-    route: require(path.join(ROOT, "api/google.js"))
+    route: require(path.join(ROOT, "api/google.js")),
+    auth: require(path.join(ROOT, "api/auth.js"))
   };
 }
 
@@ -123,6 +126,7 @@ async function get(route, url, headers = {}) {
 
 const count = (text, needle) => String(text).split(needle).length - 1;
 const tokenCalls = () => calls.filter(c => c.url === "/token");
+const oauthCookie = nonce => `cc_oauth_state=${encodeURIComponent(nonce)}`;
 const sendCalls = () => calls.filter(c => c.url === "/gmail/v1/users/me/messages/send");
 
 async function captureLogs(fn) {
@@ -143,6 +147,266 @@ function signedState(secret, payload) {
 }
 
 const GOOGLE_ENV = { ...OAUTH, GOOGLE_SENDER_EMAIL: SENDER };
+
+/* ---------- verified admin and staff sign-in ---------- */
+
+test("the server's bootstrap roster is the same active roster shown in the app", async () => {
+  const roster = require(path.join(ROOT, "js/staffRoster.js"));
+  const store = require(path.join(ROOT, "api/_store.js"));
+  const employees = await store.list("employees");
+  assert.ok(roster.length > 0);
+  for (const person of roster) {
+    const employee = employees.find(item => item.id === person.id && item.email === person.email);
+    assert.ok(employee, `server roster includes ${person.email}`);
+    assert.ok(["regular", "probationary", "active"].includes(String(employee.status).toLowerCase()));
+  }
+});
+
+test("Google sign-in start uses the registered callback, signed state, and a same-site return path", async () => {
+  const { auth } = load({
+    ...GOOGLE_ENV, CRON_SECRET: "signin-secret",
+    GOOGLE_OAUTH_REDIRECT_URI: "https://controlcenter.acti.ph/api/google/callback"
+  });
+  const res = await get(auth, "/api/auth/google/start?next=%2Fdashboard.html%23%2Fblogger");
+  assert.equal(res.statusCode, 302);
+  const authUrl = new URL(res.headers.location);
+  assert.equal(authUrl.origin, "https://accounts.google.com");
+  assert.equal(authUrl.searchParams.get("client_id"), OAUTH.GOOGLE_OAUTH_CLIENT_ID);
+  assert.equal(authUrl.searchParams.get("redirect_uri"), "https://controlcenter.acti.ph/api/google/callback");
+  assert.equal(authUrl.searchParams.get("scope"), "openid email profile");
+  assert.equal(authUrl.searchParams.get("prompt"), "select_account");
+  const token = authUrl.searchParams.get("state").split(".")[0];
+  const payload = JSON.parse(Buffer.from(token, "base64url").toString("utf8"));
+  assert.equal(payload.purpose, "login");
+  assert.equal(payload.r, "https://controlcenter.acti.ph/api/google/callback");
+  assert.equal(payload.next, "/dashboard.html#/blogger");
+  assert.match(res.headers["set-cookie"], /cc_oauth_state=/);
+  assert.match(res.headers["set-cookie"], /Path=\/api\/google\/callback/);
+  assert.match(res.headers["set-cookie"], /HttpOnly; SameSite=Lax; Secure/);
+});
+
+test("Google callback creates a session only for an existing, verified super-admin; email-only login is rejected", async () => {
+  const { auth, route } = load({
+    ...GOOGLE_ENV, CRON_SECRET: "signin-secret", VERCEL: "1", VERCEL_ENV: "production",
+    GOOGLE_OAUTH_REDIRECT_URI: "https://controlcenter.acti.ph/api/google/callback"
+  });
+  const store = require(path.join(ROOT, "api/_store.js"));
+  const saved = { find: store.find, create: store.create, get: store.get, remove: store.remove };
+  const rows = {
+    users: [{ id: "u0", email: "actinst.admin@gmail.com", name: "ACTI Admin", role: "admin", status: "active" }],
+    admins: [{ id: "a0", email: "actinst.admin@gmail.com", name: "ACTI Admin", role: "admin", status: "active" }],
+    sessions: [], audit: []
+  };
+  store.find = async (name, predicate) => (rows[name] || []).find(predicate) || null;
+  store.create = async (name, item) => { (rows[name] || (rows[name] = [])).push(item); return item; };
+  store.get = async (name, id) => (rows[name] || []).find(item => String(item.id) === String(id)) || null;
+  store.remove = async (name, id) => {
+    const list = rows[name] || [];
+    const i = list.findIndex(item => String(item.id) === String(id));
+    return i < 0 ? null : list.splice(i, 1)[0];
+  };
+  try {
+    const state = signedState("signin-secret", {
+      n: "a".repeat(64), t: Date.now(),
+      r: "https://controlcenter.acti.ph/api/google/callback",
+      purpose: "login", next: "/dashboard.html#/blogger"
+    });
+    const res = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}`, { cookie: oauthCookie("a".repeat(64)) });
+    assert.equal(res.statusCode, 302);
+    assert.equal(res.headers.location, "/dashboard.html#/blogger");
+    const setCookies = [].concat(res.headers["set-cookie"] || []);
+    assert.ok(setCookies.some(cookie => /cc_sid=.*HttpOnly.*Secure/.test(cookie)));
+    assert.ok(setCookies.some(cookie => /cc_oauth_state=.*Max-Age=0/.test(cookie)));
+    assert.equal(rows.sessions.length, 1);
+    assert.equal(rows.sessions[0].authMethod, "google-oauth");
+    assert.equal(rows.sessions[0].email, "actinst.admin@gmail.com");
+    assert.equal(rows.users.length, 1, "sign-in must not auto-create an admin account");
+    assert.equal(rows.admins.length, 1, "sign-in must require an existing admin record");
+
+    const sid = /cc_sid=([^;]+)/.exec(res.headers["set-cookie"])[1];
+    const session = await get(auth, "/api/auth/session", { cookie: `cc_sid=${sid}` });
+    assert.equal(session.statusCode, 200);
+    assert.equal(JSON.parse(session.body).user.email, "actinst.admin@gmail.com");
+
+    rows.sessions.push({ id: "legacy-email-only", userId: "u0", email: "actinst.admin@gmail.com" });
+    const legacySession = await get(auth, "/api/auth/session", { cookie: "cc_sid=legacy-email-only" });
+    assert.equal(legacySession.statusCode, 401, "pre-OAuth sessions are not accepted");
+
+    const legacy = { ...makeRes() };
+    await auth({ method: "POST", url: "/api/auth/login", headers: {}, body: { email: "actinst.admin@gmail.com" } }, legacy);
+    assert.equal(legacy.statusCode, 410, "a claimed e-mail address is not authentication");
+
+    rows.users.length = 0;
+    rows.admins.length = 0;
+    const missingAccountState = signedState("signin-secret", {
+      n: "c".repeat(64), t: Date.now(),
+      r: "https://controlcenter.acti.ph/api/google/callback",
+      purpose: "login", next: "/dashboard.html"
+    });
+    const missingAccount = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(missingAccountState)}`, { cookie: oauthCookie("c".repeat(64)) });
+    assert.equal(missingAccount.statusCode, 403, "a Google identity must match an existing active super-admin account");
+    assert.equal(rows.sessions.length, 2, "no additional session is issued when no application admin record exists");
+  } finally {
+    Object.assign(store, saved);
+  }
+});
+
+test("Google OAuth refuses an unverified or non-admin identity", async () => {
+  const { route } = load({
+    ...GOOGLE_ENV, CRON_SECRET: "signin-secret",
+    GOOGLE_OAUTH_REDIRECT_URI: "https://controlcenter.acti.ph/api/google/callback"
+  });
+  const state = signedState("signin-secret", {
+    n: "b".repeat(64), t: Date.now(),
+    r: "https://controlcenter.acti.ph/api/google/callback", purpose: "login", next: "/dashboard.html"
+  });
+  const crossBrowser = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}`);
+  assert.equal(crossBrowser.statusCode, 400);
+  assert.match(crossBrowser.body, /not started in this browser/i);
+  assert.equal(tokenCalls().length, 0, "a copied callback URL must not exchange its authorization code");
+
+  respond = (req, entry) => {
+    if (req.url === "/oauth2/v2/userinfo") return { body: { email: "actinst.admin@gmail.com", verified_email: false } };
+    return googleDefault(req, entry);
+  };
+  const unverifiedState = signedState("signin-secret", {
+    n: "d".repeat(64), t: Date.now(),
+    r: "https://controlcenter.acti.ph/api/google/callback", purpose: "login", next: "/dashboard.html"
+  });
+  const unverified = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(unverifiedState)}`, { cookie: oauthCookie("d".repeat(64)) });
+  assert.equal(unverified.statusCode, 401);
+  assert.match(unverified.body, /could not be verified/i);
+
+  respond = (req, entry) => {
+    if (req.url === "/oauth2/v2/userinfo") return { body: { email: "other@gmail.com", verified_email: true } };
+    return googleDefault(req, entry);
+  };
+  const denied = await get(route, `/api/google/callback?code=AUTH-CODE&state=${encodeURIComponent(state)}`, { cookie: oauthCookie("b".repeat(64)) });
+  assert.equal(denied.statusCode, 403);
+  assert.match(denied.body, /not authorized|active ACTI staff member/i);
+  assert.equal(tokenCalls().length, 2);
+});
+
+test("an active staff-roster Google account receives staff scope, not admin/payroll data", async () => {
+  const { route, auth } = load({
+    ...GOOGLE_ENV, CRON_SECRET: "signin-secret", VERCEL: "1", VERCEL_ENV: "production",
+    GOOGLE_OAUTH_REDIRECT_URI: "https://controlcenter.acti.ph/api/google/callback"
+  });
+  const store = require(path.join(ROOT, "api/_store.js"));
+  const saved = { find: store.find, create: store.create, get: store.get, list: store.list, update: store.update, remove: store.remove, replace: store.replace };
+  const rows = {
+    users: [], admins: [], sessions: [], removedStaff: [], audit: [],
+    employees: [
+      { id: "e10", email: "actianj@gmail.com", name: "Angelina A. Aquino", designation: "Supervisor", type: "supervisor", status: "Regular", enrolled: true, salary: 50000 },
+      { id: "e11", email: "colleague@gmail.com", name: "Colleague", type: "staff", status: "Regular", enrolled: true, salary: 30000 }
+    ],
+    leaves: [
+      { id: "l1", employeeEmail: "actianj@gmail.com", employeeName: "Angelina", status: "pending" },
+      { id: "l2", employeeEmail: "colleague@gmail.com", employeeName: "Colleague", status: "pending" }
+    ],
+    overtime: [{ id: "o1", employeeId: "e10" }, { id: "o2", employeeId: "e11" }],
+    tasks: [{ id: "t1", employeeId: "e10" }, { id: "t2", employeeId: "e11" }],
+    notifications: [], balanceAdjustments: [], payroll: [{ id: "p1", salary: 999999 }], cashflow: [{ id: "c1", amount: 777777 }],
+    vouchers: [], blogs: [], soaUploads: []
+  };
+  store.find = async (name, predicate) => (rows[name] || []).find(predicate) || null;
+  store.get = async (name, id) => (rows[name] || []).find(row => String(row.id) === String(id)) || null;
+  store.list = async name => (rows[name] || []).map(row => ({ ...row }));
+  store.create = async (name, row) => { (rows[name] || (rows[name] = [])).push(row); return row; };
+  store.update = async (name, id, updates) => {
+    const row = (rows[name] || []).find(item => String(item.id) === String(id));
+    if (!row) return null;
+    Object.assign(row, updates);
+    return row;
+  };
+  store.remove = async (name, id) => {
+    const list = rows[name] || [];
+    const index = list.findIndex(row => String(row.id) === String(id));
+    return index < 0 ? null : list.splice(index, 1)[0];
+  };
+  store.replace = async (name, values) => { rows[name] = values; return values.length; };
+  try {
+    let googleAccountEmail = "actianj@gmail.com";
+    respond = (req, entry) => req.url === "/oauth2/v2/userinfo"
+      ? { body: { email: googleAccountEmail, verified_email: true, name: "Verified ACTI Account" } }
+      : googleDefault(req, entry);
+    const state = signedState("signin-secret", {
+      n: "f".repeat(64), t: Date.now(), r: "https://controlcenter.acti.ph/api/google/callback",
+      purpose: "login", next: "/dashboard.html"
+    });
+    const callback = await get(route, `/api/google/callback?code=STAFF-CODE&state=${encodeURIComponent(state)}`, { cookie: oauthCookie("f".repeat(64)) });
+    assert.equal(callback.statusCode, 302);
+    assert.equal(rows.users.length, 1);
+    assert.equal(rows.users[0].role, "staff");
+    assert.equal(rows.sessions[0].accountRole, "staff");
+
+    const sid = [].concat(callback.headers["set-cookie"]).map(value => /cc_sid=([^;]+)/.exec(value)).find(Boolean)[1];
+    const bootstrap = require(path.join(ROOT, "api/bootstrap.js"));
+    const data = require(path.join(ROOT, "api/data.js"));
+    const boot = await get(bootstrap, "/api/bootstrap", { cookie: `cc_sid=${sid}` });
+    const body = JSON.parse(boot.body);
+    assert.equal(body.signedIn, true);
+    assert.equal(body.user.role, "staff");
+    assert.deepEqual(body.admins, []);
+    assert.equal(body.collections.payroll.length, 0);
+    assert.equal(body.collections.cashflow.length, 0);
+    assert.equal(body.collections.leaves.length, 2, "supervisors can see leave approvals");
+    assert.equal(body.collections.tasks.length, 2, "supervisors can see team tasks");
+    assert.ok(body.collections.employees.every(employee => !Object.hasOwn(employee, "salary")));
+
+    const payroll = await get(data, "/api/data/payroll", { cookie: `cc_sid=${sid}` });
+    assert.equal(payroll.statusCode, 403);
+    const tasks = await get(data, "/api/data/tasks", { cookie: `cc_sid=${sid}` });
+    assert.deepEqual(JSON.parse(tasks.body).items.map(task => task.id), ["t1", "t2"]);
+
+    rows.employees[0].type = "staff";
+    rows.employees[0].designation = "Admin Staff";
+    const standardStaffBoot = await get(bootstrap, "/api/bootstrap", { cookie: `cc_sid=${sid}` });
+    const standardStaffData = JSON.parse(standardStaffBoot.body).collections;
+    assert.deepEqual(standardStaffData.leaves.map(item => item.id), ["l1"]);
+    assert.deepEqual(standardStaffData.tasks.map(item => item.id), ["t1"]);
+
+    const sync = require(path.join(ROOT, "api/sync.js"));
+    const syncRes = makeRes();
+    await sync({
+      method: "POST", url: "/api/sync", headers: { cookie: `cc_sid=${sid}` },
+      body: { collections: {
+        payroll: [{ id: "p1", salary: 1 }],
+        tasks: [{ id: "t1", employeeId: "e10", title: "tampered" }, { id: "t2", employeeId: "e11" }]
+      } }
+    }, syncRes);
+    assert.equal(syncRes.statusCode, 207);
+    assert.equal(rows.payroll[0].salary, 999999, "staff sync cannot overwrite payroll");
+    assert.equal(rows.tasks[0].title, undefined, "staff sync cannot write another employee's task");
+
+    rows.users.push({ id: "u-admin", email: "billing.admin@gmail.com", name: "Billing Admin", role: "admin", status: "active" });
+    rows.admins.push({ id: "a-admin", email: "billing.admin@gmail.com", name: "Billing Admin", role: "admin", status: "active", permissions: ["invoice"] });
+    googleAccountEmail = "billing.admin@gmail.com";
+    const adminState = signedState("signin-secret", {
+      n: "g".repeat(64), t: Date.now(), r: "https://controlcenter.acti.ph/api/google/callback",
+      purpose: "login", next: "/dashboard.html"
+    });
+    const adminCallback = await get(route, `/api/google/callback?code=ADMIN-CODE&state=${encodeURIComponent(adminState)}`, { cookie: oauthCookie("g".repeat(64)) });
+    assert.equal(adminCallback.statusCode, 302);
+    assert.equal(rows.sessions.at(-1).accountRole, "admin", "an active Admins & Permissions account can sign in too");
+    const adminSid = [].concat(adminCallback.headers["set-cookie"]).map(value => /cc_sid=([^;]+)/.exec(value)).find(Boolean)[1];
+    const adminBoot = JSON.parse((await get(bootstrap, "/api/bootstrap", { cookie: `cc_sid=${adminSid}` })).body);
+    assert.deepEqual(adminBoot.admins, [{ id: "a-admin", email: "billing.admin@gmail.com", name: "Billing Admin", role: "admin", status: "active", permissions: ["invoice"] }]);
+    assert.equal(adminBoot.collections.cashflow.length, 0, "module permissions also constrain server bootstrap data");
+    const cashflowDenied = await get(data, "/api/data/cashflow", { cookie: `cc_sid=${adminSid}` });
+    assert.equal(cashflowDenied.statusCode, 403);
+    const adminsRoute = require(path.join(ROOT, "api/admins.js"));
+    const adminsDenied = await get(adminsRoute, "/api/admins", { cookie: `cc_sid=${adminSid}` });
+    assert.equal(adminsDenied.statusCode, 403);
+
+    googleAccountEmail = "actianj@gmail.com";
+    rows.employees[0].status = "Inactive";
+    const expiredStaffSession = await get(auth, "/api/auth/session", { cookie: `cc_sid=${sid}` });
+    assert.equal(expiredStaffSession.statusCode, 401, "removed or inactive roster users lose access on the next request");
+  } finally {
+    Object.assign(store, saved);
+  }
+});
 
 /* ---------- which sender is used ---------- */
 

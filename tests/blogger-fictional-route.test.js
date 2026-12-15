@@ -394,7 +394,7 @@ async function call(m, method, url, body) {
 
 async function signedIn() {
   const m = load();
-  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com" });
+  await m.store.create("sessions", { id: "s1", userId: "u0", email: "actinst.admin@gmail.com", authMethod: "google-oauth" });
   return m;
 }
 
@@ -424,18 +424,12 @@ test("one fictional student: page created, QR picture made for its address, resu
   assert.equal(cell(intake.INTAKE_TAB, "C2"), "N/A");
   assert.equal(cell(intake.INTAKE_TAB, "D2"), STUDENT.last);
 
-  /* 2 — the title and the QR picture of the page address */
+  /* 2 — QR is held until the page exists; no guessed URL is saved. */
   const qr = await post(m, { action: "batch_generate" });
   assert.equal(qr.status, 200);
-  assert.equal(qr.json.processed, 1);
-  assert.deepEqual([qr.json.students[0].title, qr.json.students[0].status, qr.json.students[0].folder, qr.json.students[0].fileName],
-    [STUDENT.title, "SAVED", "NCB BATCH 153", "SAMPLE.png"]);
-  assert.equal(qr.json.students[0].url, PAGE_URL);
-  assert.equal(qrUploads.length, 1);
-  assert.equal(qrUploads[0].description, PAGE_URL, "the QR picture says which page it is the picture of");
-  assert.equal(readQr(qrUploads[0].png), PAGE_URL, "a QR reader reads the page address out of the picture");
-  assert.equal(cell(intake.INTAKE_TAB, "S2"), STUDENT.title);
-  assert.equal(cell(intake.INTAKE_TAB, "AD2"), "SAVED");
+  assert.equal(qr.json.processed, 0);
+  assert.match(qr.json.skipped[0].reason, /verify the Blogger page/);
+  assert.equal(qrUploads.length, 0);
 
   /* 3 — the result */
   const results = await post(m, {
@@ -449,7 +443,7 @@ test("one fictional student: page created, QR picture made for its address, resu
   assert.equal(cell(intake.INTAKE_TAB, "AG2"), "88.00%");
 
   /* 4 — the preview writes nothing */
-  const preview = await post(m, { action: "blogger_preview" });
+  const preview = await post(m, { action: "blogger_preview", prepare: true });
   assert.equal(preview.status, 200);
   assert.deepEqual(preview.json.counts, { create: 1, update: 0, delete: 0, skip: 0 });
   assert.equal(preview.json.items[0].action, "create");
@@ -457,7 +451,7 @@ test("one fictional student: page created, QR picture made for its address, resu
   assert.equal(blog.size, 0, "a preview does not write a page");
 
   /* 5 — the run: exactly one DRAFT page */
-  const run = await post(m, { action: "blogger_run", confirm: true });
+  const run = await post(m, { action: "blogger_run", prepare: true, confirm: true });
   assert.equal(run.status, 200);
   assert.deepEqual(run.json.summary, { created: 1, updated: 0, unchanged: 0, deleted: 0, errors: 0 });
   assert.equal(blog.size, 1, "one page, and only one");
@@ -483,7 +477,11 @@ test("one fictional student: page created, QR picture made for its address, resu
   assert.equal(workbook["BLOG UPDATES"].length, 2, "and once in BLOG UPDATES");
   assert.equal(cell("FOR BLOGGER", "A2"), STUDENT.title);
   assert.equal(cell("FOR BLOGGER", "D2"), NEW_PAGE_ID);
-  assert.equal(qrUploads.length, 1, "the address did not change, so the QR picture was not made again");
+  assert.equal(qrUploads.length, 1, "the QR is made only after Blogger returned the real page");
+  assert.equal(qrUploads[0].description, PAGE_URL);
+  assert.equal(readQr(qrUploads[0].png), PAGE_URL);
+  assert.equal(cell(intake.INTAKE_TAB, "S2"), STUDENT.title);
+  assert.equal(cell(intake.INTAKE_TAB, "AD2"), "SAVED");
 
   /* 6 — no e-mail anywhere: no call, no EMAIL LOG tab, no e-mail action */
   assert.equal(gmailCalls, 0, "Gmail is never called");

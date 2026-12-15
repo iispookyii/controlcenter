@@ -830,7 +830,7 @@ function matchResults(resultRows, intakeRows, options) {
     const email = text(r.sourceEmail).toLowerCase();
     let candidates = email && byEmail.has(email) ? byEmail.get(email) : [];
     let matchedBy = "email";
-    if (!candidates.length) {
+    if (!candidates.length && !(options && options.emailOnly)) {
       const hit = nameKeys(r).map(key => byName.get(key)).find(Boolean);
       if (hit) { candidates = hit; matchedBy = "name"; }
     }

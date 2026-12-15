@@ -24,6 +24,7 @@ body { font-family: Arial, sans-serif; text-align: center; padding: 20px; backgr
 .certification-logo { display: block; width: 96px; height: 96px; margin: 10px auto; }
 #comments, .comments, .comments-block, .comment-thread, #comment-holder, .comment-form, .comment-replybox-thread, .comment-footer, #comment-post-message, iframe[src*='comment'] { display: none !important; }
 </style>
+<style id="acti-page-display-overrides">.post-title, .post-title a, .entry-title, .entry-title a, .page-title { font-size: clamp(1.2rem, 3vw, 1.5rem) !important; line-height: 1.25 !important; }</style>
 </head>
 <body>
 <div class="tabs">

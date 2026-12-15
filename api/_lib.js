@@ -65,9 +65,28 @@ async function getSessionUser(req) {
   const sid = getSessionId(req);
   if (!sid) return null;
   const session = await store.get("sessions", sid);
-  if (!session) return null;
-  const user = await store.get("users", session.userId);
-  if (!user || user.status === "blocked") return null;
+  if (!session || session.authMethod !== "google-oauth") return null;
+  const storedUser = await store.get("users", session.userId);
+  if (!storedUser || storedUser.status !== "active") return null;
+  if (process.env.VERCEL_ENV && storedUser.role === "admin") {
+    const email = String(storedUser.email || "").trim().toLowerCase();
+    const admin = await store.find("admins", item => String(item.email || "").trim().toLowerCase() === email);
+    if (!admin || admin.status !== "active" || admin.role !== "admin") return null;
+  }
+  let user = storedUser;
+  if (storedUser.role === "staff") {
+    const email = String(storedUser.email || "").trim().toLowerCase();
+    const active = new Set(["regular", "probationary", "active"]);
+    const employee = await store.find("employees", item =>
+      String(item.email || "").trim().toLowerCase() === email &&
+      item.enrolled !== false && active.has(String(item.status || "").trim().toLowerCase())
+    );
+    const removed = await store.find("removedStaff", item => String(item.email || "").trim().toLowerCase() === email);
+    if (!employee || removed) return null;
+    const safeEmployee = { ...employee };
+    delete safeEmployee.salary;
+    user = { ...storedUser, employee: safeEmployee };
+  }
   return { session, user };
 }
 
@@ -81,12 +100,42 @@ async function requireSession(req) {
   }
 }
 
-async function requireAdmin(req) {
+async function canAccessModule(user, moduleKey, adminRecord) {
+  if (!user || !moduleKey) return false;
+  const email = String(user.email || "").trim().toLowerCase();
+  if (SUPER_ADMINS.includes(email)) return true;
+  const staffModules = new Set(["dashboard", "leave", "overtime", "tasks", "invoice"]);
+  if (user.role === "staff") return staffModules.has(moduleKey);
+  if (user.role !== "admin") return false;
+  const admin = adminRecord === undefined
+    ? await store.find("admins", item => String(item.email || "").trim().toLowerCase() === email)
+    : adminRecord;
+  if (!admin) return true; // preserve the legacy server fixture; OAuth login requires a real active admin row
+  if (admin.status !== "active") return false;
+  const permissions = admin.permissions;
+  if (!Array.isArray(permissions) || permissions.length === 0 || permissions.includes("*")) return true;
+  if (moduleKey === "leave") return permissions.includes("leave") || permissions.includes("staff");
+  return permissions.includes(moduleKey);
+}
+
+async function requireModule(req, moduleKey) {
+  const check = await requireSession(req);
+  if (!check.ok) return check;
+  if (!(await canAccessModule(check.user, moduleKey))) {
+    return { ok: false, status: 403, error: "This account does not have access to that module" };
+  }
+  return check;
+}
+
+async function requireAdmin(req, moduleKey) {
   const check = await requireSession(req);
   if (!check.ok) return check;
   const email = String(check.user.email || "").toLowerCase();
   if (check.user.role !== "admin" && !SUPER_ADMINS.includes(email)) {
     return { ok: false, status: 403, error: "Admin access required" };
+  }
+  if (moduleKey && !(await canAccessModule(check.user, moduleKey))) {
+    return { ok: false, status: 403, error: "This account does not have access to that module" };
   }
   return check;
 }
@@ -116,6 +165,8 @@ module.exports = {
   readJson,
   getSessionUser,
   requireSession,
+  requireModule,
   requireAdmin,
+  canAccessModule,
   logAudit
 };

@@ -35,7 +35,6 @@ function lsLoad(k, def) {
 function lsSave(k, v) { try { localStorage.setItem(lsKey(k), JSON.stringify(v)); } catch (e) {} }
 
 let _cache = null;
-const SUPER_ADMINS = ["actinst.admin@gmail.com", "dcchamie25@gmail.com"];
 
 function lsState() {
   if (!_cache) {
@@ -65,42 +64,23 @@ export class ApiClient {
       this.useApi = true;
       return res;
     } catch (e) {
-      if (path.startsWith("/api/auth/login")) throw e;
+      if (!e || e.message !== "OFFLINE") throw e;
       this.useApi = false;
-      return null; // fallback to local storage mirror
+      return null; // local fallback is only for a genuine network outage, never an authorization failure
     }
   }
 
   /* ---------- Auth ---------- */
-  async login(email) {
-    const gmail = String(email || "").trim().toLowerCase();
-    if (!gmail.endsWith("@gmail.com")) throw new Error("Only Gmail accounts are allowed.");
-    if (!SUPER_ADMINS.includes(gmail)) throw new Error("Access denied. Only authorized super admins (" + SUPER_ADMINS.join(" or ") + ") can sign in.");
-    const res = await this._call("POST", "/api/auth/login", { email: gmail });
-    if (res && res.ok) {
-      if (res.sessionId) { try { document.cookie = `cc_sid=${res.sessionId}; Path=/; SameSite=Lax`; } catch(_) {} }
-      this.useApi = true;
-      return { user: res.user };
-    }
-    // fallback: local-only login
-    const state = lsState();
-    let user = state.users.find(u => u.email.toLowerCase() === gmail);
-    if (!user) {
-      user = { id: "u" + Date.now(), email: gmail, name: gmail.split("@")[0], role: "admin", status: "active", createdAt: new Date().toISOString() };
-      state.users.push(user);
-      state.audit.push({ id: "aud_" + Date.now(), email: user.email, action: "user_created", target: user.email, meta: "Auto-registered", at: new Date().toISOString() });
-    }
-    if (user.status === "blocked") throw new Error("Your account is blocked.");
-    state.sessions.push({ id: "s" + Date.now(), userId: user.id, email: user.email, loginAt: new Date().toISOString() });
-    state.audit.push({ id: "aud_" + Date.now(), email: user.email, action: "login", target: user.email, meta: "Signed in (local)", at: new Date().toISOString() });
-    lsPersist();
-    return { user, local: true };
+  async login() {
+    throw new Error("Use the verified Google OAuth sign-in flow.");
   }
 
   async session() {
     const res = await this._call("GET", "/api/auth/session");
     if (res && res.ok) { this.useApi = true; return res; }
-    // fallback
+    const host = String(window.location && window.location.hostname || "").toLowerCase();
+    if (host && host !== "localhost" && host !== "127.0.0.1") throw new Error("Not signed in");
+    // Local-only fallback for development; deployed pages fail closed.
     const state = lsState();
     const sid = (document.cookie.match(/(?:^|; )cc_sid=([^;]+)/) || [])[1];
     const sess = sid ? state.sessions.find(s => s.id === sid) : null;

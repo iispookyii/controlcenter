@@ -12,6 +12,7 @@ const vm = require("node:vm");
 
 const ROOT = path.join(__dirname, "..");
 const SRC = fs.readFileSync(path.join(ROOT, "js/blogger.js"), "utf8");
+const CSS = fs.readFileSync(path.join(ROOT, "css/blogger.css"), "utf8");
 
 const DATA = {
   sheetId: "1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw",
@@ -266,13 +267,16 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   assert.match(html, /3 student\(s\) in this list/);
   assert.match(html, /2 ready/);
   assert.match(html, /1 need attention/);
-  assert.match(html, /Mabelle Princess Castro/);
+  assert.match(html, /MABELLE PRINCESS CASTRO/);
+  assert.match(html, /value="MABELLE PRINCESS CASTRO"/);
+  assert.match(html, /value="DIVINE WORD COLLEGE OF SAN JOSE"/);
   assert.match(html, /NEEDS FIXING/);
   assert.match(html, /Not in the registration sheet/);
   assert.match(html, /Registration sheet: 3 student\(s\) in 1 tab\(s\)/);
   assert.match(html, /Check the rows, then save this list/);
-  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.match(html, /Save for Poster/);
+  assert.match(html, /&lt;SCRIPT&gt;ALERT\(1\)&lt;\/SCRIPT&gt;/);
+  assert.doesNotMatch(html, /<SCRIPT>ALERT\(1\)<\/SCRIPT>/);
 
   t.click({ "data-act": "intake-save" });
   await settle();
@@ -284,6 +288,37 @@ test("New Batch: a file is checked first, and only a confirmed list is saved", a
   assert.match(t.root.innerHTML, /Preview before download/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="intake-save"/, "a saved list cannot be saved again");
   assert.match(t.toasts[t.toasts.length - 1].text, /3 student\(s\) saved to FOR POSTER \(THIS WEEK\)/);
+  assert.match(t.root.innerHTML, /Next: For Poster →/);
+  assert.equal(t.state.phaseOnePane, "intake", "saving does not automatically leave the upload/preview pane");
+  t.click({ "data-act": "phase1-next-poster" });
+  assert.equal(t.state.phaseOnePane, "list", "the explicit Next button moves to the For Poster tab");
+  assert.equal(t.state.intake, null, "the saved preview is cleared from New batch after moving on");
+  assert.equal(t.state.intakeFile, null, "the upload field is ready for the next list");
+});
+
+test("a preview row can be deleted safely and is omitted when the poster list is saved", async () => {
+  const saved = { ...SAVED, total: 2, ready: 2, blocked: 0, saved: 2,
+    students: SAVED.students.filter(student => student.line !== 3) };
+  const t = load({ reply: (payload) => payload.action === "intake_save" ? saved : CHECK });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  t.api._test.CHANGES["intake-file"]({ files: [{ name: "list.csv" }] });
+  await settle();
+  t.click({ "data-act": "intake-check" });
+  await settle();
+  assert.match(t.root.innerHTML, /data-act="intake-row-remove" data-line="3"/);
+  t.click({ "data-act": "intake-row-remove", "data-line": "3" });
+  assert.match(t.confirms[0], /Delete .* from this poster-list preview\?/);
+  assert.equal(t.state.intakeRemovedLines["3"], true);
+  assert.doesNotMatch(t.root.innerHTML, /ALERT\(1\)/, "the deleted row leaves the preview");
+  assert.match(t.root.innerHTML, /2 student\(s\) in this list/);
+  t.click({ "data-act": "intake-save" });
+  await settle();
+  const sent = t.calls.find(call => call.action === "intake_save");
+  assert.deepEqual(sent.omitLines, [3]);
+  assert.equal(t.state.phaseOnePane, "intake", "saving still waits for the explicit Next press");
+  assert.match(t.root.innerHTML, /Next: For Poster →/);
 });
 
 test("after saving, the list shows only newly saved rows and recalculates their counts", async () => {
@@ -308,9 +343,9 @@ test("after saving, the list shows only newly saved rows and recalculates their 
   assert.match(t.root.innerHTML, /1 student\(s\) in this list/);
   assert.match(t.root.innerHTML, /1 ready/);
   assert.doesNotMatch(t.root.innerHTML, /1 need attention/);
-  assert.match(t.root.innerHTML, /Mabelle Princess Castro/);
-  assert.doesNotMatch(t.root.innerHTML, /NO BODY|&lt;script&gt;alert/);
-  assert.match(t.root.innerHTML, /<th>ADDRESS<\/th>/);
+  assert.match(t.root.innerHTML, /MABELLE PRINCESS CASTRO/);
+  assert.doesNotMatch(t.root.innerHTML, /NO BODY|&lt;SCRIPT&gt;ALERT/);
+  assert.match(t.root.innerHTML, /<th>School Address<\/th>/);
 });
 
 test("New Batch: a list is not saved when the confirmation is refused", async () => {
@@ -339,10 +374,10 @@ test("New Batch: the students who need fixing can be listed on their own", async
   await settle();
   t.api._test.CHANGES["intake-blocked"]({ checked: true });
   const only = t.node("blIntakeTable").innerHTML;
-  assert.match(only, /No Body/);
-  assert.doesNotMatch(only, /Mabelle Princess Castro/);
+  assert.match(only, /NO BODY/);
+  assert.doesNotMatch(only, /MABELLE PRINCESS CASTRO/);
   t.api._test.CHANGES["intake-blocked"]({ checked: false });
-  assert.match(t.node("blIntakeTable").innerHTML, /Mabelle Princess Castro/);
+  assert.match(t.node("blIntakeTable").innerHTML, /MABELLE PRINCESS CASTRO/);
   t.click({ "data-act": "intake-clear" });
   assert.match(t.root.innerHTML, /no file chosen/);
 });
@@ -374,7 +409,7 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
     { row: 4, sourceEmail: "nobody@gmail.com", fullName: "No Body", displayName: "NO BODY", program: "NCB", batch: "153", course: "", school: "",
       photoUrl: "", consentYes: true, blocked: true, warnings: [{ code: "no_photo", text: "No 2x2 picture", blocking: true }], addedAt: "Dec 8, 2026 4:15 PM" },
     { row: 2, sourceEmail: "castro.mpe@gmail.com", fullName: "Mabelle Princess Castro", displayName: "MABELLE PRINCESS CASTRO", program: "NCB", batch: "153",
-      course: "B.S. IN ACCOUNTANCY", school: "Divine Word College of San Jose", photoUrl: "https://lh3.googleusercontent.com/d/1ihw=w400",
+      course: "B.S. IN ACCOUNTANCY", school: "Divine Word College of San Jose", photo: "https://drive.google.com/file/d/1SavedPoster000000000000/view", photoUrl: "https://lh3.googleusercontent.com/d/1ihw=w400",
       consentYes: true, blocked: false, warnings: [], addedAt: "Dec 8, 2026 4:15 PM" }
   ];
   const t = load({ intake: { ok: true, exists: true, tab: "FOR POSTER (THIS WEEK)", total: 2, ready: 1, blocked: 1, rows } });
@@ -389,9 +424,22 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
   const expanded = t.root.innerHTML;
   assert.match(expanded, /2 saved student\(s\) in FOR POSTER \(THIS WEEK\): 1 ready for the poster list, 1 need attention/);
   assert.match(html, /<span>Phase 1–4<\/span><span class="badge badge-warning">1<\/span>/);
-  assert.match(expanded, /Mabelle Princess Castro/);
-  assert.match(expanded, /No Body/);
+  assert.match(expanded, /MABELLE PRINCESS CASTRO/);
+  assert.match(expanded, /NO BODY/);
   assert.match(expanded, /No 2x2 picture/);
+  assert.match(expanded, /data-act="intake-download-saved"/);
+  assert.match(expanded, /data-act="intake-row-delete" data-row="2"/);
+  assert.match(html, /data-act="intake-clear-saved"/);
+  t.click({ "data-act": "intake-download-saved" });
+  assert.match(t.saved[0].name, /poster-list/);
+  const savedCsv = t.blobs[0].parts.join("");
+  assert.match(savedCsv, /School Address/);
+  assert.match(savedCsv, /2X2/);
+  assert.match(savedCsv, /https:\/\/drive\.google\.com\/file\/d\/1SavedPoster000000000000\/view/,
+    "the downloaded 2X2 cell contains the Drive URL, not a display label");
+  t.click({ "data-act": "intake-row-delete", "data-row": "2" });
+  assert.match(t.confirms[t.confirms.length - 1], /Delete Mabelle Princess Castro from the saved For Poster list/);
+  assert.deepEqual(t.calls.find(call => call.action === "intake_delete"), { action: "intake_delete", rows: [2] });
 
   const failing = load({ intakeFails: true });
   await failing.api.mount(failing.root, failing.deps);
@@ -399,6 +447,20 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
   failing.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   assert.match(failing.root.innerHTML, /The FOR POSTER \(THIS WEEK\) tab could not be read/);
+});
+
+test("clearing saved For Poster rows confirms workbook deletion and leaves related files untouched", async () => {
+  const t = load({ intake: { ok: true, exists: true, tab: "FOR POSTER (THIS WEEK)", total: 2, ready: 2,
+    rows: [{ row: 2, fullName: "FIRST STUDENT" }, { row: 3, fullName: "SECOND STUDENT" }] } });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ "data-act": "tab", "data-tab": "intake" });
+  await settle();
+  t.click({ "data-act": "phase1-pane", "data-pane": "list" });
+  t.click({ "data-act": "intake-clear-saved" });
+  assert.match(t.confirms[0], /Clear all 2 saved row\(s\) from FOR POSTER/);
+  assert.match(t.confirms[0], /Blogger pages and Drive files are not deleted/);
+  assert.deepEqual(t.calls.find(call => call.action === "intake_clear"), { action: "intake_clear" });
 });
 
 /* ---------- Email Templates ---------- */
@@ -850,7 +912,10 @@ test("Pictures takes the folder id out of a Drive link and pairs what the server
   assert.deepEqual(t.calls[0], { action: "scan_photos", folderId: "1FolderFromLink00000000", all: false });
   const html = t.root.innerHTML;
   assert.match(html, /AGUILA HANNY JOY\.png/);
-  assert.match(html, /data-act="photos-public" data-file="1MZI"/);
+  /* One press at the top of the card, not one per row: the row says the
+     answer, and the same answer is given per student in Update Blogger. */
+  assert.doesNotMatch(html, /data-act="photos-public"/, "no press on every row");
+  assert.match(html, /data-act="photos-public-all"/);
   assert.match(html, /Write 1 picture link\(s\) to the sheet/);
   assert.match(html, /somebody-else\.jpg/);
   assert.match(html, /3 files in 2 sub-folder\(s\)/);
@@ -1015,7 +1080,7 @@ const phaseReply = () => {
         { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", grade: "60.00%", state: failState(3), canSend: true, chosen: picked.includes(3), reason: "" }
       ],
       students: [
-        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", state: "ready", reason: "", subject: "Exam Result — NCB (PASSED)", body: "Dear Mabelle Princess Castro,\n\nYou passed." },
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", result: "PASSED", state: "ready", previewFingerprint:"preview-row-2", reason: "", subject: "Exam Result — NCB (PASSED)", body: "Dear Mabelle Princess Castro,\n\nYou passed." },
         { row: 3, fullName: "KHATRISSE JOY U. ABO", email: "abo.khatrisse@gmail.com", result: "FAILED", state: failState(3), reason: "", subject: "Exam Result — NCB (FAILED)", body: "Dear Khatrisse Joy U. Abo,\n\nYour grade is 60.00%." }
       ]
     };
@@ -1096,15 +1161,32 @@ const openIntake = async (options) => {
 const phase = async (t, n) => {
   t.click({ "data-act": "phase", "data-phase": String(n) });
   await settle();
-  /* Step 3 reads three answers when it opens, one after the other. Each one
-     paints and answers, so they are all given their turn here. */
+  /* Step 3 reads its batch answers when it opens, one after the other. */
   if (n === 3) { await settle(); await settle(); }
+};
+const phase3Step = async (t, n) => {
+  t.click({ "data-act": "phase3-step", "data-step": String(n) });
+  await settle();
+};
+const phase3PosterTools = async (t) => {
+  await phase3Step(t, 2);
+  t.click({ "data-act": "phase3-options" });
+  await settle();
 };
 /* Step 3 reads its own two answers the moment it opens. A test that is about a
    press of that phase reads the calls of the press, not those two. */
 /* The three answers step 3 reads when it opens. */
 const PHASE3_READS = ["blogger_details", "posters_blanks", "blogger_no_pages"];
 const pressCalls = (t) => t.calls.filter(c => PHASE3_READS.indexOf(c.action) < 0);
+
+/* The program the phase works on is chosen on the results card; a press that
+   reads the pages of a program needs one. */
+const chooseProgram = async (t, program, batch) => {
+  t.state.viewProgram = program;
+  t.state.viewBatch = batch || "";
+  t.click({ "data-act": "phase3-step", "data-step": "3" });
+  await settle();
+};
 
 /* until the run that was started is over */
 const idle = async (t) => {
@@ -1124,34 +1206,62 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(html, /<span class="bl-phase-n">4<\/span><span>Cert and ID list<\/span>/);
   /* And what the open phase is for, in one line under the bar. */
   assert.match(html, /class="hint bl-phase-hint">save the list, then make draft pages with dates and QR pictures</);
-  assert.match(html, /data-act="phase" data-phase="2"[^>]*>Next 1 → 2\. Results</);
+  assert.match(html, /class="bl-phase-page" data-phase="1"/);
+  assert.match(html, /Do in order/);
+  assert.match(html, /Upload the student list/);
+  assert.match(html, /Confirm dates, then create pages/);
+  assert.match(CSS, /\.bl-phase-foot \.btn-sm\s*\{[^}]*min-height:\s*27px/s);
+  assert.match(CSS, /\.bl-phase-guide\s*\{[^}]*position:\s*sticky;[^}]*top:\s*52px;/s);
+  assert.doesNotMatch(html, /class="bl-phase-foot"/, "Phase 1 uses the phase bar, not a footer Next button");
   assert.doesNotMatch(html, /← 0\./);
   assert.match(html, /Upload the list of students/);
-  assert.match(html, /Generate for poster list/);
+  assert.match(html, /Upload and read the list/);
   assert.doesNotMatch(html, /Titles and QR pictures/);
   assert.doesNotMatch(html, /Poster links from a file/);
 
+  t.state.intakeList = { total: 0, rows: [] };
   await phase(t, 2);
   assert.equal(t.calls.length, 0, "moving to phase 2 sends nothing");
+  assert.match(t.root.innerHTML, /class="bl-phase-page bl-page-enter-forward" data-phase="2"/);
   /* Phase 2 is the link and only the link: the list of a new batch is Phase 1
      and is not named here. */
+  assert.match(t.root.innerHTML, /Choose the results file or link/);
+  assert.match(t.root.innerHTML, /Preview and check the results/);
   assert.match(t.root.innerHTML, /Check the link/);
   assert.match(t.root.innerHTML, /Save result</);
   assert.match(t.root.innerHTML, /Preview the e-mails/);
   assert.doesNotMatch(t.root.innerHTML, /Save from the link/);
   assert.doesNotMatch(t.root.innerHTML, /type="file"/, "phase 2 has nothing to upload");
   assert.doesNotMatch(t.root.innerHTML, /Upload the list of students/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="1"[^>]*>← 1\. Poster list \+ pages/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3"[^>]*>Next 2 → 3\. Update Blogger/);
+  assert.doesNotMatch(t.root.innerHTML, /class="bl-phase-foot"/, "Phase 2 uses the phase bar, not footer Back/Next controls");
 
   await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
   /* Step 3 opens by reading its own two answers: what is left to write, and
      who has no poster. A phase that opens on four buttons nobody pressed is a
      phase where nobody knows where they are. */
   assert.deepEqual(t.calls.map(c => c.action).sort(), ["blogger_details", "blogger_no_pages", "posters_blanks"],
     "moving to phase 3 reads the values and the list, and nothing else");
   const three = t.root.innerHTML;
-  assert.match(three, /Update Blogger/);
+  assert.match(three, /aria-label="Update Blogger steps"/);
+  assert.match(three, /class="bl-phase-guide bl-phase3-guide"/);
+  assert.match(three, /Do in order/);
+  assert.equal((three.match(/Do in order/g) || []).length, 1, "Phase 3 has one guide, not a second copy that scrolls with the content");
+  assert.match(three, /Load batch results and review the page list/);
+  assert.match(three, /Open No poster and save missing poster links/);
+  assert.match(three, /Preview, then update Blogger; publish only if ready/);
+  assert.doesNotMatch(three, /Step 1|Step 2|Step 3/, "the guide avoids nested Step labels");
+  assert.match(three, /data-substep="1"/);
+  assert.match(three, /Load batch results and review the page list/);
+  assert.doesNotMatch(three, /No poster<\/h3>/, "the poster step opens only after Next");
+  assert.doesNotMatch(three, /data-act="blogger-preview"/, "the update controls wait for the last substep");
+  assert.match(three, /data-act="phase3-step" data-step="2"[^>]*>Next: No poster →/);
+  await phase3Step(t, 2);
+  assert.match(t.root.innerHTML, /No poster/);
+  assert.match(t.root.innerHTML, /data-act="phase3-step" data-step="3"[^>]*>Next: Preview and update →/);
+  await phase3Step(t, 3);
+  assert.match(t.root.innerHTML, /Preview and update Blogger/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3.5"[^>]*>Next: Review &amp; Fix →/);
   /* The two ticks change what a run writes, so they are shown once a preview
      has named what it writes — not above a button that is still disabled. */
   assert.doesNotMatch(three, /delete the page of a student who failed/);
@@ -1159,11 +1269,11 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.doesNotMatch(three, /Prepare the pages \(draft\)/, "draft pages are prepared from Phase 1 after the list is saved");
   t.click({ "data-act": "blogger-preview" });
   await settle();
-  assert.match(t.root.innerHTML, /delete the page of a student who failed/);
+  assert.doesNotMatch(t.root.innerHTML, /delete the page of a student who failed/);
   assert.match(t.root.innerHTML, /publish the new pages right away/);
   assert.doesNotMatch(three, /type="file"/, "phase 3 has nothing to upload");
-  assert.match(three, /data-act="phase" data-phase="4"[^>]*>Next 3 → 4\. Cert and ID list/);
-  assert.match(t.root.innerHTML, /data-act="phase" data-phase="2"[^>]*>← 2\. Results/);
+  assert.match(three, /data-act="phase3-step" data-step="2"[^>]*>Next: No poster →/);
+  assert.match(t.root.innerHTML, /data-act="phase3-step" data-step="2"[^>]*>← Back: No poster/);
 
   await phase(t, 4);
   /* Step 4 asks the tab which programs and batches it has, so its two lists are
@@ -1174,7 +1284,9 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.deepEqual(t.calls.map(c => c.action), ["blogger_details", "posters_blanks", "blogger_no_pages", "blogger_preview", "certificates_scopes"],
     "moving to step 4 asks the tab only");
   const four = t.root.innerHTML;
+  assert.doesNotMatch(four, /class="bl-phase-foot"/, "Phase 4 also uses the top phase bar without footer navigation");
   assert.match(four, /Certificate and membership ID/);
+  assert.match(four, /Check the batch and certificate numbers/);
   assert.match(four, /Download the certificate list/);
   assert.match(four, /Download the membership ID list/);
   assert.doesNotMatch(four, /Upload the Blogger/);
@@ -1202,11 +1314,16 @@ test("Phase 1: edit and save the poster list, preview its download, confirm date
   await settle();
   t.click({ "data-act": "intake-check" });
   await settle();
-  assert.match(t.root.innerHTML, /Generate for poster list/);
+  assert.match(t.root.innerHTML, /Upload and read the list/);
   assert.match(t.root.innerHTML, /data-input="intake-row"/);
   t.click({ "data-act": "intake-save" });
   await settle();
   assert.match(t.root.innerHTML, /2X2 · Drive link/);
+  assert.match(t.root.innerHTML, /School Address/);
+  assert.match(t.root.innerHTML, /FULL NAME/);
+  assert.match(t.root.innerHTML, /ELIGIBILITY/);
+  assert.match(t.root.innerHTML, /COURSE/);
+  assert.match(t.root.innerHTML, /SCHOOL/);
   assert.match(t.root.innerHTML, /CONSENT/);
   assert.match(t.root.innerHTML, /data-act="intake-row-edit" data-row="2">Edit/);
   t.click({ "data-act": "intake-row-edit", "data-row": "2" });
@@ -1321,8 +1438,8 @@ test("New Batch step 2: the e-mails are previewed and sent, and a failure never 
 
   t.click({ "data-act": "mail-yes-bank" });
   await idle(t);
-  assert.deepEqual(t.calls[2], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailedRows: [], confirm: true });
-  assert.deepEqual(t.calls[3], { action: "results_email_send", program: "NCB", batch: "153", resend: false, sendFailedRows: [], confirm: true }, "the sending goes on until nothing is left");
+  assert.deepEqual(t.calls[2], { action: "results_email_send", program: "NCB", batch: "153", approved: {"2":"preview-row-2"}, sendFailedRows: [], confirm: true });
+  assert.deepEqual(t.calls[3], { action: "results_email_send", program: "NCB", batch: "153", approved: {"2":"preview-row-2"}, sendFailedRows: [], confirm: true }, "the sending goes on until nothing is left");
   /* The answer of the last round is on the card, and the two rounds are added
      up in the run's own notice. */
   assert.match(t.root.innerHTML, /2 e-mail\(s\) sent, 1 could not be sent\./, "the two batches are added up");
@@ -1335,77 +1452,20 @@ test("New Batch step 2: the e-mails are previewed and sent, and a failure never 
   assert.deepEqual(t.calls[4], { action: "results_clear", program: "", batch: "", confirm: true });
 });
 
-test("New Batch step 3: Update Blogger previews first, then asks before it changes the pages", async () => {
+test("New Batch step 3: preview and confirmation precede the scoped update", async () => {
   const t = await openIntake();
   await phase(t, 3);
-  t.click({ "data-act": "blogger-preview" });
-  await settle();
-  assert.deepEqual(pressCalls(t)[0], { action: "blogger_preview", deleteFailed: false, publish: false });
-  let html = t.root.innerHTML;
-  assert.match(html, /1 to create/);
-  assert.match(html, /1 to update/);
-  assert.match(html, /1 skipped/);
-  assert.match(html, /CREATE/);
-  assert.match(html, /UPDATE/);
-  assert.match(html, /a new page \(draft\)/);
-  /* The preview shows the face the page would carry, small, next to whether it
-     is the poster or the 2x2: the picture is checked before a run, not after. */
-  assert.match(html, /<img class="bl-thumb bl-face" src="https:\/\/lh3\.googleusercontent\.com\/d\/1CastroPoster00000000000=w220"/,
-    "the poster the page would show is on the preview");
-  assert.match(html, /<img class="bl-thumb bl-face" src="https:\/\/lh3\.googleusercontent\.com\/d\/1Abo2x200000000000000000=w220"/,
-    "so is a 2x2 where a poster belongs");
-  assert.match(html, /the 2x2/);
-  assert.match(html, /sets: picture, final grade/);
-  assert.match(html, /Preview ready\. Nothing was changed\./);
-  /* The controls of a run are shown with the preview that gives them meaning,
-     and not one moment before it. */
-  assert.match(html, /delete the page of a student who failed/);
-  assert.match(html, /publish the new pages right away/);
-
-  t.api._test.CHANGES["blogger-publish"]({ checked: true });
-  t.api._test.CHANGES["blogger-delete"]({ checked: true });
-  /* The two ticks change what the run does, so the preview is read again:
-     Update Blogger never runs on a list that is no longer true. */
-  t.click({ "data-act": "blogger-run" });
-  await idle(t);
-  assert.equal(t.confirms.length, 0, "a run without a fresh preview asks nothing and sends nothing");
-  assert.match(t.root.innerHTML, /Press Preview first/);
-  t.click({ "data-act": "blogger-preview" });
-  await idle(t);
-  t.click({ "data-act": "blogger-run" });
-  await idle(t);
-  assert.equal(t.confirms[0], "Update Blogger: 1 page(s) created, 1 updated? 2 page(s) go live.");
-  /* the fresh preview is one more call before the run */
-  const runs = pressCalls(t).filter(c => c.action === "blogger_run");
-  assert.deepEqual(runs[0], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true });
-  assert.deepEqual(runs[1], { action: "blogger_run", deleteFailed: true, publish: true, confirm: true }, "the run goes on until nothing is left");
-  html = t.root.innerHTML;
-  assert.match(html, /Created 2, updated 0, published 0, unchanged 0, deleted 0, errors 0\./, "the two batches are added up");
-  assert.match(html, /CREATED/);
-  assert.match(html, /MABELLE PRINCESS CASTRO, NCB/);
-  /* "Wala namang nangyari" has an answer on the screen: the picture each page
-     ended with is in the result of the run, so a picture that did not change
-     is seen at once. */
-  assert.match(html, /<th>Picture<\/th>/);
-  assert.match(html, /<img class="bl-thumb bl-face" src="https:\/\/lh3\.googleusercontent\.com\/d\/1CastroPoster00000000000=w220"/,
-    "the picture the run put on the page is shown in its answer");
-
-  t.click({ "data-act": "connection-check" });
-  await settle();
-  assert.equal(pressCalls(t).pop().action, "connection_check");
-  html = t.root.innerHTML;
-  assert.match(html, /10 rows of SETTINGS, read as the connected account/);
-  assert.match(html, /3 file\(s\) in the folder, read as the service account/);
-  assert.match(html, /the connected account has no permission for this; connect Google again to use management@actinst\.com/);
-  assert.match(html, /ACTI Passers, 1234 page\(s\)/);
-  assert.match(html, /not working/);
-  assert.match(html, /Request had insufficient authentication scopes\./);
-
-  const refused = await openIntake({ confirm: false });
-  await phase(refused, 3);
-  refused.click({ "data-act": "blogger-run" });
-  await settle();
-  assert.equal(pressCalls(refused).length, 0, "nothing is sent when the confirmation is refused");
+  await phase3Step(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
+  t.click({ "data-act": "blogger-run" }); await idle(t);
+  assert.equal(pressCalls(t).length, 0);
+  t.click({ "data-act": "blogger-preview" }); await idle(t);
+  assert.deepEqual(pressCalls(t)[0], { action: "blogger_preview", program: "NCB", batch: "153", publish: false });
+  assert.match(t.root.innerHTML, /Scrollable Blogger preview and results/);
+  assert.match(t.root.innerHTML, /poster-zoom/);
+  t.click({ "data-act": "blogger-run" }); await idle(t);
+  assert.match(t.confirms[0], /Update Blogger for NCB · Batch 153/);
+  assert.equal(pressCalls(t).find(x => x.action === "blogger_run").program, "NCB");
 });
 
 test("New Batch step 3: after a run writes the pages, the screen no longer says what they said before it", async () => {
@@ -1436,9 +1496,11 @@ test("New Batch step 3: after a run writes the pages, the screen no longer says 
     }
   });
   await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
   /* The page as it was before the run: the doubled initial is what it says. */
   assert.match(t.root.innerHTML, /now: NORJANAH B\. B\. ALIMODING/);
   const before = details;
+  await phase3Step(t, 3);
 
   t.click({ "data-act": "blogger-preview" });
   await settle();
@@ -1447,11 +1509,21 @@ test("New Batch step 3: after a run writes the pages, the screen no longer says 
 
   /* What the run wrote is the answer of the run, and nothing beside it still
      claims the page says "B. B.". */
+  assert.equal(t.state.bloggerDetails, null,
+    "the cached page values are discarded after the run so they cannot be shown as current");
   assert.doesNotMatch(t.root.innerHTML, /now: NORJANAH B\. B\. ALIMODING/,
-    "the page's old value is gone from the screen the run has just changed");
+    "the step does not show an obsolete page value");
   /* and the Preview is asked for again, because this run was the last read. */
   assert.match(t.root.innerHTML, /Press Preview first|Preview again/);
   assert.equal(details, before, "the card is not read again inside the run's own answer");
+});
+
+test("phase 3 offers no 2x2 override when posters are mandatory", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  assert.doesNotMatch(t.root.innerHTML, /data-change="blogger-saved-photo-override"/);
+  assert.match(t.root.innerHTML, /Missing posters/);
 });
 
 test("New Batch: a run that fails leaves the page usable and says what went wrong", async () => {
@@ -1462,6 +1534,8 @@ test("New Batch: a run that fails leaves the page usable and says what went wron
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 3);
+  await phase3Step(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
   t.click({ "data-act": "blogger-preview" });
   await settle();
   t.click({ "data-act": "blogger-run" });
@@ -1652,6 +1726,8 @@ test("New Batch step 2: after Save result the batch is shown as the tab holds it
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 2);
+  t.state.resultsProgram = "CBLP";
+  t.state.resultsBatch = "10";
   t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
   t.click({ "data-act": "results-link-save" });
   await settle();
@@ -1744,6 +1820,8 @@ test("New Batch step 2: saving from the link asks first and saves with the chose
   const t = await openIntake({ reply: () => ({ ok: true, saved: 27 }) });
   await phase(t, 2);
   t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.state.resultsProgram = "CBLP";
+  t.state.resultsBatch = "10";
   t.click({ "data-act": "results-link-save" });
   await settle();
   assert.match(t.confirms[0], /^Save the results behind that link to the rows of the students in the workbook\?$/);
@@ -1751,8 +1829,19 @@ test("New Batch step 2: saving from the link asks first and saves with the chose
   assert.doesNotMatch(t.confirms[0], /FOR POSTER/);
   assert.deepEqual(t.calls[0], {
     action: "results_link_save", link: "https://docs.google.com/spreadsheets/d/abc/edit",
-    program: "", batch: "", mode: "passers"
+    program: "CBLP", batch: "10", mode: "passers", importMissing: false
   });
+});
+
+test("New Batch step 2: results cannot be saved while Program or Batch is still all", async () => {
+  const t = await openIntake({ reply: () => ({ ok: true, saved: 27 }) });
+  await phase(t, 2);
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.click({ "data-act": "results-link-save" });
+  await settle();
+  assert.equal(t.calls.length, 0);
+  assert.equal(t.confirms.length, 0);
+  assert.match(t.state.notice.text, /exact Program and Batch/);
 });
 
 test("New Batch step 4: the programs and the batches are lists, not free text, and chosen from the tab", async () => {
@@ -1767,10 +1856,33 @@ test("New Batch step 4: the programs and the batches are lists, not free text, a
   await phase(t, 4);
   /* Opening step 4 asks the tab for its program and batch combinations. */
   assert.ok(t.calls.some(c => c.action === "certificates_scopes"), "step 4 asks who is in the tab");
-  assert.match(t.root.innerHTML, /— choose program —/);
-  assert.match(t.root.innerHTML, /— choose batch —/);
+  /* One pair of dropdowns for the whole phase, not two: the program and the
+     batch are chosen once, above the certificate card, and both the results
+     and the two downloads use that choice. */
+  assert.equal((t.root.innerHTML.match(/<span>Program<\/span>/g) || []).length, 1,
+    "the program is chosen once on the phase");
+  assert.match(t.root.innerHTML, /<option value="NCB">NCB<\/option>/);
+  assert.match(t.root.innerHTML, /<option value="153">153<\/option>/);
   assert.match(t.root.innerHTML, /Get the details from step 2/);
   assert.doesNotMatch(t.root.innerHTML, /placeholder="Program"/, "the program is chosen, not typed");
+  assert.doesNotMatch(t.root.innerHTML, /data-change="cert-program"/,
+    "the second pair of dropdowns for the same two answers is gone");
+});
+
+test("New Batch step 4: the download follows the one program and batch chosen on the phase", async () => {
+  const t = await openIntake({
+    reply: (p) => (p.action === "certificates_export"
+      ? { ok: true, fileName: "memb_ID_NCB_153.xlsx", mimeType: "application/vnd.ms-excel", base64: Buffer.from("PK").toString("base64"), rows: 1 }
+      : { ok: true, scopes: [{ program: "NCB", batch: "153", total: 1, passed: 1, withNumber: 1 }], programs: ["NCB"], batches: ["153"] })
+  });
+  await phase(t, 4);
+  /* The phase opens with the single program and batch already chosen, so the
+     two downloads and the list above them cannot disagree. */
+  t.click({ "data-act": "cert-membership" });
+  await settle();
+  assert.deepEqual(t.calls[t.calls.length - 1], { action: "certificates_export", kind: "membership", program: "NCB", batch: "153" });
+  assert.doesNotMatch(t.root.innerHTML, /data-act="cert-scopes"/,
+    "the third press that read the same programs and batches is gone");
 });
 
 /* ---------- New Batch step 3, before the exam ---------- */
@@ -1785,7 +1897,9 @@ test("Phase 1 shows the date gate and page-preparation button in Blogger Pages a
   };
   t.click({ "data-act": "phase1-pane", "data-pane": "pages" });
   t.api._test.paint();
-  assert.match(t.root.innerHTML, /Step 1 · confirm membership validity dates/);
+  assert.match(t.root.innerHTML, /Confirm membership validity dates/);
+  assert.doesNotMatch(t.root.innerHTML, /Step 2 · Blogger pages and QR codes/);
+  assert.match(t.root.innerHTML, /Blogger pages and QR codes/);
   assert.match(t.root.innerHTML, /Save\/confirm dates/);
   assert.match(t.root.innerHTML, /Make Blogger pages \+ QR/);
   assert.match(t.root.innerHTML, /2 students in this batch/);
@@ -1793,22 +1907,23 @@ test("Phase 1 shows the date gate and page-preparation button in Blogger Pages a
   assert.match(t.root.innerHTML, /data-act="intake-prepare-pages" disabled/);
 });
 
-test("New Batch step 3: publishing the drafts is its own button, with its own question", async () => {
+test("New Batch step 3: publishing is previewed before the scoped update", async () => {
   const t = await openIntake();
   await phase(t, 3);
-  t.click({ "data-act": "blogger-preview" });
-  await settle();
-  t.click({ "data-act": "blogger-publish" });
-  await idle(t);
-  assert.match(t.confirms[0], /Publish the drafts of this batch: 1 page\(s\)\?/);
-  assert.match(t.confirms[0], /still waits for its certificate number is not published/);
-  assert.deepEqual(pressCalls(t)[1], { action: "blogger_run", publish: true, confirm: true });
-  assert.match(t.root.innerHTML, /\d+ page\(s\) published\./);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
+  t.click({ "data-act": "blogger-preview" }); await idle(t);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-publish"/);
+  t.api._test.CHANGES["blogger-publish"]({ checked: true });
+  t.click({ "data-act": "blogger-preview" }); await idle(t);
+  t.click({ "data-act": "blogger-run" }); await idle(t);
+  assert.match(t.confirms[0], /page\(s\) go live/);
+  assert.equal(pressCalls(t).find(x => x.action === "blogger_run").publish, true);
 });
 
 test("New Batch step 3: a prepared run says nothing about publishing", async () => {
   const t = await openIntake();
   await phase(t, 3);
+  await phase3Step(t, 3);
   /* The tick is on, and the prepare still does not publish: the two buttons
      answer different questions and the draft one never borrows the tick. */
   t.api._test.CHANGES["blogger-publish"]({ checked: true });
@@ -1822,6 +1937,7 @@ test("New Batch step 3: a prepared run says nothing about publishing", async () 
 test("New Batch step 3: the posters are found in a Drive folder by the names of the files", async () => {
   const t = await openIntake();
   await phase(t, 3);
+  await phase3PosterTools(t);
   let html = t.root.innerHTML;
   assert.match(html, /Find the posters in Drive/);
   assert.match(html, /link of the Drive folder/);
@@ -1844,7 +1960,7 @@ test("New Batch step 3: the posters are found in a Drive folder by the names of 
   html = t.root.innerHTML;
   /* The warning first: who has no poster. It is said, and nothing is blocked. */
   assert.match(html, /1 passer\(s\) of this batch have no poster in the folder/);
-  assert.match(html, /Their page uses the 2x2 picture/);
+  assert.match(html, /Their update will be skipped/);
   assert.match(html, /NO BODY/);
   /* The re-upload is explained, not silently chosen. */
   assert.match(html, /Uploaded again: the newer file of that name/);
@@ -1858,6 +1974,7 @@ test("New Batch step 3: the posters are found in a Drive folder by the names of 
 test("New Batch step 3: saving the posters asks first, and skips the ones already saved", async () => {
   const t = await openIntake();
   await phase(t, 3);
+  await phase3PosterTools(t);
   t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
   t.click({ "data-act": "posters-scan" });
   await settle();
@@ -1875,6 +1992,7 @@ test("New Batch step 3: saving the posters asks first, and skips the ones alread
 test("New Batch step 3: a folder link is required before the scan", async () => {
   const t = await openIntake();
   await phase(t, 3);
+  await phase3PosterTools(t);
   t.click({ "data-act": "posters-scan" });
   await settle();
   assert.equal(pressCalls(t).length, 0, "nothing is sent without a folder");
@@ -1887,6 +2005,7 @@ test("New Batch step 3: a folder link is required before the scan", async () => 
 test("New Batch step 3: the poster faces are shown, and a wrong one is left unticked", async () => {
   const t = await openIntake();
   await phase(t, 3);
+  await phase3PosterTools(t);
   t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
   t.click({ "data-act": "posters-scan" });
   await settle();
@@ -1916,6 +2035,7 @@ test("New Batch step 3: the poster faces are shown, and a wrong one is left unti
 test("New Batch step 3: a saved poster says which pages still show the old picture", async () => {
   const t = await openIntake();
   await phase(t, 3);
+  await phase3PosterTools(t);
   t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1FolderFromLink00000000" });
   t.click({ "data-act": "posters-scan" });
   await settle();
@@ -1976,15 +2096,13 @@ test("New Batch step 3: a batch that cannot be written stops the run instead of 
   await phase(t, 3);
   t.click({ "data-act": "blogger-prepare" });
   await idle(t);
-  /* The first batch is always tried. The second one is where the run can see
-     that nothing moved, and there it stops: it does not loop for ever. */
-  assert.ok(rounds <= 2, "a run that does not bring the count down stops (" + rounds + " batches)");
-  assert.equal(rounds, 2);
+  /* A failed page may have had an uncertain write, so stop immediately. */
+  assert.equal(rounds, 1);
   assert.equal(t.state.busy, false);
-  assert.match(t.root.innerHTML, /5 left: press the button again to go on/);
+  assert.match(t.root.innerHTML, /5 left. Stop and check Blogger/);
 });
 
-test("New Batch step 3: a batch whose answer was lost is tried again, and the run goes on", async () => {
+test("New Batch step 3: a lost answer stops the run for review, without an automatic retry", async () => {
   let calls = 0;
   const t = await openIntake({
     reply: (payload) => {
@@ -1999,8 +2117,8 @@ test("New Batch step 3: a batch whose answer was lost is tried again, and the ru
   await phase(t, 3);
   t.click({ "data-act": "blogger-prepare" });
   await idle(t);
-  assert.equal(calls, 3, "the lost batch was asked again");
-  assert.match(t.root.innerHTML, /2 draft page\(s\) made/);
+  assert.equal(calls, 2, "an uncertain write is not automatically repeated");
+  assert.match(t.root.innerHTML, /last request may have completed/);
 });
 
 test("the batch is the page, and Overview is a tool under Setup", async () => {
@@ -2181,19 +2299,37 @@ test("Phase 2 hides completed Phase 3 rows from the checked-link preview", async
   t.state.resultsLink = "https://docs.google.com/spreadsheets/d/example/edit";
   t.click({ "data-act": "results-link-check" });
   await settle();
-  assert.doesNotMatch(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
+  assert.match(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
   assert.match(t.root.innerHTML, /STILL ACTIVE STUDENT/);
-  assert.match(t.root.innerHTML, /1 successfully updated in Phase 3 hidden from this preview/);
+  assert.doesNotMatch(t.root.innerHTML, /hidden from this preview/);
 });
 
-test("Phase 1 puts New batch, FOR POSTER, Blogger Pages, then QR in workflow order", async () => {
+test("Phase 1 names its first tab after the upload, and the upload press says what it reads", async () => {
+  const t = await openIntake();
+  const html = t.root.innerHTML;
+  /* The tab is the upload, so it is called the upload: "New batch" named a
+     batch nobody was making on that screen. */
+  assert.match(html, /data-pane="intake"[^>]*><span>Upload list<\/span>/);
+  assert.doesNotMatch(html, /<span>New batch<\/span>/, "the tab no longer says New batch");
+  assert.match(html, /<h3>Upload the list of students<\/h3>/);
+  assert.match(html, /data-act="intake-check"[^>]*>Upload and read the list</);
+  assert.doesNotMatch(html, /Generate for poster list/);
+  /* One sentence for what it does and what it does not do. */
+  assert.match(html, /Reading the list writes nothing/);
+  assert.match(html, /<strong>Save for Poster<\/strong> is the press that writes them/);
+});
+
+test("Phase 1 uses quiet, sentence-case text tabs in workflow order", async () => {
   const t = await openIntake();
   const html = t.root.innerHTML;
   assert.match(html, /data-act="phase1-pane" data-pane="intake"/);
   assert.match(html, /data-act="phase1-pane" data-pane="list"/);
   assert.match(html, /data-act="phase1-pane" data-pane="pages"/);
   assert.match(html, /data-act="phase1-pane" data-pane="titles"/);
-  const labels = ["New batch", "FOR POSTER", "Blogger Pages", "QR"];
+  const labels = ["Upload list", "For Poster", "Blogger Pages", "QR"];
+  assert.doesNotMatch(html, /data-pane="list"[^>]*><span>FOR POSTER<\/span>/);
+  assert.match(CSS, /\.bl-batch-work \.bl-phase1-tabs \.bl-subtab\s*\{[^}]*background:\s*none;/s);
+  assert.match(CSS, /\.bl-batch-work \.bl-phase1-tabs \.bl-subtab\.active\s*\{[^}]*font-weight:\s*700;/s);
   const positions = labels.map(label => html.indexOf('><span>' + label + '</span>'));
   assert.ok(positions.every(position => position >= 0), "all four workflow tabs are named");
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b), "tabs follow the requested work order");
@@ -2213,14 +2349,15 @@ test("Phase 1 puts New batch, FOR POSTER, Blogger Pages, then QR in workflow ord
   assert.match(t.root.innerHTML, /REQUIRED BEFORE BLOGGER PAGES/);
   assert.match(t.root.innerHTML, /Save\/confirm dates/);
   assert.match(t.root.innerHTML, /Make Blogger pages \+ QR/);
-  assert.match(t.root.innerHTML, /Every new draft page gets its QR saved to Drive immediately/);
+  assert.match(t.root.innerHTML, /Each draft page is created before its QR is saved to Drive/);
   assert.match(t.root.innerHTML, /The pages of this batch/);
   t.click({ "data-act": "phase1-pane", "data-pane": "titles" });
   assert.match(t.root.innerHTML, /Titles and QR pictures/);
 
   await phase(t, 3);
-  assert.match(t.root.innerHTML, /The posters/);
-  assert.match(t.root.innerHTML, /Poster links from a file/);
+  await phase3PosterTools(t);
+  assert.match(t.root.innerHTML, /No poster/);
+  assert.match(t.root.innerHTML, /Hide other poster tools/);
   assert.match(t.root.innerHTML, /Find the posters in Drive/);
 });
 
@@ -2244,27 +2381,14 @@ test("Phase 1 hides Phase 3-updated rows from its preview but keeps the saved re
   assert.equal(t.state.intakeList.total, 2, "the underlying list count is preserved");
 });
 
-test("New Batch step 3: the passers with no page are named before anything is made", async () => {
-  /* A count of "4 to create" is not a list of names. The card says who has no
-     page yet, what picture their page would take, and one press makes them —
-     with the count in the question, so a batch is not started by a slip. */
+test("New Batch step 3: missing pages are shown and created in Phase 1", async () => {
   const t = await openIntake();
   await phase(t, 3);
-  let html = t.root.innerHTML;
+  const html = t.root.innerHTML;
   assert.match(html, /Students with no Blogger page yet/);
   assert.match(html, /KHATRISSE JOY U\. ABO/);
-  assert.match(html, /Make Blogger pages/);
-  assert.match(html, /goes <strong>live<\/strong> as it is made/);
-  assert.match(html, /QR picture/);
-
-  /* The press asks first, and the question names what it does. */
-  t.click({ "data-act": "blogger-make-pages" });
-  await idle(t);
-  assert.match(t.confirms[0], /^Make 1 Blogger page\(s\) and their QR pictures for NCB Batch 153\?/);
-  assert.match(t.confirms[0], /2x2 picture is used and they are written on No poster/);
-  assert.match(t.confirms[0], /go live as they are made/);
-  const sent = pressCalls(t).pop();
-  assert.deepEqual(sent, { action: "blogger_make_pages", program: "", batch: "", confirm: true });
+  assert.match(html, /Create missing draft pages and QR codes in Phase 1/);
+  assert.doesNotMatch(html, /data-act="blogger-make-pages"/);
 });
 
 test("New Batch step 3: a refused question makes no page and sends nothing", async () => {
@@ -2351,16 +2475,18 @@ test("New Batch step 3: the preview does not repeat the values that the card abo
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 3);
+  await phase3Step(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
   t.click({ "data-act": "blogger-preview" });
   await settle();
   const html = t.root.innerHTML;
-  /* The preview still says how many, and the notes of each page. */
+  /* The preview says how many and what action, without repeating field values
+     from the earlier page-review substep. */
   assert.match(html, /0 to create/);
   assert.match(html, /2 to update/);
   assert.match(html, /UPDATE/);
-  /* But the field list belongs to the card above, once. */
   assert.doesNotMatch(html, /What would be written on the pages/);
-  assert.equal((html.match(/88\.00%/g) || []).length, 1, "the grade is said once, not twice");
+  assert.doesNotMatch(html, /88\.00%/);
 });
 
 test("New Batch step 3: the tab of the ones without a poster is a pane of this phase, and it says who to name a file for", async () => {
@@ -2400,21 +2526,17 @@ test("New Batch step 3: the tab of the ones without a poster is a pane of this p
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 3);
+  await phase3Step(t, 2);
 
-  /* The pane exists inside Phase 3, beside the work of the pages. */
+  /* The No poster substep is inside Phase 3, after the page review. */
   let html = t.root.innerHTML;
-  assert.match(html, /data-act="phase3-pane" data-pane="work"/);
-  assert.match(html, /data-act="phase3-pane" data-pane="missing"/);
-
-  /* Before anything is read, the pane says where the list lives and how it is
-     filled: it is the NO POSTER tab, written by the scan and by the run. */
-  t.click({ "data-act": "phase3-pane", "data-pane": "missing" });
+  assert.match(html, /aria-label="Update Blogger steps"/);
+  t.click({ "data-act": "phase3-step", "data-step": "2" });
   await settle();
   html = t.root.innerHTML;
   assert.match(html, /NO POSTER/);
   assert.match(html, /Every passer whose picture was not updated/);
-  /* It reads itself when it is first opened. */
-  assert.equal(t.state.phaseThreePane, "missing");
+  assert.equal(t.state.phaseThreeStep, 2);
 
   /* Two programs on the list, each with how many still wait. */
   assert.match(html, /MABELLE PRINCESS CASTRO/);
@@ -2427,16 +2549,45 @@ test("New Batch step 3: the tab of the ones without a poster is a pane of this p
   /* And why the person is on the list: the 2x2 went on the page. */
   assert.match(html, /updated, but the picture on the page is the 2x2/);
 
-  /* Going back to the work does not lose anything. */
-  t.click({ "data-act": "phase3-pane", "data-pane": "work" });
+  /* Poster scanning and file-import tools are available only on demand. */
+  assert.match(html, /Other poster tools \(optional\)/);
+  t.click({ "data-act": "phase3-options" });
   await settle();
   html = t.root.innerHTML;
   assert.match(html, /Find the posters in Drive/);
+  assert.match(html, /Hide other poster tools/);
+  assert.equal(t.state.phaseThreeStep, 2);
+});
+
+test("Phase 3 Clear list hides the No poster preview without deleting workbook rows", async () => {
+  const blankList = {
+    ok: true, tab: "NO POSTER", waitingCount: 1, foundCount: 0, programs: 1,
+    rows: [{ line: 3, row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+      whatIsWritten: "the 2x2 picture", lookedFor: ["CASTRO"], waiting: true }],
+    waiting: [{ line: 3, row: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", program: "CBLP", batch: "10",
+      whatIsWritten: "the 2x2 picture", lookedFor: ["CASTRO"], waiting: true }],
+    scopes: []
+  };
+  const t = await openIntake({ reply: (p) => p.action === "posters_blanks" ? blankList : null });
+  await phase(t, 3);
+  await phase3Step(t, 2);
+  assert.match(t.root.innerHTML, /Clear list/);
+  assert.match(t.root.innerHTML, /MABELLE PRINCESS CASTRO/);
+  const readsBefore = t.calls.filter(call => call.action === "posters_blanks").length;
+  t.click({ "data-act": "posters-blanks-clear" });
+  assert.equal(t.state.posterBlanks, null);
+  assert.match(t.root.innerHTML, /Press <strong>Read the list<\/strong>/);
+  assert.equal(t.calls.filter(call => call.action === "posters_blanks").length, readsBefore,
+    "clearing the display makes no request and changes no workbook data");
+  t.click({ "data-act": "posters-blanks" });
+  await settle();
+  assert.match(t.root.innerHTML, /MABELLE PRINCESS CASTRO/,
+    "the saved rows return when staff choose Read the list again");
 });
 
 test("New Batch step 3: after Update Blogger the ones whose picture was not updated are named on No poster", async () => {
   /* The run's own answer carries the list: the screen says how many went on
-     it, and the pane reads the tab again the next time it is opened. */
+     it, and the No poster substep reads the tab again when opened. */
   let runs = 0;
   const t = await load({
     reply: (p) => {
@@ -2474,6 +2625,7 @@ test("New Batch step 3: after Update Blogger the ones whose picture was not upda
   t.click({ "data-act": "tab", "data-tab": "intake" });
   await settle();
   await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
   t.click({ "data-act": "blogger-preview" });
   await settle();
   t.click({ "data-act": "blogger-run" });
@@ -2728,6 +2880,7 @@ test("Find the posters: the picture opens big, and a press puts it away", async 
     return null;
   } });
   await phase(t, 3);
+  await phase3PosterTools(t);
   t.api._test.INPUTS["poster-program"]({ value: "CBLP" });
   t.api._test.INPUTS["poster-batch"]({ value: "10" });
   t.api._test.INPUTS["poster-folder"]({ value: "https://drive.google.com/drive/folders/1PHfQ7ykin9d5qnH7OSWAFVNZAdAwLJLw" });
@@ -2756,7 +2909,7 @@ test("Find the posters: the picture opens big, and a press puts it away", async 
   assert.doesNotMatch(t.root.innerHTML, /class="bl-zoom"/);
 });
 
-test("No poster: a saved line says Saved and its button cannot be pressed twice", async () => {
+test("No poster: a saved line says Updated and its button cannot be pressed twice", async () => {
   const t = await openIntake({ reply: (p) => {
     if (p.action === "posters_blanks") {
       return {
@@ -2783,35 +2936,419 @@ test("No poster: a saved line says Saved and its button cannot be pressed twice"
   t.click({ "data-act": "blank-link", "data-line": "3" });
   await idle(t);
 
-  /* Saved: the link stays in the box, the button says Saved, and it is shut. */
+  /* Updated: the link stays in the box, the button changes to Updated, and it is shut. */
   let html = t.root.innerHTML;
   assert.match(html, new RegExp('value="' + url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + '"'), "the pasted link is still in the box");
-  assert.match(html, /id="blBlankBtn3" data-act="blank-link" data-line="3" disabled>Saved</);
+  assert.match(html, /id="blBlankBtn3" data-act="blank-link" data-line="3" disabled>Updated</);
   assert.match(html, /CASTRO, MABELLE\.jpg · press <strong>Update Blogger<\/strong>/);
-  assert.doesNotMatch(html, /id="blBlankBtn3" data-act="blank-link" data-line="3">Save</, "Saved is not a Save button");
+  assert.doesNotMatch(html, /id="blBlankBtn3" data-act="blank-link" data-line="3">Save</, "Updated is not a Save button");
 
   /* A wrong poster is corrected by pasting over it: the button opens again,
      without a repaint, so the cursor stays in the box. */
   const box = t.node("blBlank3");
   const btn = t.node("blBlankBtn3");
   btn.disabled = true;
-  btn.textContent = "Saved";
+  btn.textContent = "Updated";
   box.value = "https://drive.google.com/file/d/1AnotherPoster0000000000/view";
   t.api._test.INPUTS["blank-link"]({ value: box.value, getAttribute: (k) => (k === "data-saved" ? url : k === "data-line" ? "3" : null) });
   assert.equal(btn.textContent, "Save", "a changed link is a new save");
   assert.equal(btn.disabled, false, "and the button can be pressed");
   /* Putting the same link back shuts it again. */
   t.api._test.INPUTS["blank-link"]({ value: url, getAttribute: (k) => (k === "data-saved" ? url : k === "data-line" ? "3" : null) });
-  assert.equal(btn.textContent, "Saved");
+  assert.equal(btn.textContent, "Updated");
 });
 
 
-test("Phase 3 is three slides and one bar, not six cards each with its own read", async () => {
-  /* The owner's words: "ang daming redundant". The phase read the same answers
-     twice, printed the list of the batch a third time, and had a read button on
-     every card. Now: the values, the posters and the press are three slides
-     whose heads say how much is in them, and the list of the batch is printed
-     where it is used. */
+test("Phase 3: a page the workbook calls done and is not is named, and one press clears only its mark", async () => {
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "missing_fields") {
+      return { ok: true, program: "CBLP", batch: "10", total: 2, checked: 2, from: 0, nextFrom: 2, remaining: 0, done: true,
+        updated: 1, notUpdated: 1, noPage: 0, unreadable: 0, closed: 0, closedFiles: [], recordedWrong: 1, recordedPageIds: ["700"],
+        byField: { picture: { label: "PHOTO", count: 1 } },
+        byBatch: [{ program: "CBLP", batch: "10", pages: 2, updated: 1, notUpdated: 1, missingLabels: ["PHOTO"] }],
+        rows: [
+          { row: 2, fullName: "ESTERNON, JUAN", email: "esternon@example.com", program: "CBLP", batch: "10",
+            pageId: "700", url: "https://www.acti-passers.com/p/esternon.html", status: "NOT UPDATED",
+            recorded: "UPDATED", recordedAt: "Dec 1, 2026 9:00 AM", recordedDone: true, recordedWrong: true,
+            missing: ["picture"], pictureClosed: false, fields: [] },
+          { row: 3, fullName: "GUILING, ANA", email: "guiling@example.com", program: "CBLP", batch: "10",
+            pageId: "701", url: "https://www.acti-passers.com/p/guiling.html", status: "UPDATED",
+            recorded: "UPDATED", recordedAt: "Dec 1, 2026 9:00 AM", recordedDone: true, recordedWrong: false,
+            missing: [], pictureClosed: false, fields: [] }
+        ],
+        note: "nothing was written and no page was touched" };
+    }
+    if (p.action === "records_clear") {
+      return { ok: true, cleared: (p.pageIds || []).length, pages: [{ pageId: "700", email: "esternon@example.com", was: "UPDATED" }],
+        note: "the rows are marked NOT RUN again, so the next Preview names them; no page was written" };
+    }
+    return null;
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  t.state.viewProgram = "CBLP";
+  t.state.viewBatch = "10";
+  await phase3Step(t, 3);
+
+  t.click({ "data-act": "missing-check" });
+  await settle();
+  let html = t.root.innerHTML;
+  /* The reason the staff's question exists: the sheet hides the page. */
+  assert.match(html, /Marked UPDATED in the workbook, but the page is not \(1\)/);
+  assert.match(html, /ESTERNON, JUAN/);
+  assert.match(html, /workbook says <code>UPDATED<\/code> since Dec 1, 2026 9:00 AM/);
+  assert.match(html, /Clear 1 wrong UPDATED mark\(s\)/);
+  /* The page that is right is not in that list. */
+  const markedBlock = html.split("Marked UPDATED in the workbook, but the page is not")[1] || "";
+  assert.doesNotMatch(markedBlock.split("Not updated")[0], /GUILING, ANA/);
+
+  t.click({ "data-act": "missing-clear-marks" });
+  await settle();
+  assert.deepEqual(t.calls.filter(c => c.action === "records_clear").map(c => c.pageIds), [["700"]],
+    "only the page whose mark the page contradicts is cleared");
+  assert.match(t.state.notice.text, /row\(s\) are marked NOT RUN again/);
+  assert.match(t.state.notice.text, /Press Preview, then Update Blogger/);
+  assert.match(t.confirms[t.confirms.length - 1], /no page is rewritten/);
+  assert.equal(t.state.missing, null, "the answer on the screen is older than the workbook, so it is not kept");
+});
+
+test("Phase 3: the card says which page the press can fix, and which page it can only report", async () => {
+  const t = await openIntake({ reply: (p) => {
+    if (p.action !== "missing_fields") return null;
+    return { ok: true, program: "CBLP", batch: "10", total: 2, checked: 2, from: 0, nextFrom: 2, remaining: 0, done: true,
+      updated: 0, notUpdated: 2, noPage: 0, unreadable: 0, closed: 0, closedFiles: [], recordedWrong: 0, recordedPageIds: [],
+      byField: { password: { label: "PASSWORD", count: 1 }, picture: { label: "PHOTO", count: 1 } },
+      byBatch: [
+        { program: "CBLP", batch: "10", pages: 1, updated: 0, notUpdated: 1, missingLabels: ["PASSWORD"] },
+        { program: "CBLP", batch: "09", pages: 1, updated: 0, notUpdated: 1, missingLabels: [] }
+      ],
+      rows: [
+        /* A page the run can repair: the password is a value it writes. */
+        { row: 2, fullName: "GUILING, ANA", email: "guiling@example.com", program: "CBLP", batch: "10",
+          pageId: "701", url: "https://www.acti-passers.com/p/guiling.html", status: "NOT UPDATED",
+          missing: ["password"], fields: [{ key: "password", label: "PASSWORD", wanted: "Gui123", now: "123123", ok: false }],
+          pictureClosed: false },
+        /* A page the run cannot repair: the workbook wants a picture the page
+           has no place for, so a press answers the same thing again. */
+        { row: 3, fullName: "ESTERNON, JUAN", email: "esternon@example.com", program: "CBLP", batch: "09",
+          pageId: "702", url: "https://www.acti-passers.com/p/esternon.html", status: "NOT UPDATED",
+          missing: ["picture"], fields: [{ key: "picture", label: "PHOTO", wanted: "", now: "", ok: false }],
+          pictureClosed: false }
+      ],
+      note: "nothing was written and no page was touched" };
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  t.state.viewProgram = "CBLP";
+  t.state.viewBatch = "10";
+  await phase3Step(t, 3);
+
+  t.click({ "data-act": "missing-check" });
+  await settle();
+  const html = t.root.innerHTML;
+  /* The batch table answers the question the staff really ask: can I press it? */
+  assert.match(html, /Can Update Blogger write it\?/);
+  assert.match(html, /yes, press it/);
+  assert.match(html, /nothing left to write/);
+  /* And on the person's own line, what to do next. */
+  assert.match(html, /Preview, then Update Blogger for this batch: the run writes it\./);
+  assert.match(html, /the run cannot put this value on the page; look at the page/);
+});
+
+test("Phase 3: one read answers both questions, and the closed pictures are opened on a press without rewriting a page", async () => {
+  /* Two groups of one page each, the way a batch of three hundred answers:
+     the card asks for the second group by itself. */
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "missing_fields") {
+      const from = Number(p.from) || 0;
+      const second = from > 0;
+      const rows = [
+        { row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "NCB", batch: "153",
+          pageId: "7", url: "https://www.acti-passers.com/p/mabelle.html", status: "UPDATED", missing: [],
+          pictureClosed: !second, pictureOpen: second, pictureFile: "1Pic", fields: [] }
+      ];
+      return { ok: true, program: "NCB", batch: "153", total: 2, checked: 1, from, nextFrom: from + 1,
+        remaining: second ? 0 : 1, done: second, updated: second ? 1 : 0,
+        notUpdated: 0, noPage: 0, unreadable: 0,
+        closed: second ? 0 : 1, closedFiles: second ? [] : ["1Pic"],
+        byField: { picture: { label: "PHOTO", count: 0 }, password: { label: "PASSWORD", count: 0 } },
+        byBatch: [{ program: "NCB", batch: "153", pages: 1, updated: 1, notUpdated: 0, closed: second ? 0 : 1, missingLabels: [] }],
+        rows, note: "nothing was written and no page was touched" };
+    }
+    if (p.action === "pictures_open") {
+      return { ok: true, opened: p.fileIds, failed: [], note: "the pictures are open" };
+    }
+    return null;
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  t.state.viewProgram = "NCB";
+  t.state.viewBatch = "153";
+  await phase3Step(t, 3);
+
+  /* One card, and nothing was read until it was pressed. */
+  let html = t.root.innerHTML;
+  assert.match(html, /What every page still misses/);
+  assert.match(html, /Check this batch/);
+  assert.match(html, /One read of the pages, two answers/);
+  assert.doesNotMatch(html, /Pictures a reader cannot open/,
+    "the second card that asked the same question is gone");
+  assert.equal(t.calls.filter(c => c.action === "missing_fields").length, 0);
+  assert.equal(t.calls.filter(c => c.action === "pictures_share").length, 0, "no second read at all");
+
+  /* One press: both groups are read, and the closed picture is listed. */
+  t.click({ "data-act": "missing-check" });
+  await settle();
+  const reads = t.calls.filter(c => c.action === "missing_fields");
+  assert.equal(reads.length, 2, "the second group is asked for by the card itself");
+  assert.equal(reads[1].from, 1, "the walk starts where the last group stopped");
+  html = t.root.innerHTML;
+  assert.match(html, /A reader gets a broken picture \(1\)/);
+  assert.match(html, /1 picture\(s\) a reader cannot open/);
+
+  /* The repair asks first, opens only the named files, and says the page is
+     not rewritten. */
+  t.click({ "data-act": "missing-open" });
+  await settle();
+  assert.match(t.confirms[t.confirms.length - 1], /Open 1 picture\(s\) to anyone with the link\?/);
+  const opens = t.calls.filter(c => c.action === "pictures_open");
+  assert.equal(opens.length, 1);
+  assert.deepEqual(opens[0].fileIds, ["1Pic"]);
+  html = t.root.innerHTML;
+  assert.match(html, /1 picture\(s\) were opened/);
+  assert.match(html, /the page does not have to be updated again/);
+  assert.equal(t.calls.filter(c => c.action === "blogger_run").length, 0,
+    "no page is written by the repair");
+  assert.equal(t.state.missing, null, "the answer is read again rather than left stale");
+});
+
+test("Phase 3: a page that shows another picture is named as not updated, and a closed one is opened — told apart", async () => {
+  const t = await openIntake({ reply: (p) => {
+    if (p.action !== "missing_fields") return null;
+    return {
+      ok: true, program: "CBLP", batch: "09", total: 3, checked: 3, from: 0, nextFrom: 3,
+      remaining: 0, done: true, updated: 1, notUpdated: 1, noPage: 0, unreadable: 0,
+      closed: 1, closedFiles: ["1Shared"],
+      byField: { picture: { label: "PHOTO", count: 1 }, password: { label: "PASSWORD", count: 0 } },
+      byBatch: [{ program: "CBLP", batch: "09", pages: 3, updated: 1, notUpdated: 1, closed: 1, missingLabels: ["PHOTO"] }],
+      rows: [
+        { row: 2, fullName: "ONE UPDATED", email: "one@example.com", program: "CBLP", batch: "09", pageId: "1",
+          url: "https://www.acti-passers.com/p/one.html", status: "UPDATED", missing: [], fields: [] },
+        { row: 3, fullName: "TWO STALE", email: "two@example.com", program: "CBLP", batch: "09", pageId: "2",
+          url: "https://www.acti-passers.com/p/two.html", status: "NOT UPDATED", missing: ["picture"],
+          pictureProblem: "the page does not show the poster of the workbook",
+          fields: [{ key: "picture", label: "PHOTO", wanted: "https://lh3.googleusercontent.com/d/1PosterABCDEFGH",
+            now: "https://lh3.googleusercontent.com/d/1OldPictureABCDEFG", ok: false }] },
+        { row: 4, fullName: "THREE CLOSED", email: "three@example.com", program: "CBLP", batch: "09", pageId: "3",
+          url: "https://www.acti-passers.com/p/three.html", status: "UPDATED", missing: [], fields: [],
+          pictureClosed: true, pictureOpen: false, pictureFile: "1Shared" }
+      ],
+      note: "nothing was written and no page was touched"
+    };
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  t.state.viewProgram = "CBLP";
+  await phase3Step(t, 3);
+  t.click({ "data-act": "missing-check" });
+  await settle();
+
+  const html = t.root.innerHTML;
+  /* The three answers are told apart, instead of "fine" and "broken". */
+  assert.match(html, /1 up to date/);
+  assert.match(html, /1 missing something/);
+  assert.match(html, /1 picture\(s\) a reader cannot open/);
+  /* The stale page is under "Not updated" and names Update Blogger as the
+     repair; the closed one is under "broken picture" and is a file, not a page. */
+  assert.match(html, /Not updated \(1\)/);
+  assert.match(html, /does not show the poster of the workbook/);
+  assert.match(html, /A reader gets a broken picture \(1\)/);
+  assert.match(html, /The right poster is on these pages; only the file is closed/);
+  /* The press opens one file — the closed one — not the stale page. */
+  assert.match(html, /Open 1 picture\(s\) to anyone with the link/);
+  assert.doesNotMatch(html, /Two cards asked the same questions/);
+});
+
+test("Phase 3: every page of the program can be checked, and a page missing its photo and password is named", async () => {
+  const t = await openIntake({ reply: (p) => {
+    if (p.action !== "missing_fields") return null;
+    const from = Number(p.from) || 0;
+    const second = from > 0;
+    const rows = second
+      ? [{ row: 5, fullName: "ROSE MAY DONAN", email: "donanrosemay@gmail.com", program: "NCB", batch: "152",
+        pageId: "9", url: "https://www.acti-passers.com/p/rose.html", status: "UPDATED", missing: [], fields: [] }]
+      : [{ row: 2, fullName: "MABELLE PRINCESS CASTRO", email: "castro.mpe@gmail.com", program: "NCB", batch: "153",
+        pageId: "7", url: "https://www.acti-passers.com/p/mabelle.html", status: "NOT UPDATED",
+        missing: ["picture", "password"],
+        pictureProblem: "the page does not show the poster of the workbook",
+        fields: [
+          { key: "picture", label: "PHOTO", wanted: "https://lh3.googleusercontent.com/d/1PosterABCDEFGH", now: "https://lh3.googleusercontent.com/d/12x2PhotoABCDEFGH", ok: false },
+          { key: "password", label: "PASSWORD", wanted: "castro123", now: "old-password", ok: false },
+          { key: "finalGrade", label: "FINAL GRADE", wanted: "88", now: "88", ok: true }
+        ] }];
+    return { ok: true, program: "NCB", batch: second ? "152" : "153", total: 2, checked: 1,
+      from, nextFrom: from + 1, remaining: second ? 0 : 1, done: second,
+      updated: second ? 1 : 0, notUpdated: second ? 0 : 1, noPage: 0, unreadable: 0,
+      byBatch: second
+        ? [{ program: "NCB", batch: "152", pages: 1, updated: 1, notUpdated: 0, missingLabels: [] }]
+        : [{ program: "NCB", batch: "153", pages: 1, updated: 0, notUpdated: 1, missingLabels: ["PHOTO", "PASSWORD"] }],
+      byField: { picture: { label: "PHOTO", count: second ? 0 : 1 }, password: { label: "PASSWORD", count: second ? 0 : 1 },
+        finalGrade: { label: "FINAL GRADE", count: 0 }, membershipNo: { label: "MEMBERSHIP NUMBER", count: 0 },
+        name: { label: "NAME", count: 0 }, since: { label: "SINCE", count: 0 }, validUntil: { label: "VALID UNTIL", count: 0 } },
+      rows };
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  await chooseProgram(t, "NCB", "153");
+  await phase3Step(t, 3);
+
+  let html = t.root.innerHTML;
+  assert.match(html, /What every page still misses/);
+  assert.match(html, /Check this batch/);
+  assert.match(html, /Check all batches of/i);
+  assert.match(html, /Check all batches of/i);
+  assert.equal(t.calls.filter(c => c.action === "missing_fields").length, 0, "nothing is read until the press");
+
+  t.click({ "data-act": "missing-check" });
+  await settle();
+  const reads = t.calls.filter(c => c.action === "missing_fields");
+  assert.equal(reads.length, 2, "the walk asks for the next group by itself");
+  /* The batch on the screen is named in the press, which is the narrower
+     question; "All batches of CBLP" is the one that leaves it out. */
+  assert.equal(reads[0].batch, "153");
+  assert.equal(reads[0].program, "NCB");
+  assert.equal(reads[1].from, 1);
+
+  html = t.root.innerHTML;
+  /* The two things the owner asked about are named, per student. */
+  assert.match(html, /PHOTO: 1 page\(s\)/);
+  assert.match(html, /PASSWORD: 1 page\(s\)/);
+  assert.match(html, /does not show the poster of the workbook/);
+  assert.match(html, /now: old-password/);
+  assert.match(html, /1 missing something/);
+  /* One card, not two: the pictures a reader cannot open are answered by the
+     same read, so the second read-and-two-buttons card is gone. */
+  assert.doesNotMatch(html, /Pictures a reader cannot open/);
+  assert.doesNotMatch(html, /Check the pictures of this batch/);
+  assert.match(html, /1 up to date/);
+  assert.match(html, /2 page\(s\) read/);
+  /* And the press that repairs it is named, not another button invented. */
+  assert.match(html, /1 of 2 page\(s\) are missing something/);
+  /* The batch to run is named in the sentence itself, not only in a table. */
+  assert.match(html, /Run Update Blogger \(Preview first\) on Batch 153/);
+  /* The batch to run is named, because the run is a batch at a time. */
+  assert.match(html, /Which batch to run/);
+  assert.match(html, /Batch 153/);
+  assert.match(html, /PHOTO, PASSWORD/);
+});
+
+test("Results: a zero save on an empty cohort says why, and offers the press that adds them", async () => {
+  /* The owner's screen: 237 in the file, 0 written. The reason is the empty
+     cohort, and the way out is one press, not a hunt through Phase 1. */
+  let saved = false;
+  const t = await openIntake({ reply: (p) => {
+    if (p.action === "results_link_save") {
+      saved = true;
+      return { ok: true, dryRun: false, saved: 237, total: 237, passed: 200, failed: 37,
+        matched: [], failedByAbsence: [], noResult: [], unmatched: [], ambiguous: [],
+        seeded: { saved: 237, skipped: 0 },
+        scope: { program: "NCBI", batch: "153" } };
+    }
+    return null;
+  } });
+  await phase(t, 2);
+  /* The answer of a save that wrote nothing, because the cohort is empty. */
+  t.state.results = { dryRun: false, saved: 0, total: 237, passed: 0, failed: 0, mode: "passers",
+    matched: [], unmatched: [], ambiguous: [], failedByAbsence: [], noResult: [],
+    cohortEmpty: true, cohortRows: 0, scopeAsked: { program: "NCBI", batch: "153" },
+    readByGrade: 0, unreadableResults: [], file: { name: "NCBI 153 (2).xlsx" } };
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/1Link/edit";
+  t.state.resultsProgram = "NCBI";
+  t.state.resultsBatch = "153";
+  t.api._test.state.notice = null;
+  t.api._test && t.api._test.state && null;
+
+  /* The card is painted from the same state the press wrote. */
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  const html = t.root.innerHTML;
+  assert.match(html, /Nobody is in the tab under/);
+  assert.match(html, /NCBI/);
+  assert.match(html, /Batch 153/);
+  assert.match(html, /data-act="results-link-save-students"/);
+  assert.match(html, /data-act="phase" data-phase="1"/, "and the way to Phase 1 is a press, not a sentence");
+
+  /* The press asks first, sends the same link and cohort, and says what it did. */
+  t.click({ "data-act": "results-link-save-students" });
+  await settle();
+  assert.match(t.confirms[t.confirms.length - 1], /Add the students of this link to NCBI · Batch 153/);
+  const sent = t.calls.filter(c => c.action === "results_link_save");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].program, "NCBI");
+  assert.equal(sent[0].batch, "153");
+  assert.ok(saved);
+});
+
+test("Results: rows read by their grade are named, and a silent RESULT column is explained", async () => {
+  const t = await openIntake();
+  await phase(t, 2);
+  t.state.results = { dryRun: false, saved: 2, total: 2, passed: 1, failed: 1, mode: "passers",
+    matched: [], unmatched: [], ambiguous: [], failedByAbsence: [], noResult: [],
+    cohortEmpty: false, cohortRows: 3, scopeAsked: {}, readByGrade: 2, unreadableResults: [],
+    passing: 75, file: { name: "NCBI 153 (2).xlsx" } };
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  let html = t.root.innerHTML;
+  assert.match(html, /read by their <strong>grade<\/strong>/);
+  assert.match(html, /at or above 75 counts as PASSED/);
+
+  /* A row that says neither a result nor a grade repeats the words of the
+     column, so the staff know what to fix in the sheet. */
+  t.state.results = { ...t.state.results, saved: 0, readByGrade: 0,
+    noResult: [{ line: 2, email: "castro.mpe@gmail.com", fullName: "MABELLE PRINCESS CASTRO", reason: "no result and no grade" }],
+    unreadableResults: ["FOR EVALUATION"] };
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  html = t.root.innerHTML;
+  assert.match(html, /<code>FOR EVALUATION<\/code>/);
+  assert.match(html, /say neither a result nor a grade/);
+});
+
+test("No poster does not offer unverified manual completion", async () => {
+  const t = await openIntake({ reply: p => p.action === "posters_blanks" ? {
+    rows:[{line:4,row:2,email:"student@example.com",fullName:"Test Student",program:"NCB",batch:"153",waiting:true}],
+    waiting:[{line:4,row:2,email:"student@example.com",fullName:"Test Student",program:"NCB",batch:"153",waiting:true}],
+    waitingCount:1,foundCount:0,programs:1,scopes:[]
+  } : null });
+  await phase(t, 3);
+  t.click({"data-act":"phase3-pane","data-pane":"missing"});
+  await settle();
+  assert.doesNotMatch(t.root.innerHTML, /data-act="blank-done"/);
+  assert.match(t.root.innerHTML, /wait stays open until the page and poster are verified/);
+  assert.equal(t.calls.filter(c => c.action === "posters_done").length, 0);
+});
+
+test("Phase 3 groups batch results and page changes in one review card with separate read controls", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  const html = t.root.innerHTML;
+  assert.match(html, /Review this batch/);
+  assert.match(html, /The results of this batch/);
+  assert.match(html, /What will change on the pages/);
+  /* The batch's programs are read on the way in, so the card offers one press
+     for them while nothing is chosen — and the pages are read on the way in
+     too, so their "read again" is not there before there is something to read. */
+  assert.match(html, /data-act="results-scopes"/);
+  assert.doesNotMatch(html, /data-act="view-scopes"/,
+    "the third button that read the same programs and batches is gone");
+  /* And once they are on the screen, reading them again is one press that
+     sits beside them — not the only way to get them. */
+  assert.match(html, /data-act="blogger-details"/);
+  assert.equal((html.match(/class="bl-review-section"/g) || []).length, 2,
+    "results and page changes remain distinct sections inside the shared parent card");
+});
+
+test("Phase 3 shows one work section at a time, in review → No poster → update order", async () => {
   const t = await openIntake({ reply: (p) => {
     if (p.action === "posters_blanks") {
       return { ok: true, tab: "NO POSTER", waitingCount: 2, foundCount: 0, programs: 1,
@@ -2821,26 +3358,30 @@ test("Phase 3 is three slides and one bar, not six cards each with its own read"
   } });
   await phase(t, 3);
 
-  const html = t.root.innerHTML;
-  /* Three slides, and each head says what is in it. */
+  let html = t.root.innerHTML;
+  assert.match(html, /data-substep="1"/);
   assert.match(html, /data-act="fold" data-key="p3-pages"/);
-  assert.match(html, /data-act="fold" data-key="p3-posters"/);
-  assert.match(html, /data-act="fold" data-key="p3-update"/);
-  assert.match(html, /2 still without a poster/);
-  /* The list of the batch is inside "The pages", where it is used — not a card
-     of its own above the work. */
   assert.match(html, /The results of this batch/);
-  assert.equal((html.match(/The results of this batch/g) || []).length, 1, "one copy of the list, not two");
+  assert.doesNotMatch(html, /data-key="p3-posters"|data-key="p3-update"/,
+    "the poster and update cards are not rendered alongside the review card");
+  assert.match(html, /Next: No poster/);
+  assert.equal((html.match(/The results of this batch/g) || []).length, 1);
 
-  /* A press folds a slide, and it stays folded: the screen somebody arranged is
-     the screen that comes back. */
-  assert.match(html, /class="card bl-slide is-open"/);
-  t.click({ "data-act": "fold", "data-key": "p3-posters", "aria-expanded": "true" });
-  await settle();
-  assert.match(t.root.innerHTML, /data-key="p3-posters" aria-expanded="false"/);
-  assert.equal(t.state.folds["p3-posters"], false);
-  /* Folding writes nothing and reads nothing. */
-  assert.equal(t.calls.filter(c => /_save$|_run$/.test(c.action)).length, 0);
+  await phase3Step(t, 2);
+  html = t.root.innerHTML;
+  assert.match(html, /data-substep="2"/);
+  assert.match(html, /NO POSTER/);
+  assert.match(html, /Next: Preview and update/);
+  assert.doesNotMatch(html, /data-key="p3-pages"|data-key="p3-update"/);
+
+  await phase3Step(t, 3);
+  html = t.root.innerHTML;
+  assert.match(html, /data-substep="3"/);
+  assert.match(html, /Preview and update Blogger/);
+  assert.doesNotMatch(html, /data-key="p3-pages"|data-key="p3-posters"/);
+  assert.match(html, /← Back: No poster/);
+  assert.equal(t.calls.filter(c => /_save$|_run$/.test(c.action)).length, 0,
+    "navigation through the substeps does not write");
 });
 
 test("Phase 2 hides successful Phase 3 updates from the saved-results preview", async () => {
@@ -2857,10 +3398,9 @@ test("Phase 2 hides successful Phase 3 updates from the saved-results preview", 
   t.state.resultsBatch = "153";
   t.click({ "data-act": "results-view" });
   await settle();
-  assert.doesNotMatch(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
+  assert.match(t.root.innerHTML, /ALREADY UPDATED STUDENT/);
   assert.match(t.root.innerHTML, /STILL ACTIVE STUDENT/);
-  assert.match(t.root.innerHTML, /1 successfully updated in Phase 3 hidden from this preview/);
-  assert.match(t.root.innerHTML, /The saved records are kept/);
+  assert.doesNotMatch(t.root.innerHTML, /hidden from this preview/);
 });
 
 test("Phase 2 does not print the list it just saved a second time", async () => {
@@ -2926,5 +3466,351 @@ test("No poster: a link Drive will not open asks, and Save anyway writes it as C
   html = t.root.innerHTML;
   assert.match(html, /CHECK LINK/);
   assert.match(html, /Drive has not opened this file yet/);
-  assert.match(html, /Saved/);
+  assert.match(html, /id="blBlankBtn3" data-act="blank-link" data-line="3" disabled>Check link</);
+  assert.match(html, /saved as CHECK LINK/);
+});
+
+test("safe phase 3 UI scopes preview and confirms only its approved rows", async () => {
+  const t = await openIntake({ reply: p => {
+    if (p.action === "blogger_preview") return { dryRun: true, counts: { create: 0, update: 1, delete: 0, skip: 1 }, items: [
+      { row: 2, fullName: "Juan Dela Cruz", program: "NCB", result: "PASSED", action: "update", previewFingerprint: "verified-preview", pictureFrom: "poster", pictureUrl: "https://example.com/poster.png", notes: [] },
+      { row: 3, fullName: "Other Student", program: "NCB", result: "PASSED", action: "skip", notes: ["no poster found in the provided Google Drive link; not updated"] }
+    ] };
+    if (p.action === "blogger_run") return { processed: 1, remaining: 0, summary: { created: 0, updated: 1, unchanged: 0, deleted: 0, errors: 0 }, results: [], skipped: [], blanks: { added: 1 } };
+    return null;
+  } });
+  await phase(t, 3);
+  await phase3Step(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
+  t.click({ "data-act": "blogger-preview" }); await idle(t);
+  assert.deepEqual(pressCalls(t).find(c => c.action === "blogger_preview"), { action: "blogger_preview", program: "NCB", batch: "153", publish: false });
+  assert.match(t.root.innerHTML, /Scrollable Blogger preview and results/);
+  assert.match(t.root.innerHTML, /no poster found in the provided Google Drive link/);
+  assert.match(t.root.innerHTML, /data-act="poster-zoom"/);
+  t.click({ "data-act": "blogger-run" }); await idle(t);
+  const run = pressCalls(t).find(c => c.action === "blogger_run");
+  assert.match(run.batchRunId, /^[A-Za-z0-9_-]{8,100}$/);
+  assert.equal(run.chunkIndex, 0);
+  assert.deepEqual({ ...run, batchRunId: undefined, chunkIndex: undefined }, { action: "blogger_run", program: "NCB", batch: "153", approved: { "2": "verified-preview" }, publish: false, confirm: true, batchRunId: undefined, chunkIndex: undefined });
+});
+
+test("safe phase 3 UI: changing the program dropdown clears the old batch preview", async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
+  t.state.blogger = { counts: { update: 1 } };
+  t.state.bloggerDetails = { total: 1 }; t.state.noPages = { noPage: 1 };
+  t.state.bloggerPreviewStale = false;
+  t.api._test.CHANGES["view-program"]({ value: "CBLP" });
+  assert.equal(t.state.viewProgram, "CBLP");
+  assert.equal(t.state.blogger, null);
+  assert.equal(t.state.bloggerDetails, null);
+  assert.equal(t.state.noPages, null);
+  assert.equal(t.state.bloggerPreviewStale, true);
+  t.api._test.CHANGES["view-batch"]({ value: "10" });
+  t.click({ "data-act": "blogger-preview" }); await idle(t);
+  const sent = pressCalls(t).find(x => x.action === "blogger_preview");
+  assert.equal(sent.program, "CBLP"); assert.equal(sent.batch, "10");
+});
+
+test("update-only import is explicit and cannot mark absent students failed", async () => {
+  const t = await openIntake({ reply: () => ({ ok: true, saved: 1 }) });
+  await phase(t, 2);
+  t.state.resultsProgram = "NCB"; t.state.resultsBatch = "153";
+  t.state.resultsLink = "https://docs.google.com/spreadsheets/d/abc/edit";
+  t.api._test.CHANGES["results-import-missing"]({ checked: true });
+  t.state.resultsMode = "all";
+  t.click({ "data-act": "results-link-save" });
+  await settle();
+  assert.equal(t.calls.filter(x => x.action === "results_link_save").length, 0);
+  assert.match(t.root.innerHTML, /absent students must not be marked failed/);
+  t.state.resultsMode = "passers";
+  t.click({ "data-act": "results-link-save" });
+  await settle();
+  assert.equal(t.calls.find(x => x.action === "results_link_save").importMissing, true);
+  assert.match(t.confirms[0], /no pages or QR codes will be created/);
+});
+
+
+test("Phase 3.5 review is read-only, scoped to a fresh preview, and lists skipped rows", async () => {
+  const t = await openIntake();
+  await phase(t, 3.5);
+  assert.match(t.root.innerHTML, /Batch dashboard/);
+  assert.match(t.root.innerHTML, /Saved run history/);
+  t.click({ "data-act": "review-pane", "data-pane": "skipped" });
+  assert.match(t.root.innerHTML, /Choose a program and batch in Phase 3 and press Preview/);
+  t.state.blogger = { dryRun: true, items: [
+    { fullName: "Ready Student", action: "update", title: "Ready Student, CBLP", notes: [] },
+    { fullName: "Held Student", action: "skip", title: "Held Student, CBLP", issues: ["page_match", "no_poster"], notes: ["needs review"] }
+  ] };
+  t.state.bloggerPreviewStale = false;
+  t.click({ "data-act": "review-pane", "data-pane": "skipped" });
+  assert.match(t.root.innerHTML, /Held Student/);
+  assert.doesNotMatch(t.root.innerHTML, /Ready Student/);
+  assert.match(t.root.innerHTML, /missing row does not prove the page is resolved/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-run"/);
+  t.click({ "data-act": "review-pane", "data-pane": "poster" });
+  assert.match(t.root.innerHTML, /Held Student/);
+  t.click({ "data-act": "review-pane", "data-pane": "match" });
+  assert.match(t.root.innerHTML, /Held Student/, "categories use issue codes rather than note wording");
+  t.click({ "data-act": "review-pane", "data-pane": "failed" });
+  assert.doesNotMatch(t.root.innerHTML, /Held Student/);
+  t.state.bloggerPreviewStale = true;
+  t.click({ "data-act": "review-pane", "data-pane": "skipped" });
+  assert.match(t.root.innerHTML, /Choose a program and batch in Phase 3 and press Preview/);
+});
+
+test("failed-results page review is scoped and read-only", async () => {
+  const t = load({ reply: payload => payload.action === "failed_pages_review" ? {
+    scope: { program: "NCB", batch: "153" }, total: 1, offset: 0, nextOffset: 1, remaining: 0,
+    rows: [{ fullName: "Review Student", email: "review@example.com", result: "FAILED", grade: "60%", title: "Review Student, NCB", url: "https://example.com/page", reason: "Preliminary match" }]
+  } : { ok: true } });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.state.viewProgram = "NCB";
+  t.state.viewBatch = "153";
+  await phase(t, 3.5);
+  t.click({ "data-act": "review-pane", "data-pane": "failed" });
+  t.click({ "data-act": "failed-pages-check", "data-offset": "0" });
+  await settle();
+  const call = t.calls.find(x => x.action === "failed_pages_review");
+  assert.equal(call.program, "NCB");
+  assert.equal(call.batch, "153");
+  assert.match(t.root.innerHTML, /Review Student/);
+  assert.match(t.root.innerHTML, /QR files are never deleted/);
+  assert.equal(t.calls.some(x => /delete/.test(x.action)), false);
+  t.state.viewBatch = "154";
+  t.click({ "data-act": "review-pane", "data-pane": "failed" });
+  assert.doesNotMatch(t.root.innerHTML, /Review Student/);
+});
+
+test("existing-page link requires a current preview and explicit confirmation", async () => {
+  const scope = { program: "NCB", batch: "153" };
+  const url = "https://example.com/student";
+  const t = load({ reply: payload => {
+    if (payload.action === "page_link_preview") return { scope, student: { row: 2, fullName: "Test Student" }, certificateNumber: "CERT-123", page: { title: "Test Student, NCB", url }, fingerprint: "abc" };
+    if (payload.action === "page_link_confirm") return { linked: true, verified: true };
+    return { ok: true };
+  } });
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  await phase(t, 3.5);
+  t.state.blogger = { dryRun: true, scope, items: [{ row: 2, fullName: "Test Student", action: "skip", issues: ["missing_page"], notes: [] }] };
+  t.state.bloggerPreviewStale = false;
+  t.click({ "data-act": "review-pane", "data-pane": "missing-page" });
+  t.click({ "data-act": "page-link-select", "data-row": "2" });
+  t.state.pageLinkUrl = url;
+  t.click({ "data-act": "page-link-confirm" });
+  assert.equal(t.calls.filter(x => x.action === "page_link_confirm").length, 0);
+  t.click({ "data-act": "page-link-preview" });
+  await settle();
+  assert.match(t.root.innerHTML, /CERT-123/);
+  t.click({ "data-act": "page-link-confirm" });
+  await settle();
+  assert.equal(t.calls.filter(x => x.action === "page_link_confirm").length, 1);
+  assert.match(t.confirms.at(-1), /does not change Blogger or the QR/);
+  assert.equal(t.state.bloggerPreviewStale, true);
+});
+
+test("failed-page deletion honors exclusion, confirmation and stops on uncertainty", async () => {
+  const scope = { program: "NCB", batch: "153" };
+  const t = load({ reply: payload => {
+    if (payload.action === "failed_pages_review") return { scope, total: 3, offset: 0, nextOffset: 3, remaining: 0, rows: [
+      { row: 2, fullName: "Student A", result: "FAILED", status: "verified_for_delete", fingerprint: "a" },
+      { row: 3, fullName: "Student B", result: "FAILED", status: "verified_for_delete", fingerprint: "b" },
+      { row: 4, fullName: "Student C", result: "FAILED", status: "verified_for_delete", fingerprint: "c" }
+    ] };
+    if (payload.action === "failed_page_delete") return { status: "uncertain", reason: "check Blogger" };
+    return { ok: true };
+  } });
+  await t.api.mount(t.root, t.deps); await settle();
+  t.state.viewProgram = scope.program; t.state.viewBatch = scope.batch;
+  await phase(t, 3.5);
+  t.click({ "data-act": "review-pane", "data-pane": "failed" });
+  t.click({ "data-act": "failed-pages-check", "data-offset": "0" }); await settle();
+  t.api._test.CHANGES["failed-delete-select"]({ checked: false, getAttribute: () => "3" });
+  t.click({ "data-act": "failed-delete-selected" }); await settle();
+  const deleted = t.calls.filter(x => x.action === "failed_page_delete");
+  assert.equal(deleted.length, 1, "no retry or later page after uncertain response");
+  assert.equal(deleted[0].row, 2);
+  assert.equal(deleted[0].confirmedCount, 2);
+  assert.equal(deleted[0].confirm, true);
+  assert.match(t.confirms[0], /Delete 2 verified failed page/);
+  assert.match(t.confirms[1], /Delete the Blogger page for Student A/);
+  assert.match(t.root.innerHTML, /Student B: skipped/);
+  assert.match(t.root.innerHTML, /Student C: not attempted/);
+  assert.match(t.root.innerHTML, /Student A: uncertain/);
+});
+
+test('Phase 3.5 verified-current pane only shows pages checked in the current preview', async () => {
+  const t = await openIntake();
+  await phase(t, 3.5);
+  t.state.blogger = { dryRun: true, scope: {program: 'NCB', batch: '153'}, items: [
+    {fullName: 'Checked Student', action: 'skip', issues: ['already_current'], notes: []},
+    {fullName: 'Unverified Student', action: 'skip', issues: ['missing_details'], notes: []}
+  ] };
+  t.state.bloggerPreviewStale = false;
+  t.click({'data-act': 'review-pane', 'data-pane': 'current'});
+  assert.match(t.root.innerHTML, /Checked Student/);
+  assert.doesNotMatch(t.root.innerHTML, /Unverified Student/);
+  assert.match(t.root.innerHTML, /not proof that earlier issues were resolved/);
+  t.state.bloggerPreviewStale = true;
+  t.click({'data-act': 'review-pane', 'data-pane': 'current'});
+  assert.match(t.root.innerHTML, /Choose a program and batch/);
+});
+
+test('Phase 3.5 missing page / QR shows QR-only issues without a link-page action', async () => {
+  const t = await openIntake();
+  await phase(t, 3.5);
+  t.state.blogger = { dryRun: true, scope: {program: 'NCB', batch: '153'}, items: [
+    {row: 2, fullName: 'QR Student', action: 'update', issues: ['missing_qr'], notes: ['QR missing']},
+    {row: 3, fullName: 'Missing Page', action: 'skip', issues: ['missing_page'], notes: []}
+  ] };
+  t.state.bloggerPreviewStale = false;
+  t.click({'data-act': 'review-pane', 'data-pane': 'missing-page'});
+  assert.match(t.root.innerHTML, /QR Student/);
+  assert.match(t.root.innerHTML, /Missing Page/);
+  assert.match(t.root.innerHTML, /do not verify the Drive file/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="page-link-select" data-row="2"/);
+  assert.match(t.root.innerHTML, /data-act="page-link-select" data-row="3"/);
+});
+
+test('pilot runs only two or three explicitly selected preview rows and stops after an error', async () => {
+  const t = await openIntake({ reply: p => p.action === 'blogger_run'
+    ? {processed: 1, remaining: 1, summary: {updated: 0, errors: 1}, results: [{row: 2, status: 'ERROR'}]}
+    : {ok: true} });
+  t.state.viewProgram = 'NCB'; t.state.viewBatch = '153';
+  await phase(t, 3.5);
+  t.state.blogger = { dryRun: true, scope: {program: 'NCB', batch: '153'}, items: [
+    {row: 2, fullName: 'First', action: 'update', previewFingerprint: 'fingerprint-2', issues: [], notes: []},
+    {row: 3, fullName: 'Second', action: 'update', previewFingerprint: 'fingerprint-3', issues: [], notes: []},
+    {row: 4, fullName: 'Third', action: 'update', previewFingerprint: 'fingerprint-4', issues: [], notes: []}
+  ]};
+  t.state.bloggerPreviewStale = false;
+  t.click({'data-act':'review-pane','data-pane':'ready'});
+  t.click({'data-act':'pilot-toggle','data-row':'2'});
+  t.click({'data-act':'pilot-run'});
+  assert.equal(t.calls.filter(x => x.action === 'blogger_run').length, 0);
+  t.click({'data-act':'pilot-toggle','data-row':'3'});
+  t.click({'data-act':'pilot-run'});
+  await settle();
+  const calls = t.calls.filter(x => x.action === 'blogger_run');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Array.from(calls[0].rows), [2, 3]);
+  assert.equal(calls[0].pilot, true);
+  assert.deepEqual(Object.keys(calls[0].approved).sort(), ['2', '3']);
+  assert.match(t.confirms[0], /First, Second/);
+  assert.match(t.root.innerHTML, /Stop and check Blogger/);
+});
+
+test('interrupted inspection is scoped and read-only, and warns REVIEW stays set', async () => {
+  const scope = {program:'NCB', batch:'153'}, url = 'https://example.com/student';
+  const t = await openIntake({ reply: p => p.action === 'interrupted_page_inspect'
+    ? {scope, student:{row:2}, page:{title:'Test Student, NCB', url}, checks:{grade:'match', password:'different'}, note:'REVIEW remains unchanged'}
+    : {ok:true} });
+  await phase(t, 3.5);
+  t.state.blogger = {dryRun:true, scope, items:[{row:2, fullName:'Test Student', action:'skip', issues:['interrupted'], notes:[]}]};
+  t.state.bloggerPreviewStale = false;
+  t.click({'data-act':'review-pane','data-pane':'interrupted'});
+  t.click({'data-act':'interrupted-select','data-row':'2'});
+  t.state.interruptedUrl = url;
+  t.click({'data-act':'interrupted-inspect'});
+  await settle();
+  const calls = t.calls.filter(x => x.action === 'interrupted_page_inspect');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].row, 2);
+  assert.match(t.root.innerHTML, /password: different/);
+  assert.match(t.root.innerHTML, /REVIEW remains unchanged/);
+  assert.equal(t.calls.filter(x => x.action === 'page_link_confirm' || x.action === 'blogger_run').length, 0);
+});
+
+test('interrupted review resolution requires eligible inspection and explicit confirmation', async () => {
+  const scope = {program:'NCB', batch:'153'}, url = 'https://example.com/student';
+  const t = await openIntake({reply:p => p.action === 'interrupted_page_inspect'
+    ? {scope, student:{row:2, fullName:'Test Student'}, page:{title:'Test Student, NCB', url}, checks:{grade:'match'}, eligibleForResolution:true, fingerprint:'preview-123', note:'Review unchanged'}
+    : p.action === 'interrupted_page_resolve' ? {resolved:true} : {ok:true}});
+  await phase(t, 3.5);
+  t.state.blogger = {dryRun:true, scope, items:[{row:2, fullName:'Test Student', action:'skip', issues:['interrupted'], notes:[]}]};
+  t.state.bloggerPreviewStale = false;
+  t.click({'data-act':'review-pane','data-pane':'interrupted'});
+  t.click({'data-act':'interrupted-select','data-row':'2'});
+  t.state.interruptedUrl = url;
+  t.click({'data-act':'interrupted-resolve'});
+  assert.equal(t.calls.filter(x => x.action === 'interrupted_page_resolve').length, 0);
+  t.click({'data-act':'interrupted-inspect'});
+  await settle();
+  assert.match(t.root.innerHTML, /Confirm verified page and clear REVIEW/);
+  t.click({'data-act':'interrupted-resolve'});
+  await settle();
+  const sent = t.calls.filter(x => x.action === 'interrupted_page_resolve');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].fingerprint, 'preview-123');
+  assert.equal(sent[0].confirm, true);
+  assert.match(t.confirms.at(-1), /does not prove the earlier request completed/);
+  assert.equal(t.state.bloggerPreviewStale, true);
+});
+
+test('Phase 3 has a separate read-only eight-column existing page upload path', async () => {
+  const t = await openIntake(); await phase(t, 3);
+  assert.match(t.root.innerHTML, /With Phase 1/);
+  const before = t.calls.length;
+  t.click({ 'data-act':'phase3-path', 'data-path':'upload-pages' });
+  assert.match(t.root.innerHTML, /Without Phase 1 · Existing Blogger page list/);
+  assert.match(t.root.innerHTML, /TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT/);
+  assert.match(t.root.innerHTML, /read-only check/);
+  assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-run"/);
+  assert.equal(t.calls.length, before);
+});
+
+test('failed student QR review is separate, scoped, and read-only', async () => {
+  const scope = {program:'NCB', batch:'153'};
+  const t = load({reply: p => p.action === 'failed_pages_review' ? {
+    scope, total:1, offset:0, nextOffset:1, remaining:0,
+    rows:[{row:2, fullName:'Student A', result:'FAILED', status:'review', reason:'Needs page review'}]
+  } : p.action === 'failed_qr_review' ? {
+    student:{row:2, fullName:'Student A'}, status:'candidate_only', fileName:'a.png', reasons:[],
+    note:'Read-only candidate review only. No delete action is available yet.'
+  } : {ok:true}});
+  await t.api.mount(t.root, t.deps); await settle();
+  t.state.viewProgram = scope.program; t.state.viewBatch = scope.batch;
+  await phase(t, 3.5); t.click({'data-act':'review-pane', 'data-pane':'failed'});
+  t.click({'data-act':'failed-pages-check', 'data-offset':'0'}); await settle();
+  assert.match(t.root.innerHTML, /Review QR/);
+  t.click({'data-act':'failed-qr-check', 'data-row':'2'}); await settle();
+  const request = t.calls.find(c => c.action === 'failed_qr_review');
+  assert.equal(request.program, 'NCB'); assert.equal(request.batch, '153'); assert.equal(request.row, 2);
+  assert.match(t.root.innerHTML, /candidate_only/);
+  assert.match(t.root.innerHTML, /No delete action is available yet/);
+  assert.equal(t.calls.some(c => c.action === 'failed_page_delete' || /qr_delete/.test(c.action)), false);
+});
+
+test('fresh-start inventory is scoped and does not perform a reset', async () => {
+  const scope = {program:'CBLP', batch:'10'};
+  const t = load({reply: p => p.action === 'batch_reset_preview' ? {scope, dryRun:true,
+    counts:{roster:1, withResults:1, withPage:1, withQr:1, uncertainEmail:1, matchingPageListRecords:1, matchingUpdateRecords:1, matchingResultLinks:1},
+    rows:[{fullName:'Student', result:'PASSED', pageId:'123', qrFileId:'file123', emailStatus:'SENDING'}],
+    note:'Inventory only: no backup or deletion was performed.'} : {ok:true}});
+  await t.api.mount(t.root, t.deps); await settle();
+  t.state.viewProgram = scope.program; t.state.viewBatch = scope.batch;
+  await phase(t, 3.5);
+  t.click({'data-act':'batch-reset-preview'}); await settle();
+  const req = t.calls.find(c => c.action === 'batch_reset_preview');
+  assert.equal(req.program, 'CBLP'); assert.equal(req.batch, '10');
+  assert.match(t.root.innerHTML, /Student/); assert.match(t.root.innerHTML, /no backup or deletion/);
+  assert.equal(t.calls.some(c => c.action === 'intake_clear' || c.action === 'intake_delete'), false);
+});
+
+test('existing page preview accepts a shared Sheets link instead of upload', async () => {
+  const t = await openIntake(); await phase(t, 3);
+  t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram = 'CBLP'; t.state.pageListBatch = '10';
+  t.state.pageListLink = 'https://docs.google.com/spreadsheets/d/1ExampleSheet0000000000/edit';
+  t.click({'data-act':'existing-page-preview'}); await settle();
+  const calls = t.calls.filter(c => c.action === 'existing_page_list_preview');
+  assert.equal(calls.length, 1); assert.equal(calls[0].pageListLink, t.state.pageListLink);
+  assert.equal(calls[0].file, undefined);
+  t.state.pageListFile = {filename:'pages.csv', base64:'abcd'};
+  t.click({'data-act':'existing-page-preview'}); await settle();
+  assert.equal(t.calls.filter(c => c.action === 'existing_page_list_preview').length, 1);
+  assert.match(t.root.innerHTML, /Choose either a shared Sheets link or a page-list file/);
 });

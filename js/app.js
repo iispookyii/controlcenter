@@ -78,8 +78,10 @@ function forgetSavedSignIn() {
 }
 
 function goSignIn() {
+  const requested = window.location.pathname + window.location.hash;
+  const next = /^\/dashboard\.html(?:#\/[a-z0-9_-]+)?$/i.test(requested) ? requested : "/dashboard.html";
   forgetSavedSignIn();
-  window.location.href = "index.html";
+  window.location.href = "index.html?next=" + encodeURIComponent(next);
 }
 
 async function init() {
@@ -94,7 +96,9 @@ async function init() {
   // A server without that endpoint falls back to the separate calls below.
   let boot = null;
   try { boot = await api.bootstrap(); } catch (_) { boot = null; }
-  serverSignedOut = !!(boot && boot.ok && boot.signedIn === false);
+  const localHost = ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase());
+  serverSignedOut = !!(boot && boot.ok && boot.signedIn === false) || (!boot && !localHost);
+  const staffScoped = !!(boot && boot.ok && boot.user && boot.user.role === "staff");
   if (serverSignedOut) forgetSavedSignIn();
   if (boot && boot.ok) {
     NAMES.forEach(name => {
@@ -116,6 +120,8 @@ async function init() {
   const pick = (name) => {
     const fromServer = server[name];
     const fromDevice = Array.isArray(local[name]) ? local[name] : [];
+    if (boot && boot.ok && Array.isArray(fromServer)) return fromServer;
+    if (staffScoped) return Array.isArray(fromServer) ? fromServer : [];
     if (Array.isArray(fromServer) && fromServer.length) return fromServer;
     if (fromDevice.length) return fromDevice;
     return Array.isArray(fromServer) ? fromServer : [];
@@ -123,7 +129,7 @@ async function init() {
 
   state = {
     users: pick("users"),
-    admins: (Array.isArray(serverAdmins) && serverAdmins.length) ? serverAdmins : (Array.isArray(local.admins) ? local.admins : []),
+    admins: Array.isArray(serverAdmins) ? serverAdmins : (Array.isArray(local.admins) ? local.admins : []),
     sessions: Array.isArray(local.sessions) ? local.sessions : [],
     audit: pick("audit"),
     employees: pick("employees"),
@@ -146,6 +152,12 @@ async function init() {
   });
 
   seedIfEmpty();
+  if (boot && boot.ok) {
+    NAMES.forEach(name => {
+      if (Array.isArray(server[name]) && Array.isArray(state[name])) state[name] = server[name];
+    });
+    if (Array.isArray(serverAdmins)) state.admins = serverAdmins;
+  }
   persist();
 
   // Restore current user session
@@ -315,7 +327,14 @@ function stripLargeBlobs(value, depth) {
 function collectDirtyCollections(commit = true) {
   const dirty = {};
   let total = 0;
+  const moduleForCollection = {
+    vouchers: "voucher", cashflow: "cashflow", payroll: "payroll", blogs: "blogger", leaves: "leave",
+    overtime: "overtime", tasks: "tasks", audit: "audit", employees: "leave", notifications: "dashboard",
+    balanceAdjustments: "leave", removedStaff: "leave"
+  };
   SYNCED_COLLECTIONS.forEach(k => {
+    const moduleKey = moduleForCollection[k];
+    if (currentUser && moduleKey && !hasModuleAccess(moduleKey)) return;
     const payload = stripLargeBlobs(state[k] || [], 0);
     const json = JSON.stringify(payload);
     if (syncedSnapshot[k] === json) return;
@@ -455,19 +474,6 @@ function renderNotifBadge() {
 }
 
 /* ---------------- Auth & Permissions ---------------- */
-async function login(email, password) {
-  const result = await api.login(email);
-  const user = result.user;
-  currentUser = user;
-  sessionStorage.setItem("cc_user", user.id);
-  localStorage.setItem("cc_user", user.id);
-  const sess = { id: "s" + Date.now(), userId: user.id, email: user.email, loginAt: nowIso(), ip: "127.0.0.1" };
-  state.sessions.push(sess);
-  audit("login", user.email, "Signed in");
-  persist();
-  return user;
-}
-
 async function logout() {
   if (currentUser) audit("logout", currentUser.email, "Signed out");
   try { await api.logout(); } catch (_) {}
@@ -3835,6 +3841,10 @@ function appOpenTaskModalForEmp(empId) {
 }
 
 function appOpenTaskModal(preSelectedEmpId) {
+  const assignOthers = isAdmin() || isManager() || isSupervisor();
+  const ownEmployee = currentUser ? employeeByEmail(currentUser.email) : null;
+  const taskEmployees = !assignOthers && ownEmployee ? [ownEmployee] : state.employees;
+  const selectedEmployeeId = preSelectedEmpId || (ownEmployee && !assignOthers ? ownEmployee.id : "");
   const mod = document.createElement("div");
   mod.className = "modal-overlay";
   mod.innerHTML = `
@@ -3845,7 +3855,7 @@ function appOpenTaskModal(preSelectedEmpId) {
           <div class="field">
             <label>Assign To Staff</label>
             <select id="taskEmp">
-              ${state.employees.map(e => `<option value="${e.id}" ${preSelectedEmpId === e.id ? 'selected' : ''}>${escapeHtml(e.name)} (${escapeHtml(e.designation || e.type)})</option>`).join("")}
+              ${taskEmployees.map(e => `<option value="${e.id}" ${selectedEmployeeId === e.id ? 'selected' : ''}>${escapeHtml(e.name)} (${escapeHtml(e.designation || e.type)})</option>`).join("")}
             </select>
           </div>
           <div class="field">
@@ -4328,17 +4338,7 @@ async function appDeleteAdmin(id) {
 
 /* The staff list, in this order. Status: Regular or Probationary.
    Joined ACTI / Start of Contract is the date the staff member started. */
-const STAFF_LIST = [
-  { id: "e10", name: "Charmaine M. Mallillin", email: "actinst.admin@gmail.com", designation: "Manager/CTO", type: "manager", contactNumber: "0975 648 3020", status: "Regular", joinDate: "2022-08-01" },
-  { id: "e11", name: "Angelina A. Aquino", email: "actianj@gmail.com", designation: "Supervisor", type: "supervisor", contactNumber: "0977 244 7079", status: "Regular", joinDate: "2026-05-18" },
-  { id: "e12", name: "Marissa R. Visitacion", email: "marissavisitacion822@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "9287701217", status: "Probationary", joinDate: "2026-08-03" },
-  { id: "e13", name: "Edlene Lobendino", email: "actieds06@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "9693195520", status: "Regular", joinDate: "2026-03-19" },
-  { id: "e14", name: "Sarah Claire V. Galutera", email: "galuterasarahclaire16@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "0916 2753 009", status: "Probationary", joinDate: "2026-07-03" },
-  { id: "e15", name: "Abigail A. Gotanggo", email: "abigotanggo@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "9759032678", status: "Probationary", joinDate: "2026-07-02" },
-  { id: "e16", name: "Christine Jane W. Ramos", email: "christenejaner@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "9552750248", status: "Probationary", joinDate: "2026-08-04" },
-  { id: "e17", name: "Patricia Fae C. Ramel", email: "actitrish0303@gmail.com", designation: "Manager", type: "manager", contactNumber: "9128642554", status: "Regular", joinDate: "2025-03-03" },
-  { id: "e18", name: "Princess Monica M. Manipon", email: "actimonica.ph@gmail.com", designation: "Admin Staff", type: "staff", contactNumber: "", status: "Probationary", joinDate: "2026-05-24" }
-];
+const STAFF_LIST = Array.isArray(window.ACTI_STAFF_ROSTER) ? window.ACTI_STAFF_ROSTER : [];
 const STAFF_STATUSES = ["Regular", "Probationary"];
 
 /* The demo staff of the old Staff Enrollment, as they were seeded. A row that
@@ -6562,114 +6562,46 @@ window.addEventListener("hashchange", handleHashChange);
 async function initApp() {
   await init();
 
-  // 3D Neumorphic Teal Google Authentication — runs on index.html
+  // Google OAuth sign-in — identity is verified on the server before a session is created.
   const googleForm = $q("#googleAuthForm");
   if (googleForm) {
-    if (currentUser) {
-      window.location.href = "dashboard.html";
-      return;
-    }
-
+    const params = new URLSearchParams(window.location.search);
+    const requestedNext = params.get("next") || "/dashboard.html";
+    const next = /^\/dashboard\.html(?:#\/[a-z0-9_-]+)?$/i.test(requestedNext) ? requestedNext : "/dashboard.html";
     const hp = $q("#hp");
-    const recaptchaBox = $q("#recaptchaBox");
-    const recaptchaLabel = $q("#recaptchaLabel");
-    const recaptchaHint = $q("#recaptchaHint");
     const btnGoogle = $q("#btnGoogleSignIn");
     const btnText = $q("#btnText");
     const authFeedback = $q("#authFeedback");
     const btnAltAccount = $q("#btnAltAccount");
-    const visualLock = $q("#visualLock");
-    const visualDial = $q("#visualDial");
-    const wellStatusTag = $q("#wellStatusTag");
-    const adminAccountSelect = $q("#adminAccountSelect");
-    let recaptchaChecked = false;
 
-    const toggleRecaptcha = () => {
-      recaptchaChecked = !recaptchaChecked;
-      if (recaptchaBox) {
-        recaptchaBox.classList.toggle("checked", recaptchaChecked);
-        recaptchaBox.setAttribute("aria-checked", recaptchaChecked ? "true" : "false");
-      }
-      if (recaptchaHint) recaptchaHint.style.display = "none";
-      if (authFeedback && authFeedback.classList.contains("error")) {
-        authFeedback.textContent = "Protected by secure verification";
+    if (currentUser) {
+      window.location.href = next;
+      return;
+    }
+
+    const beginGoogleOAuth = () => {
+      if (hp && hp.value.trim() !== "") return;
+      if (btnGoogle) btnGoogle.disabled = true;
+      if (btnText) btnText.textContent = "Opening Google…";
+      if (authFeedback) {
+        authFeedback.textContent = "Google will verify your account before access is granted.";
         authFeedback.className = "auth-feedback-status";
       }
+      window.location.href = "/api/auth/google/start?next=" + encodeURIComponent(next);
     };
 
-    if (recaptchaBox) {
-      recaptchaBox.onclick = toggleRecaptcha;
-      recaptchaBox.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleRecaptcha(); } };
-    }
-    if (recaptchaLabel) {
-      recaptchaLabel.onclick = toggleRecaptcha;
-    }
-
-    async function executeGoogleLogin(emailToUse = ADMIN_EMAIL) {
-      try {
-        if (btnGoogle) btnGoogle.disabled = true;
-        if (btnText) btnText.textContent = "Signing in...";
-        if (authFeedback) {
-          authFeedback.textContent = "Verifying Google credentials...";
-          authFeedback.className = "auth-feedback-status";
-        }
-
-        const user = await login(emailToUse, "google-oauth");
-        sessionStorage.setItem("cc_user", user.id);
-
-        if (visualLock) visualLock.style.display = "none";
-        if (visualDial) visualDial.style.display = "flex";
-        if (wellStatusTag) {
-          wellStatusTag.innerHTML = '<span class="status-green-dot"></span> Access Authorized';
-        }
-        if (btnText) btnText.textContent = "ACCESS VERIFIED ✓";
-        if (btnGoogle) btnGoogle.classList.add("verified-btn");
-        if (authFeedback) {
-          authFeedback.textContent = "✓ Access verified successfully";
-          authFeedback.className = "auth-feedback-status success";
-        }
-
-        setTimeout(() => {
-          window.location.href = "dashboard.html";
-        }, 1100);
-      } catch (err) {
-        if (btnGoogle) {
-          btnGoogle.disabled = false;
-          btnGoogle.classList.remove("verified-btn");
-        }
-        if (btnText) btnText.textContent = "Sign in with Google";
-        if (visualLock) visualLock.style.display = "flex";
-        if (visualDial) visualDial.style.display = "none";
-        if (authFeedback) {
-          authFeedback.textContent = typeof err === "string" ? err : (err && err.message ? err.message : "Access denied.");
-          authFeedback.className = "auth-feedback-status error";
-        }
-      }
-    }
-
-    googleForm.onsubmit = async (e) => {
+    googleForm.onsubmit = (e) => {
       e.preventDefault();
-      if (hp && hp.value.trim() !== "") return;
-
-      if (!recaptchaChecked) {
-        toggleRecaptcha();
-      }
-
-      const emailToUse = adminAccountSelect ? adminAccountSelect.value : ADMIN_EMAIL;
-      await executeGoogleLogin(emailToUse);
+      beginGoogleOAuth();
     };
-
-    if (btnAltAccount) {
-      btnAltAccount.onclick = async () => {
-        const customEmail = prompt("Sign in with Google\nEnter your Gmail address:", "");
-        if (!customEmail) return;
-        if (!recaptchaChecked) {
-          toggleRecaptcha();
-        }
-        await executeGoogleLogin(customEmail.trim());
-      };
+    if (btnAltAccount) btnAltAccount.onclick = beginGoogleOAuth;
+    const authError = params.get("auth_error");
+    if (authError && authFeedback) {
+      authFeedback.textContent = authError === "denied"
+        ? "Access denied. Use an authorized ACTI Google account."
+        : "Google sign-in did not complete. Please try again.";
+      authFeedback.className = "auth-feedback-status error";
     }
-
     return;
   }
 

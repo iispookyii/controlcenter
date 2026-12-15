@@ -140,7 +140,7 @@ test("details: picture, number, grade and password change; everything else stays
   assert.equal(fields.name, "LINY O. YSITA");
   assert.equal(fields.since, "December 15, 2026");
   const pictureTag = first.content.match(/<img class="student-image"[^>]*>/)[0];
-  assert.match(pictureTag, /style="[^"]*max-width: 100% !important/);
+  assert.match(pictureTag, /style="[^"]*max-width: 240px !important/);
   /* The picture follows the shape of its own file: a poster is 1080×1350, a
      2×2 is square. The 1200×630 box that used to be forced on every picture
      put a portrait poster 185px wide on a phone with white on both sides. */
@@ -149,6 +149,9 @@ test("details: picture, number, grade and password change; everything else stays
   assert.doesNotMatch(pictureTag, /\sheight=/, "the height follows the file");
   assert.match(pictureTag, /width="1200"/, "the width is only a hint while the file loads");
   assert.equal((first.content.match(/student-image/g) || []).length, 1);
+  assert.equal(lib.hasCompactStudentImage(first.content), true);
+  assert.equal(lib.hasPageDisplayStyle(first.content), true);
+  assert.match(first.content, /font-size: clamp\(1\.2rem, 3vw, 1\.5rem\)/);
 
   const again = lib.replaceDetails(first.content, wanted);
   assert.deepEqual(again.fields, [], "a second run finds nothing to change");
@@ -227,7 +230,7 @@ test("details: a logo that shows the student's picture under another width is pu
 
 test("details: a page without the student picture says so instead of failing", () => {
   const result = lib.replaceDetails("<html><body>plain</body></html>", { photo: "https://x/y=w400", finalGrade: "90%" });
-  assert.deepEqual(result.fields, []);
+  assert.deepEqual(result.fields, ["page title size"]);
   assert.deepEqual(result.notes, ["no student picture on the page", "no FINAL GRADE on the page"]);
 });
 
@@ -487,6 +490,21 @@ test("a new batch: the BLOG DATES row of a program and batch", () => {
   assert.equal(lib.sameBatch("153", "NCB BATCH 151"), false);
   assert.equal(lib.sameBatch("09", "CBLP BATCH 10"), false);
   assert.equal(lib.sameBatch("", ""), true);
+});
+
+test("Notice of Rating download button is removed from existing and newly generated pages", () => {
+  const button = '<button class="download-button" id="downloadBtn" onclick="downloadNotice()">DOWNLOAD NOTICE OF RATING</button>';
+  const legacy = fx.TEMPLATE.replace('  <p class="validity-note">', "  " + button + '\n  <p class="validity-note">');
+  assert.notEqual(legacy, fx.TEMPLATE);
+
+  const refreshed = lib.replaceDetails(legacy, {});
+  assert.ok(refreshed.fields.includes("Notice of Rating button"));
+  assert.doesNotMatch(refreshed.content, /DOWNLOAD NOTICE OF RATING|id="downloadBtn"|class="download-button"/i);
+  const again = lib.replaceDetails(refreshed.content, {});
+  assert.equal(again.changed, false, "removal is idempotent");
+
+  const made = lib.newPageContent({ name: "TEST STUDENT" }, { template: legacy });
+  assert.doesNotMatch(made.content, /DOWNLOAD NOTICE OF RATING|id="downloadBtn"|class="download-button"/i);
 });
 
 test("a new batch: the content of a new page starts from the template", () => {
