@@ -21,7 +21,8 @@ Google accounts.
 
 A student is skipped when a matching and safely linked page, passed result,
 valid grade, certificate number, membership dates or an accessible Drive poster
-is missing, or when consent, identity or the page template cannot be verified.
+is missing, or when identity or the page template cannot be verified. Facebook
+consent of NO alone is not a reason to block a Blogger update.
 A missing or inaccessible poster is also recorded in **No poster**. A link
 saved there does not close the wait; a confirmed update and read-back does.
 Manual assertion without page verification cannot close a No poster wait.
@@ -81,8 +82,8 @@ The option refuses the mode that marks absent students failed. Results are
 matched by email only when importing.
 
 The internal roster is still FOR POSTER, and the normal Phase 3 checks still
-apply: confirmed consent, a safely linked existing student/program page, complete
-information, and an accessible poster. A missing or ambiguous link is skipped,
+apply: a safely linked existing student/program page, complete information,
+and an accessible poster. Facebook consent of NO alone does not block Blogger. A missing or ambiguous link is skipped,
 not replaced with a newly created page. A roster lock covers the two app paths
 that append students, but external edits do not participate. This option is not
 a substitute for testing live data or a verified production deployment.
@@ -105,6 +106,6 @@ For Phase 1-linked result emails, the UI now supports preview and explicit confi
 
 ### Existing Blogger page-list upload (Phase 3, in progress)
 
-The separate Without Phase 1 · Upload URLs tab accepts CSV or XLSX with exactly these required column headers: `TITLE NAME`, `FULL NAME`, `PAGE STATUS`, `PAGE ID`, `LIVE URL`, `EMAIL`, `PROGRAM`, `RESULT`. Additional columns are ignored; batch is selected on screen. Export `PAGE ID` as text to avoid spreadsheet numeric rounding. An XLSX must contain exactly one sheet with these headers. The read-only check compares the file to the independently saved results and retrieves candidate pages only through the configured authenticated Blogger API, checking live status, ID, exact URL, title, name, program and saved certificate. Duplicate or ambiguous identities and any mismatches are held. Students not present in the file are listed separately.
+The separate Without Phase 1 · Upload URLs tab accepts CSV or XLSX with exactly these required column headers: `TITLE NAME`, `FULL NAME`, `PAGE STATUS`, `PAGE ID`, `LIVE URL`, `EMAIL`, `PROGRAM`, `RESULT`. Additional columns are ignored; batch is selected on screen. A blank RESULT cell uses the saved Phase 2 result; a nonblank unrecognized or conflicting value is held. A row for the same email in another program does not satisfy the missing-student check. Export `PAGE ID` as text to avoid spreadsheet numeric rounding. An XLSX must contain exactly one sheet with these headers. The read-only check compares the file to the independently saved results and retrieves candidate pages only through the configured authenticated Blogger API, checking live status, ID, exact URL, title, name, program and saved certificate. Duplicate or ambiguous identities and any mismatches are held. Students not present in the file are listed separately.
 
 A page marked `page_verified_poster_not_checked` is **not ready to update**: the uploaded path does not yet match posters, link pages durably, perform Blogger updates, or feed Phase 3.5. No QR, page or roster is created. This is mocked-test coverage only, not a live verification. Do not deploy until the remaining work and live tests are complete.

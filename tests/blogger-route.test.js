@@ -6384,6 +6384,12 @@ test('eight-column Blogger page upload checks authenticated page against indepen
   assert.equal(result.status, 200, JSON.stringify(result.json));
   assert.equal(result.json.rows[0].state, 'page_verified_poster_not_checked', JSON.stringify(result.json.rows[0]));
   assert.equal(result.json.missing.length, 0); assert.equal(result.json.dryRun, true);
+  const wrongProgram = csv.replace(',NCB,PASSED', ',CBLP,PASSED');
+  result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(wrongProgram)});
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  assert.equal(result.json.rows[0].state, 'held');
+  assert.equal(result.json.missing.length, 1);
+  assert.equal(result.json.missing[0].email, s.email);
   blogPages.get(id).title = 'A DIFFERENT PERSON, NCB';
   result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv)});
   assert.equal(result.json.rows[0].state, 'held'); assert.match(result.json.rows[0].reasons.join(' '), /title differs/);

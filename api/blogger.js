@@ -6552,8 +6552,10 @@ async function existingPageListPreview(body) {
       row.reasons.push("Blogger page could not be authenticated and read");
     }
   });
-  const inFile = new Set(rows.map(row => row.email));
-  const missing = batch.students.filter(s => !inFile.has(lib.normEmail(s.email))).map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:"student not in uploaded page list"}));
+  // A page for the same email in a different program is not this student's
+  // page. Report the unmatched student as well as holding the wrong row.
+  const inFile = new Set(rows.map(row => JSON.stringify([lib.normEmail(row.email), lib.normProgram(row.program)])));
+  const missing = batch.students.filter(s => !inFile.has(JSON.stringify([lib.normEmail(s.email), lib.normProgram(s.program)]))).map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:"student and program not in uploaded page list"}));
   return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ""}, rows, missing,
     note:"Read-only page verification only. Poster, complete update details, update readiness and writes are not implemented in this upload workflow. No page, QR, email or roster was created or changed."};
 }
