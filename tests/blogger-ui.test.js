@@ -3783,3 +3783,19 @@ test('failed student QR review is separate, scoped, and read-only', async () => 
   assert.match(t.root.innerHTML, /No delete action is available yet/);
   assert.equal(t.calls.some(c => c.action === 'failed_page_delete' || /qr_delete/.test(c.action)), false);
 });
+
+test('fresh-start inventory is scoped and does not perform a reset', async () => {
+  const scope = {program:'CBLP', batch:'10'};
+  const t = load({reply: p => p.action === 'batch_reset_preview' ? {scope, dryRun:true,
+    counts:{roster:1, withResults:1, withPage:1, withQr:1, uncertainEmail:1, matchingPageListRecords:1, matchingUpdateRecords:1, matchingResultLinks:1},
+    rows:[{fullName:'Student', result:'PASSED', pageId:'123', qrFileId:'file123', emailStatus:'SENDING'}],
+    note:'Inventory only: no backup or deletion was performed.'} : {ok:true}});
+  await t.api.mount(t.root, t.deps); await settle();
+  t.state.viewProgram = scope.program; t.state.viewBatch = scope.batch;
+  await phase(t, 3.5);
+  t.click({'data-act':'batch-reset-preview'}); await settle();
+  const req = t.calls.find(c => c.action === 'batch_reset_preview');
+  assert.equal(req.program, 'CBLP'); assert.equal(req.batch, '10');
+  assert.match(t.root.innerHTML, /Student/); assert.match(t.root.innerHTML, /no backup or deletion/);
+  assert.equal(t.calls.some(c => c.action === 'intake_clear' || c.action === 'intake_delete'), false);
+});

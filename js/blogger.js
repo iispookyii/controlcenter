@@ -181,6 +181,7 @@ var ACTIBlogger = (function (global) {
     reviewPane: "overview",
     failedPagesReview: null,
     failedQrReview: null,
+    batchResetPreview: null,
     failedPagesAll: [],
     failedPagesExcluded: {},
     failedDeleteResults: null,
@@ -2896,6 +2897,17 @@ var ACTIBlogger = (function (global) {
       '<div class="card-body"><p class="hint">Saved workbook status by program and batch. Counts are a snapshot of current records, not a send/update approval or historical run summary. Preview each phase for ready, skipped, held and inaccessible posters.</p>' + content + '<h4>Consolidated Phase 3 runs</h4><p class="hint">Summaries are reconstructed from saved requests; incomplete or uncertain requests require review. Skips are the first request’s snapshot, not added repeatedly.</p>' + batchRunSummaries(list) + '<h4>Saved run history</h4><p class="hint">Each row is one server request, not necessarily the whole batch. An interrupted request requires review before retrying.</p>' + runHistory(list) + '</div></div>';
   }
 
+  function resetInventoryCard() {
+    var scope = phaseTwoScope(), preview = state.batchResetPreview;
+    if (!scope || !scope.program || !scope.batch) return '<div class="card"><div class="card-body"><p>Choose a program and batch in Phase 3 to inventory a possible reset.</p></div></div>';
+    if (preview && (!preview.scope || preview.scope.program !== scope.program || preview.scope.batch !== scope.batch)) preview = null;
+    var counts = preview && preview.counts || {};
+    return '<div class="card"><div class="card-header"><h3>Fresh-start inventory · ' + esc(scope.program) + ' · Batch ' + esc(scope.batch) + '</h3></div><div class="card-body">' +
+      '<p class="hint">Read-only inventory. No backup or reset is performed. This does not authorize deleting pages or QR files.</p>' +
+      '<button class="btn-sm" data-act="batch-reset-preview"' + disabled() + '>Review records before reset</button>' +
+      (preview ? '<p>Roster: ' + esc(counts.roster) + ' · results: ' + esc(counts.withResults) + ' · page references: ' + esc(counts.withPage) + ' · QR references: ' + esc(counts.withQr) + ' · uncertain email statuses: ' + esc(counts.uncertainEmail) + '</p><p>Matching page-list records: ' + esc(counts.matchingPageListRecords) + ' · update records: ' + esc(counts.matchingUpdateRecords) + ' · saved result links: ' + esc(counts.matchingResultLinks) + '</p><p class="hint">' + esc(preview.note) + '</p><div style="max-height:300px;overflow:auto"><ul>' + (preview.rows || []).map(function (r) { return '<li>' + esc(r.fullName || r.email) + ' · ' + esc(r.result || 'no result') + ' · page ' + esc(r.pageId || 'none') + ' · QR ' + esc(r.qrFileId || 'none') + ' · email ' + esc(r.emailStatus || 'blank') + '</li>'; }).join('') + '</ul></div>' : '') + '</div></div>';
+  }
+
   function failedPagesCard() {
     var scope = phaseTwoScope();
     var review = state.failedPagesReview;
@@ -2963,7 +2975,8 @@ var ACTIBlogger = (function (global) {
     var nav = '<div class="bl-subtabs" role="tablist" aria-label="Review and Fix">' + panes.map(function (p) {
       return '<button class="bl-subtab' + (state.reviewPane === p[0] ? ' active' : '') + '" data-act="review-pane" data-pane="' + p[0] + '" role="tab" aria-selected="' + (state.reviewPane === p[0] ? 'true' : 'false') + '">' + esc(p[1]) + '</button>';
     }).join('') + '</div>';
-    if (state.reviewPane === "overview" || state.reviewPane === "history") return nav + batchDashboard();
+    if (state.reviewPane === "overview") return nav + batchDashboard() + resetInventoryCard();
+    if (state.reviewPane === "history") return nav + batchDashboard();
     if (state.reviewPane === "failed") return nav + failedPagesCard();
     var preview = state.blogger && state.blogger.dryRun && !state.bloggerPreviewStale ? state.blogger : null;
     if (!preview) return nav + '<div class="card"><div class="card-body"><p>Choose a program and batch in Phase 3 and press Preview. This view only shows that preview; it does not scan all batches or verify old history.</p><button class="btn-sm" data-act="phase" data-phase="3">Go to Phase 3</button></div></div>';
@@ -3278,6 +3291,16 @@ var ACTIBlogger = (function (global) {
           state.pageLinkPreview = null; state.bloggerPreviewStale = true; paint();
           return res;
         });
+    },
+    "batch-reset-preview": function () {
+      var scope = phaseTwoScope();
+      if (!scope || !scope.program || !scope.batch) return null;
+      state.batchResetPreview = null;
+      return call({action:'batch_reset_preview', program:scope.program, batch:scope.batch}, {quiet:true}).then(function (res) {
+        var current = phaseTwoScope();
+        if (res && res.scope && current && current.program === scope.program && current.batch === scope.batch && res.scope.program === scope.program && res.scope.batch === scope.batch) state.batchResetPreview = res;
+        paint(); return res;
+      });
     },
     "failed-pages-check": function (el) {
       var scope = phaseTwoScope(), offset = Number(el.getAttribute("data-offset")) || 0;

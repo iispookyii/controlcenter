@@ -1713,6 +1713,30 @@ function blankIntakeRowRange(row) {
   };
 }
 
+/* Read-only reset inventory. It deliberately does not authorize, back up or
+   clear anything: FOR BLOGGER and BLOG UPDATES lack reliable batch scope and
+   delivery evidence must not be inferred from an empty roster status. */
+async function batchResetPreview(body) {
+  if (!lib.normProgram(body.program) || !lib.normBatch(body.batch)) throw lib.fail("scope_required", "Choose the exact program and batch for the reset preview.", 400);
+  const [tab, wb, links] = await Promise.all([readIntakeTab(), loadWorkbook(), readResultLinks()]);
+  const rows = scopeRows(tab.rows, {program:body.program, batch:body.batch});
+  const rowItems = rows.map(row => ({...studentBase(row), result:lib.text(row.result), grade:lib.text(row.grade),
+    pageId:lib.text(row.pageId), pageStatus:lib.text(row.pageStatus), pageUrl:lib.text(row.liveUrl),
+    qrFileId:lib.text(row.qrFileId), qrStatus:lib.text(row.qrStatus), qrUrl:lib.text(row.qrUrl),
+    qrPageUrl:lib.text(row.qrPageUrl), posterUrl:lib.text(row.posterUrl), emailStatus:lib.text(row.emailStatus)}));
+  const selected = new Set(rows.map(r => lib.normEmail(r.sourceEmail)).filter(Boolean));
+  const sameStudent = r => selected.has(lib.normEmail(r.email)) && lib.normProgram(r.program) === lib.normProgram(body.program);
+  const pages = wb.pages.rows.filter(sameStudent).length, updates = wb.updates.rows.filter(sameStudent).length;
+  const sourceLinks = links.filter(r => lib.normProgram(r.program) === lib.normProgram(body.program) && lib.sameBatch(r.batch, body.batch)).length;
+  return {dryRun:true, scope:{program:lib.text(body.program), batch:lib.text(body.batch)}, rows:rowItems,
+    counts:{roster:rows.length, withResults:rows.filter(r => lib.text(r.result) || lib.text(r.grade)).length,
+      withPage:rows.filter(r => lib.text(r.pageId) || lib.text(r.liveUrl)).length,
+      withQr:rows.filter(r => lib.text(r.qrFileId) || lib.text(r.qrUrl)).length,
+      uncertainEmail:rows.filter(r => /^(SENDING|ERROR)/i.test(lib.text(r.emailStatus))).length,
+      matchingPageListRecords:pages, matchingUpdateRecords:updates, matchingResultLinks:sourceLinks},
+    note:"Inventory only: no backup or deletion was performed. Page-list and update records are matched by email and program, not batch, so they may be shared with other batches. Email logs, independent storage, downloaded files and Drive/Blogger contents are not inventoried. Re-upload and relinking are not yet verified."};
+}
+
 /* The admin may remove saved poster-list rows. This clears only the workbook
    record; Blogger pages and Drive files are left untouched. */
 async function intakeDelete(body, user) {
@@ -7179,6 +7203,7 @@ const ACTIONS = {
   intake_save: intakeSave,
   intake_update: intakeUpdate,
   intake_delete: intakeDelete,
+  batch_reset_preview: batchResetPreview,
   intake_clear: intakeClearSaved,
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
