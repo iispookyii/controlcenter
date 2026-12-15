@@ -3565,7 +3565,13 @@ async function singlePhaseOneMailPlan(body) {
 }
 async function singlePhaseOneMailPreview(body) {
   const result = await singlePhaseOneMailPlan(body);
-  return {scope:result.scope, from:result.plan.from, student:result.student, fingerprint:result.fingerprint, dryRun:true};
+  const row = result.plan.tab.rows.find(r => r.row === result.student.row);
+  const logs = await readMailLog();
+  const history = logs.filter(entry => mailLogKey(entry.email, entry.program, entry.result) === mailLogKey(row.sourceEmail, row.program, row.result))
+    .map(entry => ({at:entry.at, email:entry.email, program:entry.program, result:entry.result, status:entry.status, detail:entry.detail}));
+  return {scope:result.scope, from:result.plan.from, student:result.student, fingerprint:result.fingerprint, dryRun:true,
+    review:{rowStatus:lib.text(row.emailStatus), rowAt:lib.text(row.emailAt), history,
+      note:"Legacy EMAIL LOG has no batch identifier. A matching entry may belong to a different batch; inspect the sender and evidence before any decision. No attempt is automatically reconciled."}};
 }
 async function singlePhaseOneMailSend(body, user) {
   if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail("confirm_required", "Preview and confirm this student's message first.", 400);
@@ -6552,12 +6558,41 @@ async function existingPageListPreview(body) {
       row.reasons.push("Blogger page could not be authenticated and read");
     }
   });
+  // Poster discovery is read-only and independent of FOR POSTER. A partial
+  // Drive listing cannot prove either uniqueness or absence, so it is held.
+  let posterScan = null;
+  const posterByEmail = new Map();
+  const folderInput = lib.text(body.posterFolder);
+  if (folderInput) {
+    const folder = intake.driveFolderId(folderInput) || (/^[A-Za-z0-9_-]{10,}$/.test(folderInput) ? folderInput : "");
+    if (!folder) throw lib.fail("bad_folder", "Enter a Google Drive poster folder link or folder ID.", 400);
+    const listing = await listImages(folder);
+    const passers = batch.students.filter(s => s.result === "PASSED");
+    const candidates = passers.map((s, i) => ({row:i + 1, fullName:s.fullName, lastName:surnameOf(s), program:s.program, batch:s.batch}));
+    const matched = lib.matchPhotos(candidates, listing.files);
+    for (const match of matched.matches) {
+      const student = passers[match.row.row - 1];
+      if (student) posterByEmail.set(lib.normEmail(student.email), {state:listing.truncated ? "scan_incomplete" : "matched", fileId:match.file.id, fileName:match.file.name, thumb:match.file.thumb || thumbOf(match.file), url:`https://drive.google.com/file/d/${match.file.id}/view`});
+    }
+    for (const match of matched.ambiguous) {
+      const student = passers[match.row.row - 1];
+      if (student) posterByEmail.set(lib.normEmail(student.email), {state:"ambiguous", files:match.files.map(f => ({fileId:f.id, fileName:f.name, thumb:f.thumb || thumbOf(f)}))});
+    }
+    for (const student of passers) {
+      if (!posterByEmail.has(lib.normEmail(student.email))) posterByEmail.set(lib.normEmail(student.email), {state:listing.truncated ? "scan_incomplete" : "missing"});
+    }
+    for (const row of rows) {
+      if (!row.student || row.student.result !== "PASSED") continue;
+      row.poster = posterByEmail.get(lib.normEmail(row.student.email));
+    }
+    posterScan = {folderId:folder, files:listing.files.length, truncated:listing.truncated};
+  }
   // A page for the same email in a different program is not this student's
   // page. Report the unmatched student as well as holding the wrong row.
   const inFile = new Set(rows.map(row => JSON.stringify([lib.normEmail(row.email), lib.normProgram(row.program)])));
-  const missing = batch.students.filter(s => !inFile.has(JSON.stringify([lib.normEmail(s.email), lib.normProgram(s.program)]))).map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:"student and program not in uploaded page list"}));
-  return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ""}, rows, missing,
-    note:"Read-only page verification only. Poster, complete update details, update readiness and writes are not implemented in this upload workflow. No page, QR, email or roster was created or changed."};
+  const missing = batch.students.filter(s => !inFile.has(JSON.stringify([lib.normEmail(s.email), lib.normProgram(s.program)]))).map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:"student and program not in uploaded page list", poster:posterByEmail.get(lib.normEmail(s.email)) || null}));
+  return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ""}, rows, missing, posterScan,
+    note:"Read-only page and optional poster matching only. A match is not update readiness: complete details and writes are not implemented in this upload workflow. No page, QR, email or roster was created or changed."};
 }
 
 /* Email preview for the independent batch. Individual sends use a verified

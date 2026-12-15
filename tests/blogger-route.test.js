@@ -6336,6 +6336,11 @@ test('Phase 1 single-student email requires a fresh matching preview and sends o
   assert.equal(sentMail.length, 1); assert.equal(sentMail[0].headers.to, preview.json.student.email);
   out = await post(m, {...body, action:'results_email_single_send', fingerprint:old, confirm:true});
   assert.equal(out.status, 409); assert.equal(sentMail.length, 1);
+  const review = await post(m, {...body, action:'results_email_single_preview'});
+  assert.equal(review.status, 200, JSON.stringify(review.json));
+  assert.equal(review.json.review.rowStatus, 'SENT');
+  assert.ok(review.json.review.history.some(entry => entry.status === 'SENT'));
+  assert.match(review.json.review.note, /no batch identifier/);
 });
 
 test('Phase 1 batch email with approvals refuses new or changed ready messages', async () => {
@@ -6384,6 +6389,17 @@ test('eight-column Blogger page upload checks authenticated page against indepen
   assert.equal(result.status, 200, JSON.stringify(result.json));
   assert.equal(result.json.rows[0].state, 'page_verified_poster_not_checked', JSON.stringify(result.json.rows[0]));
   assert.equal(result.json.missing.length, 0); assert.equal(result.json.dryRun, true);
+  posterFixtures();
+  result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv), posterFolder:POSTER_FOLDER});
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  assert.equal(result.json.rows[0].poster.state, 'matched');
+  assert.equal(result.json.rows[0].poster.fileId, '1CastroNew000000000000');
+  assert.match(result.json.rows[0].poster.thumb, /thumbnail/);
+  driveFiles.push({id:'1CastroAlternate0000000', name:'CASTRO MABELLE PRINCESS.png', folder:POSTER_FOLDER, modifiedTime:'2026-12-09T09:00:00.000Z', permissions:[]});
+  result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv), posterFolder:POSTER_FOLDER});
+  assert.equal(result.json.rows[0].poster.state, 'ambiguous');
+  result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(csv), posterFolder:'https://example.com/folder'});
+  assert.equal(result.status, 400); assert.equal(result.json.code, 'bad_folder');
   const wrongProgram = csv.replace(',NCB,PASSED', ',CBLP,PASSED');
   result = await post(m, {...scope, action:'existing_page_list_preview', file:upload(wrongProgram)});
   assert.equal(result.status, 200, JSON.stringify(result.json));

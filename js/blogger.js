@@ -130,6 +130,7 @@ var ACTIBlogger = (function (global) {
     pageListFile: null,
     pageListProgram: "",
     pageListBatch: "",
+    pageListPosterFolder: "",
     pageListPreview: null,
     existingMail: null,
     existingCorrections: {},
@@ -1880,7 +1881,7 @@ var ACTIBlogger = (function (global) {
     if (!s) return '';
     return '<div class="card bl-confirm"><div class="card-header"><h3>Single-student email preview</h3></div><div class="card-body">' +
       '<p>' + esc(p.scope.program) + ' · Batch ' + esc(p.scope.batch) + ' · ' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</p>' +
-      '<p>' + esc(s.reason || '') + '</p><strong>' + esc(s.subject) + '</strong><pre class="bl-email">' + esc(s.body) + '</pre>' +
+      '<p>' + esc(s.reason || '') + '</p>' + (p.review ? '<h4>Legacy delivery review</h4><p>' + esc(p.review.note) + '</p><p>Workbook status: ' + esc(p.review.rowStatus || 'blank') + ' · ' + esc(p.review.rowAt || '') + '</p>' + ((p.review.history || []).length ? '<ul>' + p.review.history.map(function (h) { return '<li>' + esc(h.at) + ' · ' + esc(h.email) + ' · ' + esc(h.status) + ' · ' + esc(h.detail) + '</li>'; }).join('') + '</ul>' : '<p>No matching legacy log entries found; that does not prove non-delivery.</p>') : '') + '<strong>' + esc(s.subject) + '</strong><pre class="bl-email">' + esc(s.body) + '</pre>' +
       (s.state === 'ready' ? '<button class="btn-sm teal" data-act="mail-single-send"' + disabled() + '>Confirm and send only this student</button>' : '') + '</div></div>';
   }
 
@@ -2830,15 +2831,16 @@ var ACTIBlogger = (function (global) {
     if (state.phaseThreePane !== 'upload-pages') return nav + phaseThreeStepContent();
     var p = state.pageListPreview;
     return nav + '<div class="card"><div class="card-header"><h3>Without Phase 1 · Existing Blogger page list</h3></div><div class="card-body">' +
-      '<p class="hint">Use a saved independent results batch. This is currently a read-only check; page updates and poster matching are not yet available here. No page or QR will be created.</p>' +
+      '<p class="hint">Use a saved independent results batch. This is a read-only check of pages and posters; updates are not yet available here. No page or QR will be created.</p>' +
       '<p class="hint">Required columns: TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT. Export PAGE ID as text. Batch is selected below, not in the file.</p>' +
       '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" data-input="page-list-program" value="' + esc(state.pageListProgram) + '"></label>' +
       '<label class="bl-field"><span>Batch</span><input class="bl-input" data-input="page-list-batch" value="' + esc(state.pageListBatch) + '"></label></div>' +
       '<label class="bl-field"><span>Blogger page list</span><input type="file" data-change="existing-page-file" accept="' + FILE_ACCEPT + '"></label>' + fileBadge(state.pageListFile) +
+      '<label class="bl-field"><span>Poster Drive folder (optional for read-only scan)</span><input class="bl-input" data-input="page-list-poster-folder" value="' + esc(state.pageListPosterFolder) + '" placeholder="https://drive.google.com/drive/folders/…"></label>' +
       '<button class="btn-sm teal" data-act="existing-page-preview"' + disabled() + '>Check uploaded page list</button>' +
       (p ? '<p class="hint">' + esc(p.note) + '</p><div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page ID / URL</th><th>Check / issues</th></tr></thead><tbody>' +
-        (p.rows || []).map(function (r) { return '<tr><td>' + esc(r.fullName) + '<br>' + esc(r.email) + '</td><td>' + esc(r.pageId) + '<br>' + esc(r.url) + '</td><td>' + esc(r.state) + '<br>' + esc((r.reasons || []).join('; ')) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
-        ((p.missing || []).length ? '<p>Not in uploaded list: ' + (p.missing || []).map(function (s) { return esc(s.fullName || s.email); }).join(', ') + '</p>' : '') : '') + '</div></div>';
+        (p.rows || []).map(function (r) { var poster = r.poster || {}; return '<tr><td>' + esc(r.fullName) + '<br>' + esc(r.email) + '</td><td>' + esc(r.pageId) + '<br>' + esc(r.url) + '</td><td>' + esc(r.state) + '<br>' + esc((r.reasons || []).join('; ')) + (poster.state ? '<br>Poster: ' + esc(poster.state) + ' ' + esc(poster.fileName || '') : '') + (poster.thumb ? '<br><img src="' + esc(poster.thumb) + '" alt="Poster preview" style="max-width:120px;max-height:120px">' : '') + ((poster.files || []).map(function (f) { return '<br>' + esc(f.fileName) + (f.thumb ? '<br><img src="' + esc(f.thumb) + '" alt="Possible poster" style="max-width:120px;max-height:120px">' : ''); }).join('')) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+        ((p.missing || []).length ? '<p>Not in uploaded list: ' + (p.missing || []).map(function (s) { return esc(s.fullName || s.email) + (s.poster ? ' (poster: ' + esc(s.poster.state) + ')' : ''); }).join(', ') + '</p>' : '') : '') + '</div></div>';
   }
 
   function phaseFour() {
@@ -3361,7 +3363,7 @@ var ACTIBlogger = (function (global) {
     "existing-page-preview": function () {
       if (!state.pageListFile || !state.pageListProgram || !state.pageListBatch) { state.notice = {text:'Choose the page list, program and batch first.', error:true}; paint(); return null; }
       state.pageListPreview = null;
-      return call({action:'existing_page_list_preview', file:state.pageListFile, program:state.pageListProgram, batch:state.pageListBatch}, {into:'pageListPreview', quiet:true}).then(function (r) { paint(); return r; });
+      return call({action:'existing_page_list_preview', file:state.pageListFile, program:state.pageListProgram, batch:state.pageListBatch, posterFolder:state.pageListPosterFolder}, {into:'pageListPreview', quiet:true}).then(function (r) { paint(); return r; });
     },
     "phase2-pane": function (el) { state.phaseTwoPane = el.dataset.pane === 'existing' ? 'existing' : 'phase1'; paint(); },
     "existing-preview": function () {
@@ -4707,6 +4709,7 @@ var ACTIBlogger = (function (global) {
     "results-link": function (el) { state.resultsLink = String(el.value || ""); state.linkCheck = null; },
     "page-list-program": function (el) { state.pageListProgram = String(el.value || ''); state.pageListPreview = null; },
     "page-list-batch": function (el) { state.pageListBatch = String(el.value || ''); state.pageListPreview = null; },
+    "page-list-poster-folder": function (el) { state.pageListPosterFolder = String(el.value || ''); state.pageListPreview = null; },
     "existing-review-evidence": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].evidence = String(el.value || ''); },
     "existing-correct-address": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].address = String(el.value || ''); },
     "existing-correct-reason": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].reason = String(el.value || ''); },
