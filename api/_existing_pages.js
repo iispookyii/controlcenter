@@ -41,7 +41,10 @@ function pageListPlan(values, batch) {
       const s = matches[0];
       if (!row.fullName || lib.normName(row.fullName) !== lib.normName(s.fullName)) reasons.push('full name differs from saved student');
       if (!row.title || lib.normName(row.title) !== lib.normName(intake.titleNameOf({fullName:s.fullName, program:s.program}))) reasons.push('title differs from student and program');
-      if (intake.normalizeResult(row.result) !== s.result) reasons.push('listed result differs from saved result');
+      // The existing FOR BLOGGER export commonly has an empty RESULT cell.
+      // Blank says nothing; Phase 2 is authoritative. Any nonempty unknown or
+      // conflicting value stays held rather than being interpreted as PASSED.
+      if (row.result && intake.normalizeResult(row.result) !== s.result) reasons.push('listed result differs from saved result');
       if (s.result !== 'PASSED') reasons.push('saved result is not PASSED');
       if (!lib.text(s.grade) || !lib.text(s.certNumber)) reasons.push('saved grade or certificate number missing');
     }

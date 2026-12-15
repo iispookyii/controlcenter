@@ -22,3 +22,14 @@ test('missing or duplicate header is rejected, including in empty files', () => 
   assert.throws(() => pageListPlan([HEADERS.slice(1)], batch), /TITLE NAME/);
   assert.throws(() => pageListPlan([[...HEADERS, 'EMAIL']], batch), /EMAIL/);
 });
+
+test('blank uploaded RESULT uses the saved Phase 2 result without inferring a pass', () => {
+  const blank = [...row]; blank[7] = '';
+  assert.equal(pageListPlan([HEADERS, blank], batch)[0].state, 'needs_page_verification');
+  const failedBatch = {students:[{...batch.students[0], result:'FAILED'}]};
+  const failed = pageListPlan([HEADERS, blank], failedBatch)[0];
+  assert.equal(failed.state, 'held');
+  assert.ok(failed.reasons.includes('saved result is not PASSED'));
+  blank[7] = 'PENDING';
+  assert.ok(pageListPlan([HEADERS, blank], batch)[0].reasons.includes('listed result differs from saved result'));
+});
