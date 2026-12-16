@@ -143,7 +143,12 @@ var ACTIBlogger = (function (global) {
     pageListBatch: "",
     pageListPosterFolder: "",
     pageListPreview: null,
+    pageListStale: false,
+    pageListChecking: false,
+    pageListCorrectionNotice: "",
+    pageListShowOtherPrograms: false,
     pageListOverrides: {},
+    pageListEmailOverrides: {},
     pageListHistory: null,
     pageListInspection: null,
     existingMail: null,
@@ -1013,7 +1018,7 @@ var ACTIBlogger = (function (global) {
     1: ["Upload the student list", "Save it to For Poster", "Confirm dates, then create pages", "QR is saved automatically"],
     2: ["Choose the results file or link", "Preview and check the results", "Save results to the batch", "Preview, then send e-mails if needed"],
     3: ["Load batch results and review the page list", "Open No poster and save missing poster links", "Preview, then update Blogger; publish only if ready"],
-    3.5: ["Review workbook snapshot and saved run history", "Preview the selected batch in Phase 3 to inspect exceptions"],
+    3.5: ["Review workbook snapshot and saved run history", "With Phase 1: preview in Phase 3; without it: use the shared list in Phase 3"],
     4: ["Check the batch and certificate numbers", "Download the certificate list", "Download the membership ID list"]
   };
   var PHASE3_STEPS = ["The pages", "No poster", "Preview and update"];
@@ -1035,7 +1040,7 @@ var ACTIBlogger = (function (global) {
 
   function phaseStepGuide() {
     if (state.phase === 3 && state.phaseThreePane === "upload-pages") {
-      var independent = ['Choose the saved batch and shared page list', 'Check the list and review every held item', 'Confirm each ready page separately'];
+      var independent = ['Choose saved batch and shared page list', 'Check shared page list (read-only)', 'Review held rows; update ready pages one at a time'];
       return '<div class="bl-phase-guide bl-phase3-guide" aria-label="Update Blogger steps"><span class="bl-phase-guide-title">Do in order</span><ol class="bl-phase-step-list">' + independent.map(function (step, index) {
         var target = index === 0 ? 'blPageListLink' : index === 1 ? 'blPageListCheck' : 'blPageListPreview';
         return '<li class="bl-phase3-step"><button type="button" class="bl-phase3-step-btn" data-act="page-list-step" data-target="' + target + '"><span class="bl-phase-step-n">' + (index + 1) + '</span><span>' + esc(step) + '</span></button></li>';
@@ -2700,10 +2705,14 @@ var ACTIBlogger = (function (global) {
     return slide("p3-poster-links", "Poster links from a file", summary, posterCard(), "", false);
   }
 
-  function invalidatePageList(scopeChanged) {
+  function invalidatePageList(scopeChanged, preserve, sourceChanged) {
     state.pageListRequest++;
-    state.pageListPreview = null; state.pageListInspection = null;
-    if (scopeChanged) { state.pageListHistory = null; state.pageListOverrides = {}; }
+    state.pageListInspection = null; state.pageListChecking = false;
+    if (!preserve) state.pageListPreview = null;
+    state.pageListStale = !!(preserve && state.pageListPreview);
+    if (preserve || scopeChanged || sourceChanged) state.pageListCorrectionNotice = '';
+    if (scopeChanged || sourceChanged) { state.pageListOverrides = {}; state.pageListEmailOverrides = {}; }
+    if (scopeChanged) { state.pageListHistory = null; state.pageListShowOtherPrograms = false; }
   }
 
   function syncExistingToPageList() {
@@ -2711,7 +2720,53 @@ var ACTIBlogger = (function (global) {
     if (!state.pageListLinkManual) state.pageListLink = state.existingLink.trim();
     if (!state.pageListProgramManual) state.pageListProgram = state.existingProgram;
     if (!state.pageListBatchManual) state.pageListBatch = state.existingBatch;
-    if (oldLink !== state.pageListLink || oldProgram !== state.pageListProgram || oldBatch !== state.pageListBatch) invalidatePageList(oldProgram !== state.pageListProgram || oldBatch !== state.pageListBatch);
+    if (oldLink !== state.pageListLink || oldProgram !== state.pageListProgram || oldBatch !== state.pageListBatch) invalidatePageList(oldProgram !== state.pageListProgram || oldBatch !== state.pageListBatch, false, oldLink !== state.pageListLink);
+  }
+
+  function pageListRowKey(row) {
+    return String(row && (row.rowKey || row.email || (row.line ? 'line-' + row.line : '')) || '');
+  }
+  function pageListDomKey(key) { return String(key || '').replace(/[^A-Za-z0-9_-]/g, '-'); }
+
+  function paintPageListFocus(el) {
+    var focused = global.document && global.document.activeElement;
+    var id = focused && focused.id || el && el.id;
+    var position = null;
+    if (id && focused && focused.id === id) {
+      try { position = [focused.selectionStart, focused.selectionEnd, focused.selectionDirection]; } catch (_) {}
+    }
+    paint();
+    if (id && root && root.querySelector) {
+      var next = root.querySelector('#' + id);
+      if (next && typeof next.focus === 'function') {
+        next.focus();
+        if (position && position[0] !== null && typeof next.setSelectionRange === 'function') {
+          try { next.setSelectionRange(position[0], position[1], position[2]); } catch (_) {}
+        }
+      }
+    }
+  }
+
+  function prunePageListCorrections(rows) {
+    if (!Array.isArray(rows) || !rows.length) return;
+    var active = {};
+    rows.forEach(function (r) { var key = pageListRowKey(r); if (key) active[key] = true; });
+    var ignored = 0;
+    [state.pageListOverrides, state.pageListEmailOverrides].forEach(function (bucket) {
+      Object.keys(bucket).forEach(function (key) { if (!active[key]) { delete bucket[key]; ignored++; } });
+    });
+    state.pageListCorrectionNotice = ignored ? 'Some entered corrections no longer match the current linked rows and were not applied. Re-enter them in the correct row, then check again.' : '';
+  }
+
+  function pageListDraft(el, field) {
+    var key = String(el.getAttribute('data-row-key') || el.getAttribute('data-email') || '');
+    if (!key) return;
+    var bucket = field === 'email' ? state.pageListEmailOverrides : state.pageListOverrides;
+    var value = String(el.value || '');
+    if (value === String(bucket[key] || '')) return;
+    if (value.trim()) bucket[key] = value; else delete bucket[key];
+    invalidatePageList(false, true);
+    paintPageListFocus(el);
   }
 
   function existingLinkLooksValid(value) {
@@ -2806,7 +2861,9 @@ var ACTIBlogger = (function (global) {
   function existingScopeHint() {
     if (state.existingScopeLoading) return 'Reading Program and Batch from the shared link…';
     if (state.existingScopeError) return state.existingScopeError;
-    if (!state.existingLink.trim()) return 'Paste the results link first. Program and Batch stay disabled until a link is entered.';
+    if (!state.existingLink.trim()) return state.existingProgram && state.existingBatch
+      ? 'Program and Batch came from Phase 3. View saved batch works without a results link; paste the results link to preview or add held students.'
+      : 'Paste the results link first. Program and Batch stay disabled until a link is entered.';
     if (state.existingScope && state.existingScope.note) return state.existingScope.note;
     if (state.existingScope && state.existingScope.scope && state.existingScope.scope.program && state.existingScope.scope.batch) return 'Program and Batch were detected from the link. Check them before previewing results.';
     return 'Program and Batch will be detected automatically. If the link does not identify one cohort, enter the missing value here.';
@@ -2944,7 +3001,70 @@ var ACTIBlogger = (function (global) {
   function pageListPayload() {
     var p = {program:state.pageListProgram, batch:state.pageListBatch, posterFolder:state.pageListPosterFolder, pageListLink:state.pageListLink.trim()};
     if (Object.keys(state.pageListOverrides).length) p.pageIdOverrides = state.pageListOverrides;
+    if (Object.keys(state.pageListEmailOverrides).length) p.emailOverrides = state.pageListEmailOverrides;
     return p;
+  }
+
+  function pageListProgram(value) { return String(value || '').trim().toUpperCase().replace(/\s+/g, ' '); }
+
+  function pageListState(row) {
+    var states = {
+      ready:['Ready — update this page', 'ready'], already_current:['Already current — save link only', 'current'],
+      held:['Held — no update', 'held'], interrupted:['Review — inspect before retrying', 'held'],
+      page_verified_poster_not_checked:['Page verified — poster not checked', 'check'],
+      needs_page_verification:['Needs page verification', 'check']
+    };
+    return states[row.state] || ['Not checked', 'check'];
+  }
+
+  function pageListGuidance(row) {
+    var reasons = (row.reasons || []).join('; '), poster = row.poster || {};
+    if (row.state === 'ready') return 'Review the Page ID, URL and fields below, then press Update this page.';
+    if (row.state === 'already_current') return 'No Blogger content change is needed. Save verified link records the association.';
+    if (row.state === 'interrupted') return 'Press Inspect page before retrying. Do not update while REVIEW is set.';
+    if (row.state === 'page_verified_poster_not_checked') return 'Page identity is verified. Add the poster Drive folder, then check again.';
+    if (row.state === 'needs_page_verification') return 'Press Check shared page list (read-only) to verify the page with Blogger.';
+    if (row.invalidEmailOverride) return 'Enter a valid email from saved Phase 2 results, then check again.';
+    if (/different exact page is already linked|exact page is already linked to a different/.test(reasons)) return 'Open View history and review the saved page link before changing this email or Page ID.';
+    if (row.phase2Held || /linked email already matches|full name differs from saved student|title differs from student and program|multiple saved students|listed result differs|saved result is not PASSED|saved grade or certificate/.test(reasons)) return 'Go to Phase 2 to review the saved result or registration. Do not update this row yet.';
+    if (!row.student && row.nameMatch) return 'A saved result has the same name and program. Enter the shown email only if correct, then check again.';
+    if (!row.exactId || row.invalidOverride) return 'Copy the complete Page ID as text, then check again. Do not enter scientific notation.';
+    if (/no matching saved student and program/.test(reasons)) return 'Go to Phase 2 to review the saved result. This does not prove a live page is missing.';
+    if (poster.state === 'missing' || poster.state === 'ambiguous' || poster.state === 'scan_incomplete') return 'Review the poster folder, then check again. No page update is available yet.';
+    return row.state === 'held' ? 'Review the reason(s) below. No page update is available yet.' : '';
+  }
+
+  function pageListRow(row) {
+    var key = pageListRowKey(row), poster = row.poster || {}, status = pageListState(row);
+    var sourceEmail = row.sourceEmail !== undefined ? row.sourceEmail : row.email || '';
+    var email = Object.prototype.hasOwnProperty.call(state.pageListEmailOverrides, key) ? state.pageListEmailOverrides[key] : '';
+    var exact = Object.prototype.hasOwnProperty.call(state.pageListOverrides, key) ? state.pageListOverrides[key] : '';
+    var updateDisabled = state.pageListStale || state.pageListChecking ? ' disabled' : disabled();
+    var guidance = pageListGuidance(row);
+    return '<tr data-page-row="' + esc(key) + '"><td><strong>' + esc(row.fullName || 'Unnamed row') + '</strong>' +
+      (row.line ? '<div class="bl-sub">Shared row ' + esc(row.line) + (row.program ? ' · ' + esc(row.program) : '') + '</div>' : '') +
+      '<div class="bl-sub">Linked email: ' + esc(sourceEmail || 'none in shared list') + '</div>' +
+      (row.emailCorrected ? '<div class="bl-sub">' + (row.emailCorrectionSource === 'previously verified link' ? 'Previously confirmed saved email: ' : 'Correct email for this check: ') + esc(row.email) + '</div>' : '') +
+      (row.nameMatch && !row.student ? '<div class="bl-page-name-match">Saved result by name: <strong>' + esc(row.nameMatch.email) + '</strong> — enter it only if correct.</div>' : '') +
+      '<label class="bl-field bl-page-correction"><span>Correct email for saved results <i>(optional)</i></span>' +
+      '<input class="bl-input" id="blPageListEmail-' + esc(pageListDomKey(key)) + '" type="email" autocomplete="off" data-input="page-list-correct-email" data-row-key="' + esc(key) + '" data-email="' + esc(sourceEmail) + '" value="' + esc(email) + '" placeholder="Enter the saved Phase 2 email"></label>' +
+      '<div class="bl-sub">' + (row.emailCorrectionSource === 'previously verified link' ? 'Leave blank to reuse the previously confirmed email for this exact row. ' : 'Leave blank to keep the linked email. ') + 'This does not edit the shared list or Phase 2.</div></td>' +
+      '<td><div class="bl-page-id">' + esc(row.pageId || 'No Page ID') + '</div>' + (row.url ? link(row.url, 'View live page') : '') +
+      (row.idSource ? '<div class="bl-sub">Source: ' + esc(row.idSource) + '</div>' : '') +
+      (!row.exactId || row.invalidOverride ? '<label class="bl-field bl-page-correction"><span>Staff exact Page ID <i>(text only)</i></span>' +
+        '<input class="bl-input" id="blPageListId-' + esc(pageListDomKey(key)) + '" type="text" inputmode="numeric" autocomplete="off" data-input="page-list-exact-id" data-row-key="' + esc(key) + '" data-email="' + esc(sourceEmail) + '" value="' + esc(exact) + '" placeholder="Copy the complete ID as text"></label>' : '') + '</td>' +
+      '<td><span class="bl-page-state ' + status[1] + '" data-state="' + esc(row.state || '') + '">' + esc(status[0]) + '</span>' +
+      (guidance ? '<div class="bl-page-guidance">' + esc(guidance) + '</div>' : '') +
+      ((row.reasons || []).length ? '<div class="bl-sub">' + esc(row.reasons.join('; ')) + '</div>' : '') +
+      (row.savedLink ? '<div class="bl-sub">Saved link: ' + esc(row.savedLink.status) + '</div>' : '') +
+      (poster.state ? '<div class="bl-sub">Poster: ' + esc(poster.state) + ' ' + esc(poster.fileName || '') + '</div>' : '') +
+      (poster.thumb ? zoomFace(poster.thumb, row.fullName || 'Poster preview') : '') +
+      ((poster.files || []).map(function (f) { return '<div>' + esc(f.fileName) + (f.thumb ? zoomFace(f.thumb, f.fileName) : '') + '</div>'; }).join('')) +
+      (row.expected ? '<div class="bl-sub">Expected: ' + esc(row.expected.name) + ' · ' + esc(row.expected.program) + ' · ' + esc(row.expected.grade) + ' · ' + esc(row.expected.certificateNumber) + '</div>' : '') +
+      (row.changes && row.changes.length ? '<div class="bl-sub">Fields: ' + esc(row.changes.join(', ')) + '</div>' : '') +
+      (row.state === 'ready' && row.fingerprint ? '<button class="btn-sm teal bl-page-action" data-act="existing-page-update" data-row-key="' + esc(key) + '" data-email="' + esc(row.email) + '"' + updateDisabled + '>Update this page</button>' : '') +
+      (row.state === 'already_current' && row.fingerprint ? '<button class="btn-sm bl-page-action" data-act="existing-page-update" data-row-key="' + esc(key) + '" data-email="' + esc(row.email) + '"' + updateDisabled + '>Save verified link</button>' : '') +
+      (row.state === 'interrupted' ? '<button class="btn-sm bl-page-action" data-act="existing-page-inspect" data-email="' + esc(row.email) + '"' + disabled() + '>Inspect page</button>' : '') + '</td></tr>';
   }
 
   function phaseThree() {
@@ -2956,19 +3076,30 @@ var ACTIBlogger = (function (global) {
     if (p && (!p.scope || p.scope.program !== state.pageListProgram || p.scope.batch !== state.pageListBatch)) p = null;
     if (history && (!history.scope || history.scope.program !== state.pageListProgram || history.scope.batch !== state.pageListBatch)) history = null;
     if (inspection && (!inspection.scope || inspection.scope.program !== state.pageListProgram || inspection.scope.batch !== state.pageListBatch)) inspection = null;
+    var rows = p && p.rows || [];
+    var selected = rows.filter(function (r) { return !r.program || !state.pageListProgram || pageListProgram(r.program) === pageListProgram(state.pageListProgram); });
+    var other = rows.length - selected.length;
+    var shown = state.pageListShowOtherPrograms ? rows : selected;
+    var counts = {ready:0, held:0, current:0, verified:0};
+    selected.forEach(function (r) { if (r.state === 'ready') counts.ready++; else if (r.state === 'held' || r.state === 'interrupted') counts.held++; else if (r.state === 'already_current') counts.current++; else if (r.state === 'page_verified_poster_not_checked') counts.verified++; });
     return nav + '<div class="card"><div class="card-header"><h3>Without Phase 1 · Existing Blogger page list</h3></div><div class="card-body">' +
-      '<p class="hint">Use a saved independent results batch. The shared link is the only page-list source. Preview is a read-only check; individual existing-page updates require a fresh verified preview and separate confirmation. No new page or QR is created; the URL is preserved.</p>' +
-      '<p class="hint">Required columns: TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT. Keep PAGE ID as text in the shared sheet. Batch is selected below, not in the list. The Phase 2 link is prefilled when available; replace it here if the page list is a different workbook.</p>' +
-      '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" data-input="page-list-program" value="' + esc(state.pageListProgram) + '"></label>' +
-      '<label class="bl-field"><span>Batch</span><input class="bl-input" data-input="page-list-batch" value="' + esc(state.pageListBatch) + '"></label></div>' +
+      '<p class="hint">1. Choose the saved batch and shared link. 2. Run a read-only check. 3. Fix held rows or update each ready page separately. No new page or QR is created; the live URL is preserved. No email is sent.</p>' +
+      '<p class="hint">Required columns: TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT. Keep PAGE ID as text. The Phase 2 link is prefilled when available; replace it here if the page list is a different workbook.</p>' +
+      '<p class="hint">The Page ID identifies the live page; it does not contain an email. If the linked email is wrong or blank, enter the correct email from saved Phase 2 results in that row and check again. The name and program must match; only a previously confirmed link can reuse a correction for the same row, Page ID and URL. Held email or registration issues belong in Phase 2 → Existing students. “no matching saved student and program” means no saved ready student matched that exact email and program; it does not prove a missing live page. Phase 3 does not skip identity checks or send email.</p>' +
+      '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" id="blPageListProgram" data-input="page-list-program" value="' + esc(state.pageListProgram) + '"></label>' +
+      '<label class="bl-field"><span>Batch</span><input class="bl-input" id="blPageListBatch" data-input="page-list-batch" value="' + esc(state.pageListBatch) + '"></label></div>' +
       '<label class="bl-field"><span>Shared Google Sheets or Drive workbook link</span><input class="bl-input" id="blPageListLink" data-input="page-list-link" type="url" value="' + esc(state.pageListLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…"></label>' +
-      '<label class="bl-field"><span>Poster Drive folder (required for page updates)</span><input class="bl-input" data-input="page-list-poster-folder" value="' + esc(state.pageListPosterFolder) + '" placeholder="https://drive.google.com/drive/folders/…"></label>' +
-      '<button class="btn-sm teal" id="blPageListCheck" data-act="existing-page-preview"' + disabled() + '>Check shared page list</button> <button class="btn-sm" data-act="existing-page-history"' + disabled() + '>View saved page links and history</button>' +
-      '<div id="blPageListPreview">' + (p ? '<p class="hint">' + esc(p.note) + '</p><div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page ID / URL</th><th>Check / issues</th></tr></thead><tbody>' +
-        (p.rows || []).map(function (r) { var poster = r.poster || {}, override = state.pageListOverrides[r.email] || ''; return '<tr><td>' + esc(r.fullName) + '<br>' + esc(r.email) + '</td><td>' + esc(r.pageId) + '<br>' + (r.url ? link(r.url, 'View page') : '') + (r.idSource ? '<br>Source: ' + esc(r.idSource) : '') + (!r.exactId || r.invalidOverride ? '<br><label class="bl-field"><span>Staff exact page ID (text only)</span><input class="bl-input" data-input="page-list-exact-id" data-email="' + esc(r.email) + '" value="' + esc(override) + '" placeholder="Copy the complete ID as text"></label>' : '') + '</td><td>' + esc(r.state) + '<br>' + esc((r.reasons || []).join('; ')) + (r.savedLink ? '<br>Saved link: ' + esc(r.savedLink.status) : '') + (poster.state ? '<br>Poster: ' + esc(poster.state) + ' ' + esc(poster.fileName || '') : '') + (poster.thumb ? '<br>' + zoomFace(poster.thumb, r.fullName || 'Poster preview') : '') + ((poster.files || []).map(function (f) { return '<br>' + esc(f.fileName) + (f.thumb ? '<br>' + zoomFace(f.thumb, f.fileName) : ''); }).join('')) + (r.expected ? '<br>Expected: ' + esc(r.expected.name) + ' · ' + esc(r.expected.program) + ' · ' + esc(r.expected.grade) + ' · ' + esc(r.expected.certificateNumber) : '') + (r.changes && r.changes.length ? '<br>Fields: ' + esc(r.changes.join(', ')) : '') + (r.state === 'ready' && r.fingerprint ? '<br><button class="btn-sm teal" data-act="existing-page-update" data-email="' + esc(r.email) + '"' + disabled() + '>Confirm and update only this page</button>' : '') + (r.state === 'already_current' && r.fingerprint ? '<br><button class="btn-sm" data-act="existing-page-update" data-email="' + esc(r.email) + '"' + disabled() + '>Verify and save this existing link</button>' : '') + (r.state === 'interrupted' ? '<br><button class="btn-sm" data-act="existing-page-inspect" data-email="' + esc(r.email) + '"' + disabled() + '>Inspect uncertain page</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
-        ((p.missing || []).length ? '<p>Not in linked list: ' + (p.missing || []).map(function (s) { return esc(s.fullName || s.email) + (s.poster ? ' (poster: ' + esc(s.poster.state) + ')' : ''); }).join(', ') + '</p>' : '') : '') + '</div>' +
+      '<label class="bl-field"><span>Poster Drive folder (required for page updates)</span><input class="bl-input" id="blPageListPosterFolder" data-input="page-list-poster-folder" value="' + esc(state.pageListPosterFolder) + '" placeholder="https://drive.google.com/drive/folders/…"></label>' +
+      '<button class="btn-sm teal" id="blPageListCheck" data-act="existing-page-preview"' + disabled() + '>' + (state.pageListChecking ? 'Checking pages…' : 'Check shared page list (read-only)') + '</button> <button class="btn-sm" data-act="existing-page-history" aria-label="View saved page links and history"' + disabled() + '>View history</button> <button class="btn-sm" data-act="phase" data-phase="2" data-pane="existing" aria-label="Go to Phase 2 · Existing students"' + disabled() + '>Go to Phase 2</button>' +
+      '<div id="blPageListPreview">' + (p ? '<p class="hint">' + esc(p.note) + '</p>' +
+        (state.pageListStale ? '<p class="bl-page-stale"><strong>Check again before updating.</strong> The fields changed or the latest check did not finish. The rows below are from the previous check; update buttons are disabled.</p>' : '') +
+        (state.pageListCorrectionNotice ? '<p class="bl-page-stale">' + esc(state.pageListCorrectionNotice) + '</p>' : '') +
+        '<div class="bl-page-summary"><strong>' + esc(state.pageListProgram || 'Selected program') + ':</strong> ' + counts.ready + ' ready · ' + counts.held + ' held · ' + counts.current + ' already current · ' + counts.verified + ' page verified, poster not checked.' +
+        (other ? ' <button class="btn-sm" data-act="page-list-programs">' + (state.pageListShowOtherPrograms ? 'Show selected program only' : 'Show other programs (' + other + ')') + '</button>' : '') + '</div>' +
+        (shown.length ? '<div class="bl-wrap"><table class="bl-table bl-page-table"><thead><tr><th>Student / correct email</th><th>Live Page ID / URL</th><th>Status / next action</th></tr></thead><tbody>' + shown.map(pageListRow).join('') + '</tbody></table></div>' : '<p class="hint">No linked rows for this program. Use Show other programs to inspect the rest, or check the shared link.</p>') +
+        ((p.missing || []).length ? '<h4>Saved results not matched in the linked list</h4><p class="hint">This does not prove a live page is missing. If the name is present in the shared list, enter the saved email in that row and check again.</p><ul>' + (p.missing || []).map(function (s) { return '<li>' + esc(s.fullName || s.email) + (s.fullName && s.email ? ' · ' + esc(s.email) : '') + (s.poster ? ' (poster: ' + esc(s.poster.state) + ')' : '') + '</li>'; }).join('') + '</ul>' : '') : '') + '</div>' +
       (inspection ? '<h4>Authenticated inspection</h4><p>' + esc(inspection.note) + '</p><ul>' + Object.keys(inspection.checks || {}).map(function (k) { return '<li>' + esc(k) + ': ' + esc(inspection.checks[k]) + '</li>'; }).join('') + '</ul>' + (inspection.eligibleForResolution ? '<button class="btn-sm teal" data-act="existing-page-reconcile"' + disabled() + '>Confirm current page and clear REVIEW</button>' : '') : '') +
-      (history ? '<h4>Independent page links and history</h4><ul>' + (history.records || []).map(function (r) { return '<li>' + esc(r.fullName || r.email) + ' · ' + esc(r.status) + ' · ' + esc(r.pageId) + (r.status === 'REVIEW' ? ' <button class="btn-sm" data-act="existing-page-inspect" data-email="' + esc(r.email) + '"' + disabled() + '>Inspect uncertain page</button>' : '') + '</li>'; }).join('') + '</ul>' + runHistory({history:history.history || []}) : '') + '</div></div>';
+      (history ? '<h4>Independent page links and history</h4><ul>' + (history.records || []).map(function (r) { return '<li>' + esc(r.fullName || r.email) + ' · ' + esc(r.status) + ' · ' + esc(r.pageId) + (r.url ? ' · ' + link(r.url, 'View live page') : '') + (r.emailCorrected ? ' · linked email: ' + esc(r.sourceEmail || 'blank') + ' → saved email: ' + esc(r.email) : '') + (r.status === 'REVIEW' ? ' <button class="btn-sm" data-act="existing-page-inspect" data-email="' + esc(r.email) + '"' + disabled() + '>Inspect page</button>' : '') + '</li>'; }).join('') + '</ul>' + runHistory({history:history.history || []}) : '') + '</div></div>';
   }
 
   function phaseFour() {
@@ -3148,7 +3279,7 @@ var ACTIBlogger = (function (global) {
     if (state.reviewPane === "history") return nav + batchDashboard();
     if (state.reviewPane === "failed") return nav + failedPagesCard();
     var preview = state.blogger && state.blogger.dryRun && !state.bloggerPreviewStale ? state.blogger : null;
-    if (!preview) return nav + '<div class="card"><div class="card-body"><p>Choose a program and batch in Phase 3 and press Preview. This view only shows that preview; it does not scan all batches or verify old history.</p><button class="btn-sm" data-act="phase" data-phase="3">Go to Phase 3</button></div></div>';
+    if (!preview) return nav + '<div class="card"><div class="card-body"><p>Choose a program and batch in Phase 3 and press Preview for With Phase 1. This view only shows that preview; it does not scan all batches or verify old history.</p><p class="hint">For live pages without Phase 1, use Without Phase 1 · Shared link and press Check shared page list. That check and its history are shown in Phase 3, not here; Phase 3.5 is not required.</p><button class="btn-sm" data-act="phase" data-phase="3"' + disabled() + '>Go to Phase 3</button> <button class="btn-sm" data-act="phase" data-phase="3" data-path="upload-pages"' + disabled() + '>Go to shared page list</button></div></div>';
     var items = (preview.items || []).filter(function (item) {
       var issues = item.issues || [];
       if (state.reviewPane === "ready") return item.action === "update";
@@ -3586,14 +3717,23 @@ var ACTIBlogger = (function (global) {
     back: function () { if (deps.back) deps.back(); },
 
     phase: function (el) {
+      var wanted = Number(el.getAttribute("data-phase"));
+      if (wanted === 2 && el.getAttribute("data-pane") === "existing") {
+        state.phaseTwoPane = "existing";
+        if (!state.existingProgram && state.pageListProgram) state.existingProgram = state.pageListProgram;
+        if (!state.existingBatch && state.pageListBatch) state.existingBatch = state.pageListBatch;
+      }
+      if (wanted === 3 && el.getAttribute("data-path") === "upload-pages") {
+        state.phaseThreePane = "upload-pages";
+        syncExistingToPageList();
+      }
       var moved = goPhase(el.getAttribute("data-phase"));
       /* Step 4 needs to know which programs and batches the tab has, so its two
          lists are filled from the tab itself and nobody types "153" by hand. */
       if (state.phase === 4 && state.certScopes === null) return ACTIONS["cert-scopes"]();
-      /* Step 3 opens with its answers already read: a phase whose first screen
-         is four buttons nobody pressed is a phase where nobody knows where
-         they are. */
-      if (state.phase === 3 && state.tab === "intake") return ACTIONS["phase3-load"]();
+      /* With Phase 1 opens with its answers already read. The shared-link pane
+         instead waits for its own explicit Check; never run legacy reads there. */
+      if (state.phase === 3 && state.tab === "intake" && state.phaseThreePane !== "upload-pages") return ACTIONS["phase3-load"]();
       return moved;
     },
 
@@ -3611,23 +3751,28 @@ var ACTIBlogger = (function (global) {
       if (target === 'blPageListLink' && node && typeof node.focus === 'function') node.focus();
       return null;
     },
+    "page-list-programs": function () { state.pageListShowOtherPrograms = !state.pageListShowOtherPrograms; paint(); },
     "existing-page-preview": function () {
       var link = state.pageListLink.trim();
       if (!link || !state.pageListProgram || !state.pageListBatch) { state.notice = {text:'Paste the shared page-list link and choose the saved program and batch. File upload is not used here.', error:true}; paint(); return null; }
       var token = ++state.pageListRequest;
-      state.pageListPreview = null; state.pageListInspection = null;
+      state.pageListInspection = null; state.pageListChecking = true; state.pageListStale = !!state.pageListPreview;
       return call({...pageListPayload(), action:'existing_page_list_preview'}, {quiet:true, current:function () { return token === state.pageListRequest; }}).then(function (r) {
-        if (token === state.pageListRequest && r) state.pageListPreview = r;
+        if (token === state.pageListRequest) {
+          state.pageListChecking = false;
+          if (r) { state.pageListPreview = r; state.pageListStale = false; prunePageListCorrections(r.rows); }
+        }
         paint(); return token === state.pageListRequest ? r : null;
       });
     },
     "existing-page-update": function (el) {
-      var p = state.pageListPreview, address = String(el.getAttribute('data-email') || '');
-      var row = p && (p.rows || []).find(function (r) { return r.email === address && (r.state === 'ready' || r.state === 'already_current') && r.fingerprint; });
-      if (!row || !p.scope || p.scope.program !== state.pageListProgram || p.scope.batch !== state.pageListBatch) return null;
-      if (!ask((row.state === 'ready' ? 'Update the existing Blogger page for ' : 'Verify and save the existing link for ') + row.fullName + ' (' + row.pageId + ')? This preserves the URL and does not create a page or QR. A verified backup is required for a write.')) return null;
-      state.pageListPreview = null; state.pageListInspection = null;
-      return call({...pageListPayload(), action:'existing_page_list_update', email:address, pageId:row.pageId, fingerprint:row.fingerprint, confirm:true}, {quiet:true}).then(function (r) { if (r) state.notice = {text:r.note || 'Existing page checked and recorded.', error:false}; state.pageListHistory = null; paint(); return r; });
+      var p = state.pageListPreview, address = String(el.getAttribute('data-email') || ''), key = String(el.getAttribute('data-row-key') || '');
+      var row = p && (p.rows || []).find(function (r) { return r.email === address && (!key || pageListRowKey(r) === key) && (r.state === 'ready' || r.state === 'already_current') && r.fingerprint; });
+      if (state.pageListStale || state.pageListChecking || !row || !p.scope || p.scope.program !== state.pageListProgram || p.scope.batch !== state.pageListBatch) return null;
+      var linked = row.sourceEmail !== undefined ? row.sourceEmail : '';
+      if (!ask((row.state === 'ready' ? 'Update the existing Blogger page for ' : 'Save the verified existing link for ') + (row.fullName || row.email) + '?\nPage ID: ' + row.pageId + '\nURL: ' + (row.url || '') + '\nSaved result email: ' + address + (row.emailCorrected ? '\nLinked email: ' + (linked || 'blank') : '') + '\nThis preserves the URL and does not create a page or QR. No email will be sent. ' + (row.state === 'ready' ? 'A verified backup is required before writing.' : 'The Blogger page is already current; no content change is needed.'))) return null;
+      state.pageListPreview = null; state.pageListInspection = null; state.pageListStale = false;
+      return call({...pageListPayload(), action:'existing_page_list_update', email:address, rowKey:row.rowKey, pageId:row.pageId, fingerprint:row.fingerprint, confirm:true}, {quiet:true}).then(function (r) { if (r) state.notice = {text:(r.note || 'Existing page checked and recorded.') + ' Press Check shared page list (read-only) to refresh.', error:false}; state.pageListHistory = null; paint(); return r; });
     },
     "existing-page-history": function () {
       if (!state.pageListProgram || !state.pageListBatch) return null;
@@ -4992,11 +5137,12 @@ var ACTIBlogger = (function (global) {
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     "results-link": function (el) { state.resultsLink = String(el.value || ""); state.linkCheck = null; },
-    "page-list-link": function (el) { var value = String(el.value || ''); if (value !== state.pageListLink) invalidatePageList(false); state.pageListLink = value; state.pageListLinkManual = !!state.pageListLink.trim(); },
-    "page-list-program": function (el) { var value = String(el.value || ''); if (value !== state.pageListProgram) invalidatePageList(true); state.pageListProgram = value; state.pageListProgramManual = !!state.pageListProgram.trim(); },
-    "page-list-batch": function (el) { var value = String(el.value || ''); if (value !== state.pageListBatch) invalidatePageList(true); state.pageListBatch = value; state.pageListBatchManual = !!state.pageListBatch.trim(); },
-    "page-list-poster-folder": function (el) { var value = String(el.value || ''); if (value !== state.pageListPosterFolder) invalidatePageList(false); state.pageListPosterFolder = value; },
-    "page-list-exact-id": function (el) { var address = String(el.getAttribute('data-email') || ''); if (address) { state.pageListOverrides[address] = String(el.value || ''); invalidatePageList(false); } },
+    "page-list-link": function (el) { var value = String(el.value || ''); if (value !== state.pageListLink) { invalidatePageList(false, false, true); state.pageListLink = value; state.pageListLinkManual = !!state.pageListLink.trim(); paintPageListFocus(el); } },
+    "page-list-program": function (el) { var value = String(el.value || ''); if (value !== state.pageListProgram) { invalidatePageList(true); state.pageListProgram = value; state.pageListProgramManual = !!state.pageListProgram.trim(); paintPageListFocus(el); } },
+    "page-list-batch": function (el) { var value = String(el.value || ''); if (value !== state.pageListBatch) { invalidatePageList(true); state.pageListBatch = value; state.pageListBatchManual = !!state.pageListBatch.trim(); paintPageListFocus(el); } },
+    "page-list-poster-folder": function (el) { var value = String(el.value || ''); if (value !== state.pageListPosterFolder) { invalidatePageList(false); state.pageListPosterFolder = value; paintPageListFocus(el); } },
+    "page-list-exact-id": function (el) { pageListDraft(el, 'id'); },
+    "page-list-correct-email": function (el) { pageListDraft(el, 'email'); },
     "legacy-mail-evidence": function (el) { state.legacyMailEvidence = String(el.value || ''); },
     "existing-review-evidence": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].evidence = String(el.value || ''); },
     "existing-correct-address": function (el) { var key = String(el.dataset.email || ''); state.existingCorrections[key] = state.existingCorrections[key] || {}; state.existingCorrections[key].address = String(el.value || ''); },

@@ -256,6 +256,37 @@
 .bl-subtab:hover { color: var(--ink, #111827); }
 .bl-subtab.active { color: var(--ink, #111827); border-bottom-color: var(--teal, #0f766e); }
 .bl-phase1-tabs { flex-wrap: wrap; }
+/* Phase 1–4 uses the same text size as the shared .hint (0.7rem). Keep the
+   smaller metadata and the rest of the dashboard as they are; the phase text
+   itself, including plain paragraphs and headings, should not jump in size. */
+.bl-batch-work { font-size: 0.7rem; }
+.bl-batch-work .bl-phase,
+.bl-batch-work .bl-phase-n,
+.bl-batch-work .bl-phase-arrow,
+.bl-batch-work .bl-phase-step-list li,
+.bl-batch-work .bl-subtab,
+.bl-batch-work .bl-input,
+.bl-batch-work .btn-sm,
+.bl-batch-work .bl-table td,
+.bl-batch-work table td,
+.bl-batch-work .bl-panel-note,
+.bl-batch-work .bl-list,
+.bl-batch-work .bl-steps,
+.bl-batch-work .bl-examples,
+.bl-batch-work .bl-step,
+.bl-batch-work .bl-step b,
+.bl-batch-work .bl-banner-next,
+.bl-batch-work .bl-banner-next strong,
+.bl-batch-work .bl-field-note strong,
+.bl-batch-work .bl-fline,
+.bl-batch-work .bl-made-head,
+.bl-batch-work .bl-notice-line,
+.bl-batch-work .bl-email-subject,
+.bl-batch-work .bl-subhead h4,
+.bl-batch-work .bl-grid h4,
+.bl-batch-work .bl-panel-note h4,
+.bl-batch-work h3,
+.bl-batch-work h4 { font-size: 0.7rem; }
 /* Calm teal section headers: a soft tint like the reference screenshot keeps
    headings distinct without the high-saturation band competing with the text. */
 .bl-batch-work .card-header {
@@ -264,8 +295,8 @@
 .bl-batch-work .card-header h3,
 .bl-batch-work .card-header h4,
 .bl-batch-work .card-header > span:not(.badge) { color: #31484b; }
-.bl-batch-work .card-header h3 { font-size: 0.78rem; font-weight: 600; }
-.bl-batch-work .card-header h4 { font-size: 0.74rem; font-weight: 600; }
+.bl-batch-work .card-header h3,
+.bl-batch-work .card-header h4 { font-weight: 600; }
 .bl-batch-work .bl-phases {
   position: sticky; top: 0; z-index: 30; padding: 7px 0; margin-top: -4px; scroll-margin-top: 76px;
   background: rgba(241, 245, 249, 0.96); backdrop-filter: blur(10px);
@@ -273,6 +304,20 @@
 }
 .bl-photo-override { display: flex; margin: 10px 0 4px; padding: 9px 11px; border: 1px solid #f2c56d; border-radius: 8px; background: #fffbeb; color: #78350f; }
 .bl-photo-override-note { margin: 5px 0 10px; }
+.bl-page-summary { margin: 10px 0; }
+.bl-page-summary .btn-sm { margin-left: 6px; }
+.bl-page-table td { vertical-align: top; }
+.bl-page-table .bl-page-correction { margin-top: 6px; }
+.bl-page-table .bl-page-correction .bl-input { min-width: 170px; }
+.bl-page-table .bl-page-id { overflow-wrap: anywhere; }
+.bl-page-table .bl-page-name-match, .bl-page-table .bl-page-guidance { margin: 5px 0; }
+.bl-page-table .bl-page-name-match { color: #0f766e; }
+.bl-page-table .bl-page-action { margin-top: 6px; }
+.bl-page-state { display: inline-block; padding: 2px 6px; border-radius: 5px; font-weight: 600; }
+.bl-page-state.ready, .bl-page-state.current { color: #166534; background: #ecfdf5; }
+.bl-page-state.held { color: #92400e; background: #fffbeb; }
+.bl-page-state.check { color: #334155; background: #edf2f7; }
+.bl-page-stale { padding: 7px 9px; border: 1px solid #f2c56d; border-radius: 6px; background: #fffbeb; color: #78350f; }
 .bl-batch-work .bl-phase1-tabs { gap: 6px; border-bottom: 1px solid var(--line, #e5e7eb); }
 .bl-batch-work .bl-phase1-tabs .bl-subtab {
   background: none; color: var(--ink-dim, #6b7280); border: 0;

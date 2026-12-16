@@ -13,6 +13,7 @@ const vm = require("node:vm");
 const ROOT = path.join(__dirname, "..");
 const SRC = fs.readFileSync(path.join(ROOT, "js/blogger.js"), "utf8");
 const CSS = fs.readFileSync(path.join(ROOT, "css/blogger.css"), "utf8");
+const STYLE = fs.readFileSync(path.join(ROOT, "css/style.css"), "utf8");
 
 const DATA = {
   sheetId: "1lMWQWq1TUuvTmde0LSH9CYRScnOMbiJ7UFnNIA3pPsw",
@@ -3499,6 +3500,23 @@ test("safe phase 3 UI scopes preview and confirms only its approved rows", async
   assert.deepEqual({ ...run, batchRunId: undefined, chunkIndex: undefined }, { action: "blogger_run", program: "NCB", batch: "153", approved: { "2": "verified-preview" }, publish: false, confirm: true, batchRunId: undefined, chunkIndex: undefined });
 });
 
+test('Blogger phase typography matches the small hints without changing other modules', () => {
+  const hint = STYLE.match(/\.hint\s*\{\s*font-size:\s*([^;]+);/)[1];
+  assert.equal(hint, '0.7rem');
+  const base = CSS.match(/\.bl-batch-work\s*\{\s*font-size:\s*([^;]+);\s*\}/);
+  assert.equal(base[1], hint, 'plain phase paragraphs inherit the hint size');
+  const group = CSS.match(/\.bl-batch-work \.bl-phase,([\s\S]*?)\{\s*font-size:\s*([^;]+);\s*\}/);
+  assert.ok(group); assert.equal(group[2], hint);
+  for (const selector of ['.bl-phase-step-list li', '.bl-subtab', '.btn-sm', '.bl-table td', 'table td', '.bl-input', 'h3', 'h4']) {
+    assert.ok(group[1].includes('.bl-batch-work ' + selector), selector);
+  }
+  assert.doesNotMatch(CSS, /(?:^|\n)\.card-header h3\s*\{\s*font-size:\s*0\.7rem/, 'the shared dashboard header is not restyled');
+  const dashboard = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  const cssVersion = dashboard.match(/css\/blogger\.css\?v=([^"']+)/)[1];
+  const jsVersion = dashboard.match(/js\/blogger\.js\?v=([^"']+)/)[1];
+  assert.equal(cssVersion, jsVersion, 'both Blogger assets are refreshed together');
+});
+
 test("safe phase 3 UI: changing the program dropdown clears the old batch preview", async () => {
   const t = await openIntake();
   await phase(t, 3);
@@ -3563,6 +3581,51 @@ test("Phase 3.5 review is read-only, scoped to a fresh preview, and lists skippe
   t.state.bloggerPreviewStale = true;
   t.click({ "data-act": "review-pane", "data-pane": "skipped" });
   assert.match(t.root.innerHTML, /Choose a program and batch in Phase 3 and press Preview/);
+});
+
+test('Phase 3.5 distinguishes the shared-list workflow and navigation does not auto-preview', async () => {
+  const t = await openIntake();
+  await phase(t, 3.5);
+  t.click({'data-act':'review-pane','data-pane':'skipped'});
+  assert.match(t.root.innerHTML, /For live pages without Phase 1, use Without Phase 1 · Shared link/);
+  assert.match(t.root.innerHTML, /Check shared page list/);
+  assert.match(t.root.innerHTML, /Phase 3\.5 is not required/);
+  assert.match(t.root.innerHTML, /data-act="phase" data-phase="3" data-path="upload-pages">Go to shared page list/);
+  const before = t.calls.length;
+  t.click({'data-act':'phase','data-phase':'3','data-path':'upload-pages'});
+  await settle();
+  assert.equal(t.state.phaseThreePane, 'upload-pages');
+  assert.match(t.root.innerHTML, /Without Phase 1 · Existing Blogger page list/);
+  assert.equal(t.calls.length, before, 'navigation neither previews nor runs any legacy Phase 3 reads');
+  const preview = {scope:{program:'CBLP',batch:'10'},rows:[{email:'one@example.com',fullName:'Student'}]};
+  t.state.pageListProgram = 'CBLP'; t.state.pageListBatch = '10'; t.state.pageListPreview = preview;
+  await phase(t, 3.5);
+  t.click({'data-act':'review-pane','data-pane':'skipped'});
+  assert.doesNotMatch(t.root.innerHTML, /one@example\.com/);
+  assert.match(t.root.innerHTML, /This view only shows that preview/);
+  await phase(t, 3);
+  assert.equal(t.state.pageListPreview, preview);
+  assert.match(t.root.innerHTML, /one@example\.com/);
+  assert.equal(t.calls.length, before);
+});
+
+test('the shared page list routes held identities back to Phase 2 without sending or saving', async () => {
+  const t = await openIntake();
+  await phase(t, 3);
+  t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram = 'CBLP'; t.state.pageListBatch = '10';
+  assert.match(t.root.innerHTML, /no matching saved student and program.*no saved ready student matched that exact email and program; it does not prove a missing live page/);
+  assert.match(t.root.innerHTML, /Phase 3 does not skip identity checks or send email/);
+  const before = t.calls.length;
+  t.click({'data-act':'phase','data-phase':'2','data-pane':'existing'});
+  await settle();
+  assert.equal(t.state.phaseTwoPane, 'existing');
+  assert.equal(t.state.existingProgram, 'CBLP'); assert.equal(t.state.existingBatch, '10');
+  assert.match(t.root.innerHTML, /View saved batch/);
+  assert.match(t.root.innerHTML, /Preview existing students/);
+  assert.match(t.root.innerHTML, /View saved batch works without a results link/);
+  assert.equal(t.state.existingLink, '', 'the page-list workbook is not assumed to be the results workbook');
+  assert.equal(t.calls.length, before, 'navigation alone does not save, send or read a batch');
 });
 
 test("failed-results page review is scoped and read-only", async () => {
@@ -3896,4 +3959,75 @@ test('independent page-list previews are discarded when their shared link change
   await settle();
   assert.equal(t.state.pageListPreview, null);
   assert.doesNotMatch(t.root.innerHTML, /Old preview/);
+});
+
+test('shared page rows show the correct-email field, name hint and simpler next actions', async () => {
+  const t = await openIntake(); await phase(t, 3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram = 'NCB'; t.state.pageListBatch = '153';
+  t.state.pageListPreview = {scope:{program:'NCB',batch:'153'}, rows:[
+    {rowKey:'row_held',line:2,fullName:'Ada Santos',email:'wrong@example.com',sourceEmail:'wrong@example.com',program:'NCB',pageId:'1234567890123456789',exactId:'1234567890123456789',url:'https://example.com/ada',state:'held',reasons:['no matching saved student and program'],nameMatch:{email:'ada@example.com',fullName:'Ada Santos'}},
+    {rowKey:'row_ready',line:3,fullName:'Ready Student',email:'ready@example.com',sourceEmail:'ready@example.com',program:'NCB',pageId:'2234567890123456789',exactId:'2234567890123456789',url:'https://example.com/ready',state:'ready',fingerprint:'ready-fp'},
+    {rowKey:'row_current',line:4,fullName:'Current Student',email:'current@example.com',sourceEmail:'current@example.com',program:'NCB',pageId:'3234567890123456789',exactId:'3234567890123456789',url:'https://example.com/current',state:'already_current',fingerprint:'current-fp'},
+    {rowKey:'row_other',line:5,fullName:'Other Program',email:'other@example.com',sourceEmail:'other@example.com',program:'CIAS',pageId:'4234567890123456789',exactId:'4234567890123456789',url:'https://example.com/other',state:'held'}
+  ]};
+  t.api._test.paint();
+  assert.match(t.root.innerHTML, /Check shared page list \(read-only\)/);
+  assert.match(t.root.innerHTML, /Correct email for saved results/);
+  assert.match(t.root.innerHTML, /Saved result by name: <strong>ada@example\.com<\/strong> — enter it only if correct/);
+  assert.match(t.root.innerHTML, /Held — no update/); assert.match(t.root.innerHTML, /Ready — update this page/);
+  assert.match(t.root.innerHTML, /Update this page/); assert.match(t.root.innerHTML, /Save verified link/);
+  assert.match(t.root.innerHTML, /Show other programs \(1\)/); assert.doesNotMatch(t.root.innerHTML, /Other Program/);
+  assert.doesNotMatch(t.root.innerHTML, /Confirm and update only this page|Verify and save this existing link/);
+  t.click({'data-act':'page-list-programs'});
+  assert.match(t.root.innerHTML, /Other Program/); assert.match(t.root.innerHTML, /Show selected program only/);
+});
+
+test('editing a row email keeps the check visible, disables writes and sends the correction only on recheck', async () => {
+  const t = await openIntake({reply:p => p.action === 'existing_page_list_preview' ? {scope:{program:'NCB',batch:'153'}, rows:[{rowKey:'row_1',line:2,fullName:'Ada Santos',email:'ada@example.com',sourceEmail:'wrong@example.com',emailCorrected:true,program:'NCB',pageId:'1234567890123456789',exactId:'1234567890123456789',url:'https://example.com/ada',state:'ready',fingerprint:'fresh-fp'}]} : {ok:true}});
+  await phase(t, 3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram = 'NCB'; t.state.pageListBatch = '153'; t.state.pageListLink = 'https://docs.google.com/spreadsheets/d/1ExampleSheet0000000000/edit';
+  t.state.pageListPreview = {scope:{program:'NCB',batch:'153'}, rows:[{rowKey:'row_1',line:2,fullName:'Ada Santos',email:'wrong@example.com',sourceEmail:'wrong@example.com',program:'NCB',pageId:'1234567890123456789',exactId:'1234567890123456789',url:'https://example.com/ada',state:'ready',fingerprint:'old-fp'}]};
+  t.api._test.paint();
+  const input = Object.assign(t.el({'data-row-key':'row_1','data-email':'wrong@example.com'}), {value:'ada@example.com'});
+  t.api._test.INPUTS['page-list-correct-email'](input);
+  assert.equal(t.state.pageListStale, true); assert.equal(t.state.pageListPreview.rows[0].email, 'wrong@example.com');
+  assert.match(t.root.innerHTML, /Check again before updating/); assert.match(t.root.innerHTML, /data-act="existing-page-update"[^>]* disabled/);
+  t.click({'data-act':'existing-page-update','data-row-key':'row_1','data-email':'wrong@example.com'});
+  assert.equal(t.calls.filter(x => x.action === 'existing_page_list_update').length, 0);
+  t.click({'data-act':'existing-page-preview'}); await settle();
+  const checked = t.calls.find(x => x.action === 'existing_page_list_preview');
+  assert.deepEqual(checked.emailOverrides, {row_1:'ada@example.com'}); assert.equal(t.state.pageListStale, false);
+  assert.match(t.root.innerHTML, /Correct email for this check: ada@example\.com/);
+  t.click({'data-act':'existing-page-update','data-row-key':'row_1','data-email':'ada@example.com'}); await settle();
+  const update = t.calls.find(x => x.action === 'existing_page_list_update');
+  assert.equal(update.email, 'ada@example.com'); assert.equal(update.rowKey, 'row_1'); assert.equal(update.pageId, '1234567890123456789'); assert.equal(update.fingerprint, 'fresh-fp'); assert.equal(update.confirm, true);
+  assert.deepEqual(update.emailOverrides, {row_1:'ada@example.com'});
+  assert.match(t.confirms.at(-1), /Saved result email: ada@example\.com/); assert.match(t.confirms.at(-1), /No email will be sent/);
+});
+
+test('a changed linked row cannot silently reuse an old correction and prior verified emails are labeled', async () => {
+  const t = await openIntake({reply:p => p.action === 'existing_page_list_preview' ? {scope:{program:'NCB',batch:'153'},rows:[{rowKey:'row_new',line:2,fullName:'Ada Santos',email:'ada@example.com',sourceEmail:'wrong@example.com',emailCorrected:true,emailCorrectionSource:'previously verified link',program:'NCB',pageId:'1234567890123456789',exactId:'1234567890123456789',url:'https://example.com/ada',state:'page_verified_poster_not_checked'}]} : {ok:true}});
+  await phase(t, 3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram = 'NCB'; t.state.pageListBatch = '153'; t.state.pageListLink = 'https://docs.google.com/spreadsheets/d/1ExampleSheet0000000000/edit';
+  t.state.pageListEmailOverrides = {row_old:'ada@example.com'};
+  t.click({'data-act':'existing-page-preview'}); await settle();
+  assert.equal(Object.keys(t.state.pageListEmailOverrides).length, 0);
+  assert.match(t.root.innerHTML, /Some entered corrections no longer match the current linked rows/);
+  assert.match(t.root.innerHTML, /Previously confirmed saved email: ada@example\.com/);
+  assert.match(t.root.innerHTML, /Leave blank to reuse the previously confirmed email for this exact row/);
+});
+
+test('row email and exact ID corrections are cleared when the shared source or saved scope changes', async () => {
+  const t = await openIntake(); await phase(t, 3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram = 'NCB'; t.state.pageListBatch = '153'; t.state.pageListLink = 'https://docs.google.com/spreadsheets/d/1FirstPageList000000000/edit';
+  t.state.pageListPreview = {scope:{program:'NCB',batch:'153'},rows:[{rowKey:'row_1',line:2,fullName:'Ada Santos',email:'',program:'NCB',pageId:'1.23E+18',state:'held'}]};
+  t.api._test.paint();
+  t.api._test.INPUTS['page-list-correct-email'](Object.assign(t.el({'data-row-key':'row_1'}),{value:'ada@example.com'}));
+  t.api._test.INPUTS['page-list-exact-id'](Object.assign(t.el({'data-row-key':'row_1'}),{value:'1234567890123456789'}));
+  assert.equal(t.state.pageListEmailOverrides.row_1, 'ada@example.com'); assert.equal(t.state.pageListOverrides.row_1, '1234567890123456789');
+  t.api._test.INPUTS['page-list-link']({value:'https://docs.google.com/spreadsheets/d/1SecondPageList00000000/edit'});
+  assert.equal(Object.keys(t.state.pageListEmailOverrides).length, 0); assert.equal(Object.keys(t.state.pageListOverrides).length, 0); assert.equal(t.state.pageListPreview, null);
+  t.state.pageListEmailOverrides = {row_1:'ada@example.com'}; t.state.pageListOverrides = {row_1:'1234567890123456789'};
+  t.api._test.INPUTS['page-list-batch']({value:'154'});
+  assert.equal(Object.keys(t.state.pageListEmailOverrides).length, 0); assert.equal(Object.keys(t.state.pageListOverrides).length, 0);
 });

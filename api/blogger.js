@@ -7050,9 +7050,11 @@ async function existingPageListPreview(body, options) {
       file.rows = intake.parseCsv(file.bytes.toString('utf8'));
     }
   }
-  const rows = pageListPlan(file.rows, batch, {types:file.types, overrides:body.pageIdOverrides});
+  const savedPages = await store.list(EXISTING_PAGES);
+  const rows = pageListPlan(file.rows, batch, {types:file.types, overrides:body.pageIdOverrides, emailOverrides:body.emailOverrides,
+    savedCorrections:savedPages.filter(r => r.batchId === batch.id)});
   if (!rows.length) throw lib.fail("empty_page_list", "No page entries were found in the list.", 400);
-  const [view, wb, savedPages] = await Promise.all([emailView(), loadWorkbook(), store.list(EXISTING_PAGES)]);
+  const [view, wb] = await Promise.all([emailView(), loadWorkbook()]);
   const programs = view.programs;
   for (const row of rows) {
     if (row.exactId || row.invalidOverride || !row.student || !row.title || !row.url) continue;
@@ -7091,8 +7093,11 @@ async function existingPageListPreview(body, options) {
       if (!lib.text(fields.name) || lib.normName(fields.name) !== lib.normName(row.student.fullName)) reasons.push("Blogger page name differs or is missing");
       if (!program || !lib.text(fields.program) || lib.normName(fields.program) !== lib.normName(program.programName)) reasons.push("Blogger page program differs or is missing");
       if (!lib.text(fields.membershipNo) || lib.text(fields.membershipNo) !== lib.text(row.student.certNumber)) reasons.push("Blogger page certificate number differs or is missing");
-      const saved = savedPages.find(r => r.id === existingPageRecordId(batch.id, row.email));
+      const recordId = existingPageRecordId(batch.id, row.email);
+      const saved = savedPages.find(r => r.id === recordId);
+      const other = savedPages.find(r => r.id !== recordId && (r.pageId === row.pageId || r.url === row.url));
       if (saved && (saved.pageId !== row.pageId || saved.url !== row.url)) reasons.push('a different exact page is already linked to this independent student');
+      if (other) reasons.push('this exact page is already linked to a different independent student or batch');
       if (saved && saved.status === 'REVIEW') reasons.push('previous independent Blogger update is uncertain; inspect and reconcile before retrying');
       row.savedLink = saved ? {status:saved.status, pageId:saved.pageId, url:saved.url, backupId:saved.backupId || '', error:saved.error || ''} : null;
       row.page = page; row.programName = program && program.programName || '';
@@ -7163,13 +7168,13 @@ async function existingPageListPreview(body, options) {
     row.nextContent = next.content;
     row.password = item.password;
     row.state = next.changed ? 'ready' : 'already_current';
-    row.fingerprint = hash({scope:batch.scope, batchFingerprint:batch.fingerprint, email:row.email, pageId:row.pageId, title:row.page.title, url:row.url, status:row.page.status, content:row.page.content, next:next.content, poster:row.poster.fileId, idSource:row.idSource, saved:row.savedLink && row.savedLink.status || ''});
+    row.fingerprint = hash({scope:batch.scope, batchFingerprint:batch.fingerprint, rowKey:row.rowKey, sourceEmail:row.sourceEmail, email:row.email, emailCorrected:!!row.emailCorrected, emailCorrectionSource:row.emailCorrectionSource || '', pageId:row.pageId, title:row.page.title, url:row.url, status:row.page.status, content:row.page.content, next:next.content, poster:row.poster.fileId, idSource:row.idSource, saved:row.savedLink && row.savedLink.status || ''});
   }
   const inFile = new Set(rows.map(row => JSON.stringify([lib.normEmail(row.email), lib.normProgram(row.program)])));
   const missing = batch.students.filter(s => !inFile.has(JSON.stringify([lib.normEmail(s.email), lib.normProgram(s.program)]))).map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:'student and program not in linked page list', poster:posterByEmail.get(lib.normEmail(s.email)) || null}));
   const publicRows = options && options.internal === true ? rows : rows.map(({page, nextContent, password, ...row}) => row);
   return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ''}, rows:publicRows, missing, posterScan,
-    note:'Read-only preview. A matched poster and complete, verified fields are required before an individual confirmed update. No page, QR, email or roster was created or changed.'};
+    note:'Read-only check. A correct email is used only for this linked row and must match a saved ready name and program. A matched poster and complete, verified fields are required before an individual confirmed update. No page, QR, email or roster was created or changed.'};
 }
 
 function existingPageRecordId(batchId, email) { return 'page_' + hash([batchId, lib.normEmail(email)]); }
@@ -7207,13 +7212,15 @@ async function existingPageListUpdate(body, user) {
   if (!held.ok) throw lib.fail('blogger_write_in_progress', 'Another Blogger operation is running; preview again later.', 409);
   try {
     const preview = await existingPageListPreview(body, {internal:true});
-    const matches = preview.rows.filter(r => lib.normEmail(r.email) === lib.normEmail(body.email));
+    const matches = preview.rows.filter(r => lib.normEmail(r.email) === lib.normEmail(body.email) && (!lib.text(body.rowKey) || r.rowKey === lib.text(body.rowKey)));
     const row = matches.length === 1 ? matches[0] : null;
-    if (!row || !['ready','already_current'].includes(row.state) || row.fingerprint !== body.fingerprint || (body.pageId && body.pageId !== row.pageId)) throw lib.fail('preview_changed', 'The exact page, poster, student or preview changed; refresh and confirm again.', 409);
+    if (!row || !['ready','already_current'].includes(row.state) || row.fingerprint !== body.fingerprint || (body.pageId && (!exactPageId(body.pageId) || body.pageId !== row.pageId))) throw lib.fail('preview_changed', 'The exact page, poster, student or preview changed; refresh and confirm again.', 409);
     const batchId = existingBatchId(body.program, body.batch), id = existingPageRecordId(batchId, row.email);
     const prior = await store.get(EXISTING_PAGES, id);
     if (prior && prior.status === 'REVIEW') throw lib.fail('page_review_required', 'A previous attempt is uncertain; inspect and reconcile it before retrying.', 409);
     if (prior && (prior.pageId !== row.pageId || prior.url !== row.url)) throw lib.fail('page_identity', 'A different page is already linked; no update was attempted.', 409);
+    const other = (await store.list(EXISTING_PAGES)).find(r => r.id !== id && (r.pageId === row.pageId || r.url === row.url));
+    if (other) throw lib.fail('page_identity', 'This exact page is already linked to a different independent student or batch; no update was attempted.', 409);
     const current = await getPage(row.pageId);
     if (String(current.id || '') !== row.pageId || current.title !== row.page.title || current.url !== row.url || current.status !== row.page.status || current.content !== row.page.content) throw lib.fail('page_changed', 'The Blogger page changed after preview; nothing was updated.', 409);
     let backup = null;
@@ -7224,7 +7231,7 @@ async function existingPageListUpdate(body, user) {
     }
     const at = new Date().toISOString();
     const attempts = prior ? [...(prior.attempts || []), Object.fromEntries(Object.entries(prior).filter(([k]) => k !== 'attempts'))].slice(-20) : [];
-    const record = {id, batchId, scope:preview.scope, program:preview.scope.program, batch:preview.scope.batch, email:row.email, fullName:row.student.fullName, result:row.student.result, grade:row.student.grade, certNumber:row.student.certNumber, pageId:row.pageId, url:row.url, title:row.page.title, status:'REVIEW', startedAt:at, finishedAt:'', actor:lib.text(user && user.email), fingerprint:row.fingerprint, backupId:backup ? backup.id : prior && prior.backupId || '', expected:row.expected, passwordHash:hash(row.password), posterFileId:row.poster.fileId, changes:row.changes, attempts, error:''};
+    const record = {id, batchId, scope:preview.scope, program:preview.scope.program, batch:preview.scope.batch, email:row.email, sourceEmail:row.sourceEmail, emailCorrected:!!row.emailCorrected, emailCorrectionSource:prior && prior.emailCorrectionSource || row.emailCorrectionSource || '', rowKey:row.rowKey, fullName:row.student.fullName, result:row.student.result, grade:row.student.grade, certNumber:row.student.certNumber, pageId:row.pageId, linkedPageId:row.suppliedId, idSource:row.idSource, url:row.url, title:row.page.title, status:'REVIEW', startedAt:at, finishedAt:'', actor:lib.text(user && user.email), fingerprint:row.fingerprint, backupId:backup ? backup.id : prior && prior.backupId || '', expected:row.expected, passwordHash:hash(row.password), posterFileId:row.poster.fileId, changes:row.changes, attempts, error:''};
     await existingPageSaveRecord(record, prior);
     const history = await beginRunHistory('independent Blogger update', preview.scope, {student:row.email, pageId:row.pageId, title:row.page.title, backupId:record.backupId, changes:row.changes}, user);
     try {

@@ -6467,6 +6467,67 @@ test('eight-column shared Blogger page list checks authenticated page against in
   assert.equal(sentMail.length, 0);
 });
 
+test('shared page email correction is row-specific, read-only until confirmed, and records the saved name to the live ID', async () => {
+  const m = await signedIn();
+  linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'],
+    ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
+  linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
+  const scope = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'};
+  const p = await post(m, {...scope, action:'existing_results_preview'});
+  const saved = await post(m, {...scope, action:'existing_results_save', fingerprint:p.json.fingerprint, confirmCount:1, confirm:true});
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  const s = saved.json.batch.students[0], id = '7123456789012345678', url = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html';
+  const title = intake.titleNameOf({fullName:s.fullName, program:s.program});
+  const content = fx.TEMPLATE.replace('LINY O. YSITA', s.fullName).replace('<td>pending</td>', '<td>CERT123</td>');
+  blogPages.set(id, {id, title, url, status:'LIVE', content});
+  linkedBook['FOR BLOGGER'] = [['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT'],
+    [title, s.fullName, 'Published', id, url, 'wrong@example.com', 'NCB', '']];
+  const base = {...scope, action:'existing_page_list_preview', pageListLink:scope.link};
+  const beforePages = blogPages.size, beforeUploads = uploads.length, beforeMail = sentMail.length;
+  let out = await post(m, base);
+  assert.equal(out.status, 200, JSON.stringify(out.json));
+  const row = out.json.rows[0];
+  assert.equal(row.state, 'held'); assert.equal(row.student, null); assert.equal(row.email, 'wrong@example.com');
+  assert.deepEqual(row.nameMatch, {email:s.email,fullName:s.fullName}); assert.equal(out.json.missing.length, 1);
+  assert.equal(puts.length, 0); assert.equal(blogPages.size, beforePages); assert.equal(uploads.length, beforeUploads); assert.equal(sentMail.length, beforeMail);
+  const emailOverrides = {[row.rowKey]:s.email};
+  out = await post(m, {...base, emailOverrides:{wrong_key:s.email}});
+  assert.equal(out.json.rows[0].state, 'held'); assert.equal(out.json.rows[0].email, 'wrong@example.com');
+  out = await post(m, {...base, emailOverrides});
+  assert.equal(out.status, 200, JSON.stringify(out.json));
+  assert.equal(out.json.rows[0].state, 'page_verified_poster_not_checked'); assert.equal(out.json.rows[0].email, s.email);
+  assert.equal(out.json.rows[0].sourceEmail, 'wrong@example.com'); assert.equal(out.json.rows[0].emailCorrected, true);
+  assert.equal(out.json.rows[0].pageId, id); assert.equal(out.json.missing.length, 0); assert.equal(out.json.rows[0].page, undefined);
+  assert.equal(out.json.rows[0].nextContent, undefined); assert.equal(out.json.rows[0].password, undefined);
+  assert.equal((await m.store.list('blogger_existing_pages')).length, 0);
+  assert.equal(puts.length, 0); assert.equal(blogPages.size, beforePages); assert.equal(uploads.length, beforeUploads); assert.equal(sentMail.length, beforeMail);
+  posterFixtures();
+  out = await post(m, {...base, emailOverrides, posterFolder:POSTER_FOLDER});
+  assert.equal(out.status, 200, JSON.stringify(out.json)); assert.equal(out.json.rows[0].state, 'ready', JSON.stringify(out.json.rows[0]));
+  const ready = out.json.rows[0]; assert.ok(ready.fingerprint); assert.equal(ready.poster.state, 'matched');
+  assert.equal(puts.length, 0); assert.equal(uploads.length, beforeUploads); assert.equal(sentMail.length, beforeMail);
+  const update = {...base, action:'existing_page_list_update', email:s.email, rowKey:row.rowKey, pageId:id, fingerprint:ready.fingerprint, emailOverrides, posterFolder:POSTER_FOLDER, confirm:true};
+  let denied = await post(m, {...update, rowKey:'wrong_key'});
+  assert.equal(denied.status, 409); assert.equal(denied.json.code, 'preview_changed'); assert.equal(puts.length, 0);
+  denied = await post(m, {...update, pageId:'8123456789012345678'});
+  assert.equal(denied.status, 409); assert.equal(puts.length, 0);
+  denied = await post(m, {...update, confirm:false});
+  assert.equal(denied.status, 400); assert.equal(puts.length, 0);
+  const written = await post(m, update);
+  assert.equal(written.status, 200, JSON.stringify(written.json)); assert.equal(written.json.status, 'VERIFIED'); assert.equal(written.json.changed, true);
+  assert.deepEqual(puts, [id]); assert.equal(blogPages.size, beforePages); assert.equal(uploads.length, beforeUploads); assert.equal(sentMail.length, beforeMail);
+  assert.equal(blogPages.get(id).url, url); assert.equal(blogPages.get(id).title, title);
+  assert.equal(written.json.page.email, s.email); assert.equal(written.json.page.sourceEmail, 'wrong@example.com'); assert.equal(written.json.page.emailCorrected, true);
+  assert.equal(written.json.page.pageId, id); assert.equal(written.json.page.rowKey, row.rowKey); assert.equal(written.json.page.fullName, s.fullName);
+  assert.ok(written.json.page.backupId);
+  const view = await post(m, {...scope, action:'existing_page_list_view'});
+  assert.equal(view.status, 200); assert.equal(view.json.records.length, 1); assert.equal(view.json.records[0].pageId, id); assert.equal(view.json.records[0].email, s.email);
+  assert.equal(view.json.records[0].sourceEmail, 'wrong@example.com'); assert.equal(view.json.records[0].emailCorrected, true);
+  const again = await post(m, {...base, posterFolder:POSTER_FOLDER});
+  assert.equal(again.json.rows[0].state, 'already_current', JSON.stringify(again.json.rows[0])); assert.equal(again.json.rows[0].email, s.email);
+  assert.equal(again.json.rows[0].emailCorrectionSource, 'previously verified link'); assert.equal(puts.length, 1);
+});
+
 test('page-list workbook chooses exactly one sheet with the eight headers', async () => {
   const m = await signedIn(); const scope = await setupIndependentEmail(m);
   const xlsx = require('../api/_xlsx');
