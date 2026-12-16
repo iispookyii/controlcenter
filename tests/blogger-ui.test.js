@@ -3831,6 +3831,10 @@ test('Phase 3 has a separate link-only eight-column existing page path', async (
   assert.match(t.root.innerHTML, /<span>Page ID link<\/span><input[^>]*id="blPageListLink"[^>]*type="url"[^>]*aria-describedby="blPageListLinkHint"/);
   assert.match(t.root.innerHTML, /id="blPageListLinkHint">Paste the shared Google Sheets or Drive workbook link containing the Page IDs, not an individual Blogger page URL\./);
   assert.doesNotMatch(t.root.innerHTML, /Shared Google Sheets or Drive workbook link<\/span>/);
+  const dashboard = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  const assetVersion = /js\/blogger\.js\?v=([^"\s]+)/.exec(dashboard);
+  assert.ok(assetVersion, 'the Blogger script has a cache-busting version');
+  assert.ok(dashboard.includes('css/blogger.css?v=' + assetVersion[1]), 'Blogger script and styles share the asset version');
   assert.doesNotMatch(t.root.innerHTML, /type="file"|data-change="existing-page-file"|Upload URLs|Check uploaded page list/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-run"/);
   assert.equal(t.calls.length, before);
