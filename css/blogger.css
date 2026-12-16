@@ -318,6 +318,10 @@
 .bl-page-state.held { color: #92400e; background: #fffbeb; }
 .bl-page-state.check { color: #334155; background: #edf2f7; }
 .bl-page-stale { padding: 7px 9px; border: 1px solid #f2c56d; border-radius: 6px; background: #fffbeb; color: #78350f; }
+.bl-page-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0; }
+.bl-page-run { margin: 10px 0; padding: 9px 11px; border: 1px solid #b9d9da; border-radius: 7px; background: #edf6f6; }
+.bl-page-run ul { margin: 6px 0 0; padding-left: 18px; }
+.bl-page-run li { margin: 4px 0; }
 .bl-batch-work .bl-phase1-tabs { gap: 6px; border-bottom: 1px solid var(--line, #e5e7eb); }
 .bl-batch-work .bl-phase1-tabs .bl-subtab {
   background: none; color: var(--ink-dim, #6b7280); border: 0;

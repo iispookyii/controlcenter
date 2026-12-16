@@ -16,9 +16,7 @@ function exactPageId(value, type) {
   return raw;
 }
 
-// A staff correction belongs to one linked row, not to an email alias or a
-// guessed ID. The source email is deliberately part of the key: if the linked
-// identity changes, a previous correction must not silently follow it.
+// An exact-ID correction belongs to one linked row, not to an email alias.
 function pageListRowKey(line, row) {
   const identity = [line, lib.normName(row.title), lib.normName(row.fullName), lib.normEmail(row.sourceEmail),
     lib.text(row.suppliedId), lib.text(row.url), lib.normProgram(row.program)];
@@ -28,16 +26,70 @@ function pageListRowKey(line, row) {
 function own(map, key) { return key && Object.prototype.hasOwnProperty.call(map, key); }
 function overrideFor(map, row, sourceCounts) {
   if (own(map, row.rowKey)) return {value:map[row.rowKey], targeted:true};
-  // Support older email-keyed requests only when the linked email identifies
-  // one row. Row keys are preferred and are always used by the dashboard.
+  // Older exact-ID requests may use an email only when it identifies one row.
   if (row.sourceEmail && own(map, row.sourceEmail) && sourceCounts.get(row.sourceEmail) === 1) return {value:map[row.sourceEmail], targeted:false};
   return {};
+}
+
+// Blogger titles from older runs sometimes omit a middle name or initial.
+// Compare first and last names (including compound surnames); when both sides
+// give a middle name/initial, conflicting ones are not the same person.
+const nameWords = value => lib.normName(value).split(' ').filter(Boolean);
+const surnameParticles = new Set(['DE','DEL','DELA','DELAS','DA','DOS','DI','VAN','VON','SAN','SANTA','LA','LOS','LAS']);
+function pageNameParts(value) {
+  let explicit = false, first = [], last = [], middle = [];
+  if (value && typeof value === 'object' && lib.text(value.firstName) && lib.text(value.lastName)) {
+    explicit = true; first = nameWords(value.firstName); last = nameWords(value.lastName); middle = nameWords(value.middleName);
+  } else {
+    if (value && typeof value === 'object') value = value.fullName;
+    const raw = lib.text(value), comma = raw.split(',').map(x => x.trim()).filter(Boolean);
+    if (comma.length >= 2 && comma.length <= 3) {
+      last = nameWords(comma[0]); first = nameWords(comma[1]); if (comma[2]) middle = nameWords(comma[2]);
+    } else {
+      const words = nameWords(raw);
+      if (words.length < 2) return {first:[],last:[],middle:[]};
+      let suffix = '';
+      if (/^(JR|SR|II|III|IV|V)$/.test(words[words.length - 1]) && words.length > 2) suffix = words.pop();
+      let start = words.length - 1;
+      while (start > 1 && surnameParticles.has(words[start - 1])) start--;
+      if (start > 1 && words[start - 1] === 'DE' && /^(LOS|LAS|LA)$/.test(words[start - 2])) start -= 2;
+      last = words.slice(start); if (suffix) last.push(suffix); first = words.slice(0, start);
+    }
+  }
+  const tail = first[first.length - 1];
+  if (tail && tail.length === 1 && (!middle.length || middle[0][0] === tail)) {
+    if (!middle.length) middle = [tail];
+    first.pop();
+  }
+  if (/^(NA|N A|NONE|NOT APPLICABLE)$/.test(middle.join(' '))) middle = [];
+  return {first,last,middle,explicit};
+}
+function pageNameMatches(a, b) {
+  const left = pageNameParts(a), right = pageNameParts(b);
+  if (!left.first.length || !right.first.length || !left.last.length || left.last.join(' ') !== right.last.join(' ')) return false;
+  const l = left.first.join(' '), r = right.first.join(' '), lm = left.middle.join(' '), rm = right.middle.join(' ');
+  if (lm && rm && lm !== rm && !(lm.length === 1 && rm[0] === lm) && !(rm.length === 1 && lm[0] === rm)) return false;
+  if (l === r) return true;
+  // Full middle names in a linked list can appear as an initial in Phase 2.
+  // Only a trailing extra word is optional, and the known initial must agree.
+  const shorter = left.first.length < right.first.length ? left : right, longer = shorter === left ? right : left;
+  if (shorter.first.some((w,i) => w !== longer.first[i])) return false;
+  const extra = longer.first.slice(shorter.first.length), known = shorter.middle.join(' '), added = extra.join(' ');
+  if (!extra.length) return false;
+  if (extra.length !== 1 && !(shorter.explicit && known && known === added)) return false;
+  return !known || known.length === 1 && added[0] === known || known === added;
+}
+function pageTitleMatches(title, student, program) {
+  const raw = lib.text(title);
+  if (!raw) return false;
+  const pieces = raw.split(/\s*(?:,|\||\s[-–—]\s)\s*/).filter(Boolean);
+  if (pieces.length < 2 || lib.normProgram(pieces.pop()) !== lib.normProgram(program)) return false;
+  return pageNameMatches(pieces.join(', '), student);
 }
 
 function pageListPlan(values, batch, options) {
   const opts = options || {};
   const overrides = opts.overrides && typeof opts.overrides === 'object' && !Array.isArray(opts.overrides) ? opts.overrides : {};
-  const emailOverrides = opts.emailOverrides && typeof opts.emailOverrides === 'object' && !Array.isArray(opts.emailOverrides) ? opts.emailOverrides : {};
   const savedCorrections = Array.isArray(opts.savedCorrections) ? opts.savedCorrections : [];
   const types = Array.isArray(opts.types) ? opts.types : [];
   const table = Array.isArray(values) ? values : [];
@@ -68,6 +120,12 @@ function pageListPlan(values, batch, options) {
     return counts;
   };
   const sourceEmails = count(r => r.sourceEmail);
+  const saved = batch && Array.isArray(batch.students) ? batch.students : [];
+  const students = saved.filter(s => s && s.status !== 'held');
+  const held = [...(batch && Array.isArray(batch.held) ? batch.held : []), ...saved.filter(s => s && s.status === 'held')].filter(Boolean);
+  const sameProgram = (a, b) => lib.normProgram(a) && lib.normProgram(a) === lib.normProgram(b);
+  const matchesEmail = (items, email, program) => email ? items.filter(s => lib.normEmail(s.email) === email && sameProgram(s.program, program)) : [];
+  const matchesName = (items, name, program) => items.filter(s => pageNameMatches(s, name) && sameProgram(s.program, program));
   for (const row of rows) {
     const id = overrideFor(overrides, row, sourceEmails);
     if (id.value !== undefined && id.value !== '') {
@@ -75,45 +133,40 @@ function pageListPlan(values, batch, options) {
       if (corrected) { row.pageId = corrected; row.exactId = corrected; row.idSource = 'staff exact ID'; }
       else row.invalidOverride = true;
     }
-    const email = overrideFor(emailOverrides, row, sourceEmails);
-    if (email.value !== undefined && email.value !== '') {
-      const proposed = lib.normEmail(email.value);
-      if (intake.isEmail(proposed)) {
-        row.email = proposed; row.emailCorrected = proposed !== row.sourceEmail; row.emailOverrideApplied = true;
-        row.emailCorrectionSource = 'staff input';
-      } else row.invalidEmailOverride = true;
-    } else if (email.value === undefined) {
-      // Only reuse a previously confirmed association for the same linked row,
-      // source email, URL and exact ID. It is still checked against the saved
-      // ready name/program below; a held Phase 2 identity is never bypassed.
-      const prior = savedCorrections.filter(r => r && r.status === 'VERIFIED' && r.emailCorrected === true && r.rowKey === row.rowKey &&
-        lib.normEmail(r.sourceEmail) === row.sourceEmail && lib.text(r.url) === row.url &&
-        (row.exactId ? r.pageId === row.exactId : lib.text(r.linkedPageId) === row.suppliedId) && intake.isEmail(r.email));
-      if (prior.length === 1) {
-        row.email = lib.normEmail(prior[0].email); row.emailCorrected = row.email !== row.sourceEmail;
-        row.emailCorrectionSource = 'previously verified link';
+    const original = matchesEmail(students, row.sourceEmail, row.program);
+    const heldSource = matchesEmail(held, row.sourceEmail, row.program);
+    const heldName = matchesName(held, row.fullName, row.program);
+    const readyName = matchesName(students, row.fullName, row.program);
+    const uniqueName = readyName.length === 1 && !heldName.length && intake.isEmail(readyName[0].email);
+    row.nameMatch = uniqueName ? {email:lib.normEmail(readyName[0].email), fullName:readyName[0].fullName} : null;
+    row.phase2Held = Boolean(heldSource.length || heldName.length);
+    // The linked email is not authoritative. A unique exact saved name and
+    // program supplies the email when the linked email is wrong or blank.
+    // Never redirect an email already assigned to another saved/held student.
+    if (!original.length && !heldSource.length && uniqueName) {
+      const candidate = lib.normEmail(readyName[0].email);
+      if (candidate !== row.sourceEmail) {
+        row.email = candidate; row.emailCorrected = true; row.emailCorrectionSource = 'Phase 2 saved result';
+        const prior = savedCorrections.filter(r => r && r.status === 'VERIFIED' && r.emailCorrected === true && r.rowKey === row.rowKey &&
+          lib.normEmail(r.sourceEmail) === row.sourceEmail && lib.text(r.url) === row.url &&
+          (row.exactId ? r.pageId === row.exactId : lib.text(r.linkedPageId) === row.suppliedId) && lib.normEmail(r.email) === candidate);
+        if (prior.length === 1) row.emailCorrectionSource = 'previously verified link';
       }
     }
   }
   const emails = count(r => r.email), ids = count(r => r.pageId), urls = count(r => r.url);
-  const saved = batch && Array.isArray(batch.students) ? batch.students : [];
-  const students = saved.filter(s => s && s.status !== 'held');
-  const held = [...(batch && Array.isArray(batch.held) ? batch.held : []), ...saved.filter(s => s && s.status === 'held')];
-  const sameProgram = (a, b) => lib.normProgram(a) && lib.normProgram(a) === lib.normProgram(b);
-  const sameName = (a, b) => lib.normName(a) && lib.normName(a) === lib.normName(b);
   return rows.map(row => {
     const reasons = [];
-    const matches = students.filter(s => lib.normEmail(s.email) === row.email && sameProgram(s.program, row.program));
-    const originalMatches = students.filter(s => row.sourceEmail && lib.normEmail(s.email) === row.sourceEmail && sameProgram(s.program, row.program));
-    const heldEmail = held.filter(s => row.email && lib.normEmail(s.email) === row.email && sameProgram(s.program, row.program));
-    const heldSource = held.filter(s => row.sourceEmail && lib.normEmail(s.email) === row.sourceEmail && sameProgram(s.program, row.program));
-    const readyName = students.filter(s => sameName(s.fullName, row.fullName) && sameProgram(s.program, row.program));
-    const heldName = held.filter(s => sameName(s.fullName, row.fullName) && sameProgram(s.program, row.program));
-    const uniqueName = readyName.length === 1 && !heldName.length && intake.isEmail(readyName[0].email);
-    if (row.invalidEmailOverride) reasons.push('staff correct email is invalid; enter the email from saved Phase 2 results');
-    if (!intake.isEmail(row.email) && !row.invalidEmailOverride) reasons.push('missing or invalid email');
+    const matches = matchesEmail(students, row.email, row.program);
+    const originalMatches = matchesEmail(students, row.sourceEmail, row.program);
+    const heldEmail = matchesEmail(held, row.email, row.program);
+    const heldSource = matchesEmail(held, row.sourceEmail, row.program);
+    const heldName = matchesName(held, row.fullName, row.program);
+    const readyName = matchesName(students, row.fullName, row.program);
+    if (readyName.length > 1) reasons.push('multiple saved students match');
+    if (!intake.isEmail(row.email)) reasons.push('missing or invalid email');
     if (row.email && emails.get(row.email) > 1) reasons.push('duplicate email in linked list');
-    if (row.sourceEmail && sourceEmails.get(row.sourceEmail) > 1 && !row.emailCorrected && !reasons.includes('duplicate email in linked list')) reasons.push('duplicate email in linked list');
+    if (row.sourceEmail && sourceEmails.get(row.sourceEmail) > 1 && !reasons.includes('duplicate email in linked list')) reasons.push('duplicate email in linked list');
     if (row.emailCorrected && originalMatches.length && !originalMatches.some(s => lib.normEmail(s.email) === row.email)) reasons.push('linked email already matches a different saved student; review Phase 2 before changing');
     if (heldEmail.length || (row.emailCorrected && heldSource.length)) reasons.push('this email is held in Phase 2; resolve the saved registration/result there');
     if (heldName.length && !heldEmail.length && !(row.emailCorrected && heldSource.length)) reasons.push('same name is held in Phase 2; resolve the saved registration/result there');
@@ -125,21 +178,19 @@ function pageListPlan(values, batch, options) {
     try { url = new URL(row.url); } catch (_) {}
     if (!url || url.protocol !== 'https:' || url.username || url.password || url.hash) reasons.push('invalid HTTPS page URL');
     if (!/^(LIVE|PUBLISHED)$/i.test(row.status)) reasons.push('page is not listed as live');
-    if (matches.length !== 1 && !row.invalidEmailOverride) reasons.push(matches.length ? 'multiple saved students match' : 'no matching saved student and program');
+    if (matches.length !== 1 && (matches.length === 0 || !reasons.includes('multiple saved students match'))) reasons.push(matches.length ? 'multiple saved students match' : 'no matching saved student and program');
     if (matches.length === 1) {
       const s = matches[0];
-      if (!row.fullName || !sameName(row.fullName, s.fullName)) reasons.push('full name differs from saved student');
-      if (!row.title || lib.normName(row.title) !== lib.normName(intake.titleNameOf({fullName:s.fullName, program:s.program}))) reasons.push('title differs from student and program');
-      // The existing FOR BLOGGER export commonly has an empty RESULT cell.
-      // Blank says nothing; Phase 2 is authoritative. Any nonempty unknown or
-      // conflicting value stays held rather than being interpreted as PASSED.
+      if (!row.fullName || !pageNameMatches(row.fullName, s)) reasons.push('full name differs from saved student');
+      if (!row.title || !pageTitleMatches(row.title, s, row.program)) reasons.push('title differs from student and program');
+      // Blank says nothing; Phase 2 is authoritative. Unknown/conflicting
+      // nonblank values remain held rather than being interpreted as PASSED.
       if (row.result && intake.normalizeResult(row.result) !== s.result) reasons.push('listed result differs from saved result');
       if (s.result !== 'PASSED') reasons.push('saved result is not PASSED');
       if (!lib.text(s.grade) || !lib.text(s.certNumber)) reasons.push('saved grade or certificate number missing');
     }
-    return {...row, student:!row.invalidEmailOverride && matches.length === 1 ? matches[0] : null,
-      nameMatch:uniqueName ? {email:lib.normEmail(readyName[0].email), fullName:readyName[0].fullName} : null,
-      phase2Held:Boolean(heldEmail.length || heldSource.length || heldName.length), state:reasons.length ? 'held' : 'needs_page_verification', reasons};
+    return {...row, student:matches.length === 1 && readyName.length <= 1 && !heldName.length && !heldEmail.length ? matches[0] : null,
+      state:reasons.length ? 'held' : 'needs_page_verification', reasons};
   });
 }
-module.exports = { HEADERS, exactPageId, pageListPlan, pageListRowKey };
+module.exports = { HEADERS, exactPageId, pageListPlan, pageListRowKey, pageNameMatches, pageTitleMatches };

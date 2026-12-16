@@ -407,6 +407,7 @@ function registrationHeaderRow(rows) {
    a student. When an e-mail appears twice the later row wins. */
 function indexRegistration(tabs) {
   const byEmail = new Map();
+  const recordsByEmail = new Map();
   const duplicates = [];
   const used = [];
   let rows = 0;
@@ -424,6 +425,8 @@ function indexRegistration(tabs) {
       found++;
       const record = { email, tab: tab.title, row: i + 1, timestamp: get(row, "timestamp") };
       for (const key of REG_KEYS) record[key] = get(row, key);
+      if (!recordsByEmail.has(email)) recordsByEmail.set(email, []);
+      recordsByEmail.get(email).push(record);
       const before = byEmail.get(email);
       if (!before) { byEmail.set(email, record); continue; }
       if (!duplicates.includes(email)) duplicates.push(email);
@@ -434,7 +437,7 @@ function indexRegistration(tabs) {
     }
     if (found) { used.push({ title: tab.title, rows: found }); rows += found; }
   }
-  return { byEmail, tabs: used, rows, duplicates };
+  return { byEmail, recordsByEmail, tabs: used, rows, duplicates };
 }
 
 /* ---------- putting the two together ---------- */

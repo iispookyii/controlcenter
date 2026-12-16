@@ -112,8 +112,8 @@ const email = require("./_email");
 const qr = require("./_qr");
 const xlsx = require("./_xlsx");
 const { summarizeBloggerRuns } = require("./_blogger_history");
-const { planExistingResults, resolveExistingScope, scopeBatch } = require("./_existing_results");
-const { HEADERS: EXISTING_PAGE_HEADERS, exactPageId, pageListPlan } = require("./_existing_pages");
+const { planExistingResults, resolveExistingScope, scopeBatch, resultCorrections, savedResultStudent } = require("./_existing_results");
+const { HEADERS: EXISTING_PAGE_HEADERS, exactPageId, pageListPlan, pageNameMatches, pageTitleMatches } = require("./_existing_pages");
 const { scanPng } = require("./_qr_read");
 
 const TIMEOUT_MS = 20000;
@@ -139,7 +139,7 @@ const sheetId = () => env("BLOGGER_SHEET_ID", lib.DEFAULT_SHEET_ID);
 const blogId = () => env("BLOGGER_BLOG_ID", lib.DEFAULT_BLOG_ID);
 const logoUrl = () => env("BLOGGER_LOGO_URL", "");
 const photoFolderId = () => env("BLOGGER_PHOTO_FOLDER_ID", lib.DEFAULT_PHOTO_FOLDER_ID);
-const photoWidth = () => Number(process.env.BLOGGER_PHOTO_WIDTH) || lib.DEFAULT_PHOTO_WIDTH;
+const photoWidth = () => Math.max(lib.DEFAULT_PHOTO_WIDTH, Number(process.env.BLOGGER_PHOTO_WIDTH) || 0);
 const allowOtherPhotos = () => /^(1|true|yes|on)$/i.test(String(process.env.BLOGGER_ALLOW_OTHER_PHOTOS || ""));
 const serviceAccountEmail = () => {
   const cred = google.credentials();
@@ -1271,6 +1271,7 @@ async function listImages(folder) {
             /* A small copy of the picture, made by Drive, so the staff can see
                whose face is on the file without opening it in another tab. */
             thumb: thumbOf(f),
+            previewUrl: thumbOf(f, 1600) || lib.normalizePhoto(`https://drive.google.com/file/d/${id}/view`, 1600).url,
             folder: entry.item.name,
             /* When a poster is uploaded again it is a new file with the same
                name; the newer upload is the picture that counts. */
@@ -6838,11 +6839,14 @@ async function existingResultsPreview(body) {
   if (!detected.program || !detected.batch) throw lib.fail('scope_required', detected.note || 'The link does not identify one exact program and batch. Enter the missing value after checking the source.', 400);
   const scope = { program:detected.program, batch:detected.batch };
   const registration = await loadRegistration(registrationSheetId(body), { strict:true });
-  const plan = planExistingResults(source.rows, registration, scope);
+  const saved = await store.get(EXISTING_RESULTS, existingBatchId(scope.program, scope.batch));
+  const emailOverrides = {...(saved && saved.emailOverrides || {}), ...(body.emailOverrides && typeof body.emailOverrides === 'object' && !Array.isArray(body.emailOverrides) ? body.emailOverrides : {})};
+  const identityConfirmations = {...(saved && saved.identityConfirmations || {}), ...(body.identityConfirmations && typeof body.identityConfirmations === 'object' && !Array.isArray(body.identityConfirmations) ? body.identityConfirmations : {})};
+  const plan = planExistingResults(source.rows, registration, scope, intake.PASSING_GRADE, {emailOverrides, identityConfirmations});
   if (plan.students.length > 500) throw lib.fail("batch_too_large", "This preview is limited to 500 students; split the results into smaller batches.", 400);
   const fingerprint = crypto.createHash("sha256").update(JSON.stringify({scope, students:plan.students})).digest("hex");
-  return { dryRun:true, scope, detected, source:{ name:source.name, kind:source.kind, sheet:source.linked && source.linked.sheet && (source.linked.sheet.picked || source.linked.sheet.sheetName) || '' }, fingerprint,
-    ...plan, note:"Read-only preview. Results are not yet saved and no email, Blogger page or QR was created." };
+  return { dryRun:true, scope, detected, source:{ name:source.name, kind:source.kind, sheet:source.linked && source.linked.sheet && (source.linked.sheet.picked || source.linked.sheet.sheetName) || '', link:lib.text(body.link) }, fingerprint,
+    ...plan, note:"Read-only preview. Phase 2 is where a saved result email is corrected; Phase 3 uses the saved email automatically. No email, Blogger page or QR was created." };
 }
 
 const EXISTING_RESULTS = "blogger_existing_results";
@@ -6859,7 +6863,15 @@ async function existingResultsView(body) {
   let scope = {program:lib.text(body.program), batch:lib.text(body.batch)};
   if ((!scope.program || !scope.batch) && lib.text(body.link)) scope = (await existingResultsScope(body)).scope;
   const record = await store.get(EXISTING_RESULTS, existingBatchId(scope.program, scope.batch));
-  return { batch:record || null };
+  if (!record || record.source && record.source.link) return { batch:record || null };
+  // Older independent saves did not store their source URL. The main workbook
+  // may already have one exact result link for this scope; never guess from a
+  // different cohort or a duplicate link record.
+  try {
+    const links = (await readResultLinks()).filter(r => lib.normProgram(r.program) === lib.normProgram(scope.program) && lib.sameBatch(r.batch, scope.batch) && lib.text(r.link));
+    if (links.length === 1) return { batch:{...record, source:{...(record.source || {}), link:links[0].link}} };
+  } catch (_) { /* a saved batch can still be viewed if the main workbook is unavailable */ }
+  return { batch:record };
 }
 async function existingResultsSave(body, user) {
   if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail("confirm_required", "Preview and confirm the exact results before saving.", 400);
@@ -6874,7 +6886,13 @@ async function existingResultsSave(body, user) {
     if (await store.get(EXISTING_RESULTS, id)) throw lib.fail("existing_batch", "This program and batch already has independent results. They cannot be overwritten; review the saved batch.", 409);
     if (body.fingerprint !== plan.fingerprint || Number(body.confirmCount) !== plan.ready) throw lib.fail("preview_changed", "The source or registration changed, or the count differs. Preview and confirm again.", 409);
     if (!plan.ready) throw lib.fail("nothing_ready", "No unambiguous results are ready to save.", 409);
-    const record = { id, scope:plan.scope, source:plan.source, fingerprint:plan.fingerprint, createdAt:new Date().toISOString(), createdBy:lib.text(user && (user.email || user.name)), students:plan.students.filter(s => s.status === "ready"), held:plan.students.filter(s => s.status === "held") };
+    const corrections = resultCorrections(plan, {}, user);
+    const record = { id, scope:plan.scope, source:plan.source, fingerprint:plan.fingerprint, createdAt:new Date().toISOString(), createdBy:lib.text(user && (user.email || user.name)), students:plan.students.filter(s => s.status === "ready"), held:plan.students.filter(s => s.status === "held"),
+      ...(Object.keys(corrections).length ? {corrections} : {}) };
+    for (const s of plan.students.filter(s => s.status === 'ready')) {
+      if (s.emailCorrected) (record.emailOverrides || (record.emailOverrides = {}))[s.rowKey] = s.email;
+      if (s.registrationConfirmed) (record.identityConfirmations || (record.identityConfirmations = {}))[s.rowKey] = s.registrationReview.fingerprint;
+    }
     await store.create(EXISTING_RESULTS, record);
     const verified = await store.get(EXISTING_RESULTS, id);
     if (!verified || stableJson(verified) !== stableJson(record)) throw lib.fail("save_uncertain", "The save could not be verified. Check the saved batch before trying again.", 503);
@@ -6900,14 +6918,24 @@ async function existingResultsAddReady(body, user) {
     const original = new Map(saved.students.map(s => [lib.normEmail(s.email), s]));
     for (const old of saved.students) {
       const matching = plan.students.filter(s => lib.normEmail(s.email) === lib.normEmail(old.email));
-      if (matching.length !== 1 || matching[0].status !== "ready" || stableJson(matching[0]) !== stableJson(old)) {
+      if (matching.length !== 1 || matching[0].status !== "ready" || stableJson(savedResultStudent(matching[0])) !== stableJson(savedResultStudent(old))) {
         throw lib.fail("saved_student_changed", "A previously saved student changed or is missing from the source. No results were added; review that student first.", 409);
       }
     }
     const additions = plan.students.filter(s => s.status === "ready" && !original.has(lib.normEmail(s.email)));
+    for (const s of plan.students.filter(s => s.status === 'ready' && original.has(lib.normEmail(s.email)))) {
+      const old = original.get(lib.normEmail(s.email));
+      if ((old.rowKey && old.rowKey !== s.rowKey) || (!old.rowKey && old.line !== s.line)) throw lib.fail('saved_email_collision', 'This email already belongs to a different saved result row; no results were added.', 409);
+    }
     if (Number(body.confirmCount) !== additions.length || !additions.length) throw lib.fail("add_count_changed", "Confirm the number of newly ready students; nothing was added.", 409);
     const revision = { at:new Date().toISOString(), by:lib.text(user && (user.email || user.name)), added:additions.map(s => s.email), fingerprint:plan.fingerprint };
-    const next = { ...saved, students:[...saved.students, ...additions], held:plan.students.filter(s => s.status === "held"), revisions:[...(saved.revisions || []), revision] };
+    const corrections = resultCorrections(plan, saved.corrections, user);
+    const next = { ...saved, ...(saved.source && saved.source.link ? {} : {source:{...(saved.source || {}), ...(plan.source && plan.source.link ? {link:plan.source.link} : {})}}), students:[...saved.students, ...additions], held:plan.students.filter(s => s.status === "held"), revisions:[...(saved.revisions || []), revision],
+      ...(Object.keys(corrections).length ? {corrections} : {}) };
+    for (const s of plan.students.filter(s => s.status === 'ready')) {
+      if (s.emailCorrected) (next.emailOverrides || (next.emailOverrides = {...(saved.emailOverrides || {})}))[s.rowKey] = s.email;
+      if (s.registrationConfirmed) (next.identityConfirmations || (next.identityConfirmations = {...(saved.identityConfirmations || {})}))[s.rowKey] = s.registrationReview.fingerprint;
+    }
     await store.update(EXISTING_RESULTS, id, next);
     const checked = await store.get(EXISTING_RESULTS, id);
     if (!checked || stableJson(checked) !== stableJson(next)) throw lib.fail("save_uncertain", "Addition could not be verified; view the saved batch before retrying.", 503);
@@ -6965,7 +6993,9 @@ async function exactPageCandidates(row, scope, preferLive) {
   for (const r of updates.slice(1)) if (r && lib.normEmail(r[uc.email]) === row.email && lib.normProgram(r[uc.program]) === lib.normProgram(row.program)) add(r[uc.pageId], 'BLOG UPDATES exact email/program');
   if (preferLive || found.size !== 1) {
     const titles = await livePageTitles();
-    const live = (titles.get(lib.normName(row.title)) || []).filter(p => lib.text(p.url) === row.url);
+    const exact = titles.get(lib.normName(row.title)) || [];
+    const variants = row.student ? Array.from(titles.values()).flat().filter(p => p && pageTitleMatches(p.title, row.student, row.program)) : [];
+    const live = [...new Map([...exact, ...variants].filter(p => lib.text(p.url) === row.url).map(p => [p.id,p])).values()];
     for (const p of live) {
       const id = exactPageId(p.id);
       if (!id || liveFound.has(id)) continue;
@@ -7051,13 +7081,14 @@ async function existingPageListPreview(body, options) {
     }
   }
   const savedPages = await store.list(EXISTING_PAGES);
-  const rows = pageListPlan(file.rows, batch, {types:file.types, overrides:body.pageIdOverrides, emailOverrides:body.emailOverrides,
+  const rows = pageListPlan(file.rows, batch, {types:file.types, overrides:body.pageIdOverrides,
     savedCorrections:savedPages.filter(r => r.batchId === batch.id)});
   if (!rows.length) throw lib.fail("empty_page_list", "No page entries were found in the list.", 400);
   const [view, wb] = await Promise.all([emailView(), loadWorkbook()]);
   const programs = view.programs;
+  const targets = options && options.targetKeys instanceof Set ? options.targetKeys : null;
   for (const row of rows) {
-    if (row.exactId || row.invalidOverride || !row.student || !row.title || !row.url) continue;
+    if ((targets && !targets.has(row.rowKey)) || row.exactId || row.invalidOverride || !row.student || !row.title || !row.url) continue;
     const candidates = await exactPageCandidates(row, batch.scope);
     if (candidates.length === 1) {
       row.pageId = candidates[0].id; row.exactId = candidates[0].id; row.idSource = candidates[0].sources.join(', ');
@@ -7066,7 +7097,10 @@ async function existingPageListPreview(body, options) {
     } else row.reasons.push(candidates.length ? 'multiple exact page IDs match; no ID was guessed' : 'exact page ID could not be recovered uniquely; no ID was guessed');
   }
   markPageIdDuplicates(rows);
-  const check = rows.filter(row => row.state === "needs_page_verification");
+  const check = rows.filter(row => row.state === "needs_page_verification" && (!targets || targets.has(row.rowKey)));
+  if (targets) for (const row of rows) if (row.state === 'needs_page_verification' && !targets.has(row.rowKey)) {
+    row.state = 'not_checked'; row.reasons.push('not selected for this update chunk');
+  }
   await runPages(check, async row => {
     try {
       let page;
@@ -7089,8 +7123,8 @@ async function existingPageListPreview(body, options) {
       if (String(page.id || "") !== row.pageId) reasons.push("Blogger page ID differs");
       if (lib.text(page.url) !== row.url) reasons.push("Blogger URL differs from linked URL");
       if (!/^LIVE$/i.test(lib.text(page.status))) reasons.push("Blogger page is not live");
-      if (lib.normName(page.title) !== lib.normName(row.title)) reasons.push("Blogger page title differs from linked title");
-      if (!lib.text(fields.name) || lib.normName(fields.name) !== lib.normName(row.student.fullName)) reasons.push("Blogger page name differs or is missing");
+      if (lib.normName(page.title) !== lib.normName(row.title) && !(pageTitleMatches(page.title, row.student, row.program) && pageTitleMatches(row.title, row.student, row.program))) reasons.push("Blogger page title differs from linked title");
+      if (!lib.text(fields.name) || !pageNameMatches(fields.name, row.student)) reasons.push("Blogger page name differs or is missing");
       if (!program || !lib.text(fields.program) || lib.normName(fields.program) !== lib.normName(program.programName)) reasons.push("Blogger page program differs or is missing");
       if (!lib.text(fields.membershipNo) || lib.text(fields.membershipNo) !== lib.text(row.student.certNumber)) reasons.push("Blogger page certificate number differs or is missing");
       const recordId = existingPageRecordId(batch.id, row.email);
@@ -7125,11 +7159,11 @@ async function existingPageListPreview(body, options) {
     const matched = lib.matchPhotos(candidates, listing.files);
     for (const match of matched.matches) {
       const student = passers[match.row.row - 1];
-      if (student) posterByEmail.set(lib.normEmail(student.email), {state:listing.truncated ? "scan_incomplete" : "matched", fileId:match.file.id, fileName:match.file.name, thumb:match.file.thumb || thumbOf(match.file), public:Boolean(match.file.public), url:`https://drive.google.com/file/d/${match.file.id}/view`});
+      if (student) posterByEmail.set(lib.normEmail(student.email), {state:listing.truncated ? "scan_incomplete" : "matched", fileId:match.file.id, fileName:match.file.name, thumb:match.file.thumb || thumbOf(match.file), previewUrl:match.file.previewUrl || thumbOf(match.file, 1600) || lib.normalizePhoto(`https://drive.google.com/file/d/${match.file.id}/view`, 1600).url, width:photoWidth(), public:Boolean(match.file.public), url:`https://drive.google.com/file/d/${match.file.id}/view`});
     }
     for (const match of matched.ambiguous) {
       const student = passers[match.row.row - 1];
-      if (student) posterByEmail.set(lib.normEmail(student.email), {state:"ambiguous", files:match.files.map(f => ({fileId:f.id, fileName:f.name, thumb:f.thumb || thumbOf(f)}))});
+      if (student) posterByEmail.set(lib.normEmail(student.email), {state:"ambiguous", files:match.files.map(f => ({fileId:f.id, fileName:f.name, thumb:f.thumb || thumbOf(f), previewUrl:f.previewUrl || thumbOf(f, 1600) || lib.normalizePhoto(`https://drive.google.com/file/d/${f.id}/view`, 1600).url, url:`https://drive.google.com/file/d/${f.id}/view`}))});
     }
     for (const student of passers) {
       if (!posterByEmail.has(lib.normEmail(student.email))) posterByEmail.set(lib.normEmail(student.email), {state:listing.truncated ? "scan_incomplete" : "missing"});
@@ -7141,7 +7175,7 @@ async function existingPageListPreview(body, options) {
     posterScan = {folderId:folder, files:listing.files.length, truncated:listing.truncated};
   }
   for (const row of rows) {
-    if (row.state !== 'page_verified_poster_not_checked' || !row.page || !row.poster || row.poster.state !== 'matched') continue;
+    if ((targets && !targets.has(row.rowKey)) || row.state !== 'page_verified_poster_not_checked' || !row.page || !row.poster || row.poster.state !== 'matched') continue;
     const facts = await posterFacts(row.poster.url);
     if (facts.posterStatus !== 'READY' || facts.posterFileId !== row.poster.fileId) { row.state = 'held'; row.reasons.push('matched poster could not be read from Drive'); continue; }
     row.poster.accessible = true;
@@ -7153,6 +7187,9 @@ async function existingPageListPreview(body, options) {
     const item = {programName:row.programName, since:dates.since, until:dates.until, password:pagePassword(synthetic, update, wb.settings), update};
     const picture = await pagePicture(synthetic, null);
     if (!picture.url || picture.from !== 'poster' || picture.note) { row.state = 'held'; row.reasons.push('poster could not be verified for the public page'); continue; }
+    const currentPhoto = lib.readPageFields(row.page.content).photo;
+    const width = intake.driveFileId(currentPhoto) === row.poster.fileId ? Math.max(photoWidth(), lib.photoWidthOf(currentPhoto)) : photoWidth();
+    picture.url = lib.normalizePhoto(row.poster.url, width).url; row.poster.width = width;
     const next = updateContent(row.page.content, synthetic, item, picture, {settings:wb.settings});
     const after = lib.readPageFields(next.content);
     const invalid = [
@@ -7160,10 +7197,10 @@ async function existingPageListPreview(body, options) {
       ['certificate number', !!synthetic.certNumber && after.membershipNo === synthetic.certNumber], ['grade', !!lib.formatGrade(synthetic.grade) && after.finalGrade === lib.formatGrade(synthetic.grade)],
       ['password', !!item.password && after.password === item.password], ['since', !!item.since && after.since === item.since],
       ['valid until', !!item.until && after.validUntil === item.until], ['membership date', !!item.since && after.dateOfMembership === item.since],
-      ['poster', intake.driveFileId(after.photo) === row.poster.fileId]
+      ['poster', intake.driveFileId(after.photo) === row.poster.fileId && lib.photoWidthOf(after.photo) >= width]
     ].filter(x => !x[1]).map(x => x[0]);
     if (invalid.length) { row.state = 'held'; row.reasons.push('page fields cannot be verified: ' + invalid.join(', ')); continue; }
-    row.expected = {name:synthetic.displayName, program:item.programName, grade:lib.formatGrade(synthetic.grade), certificateNumber:synthetic.certNumber, since:item.since, validUntil:item.until, posterFileId:row.poster.fileId};
+    row.expected = {name:synthetic.displayName, program:item.programName, grade:lib.formatGrade(synthetic.grade), certificateNumber:synthetic.certNumber, since:item.since, validUntil:item.until, posterFileId:row.poster.fileId, photoWidth:width};
     row.changes = next.fields;
     row.nextContent = next.content;
     row.password = item.password;
@@ -7174,7 +7211,7 @@ async function existingPageListPreview(body, options) {
   const missing = batch.students.filter(s => !inFile.has(JSON.stringify([lib.normEmail(s.email), lib.normProgram(s.program)]))).map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:'student and program not in linked page list', poster:posterByEmail.get(lib.normEmail(s.email)) || null}));
   const publicRows = options && options.internal === true ? rows : rows.map(({page, nextContent, password, ...row}) => row);
   return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ''}, rows:publicRows, missing, posterScan,
-    note:'Read-only check. A correct email is used only for this linked row and must match a saved ready name and program. A matched poster and complete, verified fields are required before an individual confirmed update. No page, QR, email or roster was created or changed.'};
+    note:'Read-only check. Phase 2 supplies the saved email automatically when the name and program uniquely match; Phase 3 does not accept email corrections. A matched poster and complete, verified fields are required before an individual confirmed update. No page, QR, email or roster was created or changed.'};
 }
 
 function existingPageRecordId(batchId, email) { return 'page_' + hash([batchId, lib.normEmail(email)]); }
@@ -7198,7 +7235,7 @@ function existingPageChecks(page, record) {
     status:/^LIVE$/i.test(lib.text(page && page.status)) ? 'match' : 'different',
     name:fields.name === expected.name ? 'match' : 'different', program:fields.program === expected.program ? 'match' : 'different',
     certificate:fields.membershipNo === expected.certificateNumber ? 'match' : 'different', grade:fields.finalGrade === expected.grade ? 'match' : 'different',
-    poster:intake.driveFileId(fields.photo) === expected.posterFileId ? 'match' : 'different', since:fields.since === expected.since ? 'match' : 'different',
+    poster:intake.driveFileId(fields.photo) === expected.posterFileId && (!expected.photoWidth || lib.photoWidthOf(fields.photo) >= expected.photoWidth) ? 'match' : 'different', since:fields.since === expected.since ? 'match' : 'different',
     validUntil:fields.validUntil === expected.validUntil ? 'match' : 'different', membershipDate:fields.dateOfMembership === expected.since ? 'match' : 'different',
     password:record.passwordHash && hash(fields.password) === record.passwordHash ? 'match' : 'different'
   };
@@ -7211,8 +7248,9 @@ async function existingPageListUpdate(body, user) {
   catch (_) { throw lib.fail('blogger_lock_unavailable', 'The Blogger write lock is unavailable; nothing changed.', 503); }
   if (!held.ok) throw lib.fail('blogger_write_in_progress', 'Another Blogger operation is running; preview again later.', 409);
   try {
-    const preview = await existingPageListPreview(body, {internal:true});
-    const matches = preview.rows.filter(r => lib.normEmail(r.email) === lib.normEmail(body.email) && (!lib.text(body.rowKey) || r.rowKey === lib.text(body.rowKey)));
+    const target = lib.text(body.rowKey);
+    const preview = await existingPageListPreview(body, {internal:true, ...(target ? {targetKeys:new Set([target])} : {})});
+    const matches = preview.rows.filter(r => lib.normEmail(r.email) === lib.normEmail(body.email) && (!target || r.rowKey === target));
     const row = matches.length === 1 ? matches[0] : null;
     if (!row || !['ready','already_current'].includes(row.state) || row.fingerprint !== body.fingerprint || (body.pageId && (!exactPageId(body.pageId) || body.pageId !== row.pageId))) throw lib.fail('preview_changed', 'The exact page, poster, student or preview changed; refresh and confirm again.', 409);
     const batchId = existingBatchId(body.program, body.batch), id = existingPageRecordId(batchId, row.email);
