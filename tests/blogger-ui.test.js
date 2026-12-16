@@ -3828,6 +3828,9 @@ test('Phase 3 has a separate link-only eight-column existing page path', async (
   assert.match(t.root.innerHTML, /TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT/);
   assert.match(t.root.innerHTML, /read-only check/);
   assert.match(t.root.innerHTML, /Without Phase 1 · Shared link/);
+  assert.match(t.root.innerHTML, /<span>Page ID link<\/span><input[^>]*id="blPageListLink"[^>]*type="url"[^>]*aria-describedby="blPageListLinkHint"/);
+  assert.match(t.root.innerHTML, /id="blPageListLinkHint">Paste the shared Google Sheets or Drive workbook link containing the Page IDs, not an individual Blogger page URL\./);
+  assert.doesNotMatch(t.root.innerHTML, /Shared Google Sheets or Drive workbook link<\/span>/);
   assert.doesNotMatch(t.root.innerHTML, /type="file"|data-change="existing-page-file"|Upload URLs|Check uploaded page list/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-run"/);
   assert.equal(t.calls.length, before);
