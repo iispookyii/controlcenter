@@ -112,8 +112,8 @@ const email = require("./_email");
 const qr = require("./_qr");
 const xlsx = require("./_xlsx");
 const { summarizeBloggerRuns } = require("./_blogger_history");
-const { planExistingResults, resolveExistingScope, scopeBatch, resultCorrections, savedResultStudent } = require("./_existing_results");
-const { HEADERS: EXISTING_PAGE_HEADERS, exactPageId, pageListPlan, pageNameMatches, pageTitleMatches } = require("./_existing_pages");
+const { planExistingResults, resolveExistingScope, scopeBatch, resultName, resultCorrections, savedResultStudent } = require("./_existing_results");
+const { HEADERS: EXISTING_PAGE_HEADERS, exactPageId, pageListCohort, pageListPlan, pageNameMatches, pageNameParts, pageTitleMatches } = require("./_existing_pages");
 const { scanPng } = require("./_qr_read");
 
 const TIMEOUT_MS = 20000;
@@ -529,7 +529,7 @@ async function runPages(items, worker, limit = CONCURRENCY) {
     while (next < items.length && !fatal) {
       const index = next++;
       try {
-        results[index] = await worker(items[index]);
+        results[index] = await worker(items[index], index);
       } catch (e) {
         if (e && e.fatal) {
           fatal = fatal || e;
@@ -4056,9 +4056,10 @@ async function livePageTitles() {
     tokens.add(token);
     const query = "?maxResults=500&status=LIVE&status=DRAFT&fields=" + encodeURIComponent(PAGE_FIELDS) + (token ? "&pageToken=" + encodeURIComponent(token) : "");
     const result = await bloggerCall("/pages" + query);
+    if (!result || !Array.isArray(result.items) && (result.items !== undefined || result.kind !== 'blogger#pageList' || token || result.nextPageToken)) throw lib.fail('pages_incomplete', 'The Blogger page list could not be fully checked; no pages were changed.', 503);
     for (const page of (result.items || [])) {
-      const key = lib.normName(page.title);
-      if (!key || !page.id) continue;
+      const key = lib.normName(page && page.title);
+      if (!key || !page.id) throw lib.fail('pages_incomplete', 'The Blogger page list omitted a page title or ID; no pages were changed.', 503);
       if (!byTitle.has(key)) byTitle.set(key, []);
       byTitle.get(key).push(page);
     }
@@ -4082,6 +4083,12 @@ async function bloggerPlan(body) {
   const template = await templateContent();
   const publish = body.publish === true;
   const actualTitles = (body.prepare === true || body.safePhase3 === true) ? await livePageTitles() : null;
+  const qrInventories = new Map();
+  const inventoryFor = row => {
+    const key = qrFolderName(row.program, row.batch);
+    if (!qrInventories.has(key)) qrInventories.set(key, existingQrInventory(settings, row));
+    return qrInventories.get(key);
+  };
   // Keep rejecting this legacy flag; Phase 3 never uses a 2x2 as a poster.
   if (body.savedPhotoOverride === true) throw lib.fail("poster_required", "Saved 2x2 override is disabled: an accessible poster is required.", 400);
   const items = [];
@@ -4089,7 +4096,7 @@ async function bloggerPlan(body) {
   // batches. A single title-list snapshot cannot protect against creating two
   // pages for those rows in the same run, so hold every affected draft.
   const draftTitles = new Map();
-  if (body.prepare === true) {
+  if (body.prepare === true || body.safePhase3 === true) {
     for (const row of tab.rows) {
       if (!lib.text(row.displayName) || !lib.text(row.program)) continue;
       const key = lib.normName(intake.titleNameOf(row));
@@ -4106,10 +4113,20 @@ async function bloggerPlan(body) {
       const savedQr = /^SAVED$/i.test(lib.text(row.qrStatus)) && lib.text(row.qrUrl);
       if (!savedQr) {
         item.issues.push("missing_qr");
-        item.notes.push("QR is missing or its saved status requires review; the QR file was not verified");
-      } else if (lib.text(row.liveUrl) && lib.text(row.qrPageUrl) !== lib.text(row.liveUrl)) {
-        item.issues.push("qr_mismatch");
-        item.notes.push("saved QR target differs from the recorded page URL; inspect before changing any QR");
+        if (/^(REVIEW|ERROR)\b/i.test(lib.text(row.qrStatus))) {
+          item.issues.push("qr_review");
+          item.notes.push("a previous QR operation needs review; existing references are preserved");
+        } else {
+          item.qrNeedsGeneration = true;
+          item.notes.push("QR is missing; it will be generated only after the page is verified");
+        }
+      } else if (lib.text(row.liveUrl) && !lib.text(row.qrPageUrl)) {
+        item.issues.push('missing_qr'); item.qrNeedsGeneration = true;
+        item.notes.push('the saved QR target is blank; the existing QR will be checked against the authenticated page before any change');
+      }
+      if (lib.text(row.liveUrl) && lib.text(row.qrPageUrl) && lib.text(row.qrPageUrl) !== lib.text(row.liveUrl)) {
+        item.issues.push('qr_mismatch'); item.qrNeedsGeneration = false;
+        item.notes.push('saved QR target differs from the recorded page URL; inspect before changing any QR');
       }
     }
     // These checks are independent of page matching and privacy holds. Keep
@@ -4134,9 +4151,12 @@ async function bloggerPlan(body) {
     if (!result && !preparing) { item.notes.push("no result yet: upload the results first"); continue; }
     const privacyHold = (body.safePhase3 || preparing) ? phase3PrivacyHold(row) : (row.warnings || []).find(w => w.code === "no_consent" || w.code === "dont_post");
     if (privacyHold) { if (body.safePhase3) item.issues.push("privacy_hold"); item.notes.push(`${privacyHold.text}; no public page is made or updated`); continue; }
-    if (body.safePhase3 && /^REVIEW\b/i.test(lib.text(row.pageStatus))) {
+    if (body.safePhase3 && /^(REVIEW|CREATING)\b/i.test(lib.text(row.pageStatus))) {
       item.issues.push("interrupted");
       item.notes.push("a previous write is uncertain; review the Blogger page and clear the review status before retrying"); continue;
+    }
+    if (body.safePhase3 && /^DELETED$/i.test(lib.text(row.pageStatus))) {
+      item.issues.push('page_match', 'missing_page'); item.notes.push('the saved page is marked Deleted; inspect before recreating it'); continue;
     }
     if (!row.program) { if (body.safePhase3) item.issues.push("missing_details"); item.notes.push("no program"); continue; }
     if (!row.displayName) { if (body.safePhase3) item.issues.push("missing_details"); item.notes.push("no name"); continue; }
@@ -4169,8 +4189,13 @@ async function bloggerPlan(body) {
     if (dates.from === "SETTINGS") item.notes.push("no row for this batch in BLOG DATES; the dates of SETTINGS are used");
     else if (!lib.sameBatch(row.batch, dates.batch) && lib.batchNumber(row.batch)) item.notes.push(`the dates of the BLOG DATES row "${dates.batch}" are used`);
     let found = findExistingPage(row, title, wb);
+    item.pageId = found.pageId || '';
+    item.foundFrom = found.from || '';
     if (actualTitles) {
-      const actual = actualTitles.get(lib.normName(title)) || [];
+      const candidates = new Map();
+      for (const page of (actualTitles.get(lib.normName(title)) || [])) candidates.set(String(page.id), page);
+      for (const page of Array.from(actualTitles.values()).flat()) if (page && pageTitleMatches(page.title, row, row.program)) candidates.set(String(page.id), page);
+      const actual = Array.from(candidates.values());
       if (actual.length > 1) { if (body.safePhase3) item.issues.push("page_match"); item.notes.push("more than one Blogger page has this student and program title; review duplicates"); continue; }
       if (actual.length === 1) {
         if (body.prepare === true) { item.notes.push("the page already exists on Blogger"); continue; }
@@ -4181,10 +4206,18 @@ async function bloggerPlan(body) {
         const verified = String(row.pageId || "") === id || linked.some(p =>
           lib.normEmail(p.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(p.program) === lib.normProgram(row.program));
         if (conflicts || !verified) {
-          if (body.safePhase3) { item.issues.push("page_match"); if (!lib.text(row.pageId)) item.issues.push("missing_page"); }
-          item.notes.push("matching Blogger title exists, but its student/program link is missing or conflicts; review before updating"); continue;
-        }
-        found = { pageId: id, from: "Blogger title and student/program link", page: actual[0] };
+          if (body.safePhase3 && !conflicts && !row.pageId && !row.liveUrl && exactPageId(id)) {
+            try {
+              const discovered = await getPage(id);
+              const issues = generationPageIssues(discovered, row, item.programName, true, true);
+              if (issues.length) { item.issues.push("page_match", "missing_page"); item.notes.push("matching Blogger title exists but authenticated identity could not be verified: " + issues.join('; ')); continue; }
+              found = {pageId:id, from:'authenticated Blogger title and student/program content', page:discovered};
+            } catch (e) { if (e && e.fatal) throw e; item.issues.push('page_match', 'missing_page'); item.notes.push('matching Blogger title exists but could not be read; review before updating'); continue; }
+          } else {
+            if (body.safePhase3) { item.issues.push("page_match"); if (!lib.text(row.pageId)) item.issues.push("missing_page"); }
+            item.notes.push("matching Blogger title exists, but its student/program link is missing or conflicts; review before updating"); continue;
+          }
+        } else found = { pageId: id, from: "Blogger title and student/program link", page: actual[0] };
       }
     }
     if (found.ambiguous) { if (body.safePhase3) item.issues.push("page_match"); item.notes.push("more than one page has this e-mail and program"); continue; }
@@ -4226,15 +4259,22 @@ async function bloggerPlan(body) {
       if (!lib.text(row.certNumber) || /^FOR UPDATE$/i.test(lib.text(row.certNumber))) missing.push("certificate number");
       if (!item.since || !item.until) missing.push("membership dates");
       if (missing.length && !item.issues.includes("missing_details")) item.issues.push("missing_details");
-      if (!found.pageId) { item.issues.push("missing_page"); missing.push("matching Blogger page (create it in Phase 1)"); }
+      if (!found.pageId) {
+        item.issues.push("missing_page");
+        if (row.liveUrl) { item.issues.push('page_match'); missing.push('verifiable page for the recorded URL; inspect before creating another'); }
+        if ((draftTitles.get(lib.normName(title)) || 0) > 1) { item.issues.push('page_match'); missing.push('unique roster identity; multiple rows share this student and program title'); }
+        if (item.issues.includes('qr_review')) missing.push('QR review resolution before creating a page');
+        if (!missing.length) item.notes.push('no matching Blogger page was found in the complete listing; a new page and QR can be created after confirmation');
+      }
       if (missing.length) { item.notes.push("not updated: missing " + missing.join(", ")); continue; }
     }
     item.action = found.pageId ? "update" : "create";
+    if (body.safePhase3 && item.action === 'create') item.fields = ['page', 'QR'];
     item.status = found.pageId ? "" : (publish ? "Published" : "Draft");
     /* A page the phase prepared is a draft that only waits for its number, and
        the run that brings the number is also the run that puts it live. A page
        with a result and no number yet is not published over a guess. */
-    if (found.pageId) item.publish = publish;
+    item.publish = publish;
   }
   /* The picture every page would get: the poster when it can be opened */
   await runPages(items, async (item) => {
@@ -4243,10 +4283,19 @@ async function bloggerPlan(body) {
     if (body.safePhase3 && item.result === "PASSED" && item.pictureFrom !== "poster") {
       item.posterMissing = true;
       item.issues.push("no_poster");
-      item.action = "skip";
+      // A missing poster blocks page content changes and creation, but a
+      // verified current page can still get its missing QR without a PUT.
+      if (item.action !== 'update') item.action = 'skip';
       item.notes.push(lib.text(item.student.posterUrl)
-        ? "poster link cannot be opened in Google Drive; not updated"
-        : "no poster found in the provided Google Drive link; not updated");
+        ? 'poster link cannot be opened in Google Drive; page content will not be updated'
+        : 'no poster found in the provided Google Drive link; page content will not be updated');
+    }
+    if (body.safePhase3 && item.action === 'create' && item.pictureFrom === 'poster') {
+      const made = lib.newPageContent({photo:item.picture.url, name:item.student.displayName, programName:item.programName, membershipNo:item.student.certNumber, finalGrade:lib.formatGrade(item.student.grade), password:item.password, since:item.since, until:item.until}, {logoUrl:logoUrl(), template:template.content});
+      const fields = lib.readPageFields(made.content);
+      if (!item.programName || fields.name !== item.student.displayName || fields.program !== item.programName || fields.membershipNo !== item.student.certNumber || fields.finalGrade !== lib.formatGrade(item.student.grade) || fields.password !== item.password || fields.since !== item.since || fields.validUntil !== item.until || fields.dateOfMembership !== item.since || intake.driveFileId(fields.photo) !== intake.driveFileId(item.student.posterUrl)) {
+        item.action = 'skip'; item.issues.push('missing_details'); item.notes.push('page template could not supply all required fields; no page will be created');
+      } else item.nextContent = made.content;
     }
   });
   if (body.safePhase3) {
@@ -4264,7 +4313,7 @@ async function bloggerPlan(body) {
     try { return await getPage(item.pageId); }
     catch (e) { if (e && e.fatal) throw e; return { error: e }; }
   });
-  updates.forEach((item, index) => {
+  await runPages(updates, async (item, index) => {
     const page = pages[index];
     if (!page || page.error) {
       const status = page && page.error && page.error.status;
@@ -4277,30 +4326,37 @@ async function bloggerPlan(body) {
       } else item.notes.push("the page could not be read: " + shortError(page && page.error));
       return;
     }
-    if (body.safePhase3 && lib.normName(page.title) !== lib.normName(item.title)) {
+    if (body.safePhase3 && lib.normName(page.title) !== lib.normName(item.title) && !pageTitleMatches(page.title, item.student, item.student.program)) {
       item.action = "skip";
       item.issues.push("page_match");
       item.notes.push("Blogger title does not match this student and program: " + lib.text(page.title));
       return;
     }
+    const existing = body.safePhase3 ? lib.readPageFields(page.content) : null;
     if (body.safePhase3) {
-      const existing = lib.readPageFields(page.content);
       if (lib.text(existing.program) && item.programName && lib.normName(existing.program) !== lib.normName(item.programName)) {
         item.action = "skip";
         item.issues.push("page_match");
         item.notes.push("the page content names a different certification program; verify identity before updating");
         return;
       }
+      if (lib.text(existing.name) && !pageNameMatches(existing.name, item.student)) {
+        item.action = 'skip'; item.issues.push('page_match'); item.notes.push('the page content names a different student; verify identity before updating'); return;
+      }
     }
     item.page = page;
     item.url = lib.text(page.url) || item.url;
     item.status = pageStatusLabel(page.status);
-    const next = updateContent(page.content, item.student, item, item.picture, { settings });
+    if (body.safePhase3 && item.student.liveUrl && lib.text(page.url) && item.student.liveUrl !== lib.text(page.url)) {
+      item.action = 'skip'; item.issues.push('page_match'); item.notes.push('the authenticated page URL differs from the saved page URL; inspect before updating or changing any QR'); return;
+    }
+    const comparisonPicture = item.posterMissing && existing && existing.photo ? { ...item.picture, url:existing.photo, from:'', note:'' } : item.picture;
+    const next = updateContent(page.content, item.student, item, comparisonPicture, { settings });
     item.fields = next.fields;
     item.notes.push(...next.notes);
     const after = body.safePhase3 ? lib.readPageFields(next.content) : null;
     const notWritable = after && [
-      ["picture", intake.driveFileId(after.photo) === intake.driveFileId(item.student.posterUrl)],
+      ["picture", item.posterMissing ? !!existing.photo : intake.driveFileId(after.photo) === intake.driveFileId(item.student.posterUrl)],
       ["name", after.name === lib.text(item.student.displayName)],
       ["program", !!lib.text(item.programName) && after.program === lib.text(item.programName)],
       ["grade", after.finalGrade === lib.formatGrade(item.student.grade)],
@@ -4311,14 +4367,53 @@ async function bloggerPlan(body) {
       ["membership date", after.dateOfMembership === item.since]
     ].filter(pair => !pair[1]).map(pair => pair[0]);
     if (body.safePhase3 && notWritable.length) {
-      item.action = "skip";
-      item.issues.push("missing_details");
-      item.notes.push("not updated: page fields cannot be verified: " + notWritable.join(", "));
-    } else if (body.safePhase3 && !next.changed && lib.text(page.title) === item.title && !(item.publish && !/^LIVE$/i.test(String(page.status || "")))) {
-      item.action = "skip";
-      item.issues.push("already_current");
-      item.notes.push("already up to date; no Blogger write needed");
+      item.action = 'skip';
+      item.issues.push('missing_details');
+      item.notes.push('not updated: page fields cannot be verified: ' + notWritable.join(', '));
+      return;
     }
+    if (body.safePhase3 && item.posterMissing && (next.changed || lib.text(page.title) !== item.title || (item.publish && !/^LIVE$/i.test(String(page.status || ''))))) {
+      item.action = 'skip'; item.notes.push('page content needs an accessible poster; not updated'); return;
+    }
+    const current = !next.changed && lib.text(page.title) === item.title && !(item.publish && !/^LIVE$/i.test(String(page.status || '')));
+    if (body.safePhase3 && current && (item.issues.includes('qr_review') || item.issues.includes('qr_mismatch'))) {
+      item.action = 'skip'; item.issues.push('already_current'); item.notes.push('already up to date; no Blogger write needed'); return;
+    }
+    const savedQr = /^SAVED$/i.test(lib.text(item.student.qrStatus)) && lib.text(item.student.qrUrl);
+    if (body.safePhase3 && !item.issues.includes('qr_review') && !item.issues.includes('qr_mismatch') &&
+        (item.qrNeedsGeneration || savedQr)) {
+      if (!lib.text(page.url) || !/^(LIVE|DRAFT)$/i.test(lib.text(page.status))) {
+        if (item.qrNeedsGeneration) { item.issues.push('page_match'); item.action = 'skip'; item.notes.push('Blogger did not verify the page URL and status; no QR will be generated'); return; }
+        item.issues.push('qr_review'); item.notes.push('the saved QR cannot be checked because Blogger did not verify the page URL and status');
+      } else {
+        const inventory = await inventoryFor(item.student);
+        const qr = await existingQrFor(item.student, page.url, inventory, {qrFileId:item.student.qrFileId || intake.driveFileId(item.student.qrUrl)});
+        item.qrCheck = qr;
+        if (qr.state === 'missing' && savedQr && !item.qrNeedsGeneration) {
+          item.qrNeedsGeneration = true; item.issues.push('missing_qr'); item.notes.push('the saved QR reference is absent from Drive; a new QR will be verified or generated');
+        }
+        if (qr.state === 'matched' && savedQr && qr.fileId !== (item.student.qrFileId || intake.driveFileId(item.student.qrUrl))) {
+          item.qrNeedsGeneration = true; if (!item.issues.includes('missing_qr')) item.issues.push('missing_qr');
+          item.notes.push('the saved QR reference does not identify the verified matching image; the correct reference will be recorded');
+        }
+        if (qr.state === 'held') {
+          item.issues.push('qr_review'); item.notes.push('QR held: ' + qr.reason);
+          if (current) { item.action = 'skip'; item.notes.push('QR needs review; the current page was not changed'); }
+        } else if (qr.state === 'matched') item.notes.push('a matching QR in Drive scans to the exact page URL; it will be preserved and recorded');
+      }
+    }
+    if (body.safePhase3 && current && !item.qrNeedsGeneration) {
+      item.action = 'skip'; item.issues.push('already_current'); item.notes.push('already up to date; no Blogger write needed'); return;
+    }
+    if (body.safePhase3 && item.qrNeedsGeneration && !item.issues.includes('qr_review') && !item.issues.includes('qr_mismatch')) {
+      if (current) { item.qrOnly = true; item.fields = ['QR']; item.notes.push('page is already current; only the missing QR will be verified or generated'); }
+      else item.notes.push('the missing QR will be verified or generated after the page update');
+    }
+  });
+  if (body.safePhase3) await runPages(items.filter(item => item.action === 'create'), async item => {
+    const inventory = await inventoryFor(item.student);
+    item.qrCheck = {state:inventory.state === 'ambiguous' || inventory.state === 'unavailable' ? 'held' : 'planned', folder:inventory.folderName, folderId:inventory.folder && inventory.folder.id || '', reason:inventory.state === 'ambiguous' || inventory.state === 'unavailable' ? inventory.error : 'QR will be verified or generated after the new page and its actual URL are verified'};
+    if (item.qrCheck.state === 'held') { item.action = 'skip'; item.issues.push('qr_review'); item.notes.push('QR folder could not be verified before page creation: ' + item.qrCheck.reason); }
   });
   const counts = { create: 0, update: 0, delete: 0, skip: 0 };
   for (const item of items) counts[item.action]++;
@@ -4326,6 +4421,12 @@ async function bloggerPlan(body) {
 }
 
 /* Bind each confirmed write to the page and inputs actually previewed. */
+function phase3QrFingerprint(qr) {
+  if (!qr) return null;
+  if (qr.state === 'matched') return {state:qr.state, fileId:qr.fileId, url:qr.url, target:qr.target};
+  if (qr.state === 'held') return {state:qr.state, reason:qr.reason};
+  return {state:qr.state, folder:qr.folder};
+}
 function phase3Fingerprint(item) {
   const row = item.student || {};
   return crypto.createHash("sha256").update(JSON.stringify({
@@ -4334,17 +4435,20 @@ function phase3Fingerprint(item) {
     result: item.result, email: lib.normEmail(row.sourceEmail), program: row.program, batch: row.batch, grade: row.grade,
     certNumber: row.certNumber, password: item.password, name: row.displayName,
     poster: row.posterUrl, since: item.since, until: item.until, programName: item.programName,
-    picture: item.picture && item.picture.url, publish: !!item.publish
+    picture: item.picture && item.picture.url, publish: !!item.publish, action:item.action, qrOnly:!!item.qrOnly,
+    qrNeedsGeneration:!!item.qrNeedsGeneration, qrStatus:row.qrStatus, qrUrl:row.qrUrl, qrFileId:row.qrFileId, qrPageUrl:row.qrPageUrl, qrCheck:phase3QrFingerprint(item.qrCheck), nextContent:item.nextContent || ''
   })).digest("hex");
 }
 
 const bloggerItem = (item) => {
-  const out = { ...item };
+  const row = item.student || {};
+  const out = { ...item, qrUrl:item.qrUrl || row.qrUrl || (item.qrCheck && item.qrCheck.url) || '', qrPageUrl:row.qrPageUrl || '', qrStatus:row.qrStatus || '', qrFileId:row.qrFileId || '' };
   delete out.student;
   delete out.page;
   delete out.picture;
   delete out.update;
   delete out.password;
+  delete out.nextContent;
   return out;
 };
 
@@ -4352,6 +4456,32 @@ const bloggerItem = (item) => {
 async function nextRowOf(title) {
   const rows = await read(title, "A:A");
   return rows.length + 1;
+}
+
+async function safePhase3Qr(row, pageId, url, settings, tab, held, expected) {
+  const marker = 'REVIEW - QR save in progress';
+  const known = lib.text(row.qrFileId) || intake.driveFileId(row.qrUrl);
+  if (!lib.cellRange(intake.INTAKE_TAB, tab.columns, row.row, 'qrStatus')) throw new Error('QR status column is missing; no QR save was attempted');
+  await writeCells({raw:intakeCells(tab.columns, row.row, {qrStatus:marker}), typed:[]});
+  const marked = (await readIntakeTab()).rows.find(r => r.row === row.row);
+  if (!marked || marked.qrStatus !== marker || lib.normEmail(marked.sourceEmail) !== lib.normEmail(row.sourceEmail) ||
+      lib.normProgram(marked.program) !== lib.normProgram(row.program) || !lib.sameBatch(marked.batch, row.batch) ||
+      lib.text(marked.qrFileId) !== lib.text(row.qrFileId) || lib.text(marked.pageId) !== lib.text(pageId) || lib.text(marked.liveUrl) !== url) throw new Error('QR review marker or page identity could not be verified; no QR save was attempted');
+  const page = await getPage(pageId), fields = lib.readPageFields(page.content);
+  if (String(page.id || '') !== String(pageId) || lib.text(page.url) !== url || !/^(LIVE|DRAFT)$/i.test(lib.text(page.status)) ||
+      expected && expected.title && lib.text(page.title) !== expected.title || !pageTitleMatches(page.title, row, row.program) ||
+      !fields.name || !pageNameMatches(fields.name, row) || expected && expected.programName && lib.normName(fields.program) !== lib.normName(expected.programName) ||
+      fields.membershipNo !== lib.text(row.certNumber)) throw new Error('The authenticated Blogger page identity and URL could not be verified; no QR save was attempted');
+  const inventory = await existingQrInventory(settings, row);
+  const qr = await existingQrFor(row, url, inventory, {qrFileId:known});
+  if (qr.state === 'held') throw new Error(qr.reason || 'QR folder or file could not be verified');
+  if (qr.state === 'matched') return {qrUrl:qr.url, qrFileId:qr.fileId, qrStatus:'SAVED', qrPageUrl:url, fileName:qr.fileName, changed:false};
+  await requireActiveLease(held, 'blogger_lease_lost', 'The Blogger/QR write lock was lost; inspect before retrying.');
+  const made = await saveQr({...row, qrFileId:''}, url, existingQrWriteState(settings, inventory));
+  const file = await via('drive', 'get', `/drive/v3/files/${encodeURIComponent(made.qrFileId)}?fields=id,name,description,trashed,mimeType&supportsAllDrives=true`);
+  const bytes = await google.driveDownload(made.qrFileId, google.bloggerClient());
+  if (!file || String(file.id) !== made.qrFileId || file.trashed || lib.text(file.description) !== url || scanPng(bytes) !== url) throw new Error('Drive read-back did not verify the QR file and exact target');
+  return {...made, qrPageUrl:url, changed:true};
 }
 
 async function bloggerRun(body, user) {
@@ -4414,14 +4544,14 @@ async function bloggerRunLocked(body, user, held) {
         firstName: row.firstName, middleName: row.middleName, lastName: row.lastName,
         fullName: row.fullName || row.displayName
       }), action: item.action, status: "", pageId: item.pageId, url: item.url, title: item.title,
-      pictureFrom: item.pictureFrom || "", qrUrl: row.qrUrl || "", qrFileName: row.qrFileName || "",
+      pictureFrom: item.pictureFrom || "", qrUrl: row.qrUrl || "", qrFileName: row.qrFileName || "", qrOnly:!!item.qrOnly,
       fields: [], notes: [...item.notes], error: "" };
     const cells = {};
     const raw = [];
     try {
       /* the picture is checked again, and opened to anyone with the link */
-      const photo = item.action === "delete" ? null : await pagePicture(row, state);
-      if (body.prepare !== true && item.action === "update" && (!photo || photo.from !== "poster" || photo.note)) {
+      const photo = item.action === 'delete' ? null : item.qrOnly ? item.picture : await pagePicture(row, state);
+      if (body.prepare !== true && !item.qrOnly && ['update','create'].includes(item.action) && (!photo || photo.from !== "poster" || photo.note)) {
         result.pictureFrom = "";
         throw new Error("Poster cannot be verified or shared for the page; no update was made. " + ((photo && photo.note) || ""));
       }
@@ -4432,7 +4562,7 @@ async function bloggerRunLocked(body, user, held) {
       /* The picture the page now shows, small: the answer to "did the picture
          change?" is a face on the screen, not a word in a column. */
       result.pictureUrl = smallPicture(photo && photo.url);
-      if (photo && photo.facts && photo.facts.posterStatus !== row.posterStatus) {
+      if (!item.qrOnly && photo && photo.facts && photo.facts.posterStatus !== row.posterStatus) {
         cells.posterFileId = photo.facts.posterFileId;
         cells.posterFileName = photo.facts.posterFileName;
         cells.posterFolderId = photo.facts.posterFolderId;
@@ -4444,8 +4574,18 @@ async function bloggerRunLocked(body, user, held) {
            "Creating" instead of one that looks like a page which was never
            asked for; nobody makes it again by hand without looking. */
         if (PAGE_DELAY_MS > 0) await pause(PAGE_DELAY_MS);
+        if (body.prepare !== true) {
+          const currentTitles = await livePageTitles();
+          if (Array.from(currentTitles.values()).flat().some(p => p && pageTitleMatches(p.title, row, row.program))) throw new Error('A matching Blogger page appeared after preview; inspect before creating anything');
+          const inventory = await existingQrInventory(settings, row);
+          if (inventory.state === 'ambiguous' || inventory.state === 'unavailable') throw new Error('QR folder could not be verified before page creation: ' + inventory.error);
+        }
         await writeCells({ raw: intakeCells(tab.columns, row.row, { pageStatus: CREATE_MARK }), typed: [] });
-        const made = lib.newPageContent({
+        if (body.prepare !== true) {
+          const marked = (await readIntakeTab()).rows.find(r => r.row === row.row);
+          if (!marked || marked.pageStatus !== CREATE_MARK || lib.normEmail(marked.sourceEmail) !== lib.normEmail(row.sourceEmail) || lib.normProgram(marked.program) !== lib.normProgram(row.program) || !lib.sameBatch(marked.batch, row.batch) || marked.pageId || marked.liveUrl) throw new Error('Could not verify the creating marker and student identity; no Blogger creation was attempted');
+        }
+        const made = body.prepare !== true && item.nextContent ? {content:item.nextContent, notes:[]} : lib.newPageContent({
           photo: photo.url,
           name: row.displayName,
           programName: item.programName,
@@ -4501,12 +4641,13 @@ async function bloggerRunLocked(body, user, held) {
         }
         const pageId = String((page && page.id) || "");
         if (!pageId) throw new Error("Blogger did not answer with a page id");
-        const url = lib.text(page.url) || (body.prepare === true ? "" : item.url);
+        if (body.prepare !== true && !exactPageId(pageId)) throw new Error('Blogger did not return an exact page ID; inspect before retrying');
+        const url = lib.text(page.url);
         const status = pageStatusLabel(page.status || (live ? "LIVE" : "DRAFT"));
         result.pageId = pageId;
         result.url = url;
-        result.status = "CREATED";
-        summary.created++;
+        result.status = 'CREATED';
+        if (body.prepare === true) summary.created++;
         cells.titleName = item.title;
         cells.pageId = pageId;
         cells.pageStatus = status;
@@ -4516,8 +4657,30 @@ async function bloggerRunLocked(body, user, held) {
         await writeCells({ raw: intakeCells(tab.columns, row.row, {
           titleName: item.title, pageId, pageStatus: status, liveUrl: url
         }), typed: [] });
-        if (!url) throw new Error("Blogger did not return a page URL; the page ID was saved, but QR requires review");
-        if (!row.qrUrl || row.qrPageUrl !== url) {
+        if (!url) {
+          if (body.prepare !== true) await writeCells({raw:intakeCells(tab.columns, row.row, {pageStatus:'REVIEW - Blogger creation URL missing'}), typed:[]});
+          throw new Error('Blogger did not return a page URL; the page ID was saved, but QR requires review');
+        }
+        if (body.prepare !== true) {
+          let verified;
+          try { verified = await getPage(pageId); }
+          catch (e) { if (e && e.fatal) throw e; await writeCells({raw:intakeCells(tab.columns, row.row, {pageStatus:'REVIEW - Blogger creation read-back failed'}), typed:[]}); throw new Error('Blogger page creation could not be verified; inspect before retrying'); }
+          const fields = lib.readPageFields(verified.content), expected = lib.readPageFields(made.content);
+          if (String(verified.id || '') !== pageId || verified.title !== item.title || verified.url !== url || verified.status !== (live ? 'LIVE' : 'DRAFT') || fields.name !== expected.name || fields.program !== expected.program || fields.membershipNo !== expected.membershipNo || fields.finalGrade !== expected.finalGrade || fields.password !== expected.password || intake.driveFileId(fields.photo) !== intake.driveFileId(row.posterUrl) || fields.since !== expected.since || fields.validUntil !== expected.validUntil || fields.dateOfMembership !== expected.dateOfMembership) {
+            await writeCells({raw:intakeCells(tab.columns, row.row, {pageStatus:'REVIEW - Blogger creation read-back failed'}), typed:[]});
+            throw new Error('Blogger page creation read-back did not match; inspect before retrying');
+          }
+          summary.created++;
+          if (live) summary.published = (summary.published || 0) + 1;
+          result.published = live;
+          try {
+            const qrMade = await safePhase3Qr({...row,pageId,liveUrl:url}, pageId, url, settings, tab, held, {title:item.title, programName:item.programName});
+            cells.qrUrl = qrMade.qrUrl; cells.qrFileId = qrMade.qrFileId; cells.qrStatus = qrMade.qrStatus; cells.qrPageUrl = url;
+            result.qrUrl = qrMade.qrUrl; result.qrFileName = qrMade.fileName; result.qrVerified = true; result.qrCreated = !!qrMade.changed;
+            if (qrMade.changed) summary.qr = (summary.qr || 0) + 1;
+            result.notes.push(qrMade.changed ? 'the QR picture was made and scanned to the exact page URL' : 'an existing QR scans to the exact page URL; it was preserved');
+          } catch (e) { if (e && e.fatal) throw e; cells.qrStatus = 'REVIEW - QR requires inspection'; result.qrError = shortSaid(e); summary.qrErrors = (summary.qrErrors || 0) + 1; result.notes.push('page verified; QR needs review: ' + shortSaid(e)); }
+        } else if (!row.qrUrl || row.qrPageUrl !== url) {
           state.qr = state.qr || await qrState(settings, plan.tab.rows);
           const qrMade = await saveQr(row, url, state.qr);
           cells.qrUrl = qrMade.qrUrl;
@@ -4533,7 +4696,7 @@ async function bloggerRunLocked(body, user, held) {
         await growGrid(lib.TABS.pages, next.pages);
         raw.push(...cellsFor(lib.TABS.pages, wb.pages.columns, next.pages, {
           title: item.title, fullName: row.displayName, pageStatus: status, pageId, url,
-          email: row.sourceEmail, program: row.program, result: "PASSED"
+          email: row.sourceEmail, program: row.program, result: item.result || ''
         }));
         next.pages++;
         const known = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(u.program) === lib.normProgram(row.program));
@@ -4551,10 +4714,10 @@ async function bloggerRunLocked(body, user, held) {
       } else if (item.action === "update") {
         const page = item.page;
         const full = !!row.pageId;
-        const nextContent = updateContent(page.content, row, item, photo, { settings });
-        result.fields = nextContent.fields;
+        const nextContent = item.qrOnly ? {content:page.content, fields:[], notes:[], changed:false} : updateContent(page.content, row, item, photo, { settings });
+        result.fields = item.qrOnly ? ['QR'] : nextContent.fields;
         result.notes.push(...nextContent.notes);
-        const title = full ? item.title : lib.text(page.title);
+        const title = item.qrOnly ? lib.text(page.title) : full ? item.title : lib.text(page.title);
         /* Publishing is a separate decision, and it is the last thing a page
            of a batch needs: it is asked for by the tick in the card, and the
            confirm names it. A page is published only when its number is on it;
@@ -4603,6 +4766,8 @@ async function bloggerRunLocked(body, user, held) {
           result.status = "NO CHANGE";
           summary.unchanged++;
           result.notes.push("not published: the page still waits for its certificate number");
+        } else if (item.qrOnly) {
+          result.status = 'QR PENDING';
         } else {
           result.status = "NO CHANGE";
           summary.unchanged++;
@@ -4615,7 +4780,21 @@ async function bloggerRunLocked(body, user, held) {
         cells.pageId = item.pageId;
         cells.pageStatus = status;
         cells.liveUrl = url;
-        if (body.prepare === true && row.qrUrl && row.qrPageUrl !== url) {
+        if (body.prepare !== true && item.qrNeedsGeneration && !item.issues.includes('qr_review') && !item.issues.includes('qr_mismatch')) {
+          try {
+            const qrMade = await safePhase3Qr({...row,pageId:item.pageId,liveUrl:url}, item.pageId, url, settings, tab, held, {title, programName:item.programName});
+            cells.qrUrl = qrMade.qrUrl; cells.qrFileId = qrMade.qrFileId; cells.qrStatus = qrMade.qrStatus; cells.qrPageUrl = url;
+            result.qrUrl = qrMade.qrUrl; result.qrFileName = qrMade.fileName; result.qrVerified = true; result.qrCreated = !!qrMade.changed;
+            if (qrMade.changed) summary.qr = (summary.qr || 0) + 1;
+            if (item.qrOnly) result.status = 'UPDATED';
+            result.notes.push(qrMade.changed ? 'the QR picture was made and scanned to the exact page URL' : 'an existing QR scans to the exact page URL; it was preserved');
+          } catch (e) {
+            if (e && e.fatal) throw e;
+            cells.qrStatus = 'REVIEW - QR requires inspection'; result.qrError = shortSaid(e); summary.qrErrors = (summary.qrErrors || 0) + 1;
+            if (item.qrOnly) result.status = 'QR REVIEW';
+            result.notes.push('QR needs review: ' + shortSaid(e));
+          }
+        } else if (body.prepare === true && row.qrUrl && row.qrPageUrl !== url) {
           state.qr = state.qr || await qrState(settings, plan.tab.rows);
           const qrMade = await saveQr(row, url, state.qr);
           cells.qrUrl = qrMade.qrUrl;
@@ -4629,32 +4808,34 @@ async function bloggerRunLocked(body, user, held) {
         }
         const listed = wb.pages.rows.find(p => String(p.pageId) === String(item.pageId));
         if (listed) {
-          raw.push(...cellsFor(lib.TABS.pages, wb.pages.columns, listed.row, { title, pageStatus: status, url }));
+          if (!item.qrOnly) raw.push(...cellsFor(lib.TABS.pages, wb.pages.columns, listed.row, { title, pageStatus: status, url }));
         } else {
           if (!next.pages) next.pages = await nextRowOf(lib.TABS.pages);
           await growGrid(lib.TABS.pages, next.pages);
           raw.push(...cellsFor(lib.TABS.pages, wb.pages.columns, next.pages, {
             title, fullName: row.displayName, pageStatus: status, pageId: item.pageId, url,
-            email: row.sourceEmail, program: row.program, result: "PASSED"
+            email: row.sourceEmail, program: row.program, result: item.result || ''
           }));
           next.pages++;
         }
-        const known = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(u.program) === lib.normProgram(row.program));
-        const picture = photo.url;
-        const values = { pageId: item.pageId, pageStatus: status, status: result.status, updatedAt: nowText(), finalGrade: lib.formatGrade(row.grade) };
-        if (item.password) values.password = item.password;
-        /* the picture of the list is the picture of the page; a list without a picture leaves the column alone */
-        if (full || picture) values.photo = picture;
-        if (known) raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, known.row, values));
-        else {
-          if (!next.updates) next.updates = await nextRowOf(lib.TABS.updates);
-          await growGrid(lib.TABS.updates, next.updates);
-          raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, next.updates, {
-            email: row.sourceEmail, program: row.program, fullName: row.displayName, lastName: row.lastName,
-            photo: picture || lib.readPageFields(page.content).photo, membershipNo: "", password: "",
-            ...values
-          }));
-          next.updates++;
+        if (!item.qrOnly) {
+          const known = wb.updates.rows.find(u => lib.normEmail(u.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(u.program) === lib.normProgram(row.program));
+          const picture = photo.url;
+          const values = { pageId: item.pageId, pageStatus: status, status: result.status, updatedAt: nowText(), finalGrade: lib.formatGrade(row.grade) };
+          if (item.password) values.password = item.password;
+          /* the picture of the list is the picture of the page; a list without a picture leaves the column alone */
+          if (full || picture) values.photo = picture;
+          if (known) raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, known.row, values));
+          else {
+            if (!next.updates) next.updates = await nextRowOf(lib.TABS.updates);
+            await growGrid(lib.TABS.updates, next.updates);
+            raw.push(...cellsFor(lib.TABS.updates, wb.updates.columns, next.updates, {
+              email: row.sourceEmail, program: row.program, fullName: row.displayName, lastName: row.lastName,
+              photo: picture || lib.readPageFields(page.content).photo, membershipNo: "", password: "",
+              ...values
+            }));
+            next.updates++;
+          }
         }
       } else if (item.action === "delete") {
         throw new Error("Legacy page deletion is disabled; use verified failed-page review.");
@@ -4684,7 +4865,7 @@ async function bloggerRunLocked(body, user, held) {
      poster that was already on the page. */
   // Only a verified Phase 3 update can settle a poster wait. A draft creation,
   // a no-change result or a failed operation is not proof of installation.
-  const reached = body.prepare === true ? [] : results.filter(r => r.action === "update" &&
+  const reached = body.prepare === true ? [] : results.filter(r => r.action === 'update' && !r.qrOnly &&
     (r.status === "UPDATED" || r.status === "PUBLISHED") && r.pictureFrom === "poster" && !r.error);
   const alreadyOnPage = [];
   if (body.prepare !== true) {
@@ -4701,7 +4882,7 @@ async function bloggerRunLocked(body, user, held) {
     }
   }
   const settledByPage = await settleBlanks(reached.concat(alreadyOnPage), user);
-  const notUpdated = results.filter(r => r.action !== "delete" && r.pictureFrom !== "poster");
+  const notUpdated = results.filter(r => r.action !== 'delete' && !r.qrOnly && r.pictureFrom !== 'poster');
   if (body.prepare !== true) {
     for (const i of plan.items.filter(x => x.posterMissing)) notUpdated.push({
       ...studentBase(i.student), result: i.result, grade: i.student.grade, gradeScale: i.student.gradeScale,
@@ -4732,11 +4913,12 @@ async function bloggerRunLocked(body, user, held) {
   if (batch.length) {
     await appendLog(user, "BLOGGER",
       `${summary.created} created, ${summary.updated} updated, ${summary.unchanged} unchanged, ${summary.deleted} deleted, ${summary.errors} error(s)` +
+      (summary.qr ? `, ${summary.qr} QR generated` : '') + (summary.qrErrors ? `, ${summary.qrErrors} QR needs review` : '') +
       (blanks.added ? `; ${blanks.added} passer(s) written on ${intake.BLANK_TAB} without a poster` : ""));
   }
   await finishRunHistory(historyId, { ...summary, processed: batch.length, remaining, skipped: plan.counts.skip,
     results: results.map(r => ({ row: r.row, name: r.fullName, email: r.email, pageId: r.pageId, action: r.action,
-      status: r.status, error: r.error })) });
+      status: r.status, error: r.error, qrOnly:!!r.qrOnly, qrVerified:!!r.qrVerified, qrCreated:!!r.qrCreated, qrError:r.qrError || '' })) });
   return {
     dryRun: false, counts: plan.counts, summary, processed: batch.length, remaining, done: remaining === 0,
     results, skipped: plan.items.filter(i => i.action === "skip").map(bloggerItem),
@@ -5593,7 +5775,7 @@ async function bloggerPreview(body) {
      thumbnail size: nothing new is written, and nothing has to be opened. */
   const pictures = new Map(plan.items.map(item => [item.row, smallPicture(item.picture && item.picture.url)]));
   const items = plan.items.map(item => ({ ...bloggerItem(item), pictureUrl: pictures.get(item.row) || "", pictureKind: item.pictureFrom || "",
-    previewFingerprint: body.prepare !== true && item.action === "update" ? phase3Fingerprint(item) : "" }));
+    previewFingerprint: body.prepare !== true && ['update','create'].includes(item.action) ? phase3Fingerprint(item) : "" }));
   return {
     dryRun: true, scope: { program: lib.text(body.program), batch: lib.text(body.batch) }, counts: plan.counts, items,
     missingPosters: missing, unreadablePosters: unreadable,
@@ -6846,7 +7028,7 @@ async function existingResultsPreview(body) {
   if (plan.students.length > 500) throw lib.fail("batch_too_large", "This preview is limited to 500 students; split the results into smaller batches.", 400);
   const fingerprint = crypto.createHash("sha256").update(JSON.stringify({scope, students:plan.students})).digest("hex");
   return { dryRun:true, scope, detected, source:{ name:source.name, kind:source.kind, sheet:source.linked && source.linked.sheet && (source.linked.sheet.picked || source.linked.sheet.sheetName) || '', link:lib.text(body.link) }, fingerprint,
-    ...plan, note:"Read-only preview. Phase 2 is where a saved result email is corrected; Phase 3 uses the saved email automatically. No email, Blogger page or QR was created." };
+    ...plan, savedBatch:saved || null, note:"Read-only preview. Phase 2 is where a saved result email is corrected; Phase 3 uses the saved email automatically. Saved holds are a snapshot; a fresh preview can show newly ready students without saving them. No email, Blogger page or QR was created." };
 }
 
 const EXISTING_RESULTS = "blogger_existing_results";
@@ -7026,6 +7208,283 @@ function markPageIdDuplicates(rows) {
   }
 }
 
+/* Phase 2 is informational for the shared-link path. The separate official
+   result source can verify held or absent saved students; a page-list RESULT
+   column by itself is never an official result. Nothing is saved here. */
+async function existingPageOfficial(body, batch, scope) {
+  const explicit = lib.text(body.resultsLink), legacy = lib.text(body.link), pageList = lib.text(body.pageListLink);
+  const legacyId = pageListLinkId(legacy), pageListId = pageListLinkId(pageList);
+  const fallback = legacy && legacy !== pageList && !(legacyId && legacyId === pageListId) ? legacy : '';
+  let link = explicit || lib.text(batch && batch.source && batch.source.link);
+  let sourceFrom = explicit ? 'Phase 3 official results link' : link ? 'saved Phase 2 source' : '';
+  if (!link) {
+    try {
+      const matching = (await readResultLinks()).filter(r => lib.normProgram(r.program) === lib.normProgram(scope.program) && lib.sameBatch(r.batch,scope.batch) && lib.text(r.link));
+      const unique = [...new Set(matching.map(r => lib.text(r.link)))];
+      if (unique.length === 1) { link = unique[0]; sourceFrom = 'exact RESULT LINKS record'; }
+      else if (unique.length > 1) return {evidence:[], source:{state:'ambiguous', reason:'Multiple official result links exist for this exact program and batch; choose the official results link.'}};
+    } catch (e) { if (e && e.fatal) throw e; if (!fallback) return {evidence:[], source:{state:'unavailable', reason:'The exact official result link could not be read: ' + shortSaid(e)}}; }
+  }
+  if (!link && fallback) { link = fallback; sourceFrom = 'provided results link'; }
+  if (!link) return {evidence:[], source:{state:'not_found', reason:'No official results link was found for this exact program and batch. Phase 2 is not required for saved ready students; held or absent students need an official results link.'}};
+  try {
+    const linked = await readLinkedSheet(link), parsed = intake.resultsFromRows(linked.rows);
+    const heads = (parsed.headers || []).map(lib.normHeader);
+    if (EXISTING_PAGE_HEADERS.every(h => heads.includes(h)) || parsed.fields.grade === undefined && parsed.fields.certNumber === undefined) throw lib.fail('not_results', 'The official link must contain result rows with GRADE or CERT. NO.; a Page ID list is not an official result source.', 400);
+    if (!parsed.rows.length) throw lib.fail('no_students', 'No result rows were found in the official workbook.', 400);
+    const source = {name:linked.name || 'the link', kind:linked.kind, linked, rows:parsed.rows};
+    const detected = await existingScopeForSource(source,scope);
+    if (!detected.program || !detected.batch || lib.normProgram(detected.program) !== lib.normProgram(scope.program) || !lib.sameBatch(detected.batch,scope.batch)) throw lib.fail('result_scope_mismatch', 'The official results link does not match this exact program and batch.', 400);
+    const selected = parsed.rows.filter(r => (!lib.text(r.program) || lib.normProgram(r.program) === lib.normProgram(scope.program)) && (!lib.text(r.batch) || lib.sameBatch(r.batch,scope.batch)));
+    if (!selected.length) throw lib.fail('no_students', 'No official result rows match this exact program and batch.', 400);
+    let registration = null, registrationError = '';
+    try { registration = await loadRegistration(registrationSheetId(body),{strict:true}); }
+    catch (e) { if (e && e.fatal) throw e; registrationError = shortSaid(e); }
+    const planned = registration ? planExistingResults(selected,registration,scope,intake.PASSING_GRADE,{emailOverrides:batch && batch.emailOverrides || {},identityConfirmations:batch && batch.identityConfirmations || {}}).students : [];
+    const evidence = selected.map(raw => {
+      const p = planned.find(s => s.line === raw.line) || {};
+      const rawResult = lib.text(raw.result), explicit = intake.normalizeResult(rawResult);
+      const gradeResult = intake.resultFromGrade(raw.grade,intake.PASSING_GRADE,raw.gradeScale);
+      const result = explicit || (!rawResult ? gradeResult : '');
+      const conflict = Boolean(explicit && gradeResult && explicit !== gradeResult);
+      const reasons = [...(p.reasons || [])];
+      if (rawResult && !explicit && !reasons.includes('unrecognized result status')) reasons.push('unrecognized result status');
+      if (conflict && !reasons.includes('result conflicts with grade')) reasons.push('result conflicts with grade');
+      if (!result && !rawResult && !reasons.includes('no valid result or grade')) reasons.push('no valid result or grade');
+      const email = lib.normEmail(p.email || raw.sourceEmail);
+      return {...p, line:raw.line, rowKey:p.rowKey || '', email, sourceEmail:lib.normEmail(raw.sourceEmail), fullName:lib.text(p.fullName || resultName(raw)), sourceName:resultName(raw),
+        program:scope.program,batch:scope.batch,result:result || rawResult,resultRaw:rawResult,resultStatus:result,resultConflict:conflict,
+        grade:lib.text(p.grade || raw.grade),gradeScale:raw.gradeScale || 0,certNumber:lib.text(raw.certNumber),examDate:lib.text(raw.examDate),
+        reasons,registrationChecked:Boolean(registration),registrationMatched:Boolean(registration && !reasons.includes('registration match not found')),evidence:'official results'};
+    });
+    return {evidence, source:{state:'verified',link,from:sourceFrom,name:source.name,kind:source.kind,sheet:linked.sheet && (linked.sheet.picked || linked.sheet.sheetName) || '',students:evidence.length,registrationChecked:Boolean(registration),...(registrationError ? {registrationError} : {})}};
+  } catch (e) {
+    if (e && e.fatal) throw e;
+    return {evidence:[], source:{state:'unavailable',link,from:sourceFrom,reason:shortSaid(e)}};
+  }
+}
+
+/* Independent Phase 3 generation is separate from editing the linked list.
+   It only considers verified PASSED results, checks Blogger's complete title
+   listing, and never treats an incomplete Drive listing as an absent QR. */
+function existingGenerationKey(batchId, email) { return 'generation_' + hash([batchId, lib.normEmail(email)]); }
+function existingStudentRow(student, poster) {
+  const parts = pageNameParts(student.fullName);
+  return {sourceEmail:lib.normEmail(student.email), fullName:student.fullName, displayName:student.fullName,
+    firstName:parts.first.join(' '), middleName:parts.middle.join(' '), lastName:parts.last.join(' ') || surnameOf(student),
+    program:student.program, batch:student.batch, grade:student.grade, certNumber:student.certNumber, posterUrl:poster && poster.url || ''};
+}
+function generationPageIssues(page, student, programName, allowPending, allowDraft) {
+  const fields = lib.readPageFields(page && page.content);
+  const issues = [];
+  if (!page || !exactPageId(page.id) || !lib.text(page.url)) issues.push('Blogger page ID or URL could not be verified');
+  if (!page || !(allowDraft ? /^(LIVE|DRAFT)$/i : /^LIVE$/i).test(lib.text(page.status))) issues.push(allowDraft ? 'Blogger page is neither live nor draft' : 'Blogger page is not live');
+  if (!page || !pageTitleMatches(page.title, student, student.program)) issues.push('Blogger page title differs from the saved student and program');
+  if (!fields.name || !pageNameMatches(fields.name, student)) issues.push('Blogger page name differs or is missing');
+  if (!programName || !fields.program || lib.normName(fields.program) !== lib.normName(programName)) issues.push('Blogger page program differs or is missing');
+  const number = lib.text(fields.membershipNo), pending = !number || /^(pending|for update|updating|n\/a|none|—|-)$/i.test(number);
+  if (number !== lib.text(student.certNumber) && !(allowPending && pending)) issues.push('Blogger page certificate number differs or is missing');
+  return issues;
+}
+async function existingQrInventory(settings, scope) {
+  const rootId = qrRootId(settings), folderName = qrFolderName(scope.program, scope.batch);
+  const list = async (query) => {
+    const all = [], seen = new Set(); let token = '';
+    do {
+      if (seen.has(token) || seen.size >= 100) throw new Error('Drive listing could not be fully checked');
+      seen.add(token);
+      const path = '/drive/v3/files?q=' + encodeURIComponent(query) + '&fields=' + encodeURIComponent('nextPageToken,incompleteSearch,files(id,name,description,mimeType,trashed)') +
+        '&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true' + (token ? '&pageToken=' + encodeURIComponent(token) : '');
+      const data = await via('drive', 'get', path);
+      if (!data || !Array.isArray(data.files) || data.incompleteSearch === true) throw new Error('Drive returned an incomplete listing');
+      all.push(...data.files.filter(f => f && f.id && !f.trashed)); token = data.nextPageToken || '';
+    } while (token);
+    return all;
+  };
+  try {
+    const root = await list(`'${rootId.replace(/'/g, "\\'")}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
+    const folders = root.filter(f => lib.text(f.name).toUpperCase() === folderName.toUpperCase());
+    if (folders.length > 1) return {rootId, root, folderName, state:'ambiguous', files:[], error:'multiple QR folders have this program and batch name'};
+    const folder = folders[0] || null;
+    const files = folder ? await list(`'${String(folder.id).replace(/'/g, "\\'")}' in parents and trashed = false`) : [];
+    return {rootId, root, folderName, folder, state:folder ? 'available' : 'missing_folder', files};
+  } catch (e) { if (e && e.fatal) throw e; return {rootId, root:[], folderName, state:'unavailable', files:[], error:shortSaid(e)}; }
+}
+async function existingQrFor(row, url, inventory, saved) {
+  const info = {state:'missing', folder:inventory.folderName, folderId:inventory.folder && inventory.folder.id || '', target:url};
+  if (inventory.state === 'unavailable' || inventory.state === 'ambiguous') return {...info, state:'held', reason:inventory.error || 'QR folder could not be checked completely'};
+  if (!url) return {...info, state:'planned', reason:'QR will be generated after the new live page is verified'};
+  const target = lib.text(url), known = saved && lib.text(saved.qrFileId);
+  const letters = value => lib.text(value).normalize('NFC').toUpperCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const surname = letters(row.lastName), first = letters(row.firstName).charAt(0);
+  const filename = file => {
+    const name = lib.text(file.name).toUpperCase();
+    return surname && (name === `${surname}.PNG` || first && name === `${surname}_${first}.PNG` || new RegExp('^' + surname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '_[0-9]+\\.PNG$').test(name));
+  };
+  const files = inventory.files || [];
+  const targetFiles = files.filter(f => lib.text(f.description) === target);
+  const candidates = files.filter(f => filename(f) || String(f.id) === known || lib.text(f.description) === target);
+  const matched = [], uncertain = [];
+  if (candidates.length > 25) return {...info, state:'held', reason:'more than 25 QR candidates match this name or reference; review the folder before generating'};
+  if (targetFiles.length > 1) return {...info, state:'held', reason:'multiple QR files claim this exact page URL; review before generating'};
+  if (known && !files.some(f => String(f.id) === known)) {
+    try {
+      const file = await via('drive', 'get', `/drive/v3/files/${encodeURIComponent(known)}?fields=id,name,description,trashed,mimeType&supportsAllDrives=true`);
+      if (file && String(file.id) === known && !file.trashed) candidates.push(file);
+    } catch (e) { if (e && e.status !== 404) { if (e.fatal) throw e; return {...info, state:'held', reason:'the previously saved QR could not be checked'}; } }
+  }
+  for (const f of candidates.slice(0, 25)) {
+    if (String(f.id) === known || lib.text(f.description) === target || /^image\/png$/i.test(lib.text(f.mimeType)) || !f.mimeType) {
+      try {
+        const bytes = await google.driveDownload(String(f.id), google.bloggerClient());
+        if (scanPng(bytes) === target) matched.push(f);
+        else if (String(f.id) === known || lib.text(f.description) === target) uncertain.push(f);
+      } catch (_) { if (String(f.id) === known || lib.text(f.description) === target) uncertain.push(f); }
+    }
+  }
+  if (uncertain.length) return {...info, state:'held', reason:'a QR file linked to this page could not be scanned to its exact URL; inspect before generating'};
+  if (matched.length > 1) return {...info, state:'held', reason:'multiple QR images scan to this page; review before generating'};
+  if (matched.length === 1) return {...info, state:'matched', fileId:String(matched[0].id), fileName:lib.text(matched[0].name), url:`https://drive.google.com/file/d/${matched[0].id}/view`, verified:true, reason:'an existing QR scans to this exact page URL; it will not be overwritten'};
+  return {...info, reason:inventory.state === 'missing_folder' ? 'the QR batch folder is absent' : 'no matching QR found in the complete batch folder listing'};
+}
+function existingQrWriteState(settings, inventory) {
+  return {rootId:inventory.rootId, root:inventory.root, folders:new Map(inventory.folder ? [[inventory.folderName, inventory.folder.id]] : []),
+    files:new Map(inventory.folder ? [[inventory.folder.id, inventory.files]] : []), used:new Map(), claimed:new Map(), size:qrSize(settings), replace:false};
+}
+async function existingGenerationPlan(batch, rows, savedPages, wb, programs, posterByEmail, options) {
+  const target = options && options.generationTarget ? lib.normEmail(options.generationTarget) : '';
+  const cohort = options && options.cohort || pageListCohort(batch,options);
+  const passers = cohort.students.filter(s => s.phase3Eligible && s.result === 'PASSED' && lib.normProgram(s.program) === lib.normProgram(batch.scope.program) && (!target || lib.normEmail(s.email) === target));
+  const generation = [], program = programs.find(p => lib.normProgram(p.program) === lib.normProgram(batch.scope.program));
+  const programName = program && program.programName || '';
+  let titles = null, titlesError = '', inventory = null;
+  const getTitles = async () => {
+    if (!titles && !titlesError) try { titles = await livePageTitles(); }
+    catch (e) { if (e && e.fatal) throw e; titlesError = shortSaid(e); }
+    return titles;
+  };
+  const getInventory = async () => { if (!inventory) inventory = await existingQrInventory(wb.settings, batch.scope); return inventory; };
+  const titleOf = student => intake.titleNameOf(existingStudentRow(student));
+  const pageKey = page => JSON.stringify([String(page && page.id || ''), lib.text(page && page.url)]);
+  for (const student of passers) {
+    const email = lib.normEmail(student.email), key = existingGenerationKey(batch.id, email), prior = savedPages.find(p => p.id === existingPageRecordId(batch.id, email));
+    const linked = rows.filter(r => lib.normProgram(r.program) === lib.normProgram(student.program) && (lib.normEmail(r.email) === email || !r.student && pageNameMatches(r.fullName, student)));
+    const verifiedLinked = linked.filter(r => r.page && ['ready','already_current','page_verified_poster_not_checked'].includes(r.state));
+    const reference = linked.find(r => r.generationCandidate && r.student && r.state === 'needs_generation');
+    const explicit = linked.filter(r => !r.generationCandidate && (r.exactId || r.url || r.suppliedId));
+    const poster = posterByEmail.get(email) || null;
+    const base = {rowKey:key, email, sourceEmail:reference && reference.sourceEmail || '', fullName:student.fullName, program:student.program, batch:student.batch, result:student.result,
+      title:titleOf(student), student, generation:true, poster, state:'held', reasons:[]};
+    const sameNames = cohort.byName(student.fullName,student.program);
+    if (sameNames.length > 1) { generation.push({...base, action:'page', reasons:['multiple saved students share this name and program; resolve the identities before generating']}); continue; }
+    const qrItem = (page, linkedRow) => ({...base, rowKey:key + '_qr', action:'qr', pageId:String(page.id), url:page.url, title:page.title,
+      linkedRowKey:linkedRow && linkedRow.rowKey || '', page, state:'held', reasons:[]});
+    if (verifiedLinked.length) {
+      if (verifiedLinked.length !== 1) { generation.push({...base, action:'page', reasons:['multiple linked rows are verified for this saved student; review duplicates']}); continue; }
+      const row = verifiedLinked[0], page = row.page;
+      if (prior && prior.status === 'REVIEW') { generation.push({...base, action:'page', pageId:prior.pageId || '', url:prior.url || '', state:'interrupted', reasons:['previous independent page operation is uncertain; inspect and reconcile before retrying']}); continue; }
+      const qr = await existingQrFor(existingStudentRow(student), page.url, await getInventory(), prior);
+      if (qr.state === 'matched') continue;
+      const item = qrItem(page, row); item.qr = qr;
+      if (prior && prior.qrStatus === 'REVIEW') { item.state = 'interrupted'; item.reasons.push('previous QR operation is uncertain; inspect and reconcile before retrying'); }
+      else if (qr.state === 'held') item.reasons.push(qr.reason);
+      else { item.state = 'ready'; item.reasons = []; }
+      if (item.state === 'ready') item.fingerprint = hash({kind:'independent_qr', scope:batch.scope, batchFingerprint:batch.fingerprint, email, page:pageKey(page), title:page.title, status:page.status, qr, saved:prior && prior.qrStatus || ''});
+      generation.push(item);
+      continue;
+    }
+    if (explicit.length) {
+      // An existing linked reference with conflicting or unreadable evidence
+      // must never be bypassed by making another page or QR.
+      generation.push({...base, action:'page', linkedRowKey:explicit[0].rowKey, reasons:['linked page row is held; resolve its Page ID, URL or identity conflict before generating']});
+      continue;
+    }
+    if (linked.length && !reference) { generation.push({...base, action:'page', linkedRowKey:linked[0].rowKey, reasons:['linked row is held; resolve its page reference or linked identity before generating']}); continue; }
+    if (prior && prior.status === 'REVIEW') { generation.push({...base, action:'page', pageId:prior.pageId || '', url:prior.url || '', state:'interrupted', reasons:['previous independent page operation is uncertain; inspect and reconcile before retrying']}); continue; }
+    const item = {...base, action:'page', linkedRowKey:reference && reference.rowKey || '', pageExists:false};
+    const known = new Map();
+    const add = (id, source) => { const exact = exactPageId(id); if (exact && !known.has(exact)) known.set(exact, source); };
+    if (prior && prior.pageId) add(prior.pageId, 'independent page history');
+    for (const p of wb.pages.rows) if (lib.normEmail(p.email) === email && lib.normProgram(p.program) === lib.normProgram(student.program)) add(p.pageId, 'FOR BLOGGER exact email/program');
+    for (const u of wb.updates.rows) if (lib.normEmail(u.email) === email && lib.normProgram(u.program) === lib.normProgram(student.program)) add(u.pageId, 'BLOG UPDATES exact email/program');
+    const found = await getTitles();
+    if (!found) { item.reasons.push('Blogger title listing could not be fully checked; no page will be created: ' + titlesError); generation.push(item); continue; }
+    const actual = Array.from(found.values()).flat().filter(p => p && pageTitleMatches(p.title, student, student.program));
+    const uniqueActual = [...new Map(actual.map(p => [String(p.id), p])).values()];
+    if (uniqueActual.length > 1) { item.reasons.push('multiple Blogger pages match this saved student and program; review duplicates before generating'); generation.push(item); continue; }
+    if (uniqueActual.length === 1) add(uniqueActual[0].id, 'authenticated Blogger title');
+    if (known.size > 1) { item.reasons.push('multiple exact page references match this student and program; no page was guessed'); generation.push(item); continue; }
+    const id = known.size === 1 ? [...known.keys()][0] : '';
+    let page = null;
+    if (id) {
+      try { page = await getPage(id); }
+      catch (e) { if (e && e.fatal) throw e; item.reasons.push('a known Blogger page reference could not be read; inspect before generating another page'); generation.push(item); continue; }
+      const issues = generationPageIssues(page, student, programName, true);
+      if (issues.length) { item.reasons.push(...issues); item.pageId = id; item.url = lib.text(page.url); generation.push(item); continue; }
+      const other = savedPages.find(p => p.id !== (prior && prior.id) && (p.pageId === id || p.url === page.url));
+      if (other) { item.reasons.push('this exact page is already linked to another independent student or batch'); generation.push(item); continue; }
+      item.pageExists = true; item.page = page; item.pageId = id; item.url = page.url; item.title = page.title; item.idSource = [...known.values()][0];
+      const qr = await existingQrFor(existingStudentRow(student), page.url, await getInventory(), prior);
+      if (qr.state !== 'matched') {
+        const qrRow = qrItem(page, reference); qrRow.qr = qr;
+        if (prior && prior.qrStatus === 'REVIEW') { qrRow.state = 'interrupted'; qrRow.reasons.push('previous QR operation is uncertain; inspect and reconcile before retrying'); }
+        else if (qr.state === 'held') qrRow.reasons.push(qr.reason);
+        else qrRow.state = 'ready';
+        if (qrRow.state === 'ready') qrRow.fingerprint = hash({kind:'independent_qr', scope:batch.scope, batchFingerprint:batch.fingerprint, email, page:pageKey(page), title:page.title, status:page.status, qr, saved:prior && prior.qrStatus || ''});
+        generation.push(qrRow);
+      }
+    } else {
+      if (prior && prior.pageId) { item.reasons.push('the saved page reference is not an exact Page ID'); generation.push(item); continue; }
+      const inventory = await getInventory();
+      item.qr = {state:'planned', folder:qrFolderName(student.program, student.batch), reason:'QR will be generated for the new live page after Blogger verifies it'};
+      if (inventory.state === 'ambiguous' || inventory.state === 'unavailable') item.reasons.push('QR folder could not be verified before page creation: ' + (inventory.error || 'incomplete Drive listing'));
+    }
+    if (!lib.formatGrade(student.grade) || !lib.text(student.certNumber) || /^FOR UPDATE$/i.test(lib.text(student.certNumber))) item.reasons.push('saved grade or certificate number missing');
+    if (!programName) item.reasons.push('program name is not configured; no page will be created');
+    const updates = wb.updates.rows.filter(u => lib.normEmail(u.email) === email && lib.normProgram(u.program) === lib.normProgram(student.program));
+    if (updates.length > 1) item.reasons.push('multiple BLOG UPDATES password records match; review before generating');
+    const dates = datesFor(lib.dateRowFor(student.program, student.batch, wb.dates.rows), wb.settings);
+    if (!dates.since || !dates.until) item.reasons.push('membership dates are missing');
+    const synthetic = existingStudentRow(student, poster);
+    const update = updates[0] || null, password = pagePassword(synthetic, update, wb.settings);
+    if (!password) item.reasons.push('page password could not be determined');
+    if (!poster) item.reasons.push('poster Drive folder not supplied; no page will be created or updated');
+    else if (poster.state !== 'matched') item.reasons.push(poster.state === 'ambiguous' ? 'more than one poster matches; review before creating or updating a page' : poster.state === 'scan_incomplete' ? 'poster listing is incomplete; absence or uniqueness cannot be verified' : 'no matching poster found; no page will be created or updated');
+    else {
+      const facts = await posterFacts(poster.url);
+      if (facts.posterStatus !== 'READY' || facts.posterFileId !== poster.fileId) item.reasons.push('matched poster could not be read from Drive');
+      else {
+        poster.accessible = true;
+        const picture = await pagePicture(synthetic, null);
+        if (!picture.url || picture.from !== 'poster' || picture.note) item.reasons.push('poster could not be verified for the public page');
+        else {
+          const width = page && intake.driveFileId(lib.readPageFields(page.content).photo) === poster.fileId ? Math.max(photoWidth(), lib.photoWidthOf(lib.readPageFields(page.content).photo)) : photoWidth();
+          picture.url = lib.normalizePhoto(poster.url, width).url; poster.width = width;
+          const data = {photo:picture.url, name:student.fullName, programName, membershipNo:student.certNumber, finalGrade:lib.formatGrade(student.grade), password, since:dates.since, until:dates.until};
+          const expected = {name:student.fullName, program:programName, grade:lib.formatGrade(student.grade), certificateNumber:student.certNumber, since:dates.since, validUntil:dates.until, posterFileId:poster.fileId, photoWidth:width};
+          item.expected = expected; item.password = password;
+          if (page) {
+            const next = updateContent(page.content, synthetic, {programName, since:dates.since, until:dates.until, password, update}, picture, {settings:wb.settings});
+            item.nextContent = next.content; item.changes = next.fields; item.needsUpdate = next.changed || lib.normName(page.title) !== lib.normName(item.title);
+          } else {
+            const template = await templateContent();
+            const made = lib.newPageContent(data, {logoUrl:logoUrl(), template:template.content});
+            item.nextContent = made.content; item.changes = ['new page', 'QR']; item.needsUpdate = true;
+            const fields = lib.readPageFields(made.content);
+            if (fields.name !== expected.name || fields.program !== expected.program || fields.membershipNo !== expected.certificateNumber || fields.finalGrade !== expected.grade || fields.password !== password || fields.since !== expected.since || fields.validUntil !== expected.validUntil || fields.dateOfMembership !== expected.since || intake.driveFileId(fields.photo) !== poster.fileId) item.reasons.push('the page template could not supply all required fields; no page will be created');
+          }
+        }
+      }
+    }
+    if (item.reasons.length) { generation.push(item); continue; }
+    if (page && !item.needsUpdate && prior && prior.status === 'VERIFIED' && prior.pageId === id && prior.url === page.url) item.state = 'already_current';
+    else item.state = 'ready';
+    item.fingerprint = hash({kind:'independent_page', scope:batch.scope, batchFingerprint:batch.fingerprint, email, linkedRowKey:item.linkedRowKey, title:item.title, id:id, page:pageKey(page), content:page && page.content || '', next:item.nextContent, poster:poster.fileId, dates, saved:prior && prior.status || ''});
+    generation.push(item);
+  }
+  return generation;
+}
+
 /* Check the shared FOR BLOGGER list against an independently saved cohort.
    This is read-only; URL identity is confirmed through the authenticated
    Blogger API rather than requesting arbitrary URLs from the linked file. */
@@ -7035,8 +7494,14 @@ async function existingPageListPreview(body, options) {
   if (!sourceLink) throw lib.fail('page_link_required', 'Paste the shared Google Sheets or Drive workbook link of the existing Blogger page list.', 400);
   const id = pageListLinkId(sourceLink);
   if (!id) throw lib.fail('bad_link', 'Enter a shared Google Sheets or Drive workbook link, not an individual Blogger page URL.', 400);
-  const batch = (await existingResultsView(body)).batch;
-  if (!batch) throw lib.fail("batch_not_found", "Choose a saved independent program and batch first.", 404);
+  let scope = {program:lib.text(body.program),batch:lib.text(body.batch)};
+  if (!scope.program || !scope.batch) {
+    const officialLink = lib.text(body.resultsLink || body.link);
+    if (officialLink) scope = (await existingResultsScope({...body,link:officialLink})).scope;
+    if (!scope.program || !scope.batch) throw lib.fail('scope_required','Choose the exact program and batch for the shared page list.',400);
+  }
+  const saved = (await existingResultsView({...body,...scope})).batch;
+  let batch = saved ? {...saved,id:saved.id || existingBatchId(scope.program,scope.batch),scope:scope} : {id:existingBatchId(scope.program,scope.batch),scope,students:[],held:[],fingerprint:''};
   let file;
   let tabs;
   try { tabs = await via('sheets', 'metaIn', id); }
@@ -7080,13 +7545,19 @@ async function existingPageListPreview(body, options) {
       file.rows = intake.parseCsv(file.bytes.toString('utf8'));
     }
   }
+  const official = await existingPageOfficial(body,batch,scope);
+  const evidenceFingerprint = hash({scope,source:official.source && {state:official.source.state,link:official.source.link || '',registrationChecked:official.source.registrationChecked},evidence:official.evidence});
+  batch = {...batch,fingerprint:hash([batch.fingerprint || '',evidenceFingerprint])};
+  const cohort = pageListCohort(batch,{program:scope.program,batch:scope.batch,evidence:official.evidence});
   const savedPages = await store.list(EXISTING_PAGES);
-  const rows = pageListPlan(file.rows, batch, {types:file.types, overrides:body.pageIdOverrides,
+  const rows = pageListPlan(file.rows, batch, {program:scope.program,batch:scope.batch,evidence:official.evidence,types:file.types, overrides:body.pageIdOverrides,
     savedCorrections:savedPages.filter(r => r.batchId === batch.id)});
-  if (!rows.length) throw lib.fail("empty_page_list", "No page entries were found in the list.", 400);
+  if (!rows.length && !cohort.students.some(s => s.phase3Eligible && s.result === 'PASSED')) throw lib.fail("empty_page_list", "No page entries were found in the list.", 400);
   const [view, wb] = await Promise.all([emailView(), loadWorkbook()]);
   const programs = view.programs;
-  const targets = options && options.targetKeys instanceof Set ? options.targetKeys : null;
+  const targets = options && options.targetKeys instanceof Set ? new Set(options.targetKeys) : null;
+  const generationTarget = options && options.generationTarget ? lib.normEmail(options.generationTarget) : '';
+  if (targets && generationTarget) for (const row of rows) if (lib.normEmail(row.email) === generationTarget && lib.normProgram(row.program) === lib.normProgram(batch.scope.program)) targets.add(row.rowKey);
   for (const row of rows) {
     if ((targets && !targets.has(row.rowKey)) || row.exactId || row.invalidOverride || !row.student || !row.title || !row.url) continue;
     const candidates = await exactPageCandidates(row, batch.scope);
@@ -7154,7 +7625,7 @@ async function existingPageListPreview(body, options) {
     const folder = intake.driveFolderId(folderInput) || (/^[A-Za-z0-9_-]{10,}$/.test(folderInput) ? folderInput : "");
     if (!folder) throw lib.fail("bad_folder", "Enter a Google Drive poster folder link or folder ID.", 400);
     const listing = await listImages(folder);
-    const passers = batch.students.filter(s => s.result === "PASSED");
+    const passers = cohort.students.filter(s => s.phase3Eligible && s.result === 'PASSED');
     const candidates = passers.map((s, i) => ({row:i + 1, fullName:s.fullName, lastName:surnameOf(s), program:s.program, batch:s.batch}));
     const matched = lib.matchPhotos(candidates, listing.files);
     for (const match of matched.matches) {
@@ -7208,10 +7679,21 @@ async function existingPageListPreview(body, options) {
     row.fingerprint = hash({scope:batch.scope, batchFingerprint:batch.fingerprint, rowKey:row.rowKey, sourceEmail:row.sourceEmail, email:row.email, emailCorrected:!!row.emailCorrected, emailCorrectionSource:row.emailCorrectionSource || '', pageId:row.pageId, title:row.page.title, url:row.url, status:row.page.status, content:row.page.content, next:next.content, poster:row.poster.fileId, idSource:row.idSource, saved:row.savedLink && row.savedLink.status || ''});
   }
   const inFile = new Set(rows.map(row => JSON.stringify([lib.normEmail(row.email), lib.normProgram(row.program)])));
-  const missing = batch.students.filter(s => !inFile.has(JSON.stringify([lib.normEmail(s.email), lib.normProgram(s.program)]))).map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:'student and program not in linked page list', poster:posterByEmail.get(lib.normEmail(s.email)) || null}));
+  const missingCandidates = [...(batch.students || []).filter(s => s && s.status !== 'held'), ...cohort.official];
+  const missing = [...new Map(missingCandidates.filter(s => s && intake.isEmail(s.email) && lib.normProgram(s.program) === lib.normProgram(scope.program) && !inFile.has(JSON.stringify([lib.normEmail(s.email),lib.normProgram(s.program)]))).map(s => [lib.normEmail(s.email),s])).values()]
+    .map(s => ({email:s.email, fullName:s.fullName, result:s.result, reason:'student and program not in linked page list', poster:posterByEmail.get(lib.normEmail(s.email)) || null}));
+  const generation = options && options.internal === true && !generationTarget ? [] : await existingGenerationPlan(batch, rows, savedPages, wb, programs, posterByEmail, {...options,cohort});
+  const heldPassers = cohort.held.filter(s => s && s.result === 'PASSED' && lib.normProgram(s.program) === lib.normProgram(scope.program))
+    .map(s => {
+      const linked = rows.find(r => lib.normEmail(r.email) === lib.normEmail(s.email) && lib.normProgram(r.program) === lib.normProgram(s.program));
+      const generated = generation.find(r => lib.normEmail(r.email) === lib.normEmail(s.email));
+      const resolved = cohort.resolve(s.email,s.program,s.fullName);
+      return {email:s.email,fullName:s.fullName,result:resolved.student && resolved.student.result || s.result,reasons:s.reasons || [],phase3State:linked && linked.state || generated && generated.state || (resolved.eligible ? 'not_in_page_list' : 'held'),phase3Reasons:resolved.reasons,reason:'Phase 2 held status is informational; only verified PASSED identities can proceed'};
+    });
   const publicRows = options && options.internal === true ? rows : rows.map(({page, nextContent, password, ...row}) => row);
-  return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ''}, rows:publicRows, missing, posterScan,
-    note:'Read-only check. Phase 2 supplies the saved email automatically when the name and program uniquely match; Phase 3 does not accept email corrections. A matched poster and complete, verified fields are required before an individual confirmed update. No page, QR, email or roster was created or changed.'};
+  const publicGeneration = options && options.internal === true ? generation : generation.map(({page, nextContent, password, ...row}) => row);
+  return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ''}, rows:publicRows, generation:publicGeneration, missing, heldPassers, posterScan, officialResults:official.source, savedBatch:Boolean(saved),
+    note:'Read-only check. Phase 2 is a gate, not a blocker: verified PASSED students can proceed even when held or absent from the saved batch. The official results source verifies held or absent students; a Page ID list RESULT label alone does not prove a pass. Phase 3 does not accept email corrections or send email. A matched poster and complete fields are required for page creation or updates. Missing pages and QR codes are generated only after explicit confirmation; no page, QR, email or roster was changed by this check.'};
 }
 
 function existingPageRecordId(batchId, email) { return 'page_' + hash([batchId, lib.normEmail(email)]); }
@@ -7253,7 +7735,7 @@ async function existingPageListUpdate(body, user) {
     const matches = preview.rows.filter(r => lib.normEmail(r.email) === lib.normEmail(body.email) && (!target || r.rowKey === target));
     const row = matches.length === 1 ? matches[0] : null;
     if (!row || !['ready','already_current'].includes(row.state) || row.fingerprint !== body.fingerprint || (body.pageId && (!exactPageId(body.pageId) || body.pageId !== row.pageId))) throw lib.fail('preview_changed', 'The exact page, poster, student or preview changed; refresh and confirm again.', 409);
-    const batchId = existingBatchId(body.program, body.batch), id = existingPageRecordId(batchId, row.email);
+    const batchId = existingBatchId(preview.scope.program, preview.scope.batch), id = existingPageRecordId(batchId, row.email);
     const prior = await store.get(EXISTING_PAGES, id);
     if (prior && prior.status === 'REVIEW') throw lib.fail('page_review_required', 'A previous attempt is uncertain; inspect and reconcile it before retrying.', 409);
     if (prior && (prior.pageId !== row.pageId || prior.url !== row.url)) throw lib.fail('page_identity', 'A different page is already linked; no update was attempted.', 409);
@@ -7299,6 +7781,113 @@ async function existingPageListUpdate(body, user) {
     }
   } finally { try { await held.release(); } catch (_) {} }
 }
+async function existingPageListGenerate(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint) || !intake.isEmail(body.email) || !lib.text(body.rowKey)) throw lib.fail('confirm_required', 'Preview and explicitly confirm this exact saved passer and missing item.', 400);
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail('storage_unavailable', 'Durable shared page history is unavailable; nothing changed.', 503);
+  let held;
+  try { held = await lease.acquire('blogger_page_writes', 600000); }
+  catch (_) { throw lib.fail('blogger_lock_unavailable', 'The Blogger write lock is unavailable; nothing changed.', 503); }
+  if (!held.ok) throw lib.fail('blogger_write_in_progress', 'Another Blogger operation is running; preview again later.', 409);
+  try {
+    const email = lib.normEmail(body.email), target = lib.text(body.rowKey);
+    const preview = await existingPageListPreview(body, {internal:true, generationTarget:email, targetKeys:new Set([target])});
+    const row = preview.generation.find(r => r.rowKey === target && lib.normEmail(r.email) === email);
+    if (!row || row.state !== 'ready' || row.fingerprint !== body.fingerprint || (body.pageId && (!exactPageId(body.pageId) || body.pageId !== row.pageId))) throw lib.fail('preview_changed', 'The exact student, page, poster or QR preview changed; refresh and confirm again.', 409);
+    const batchId = existingBatchId(preview.scope.program, preview.scope.batch), id = existingPageRecordId(batchId, email);
+    const prior = await store.get(EXISTING_PAGES, id);
+    if (prior && (prior.status === 'REVIEW' || row.action === 'qr' && prior.qrStatus === 'REVIEW')) throw lib.fail('page_review_required', 'A previous independent page or QR operation is uncertain; inspect and reconcile it before retrying.', 409);
+    const other = (await store.list(EXISTING_PAGES)).find(r => r.id !== id && row.pageId && (r.pageId === row.pageId || row.url && r.url === row.url));
+    if (other) throw lib.fail('page_identity', 'This exact page is already linked to a different independent student or batch; nothing changed.', 409);
+    const wb = await loadWorkbook(), synthetic = existingStudentRow(row.student, row.poster), at = new Date().toISOString();
+    let latest = null, backup = null, photo = null;
+    if (row.pageId) {
+      latest = await getPage(row.pageId);
+      if (String(latest.id || '') !== row.pageId || latest.title !== row.title || latest.url !== row.url || latest.status !== row.page.status || (row.action === 'page' && latest.content !== row.page.content)) throw lib.fail('page_changed', 'The Blogger page changed after preview; nothing was changed.', 409);
+      const program = (await emailView()).programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program));
+      const issues = generationPageIssues(latest, row.student, program && program.programName, row.action === 'page' || !row.linkedRowKey);
+      if (issues.length) throw lib.fail('page_identity', issues.join('; '), 409);
+    } else {
+      const titles = await livePageTitles();
+      if (Array.from(titles.values()).flat().some(p => p && pageTitleMatches(p.title, row.student, row.program))) throw lib.fail('preview_changed', 'A matching Blogger page now exists; check again before creating anything.', 409);
+      const inventory = await existingQrInventory(wb.settings, preview.scope);
+      if (inventory.state === 'ambiguous' || inventory.state === 'unavailable') throw lib.fail('qr_unavailable', 'The QR folder could not be verified before page creation; nothing changed.', 409);
+    }
+    if (row.action === 'page') {
+      if (!row.poster || row.poster.state !== 'matched') throw lib.fail('poster_unavailable', 'A unique poster is required to create or update this page.', 409);
+      const shared = new Set();
+      try { const permissions = await via('drive','permissions',row.poster.fileId); if ((permissions.permissions || []).some(p => p.type === 'anyone' && /reader|writer|commenter/.test(String(p.role || '')))) shared.add(row.poster.fileId); } catch (_) {}
+      photo = await pagePicture(synthetic, {posters:new Map(), shared});
+      if (!photo.url || photo.from !== 'poster' || photo.note) throw lib.fail('poster_unavailable', 'The poster could not be opened to everyone with the link; no page was changed.', 409);
+      if (latest && row.needsUpdate) {
+        backup = await savePageBackup(latest, user && user.email, 'independent missing-page link update');
+        const meta = backup && await store.get(BACKUPS, backup.id), content = backup && await store.get(BACKUP_BODIES, backup.id);
+        if (!backup || !meta || !content || meta.pageId !== row.pageId || content.pageId !== row.pageId || content.content !== latest.content) throw lib.fail('backup_unverified', 'A verified page backup could not be saved; no Blogger update was attempted.', 503);
+      }
+    }
+    const history = await beginRunHistory('independent Blogger update', preview.scope, {student:email, pageId:row.pageId || '', title:row.title, operation:row.action === 'qr' ? 'QR generation' : row.pageExists ? 'page update/link' : 'page and QR creation', backupId:backup && backup.id || '', qr:row.qr && row.qr.state || ''}, user);
+    const attempts = prior ? [...(prior.attempts || []), Object.fromEntries(Object.entries(prior).filter(([k]) => k !== 'attempts'))].slice(-20) : [];
+    let record = {...(prior || {}), id, batchId, scope:preview.scope, program:preview.scope.program, batch:preview.scope.batch, email, sourceEmail:row.sourceEmail || prior && prior.sourceEmail || '', rowKey:row.rowKey, linkedRowKey:row.linkedRowKey || '', fullName:row.student.fullName, result:row.student.result, grade:row.student.grade, certNumber:row.student.certNumber,
+      pageId:row.pageId || '', url:row.url || '', title:row.title, status:row.action === 'qr' ? 'VERIFIED' : 'REVIEW', operation:row.action === 'qr' ? 'qr' : row.pageExists ? 'page_update' : 'page_create', startedAt:at, finishedAt:'', actor:lib.text(user && user.email), fingerprint:row.fingerprint,
+      ...(row.action === 'qr' && (row.linkedRowKey || prior && prior.rowKey) ? {rowKey:row.linkedRowKey || prior.rowKey} : {}),
+      backupId:backup && backup.id || prior && prior.backupId || '', expected:row.expected || prior && prior.expected || {}, passwordHash:row.password ? hash(row.password) : prior && prior.passwordHash || '', posterFileId:row.poster && row.poster.fileId || prior && prior.posterFileId || '', attempts, error:'',
+      ...(row.action === 'qr' ? {qrStatus:'REVIEW', qrPageUrl:row.url} : {})};
+    await existingPageSaveRecord(record, prior);
+    let pageCreated = false, changed = false, qrCreated = false, qrError = '', qrFile = null;
+    try {
+      if (row.action === 'page') {
+        await requireActiveLease(held, 'blogger_lease_lost', 'The Blogger write lock was lost. The independent page record remains REVIEW; inspect before retrying.');
+        if (!latest) {
+          if (PAGE_DELAY_MS > 0) await pause(PAGE_DELAY_MS);
+          const made = await createPage({title:row.title, content:row.nextContent, status:'LIVE'});
+          if (made && exactPageId(made.id)) {
+            record = {...record, pageId:String(made.id), url:lib.text(made.url), title:lib.text(made.title) || row.title};
+            await existingPageSaveRecord(record, record);
+          }
+          if (!made || !exactPageId(made.id) || !lib.text(made.url)) throw lib.fail('page_readback', 'Blogger did not return a complete page ID and URL; inspect before retrying.', 503);
+          latest = await getPage(record.pageId); pageCreated = true; changed = true;
+          if (String(latest.id || '') !== record.pageId || latest.url !== record.url || latest.title !== record.title || !/^LIVE$/i.test(lib.text(latest.status))) throw lib.fail('page_readback', 'Blogger page creation could not be verified by read-back; inspect before retrying.', 503);
+        } else if (row.needsUpdate) {
+          await putPage(latest.id, lib.pagePayload(latest, row.nextContent)); changed = true;
+          latest = await getPage(row.pageId);
+        }
+        const checks = existingPageChecks(latest, record);
+        if (Object.values(checks).some(v => v !== 'match')) throw lib.fail('page_readback', 'Blogger read-back did not match the preview; inspect before retrying.', 503);
+        record = {...record, status:'VERIFIED', verified:true, checks, pageId:String(latest.id), url:latest.url, title:latest.title, finishedAt:new Date().toISOString(), pageCreated:pageCreated || Boolean(prior && prior.pageCreated), error:''};
+        await existingPageSaveRecord(record, record);
+      }
+      const shouldQr = row.action === 'qr' || pageCreated;
+      if (shouldQr) {
+        const inventory = await existingQrInventory(wb.settings, preview.scope);
+        const qr = await existingQrFor(synthetic, record.url, inventory, prior);
+        if (qr.state === 'held') { qrError = qr.reason; record = {...record, qrStatus:'ERROR', qrError}; }
+        else if (qr.state === 'matched') {
+          qrFile = qr; record = {...record, qrStatus:'SAVED', qrFileId:qr.fileId, qrUrl:qr.url, qrPageUrl:record.url, qrVerified:true, qrError:''};
+        } else {
+          await requireActiveLease(held, 'blogger_lease_lost', 'The Blogger/QR write lock was lost. The QR operation remains REVIEW; inspect before retrying.');
+          try {
+            const made = await saveQr(synthetic, record.url, existingQrWriteState(wb.settings, inventory));
+            const file = await via('drive', 'get', `/drive/v3/files/${encodeURIComponent(made.qrFileId)}?fields=id,name,description,trashed,mimeType&supportsAllDrives=true`);
+            const bytes = await google.driveDownload(made.qrFileId, google.bloggerClient());
+            if (!file || String(file.id) !== made.qrFileId || file.trashed || lib.text(file.description) !== record.url || scanPng(bytes) !== record.url) throw new Error('Drive read-back did not verify the QR file and exact target');
+            qrCreated = true; qrFile = {...made, fileId:made.qrFileId, url:made.qrUrl};
+            record = {...record, qrStatus:'SAVED', qrFileId:made.qrFileId, qrUrl:made.qrUrl, qrPageUrl:record.url, qrVerified:true, qrError:''};
+          } catch (e) { qrError = shortSaid(e); record = {...record, qrStatus:'REVIEW', qrError, ...(qrFile && qrFile.fileId ? {qrFileId:qrFile.fileId} : {})}; }
+        }
+        if (row.action === 'qr') changed = qrCreated;
+        record = {...record, status:'VERIFIED', verified:true, finishedAt:new Date().toISOString(), ...(row.action === 'qr' && latest ? {pageId:String(latest.id), url:latest.url, title:latest.title} : {})};
+        await existingPageSaveRecord(record, record);
+      }
+      await finishRunHistory(history, {status:qrError ? 'partial' : 'verified', operation:record.operation, pageId:record.pageId, changed, pageCreated, qrCreated, qrFileId:record.qrFileId || '', qrError, backupId:record.backupId || ''});
+      return {status:'VERIFIED', changed, pageCreated, qrCreated, qrError, partial:Boolean(qrError), page:existingPageViewRecord(record), note:qrError ? 'The page is verified, but the QR could not be verified: ' + qrError : pageCreated ? 'Live Blogger page and QR verified; no email or roster was changed.' : row.action === 'qr' ? (qrCreated ? 'QR generated and verified for the exact live page URL.' : 'An existing QR was verified; no Drive write was needed.') : changed ? 'Blogger page update verified; existing URL preserved.' : 'The existing page link was verified and recorded; no Blogger PUT was needed.'};
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      const uncertain = {...record, status:row.action === 'qr' && latest ? 'VERIFIED' : 'REVIEW', error:shortSaid(e), finishedAt:new Date().toISOString(), ...(row.action === 'qr' ? {qrStatus:'REVIEW', qrError:shortSaid(e)} : {})};
+      try { await existingPageSaveRecord(uncertain, record); } catch (_) {}
+      try { await finishRunHistory(history, {status:'uncertain', operation:record.operation, pageId:record.pageId, reason:shortSaid(e), pageCreated, qrCreated}); } catch (_) {}
+      throw e;
+    }
+  } finally { try { await held.release(); } catch (_) {} }
+}
 async function existingPageListView(body) {
   const scope = resetScope(body), batchId = existingBatchId(scope.program, scope.batch);
   const [records, history] = await Promise.all([store.list(EXISTING_PAGES), store.list(RUN_HISTORY)]);
@@ -7309,10 +7898,32 @@ async function existingPageInspect(body) {
   if (!intake.isEmail(body.email)) throw lib.fail('page_identity', 'Choose the exact independent student email.', 400);
   const id = existingPageRecordId(existingBatchId(scope.program, scope.batch), body.email), record = await store.get(EXISTING_PAGES, id);
   if (!record) throw lib.fail('page_record_missing', 'No independent page link is recorded for this student.', 404);
-  const page = await getPage(record.pageId), checks = existingPageChecks(page, record);
-  const eligible = record.status === 'REVIEW' && Object.values(checks).every(v => v === 'match');
-  return {scope, record:existingPageViewRecord(record), page:{id:page.id, title:page.title, url:page.url, status:page.status}, checks, eligibleForResolution:eligible,
-    fingerprint:hash({record, checks, page:{id:page.id,title:page.title,url:page.url,status:page.status}}), note:'Authenticated read-back only. A match does not prove which earlier request changed the page; REVIEW stays set until explicitly reconciled.'};
+  let page = null, discovered = false, checks = {}, qr = null;
+  if (record.pageId) {
+    try { page = await getPage(record.pageId); } catch (e) { if (e && e.fatal) throw e; if (!e || e.status !== 404) throw e; }
+  } else if (record.operation === 'page_create' && record.status === 'REVIEW') {
+    const titles = await livePageTitles(), student = {fullName:record.fullName, program:record.program};
+    const matches = Array.from(titles.values()).flat().filter(p => p && pageTitleMatches(p.title, student, record.program));
+    if (matches.length === 1 && exactPageId(matches[0].id)) { page = await getPage(matches[0].id); discovered = true; }
+  }
+  if (page && record.operation === 'page_create' && discovered) {
+    const expectedRecord = {...record, pageId:String(page.id), url:page.url, title:page.title};
+    checks = existingPageChecks(page, expectedRecord);
+  } else if (page && record.operation === 'qr') {
+    const fields = lib.readPageFields(page.content), program = (await emailView()).programs.find(p => lib.normProgram(p.program) === lib.normProgram(record.program));
+    checks = {id:String(page.id) === record.pageId ? 'match' : 'different', title:page.title === record.title ? 'match' : 'different', url:page.url === record.url ? 'match' : 'different', status:/^LIVE$/i.test(lib.text(page.status)) ? 'match' : 'different', name:pageNameMatches(fields.name, record.fullName) ? 'match' : 'different', program:program && lib.normName(fields.program) === lib.normName(program.programName) ? 'match' : 'different', certificate:fields.membershipNo === record.certNumber ? 'match' : 'different'};
+  } else if (page) checks = existingPageChecks(page, record);
+  let eligible = Boolean(page && record.status === 'REVIEW' && Object.values(checks).every(v => v === 'match'));
+  if (record.qrStatus === 'REVIEW' && page) {
+    const settings = lib.parseSettings(await read(lib.TABS.settings, 'A:B'));
+    const inventory = await existingQrInventory(settings, scope);
+    qr = await existingQrFor(existingStudentRow({fullName:record.fullName, email:record.email, program:record.program, batch:record.batch}), page.url, inventory, record);
+    checks.qr = qr.state === 'matched' ? 'match' : qr.state === 'missing' ? 'not found in complete folder' : 'not verified';
+    eligible = Boolean(record.status === 'VERIFIED' && Object.entries(checks).filter(([k]) => k !== 'qr').every(([,v]) => v === 'match') && ['matched','missing'].includes(qr.state));
+  }
+  const safePage = page ? {id:page.id, title:page.title, url:page.url, status:page.status} : null;
+  return {scope, record:existingPageViewRecord(record), page:safePage, checks, qr, discovered, eligibleForResolution:eligible,
+    fingerprint:hash({record, checks, page:safePage, qr, discovered}), note:record.qrStatus === 'REVIEW' ? 'Authenticated QR inspection only. A match or a complete absence does not prove the earlier request outcome; REVIEW stays set until explicitly reconciled.' : 'Authenticated read-back only. A match does not prove which earlier request changed the page; REVIEW stays set until explicitly reconciled.'};
 }
 async function existingPageReconcile(body, user) {
   if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail('confirm_required', 'Confirm clearing REVIEW only after inspecting the exact page.', 400);
@@ -7324,9 +7935,12 @@ async function existingPageReconcile(body, user) {
     const result = await existingPageInspect(body);
     if (!result.eligibleForResolution || result.fingerprint !== body.fingerprint) throw lib.fail('review_changed', 'The page or record changed or does not match; REVIEW stays set.', 409);
     const record = await store.get(EXISTING_PAGES, result.record.id);
-    const resolved = {...record, status:'VERIFIED', finishedAt:new Date().toISOString(), verified:true, resolution:{at:new Date().toISOString(), by:lib.text(user && user.email), note:'Staff confirmed current page read-back; earlier request outcome remains unknown'}};
+    const resolved = {...record, status:'VERIFIED', finishedAt:new Date().toISOString(), verified:true,
+      ...(result.discovered && result.page ? {pageId:result.page.id, url:result.page.url, title:result.page.title} : {}),
+      ...(record.qrStatus === 'REVIEW' ? {qrStatus:result.qr && result.qr.state === 'matched' ? 'SAVED' : 'ERROR', qrFileId:result.qr && result.qr.fileId || record.qrFileId || '', qrUrl:result.qr && result.qr.url || '', qrPageUrl:result.page && result.page.url || record.qrPageUrl || '', qrVerified:!!(result.qr && result.qr.state === 'matched'), qrError:result.qr && result.qr.state === 'missing' ? 'no matching QR was found in the complete configured folder; earlier outcome remains unknown' : ''} : {}),
+      resolution:{at:new Date().toISOString(), by:lib.text(user && user.email), note:'Staff confirmed current read-back; earlier request outcome remains unknown'}};
     await existingPageSaveRecord(resolved, record);
-    return {resolved:true, record:existingPageViewRecord(resolved), note:'Current page verified and REVIEW cleared; no claim is made about the earlier request.'};
+    return {resolved:true, record:existingPageViewRecord(resolved), note:record.qrStatus === 'REVIEW' ? 'Current QR state verified and REVIEW cleared; no claim is made about the earlier request.' : 'Current page verified and REVIEW cleared; no claim is made about the earlier request.'};
   } finally { try { await held.release(); } catch (_) {} }
 }
 
@@ -7902,6 +8516,7 @@ const ACTIONS = {
   existing_phase3_review: existingPhase3Review,
   existing_page_list_preview: existingPageListPreview,
   existing_page_list_update: existingPageListUpdate,
+  existing_page_list_generate: existingPageListGenerate,
   existing_page_list_view: existingPageListView,
   existing_page_list_inspect: existingPageInspect,
   existing_page_list_reconcile: existingPageReconcile,

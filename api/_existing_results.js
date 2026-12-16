@@ -101,14 +101,44 @@ function resultName(row) {
   }
   return raw ? intake.displayName({fullName:raw}) : intake.displayName(row);
 }
+// Keep Ñ distinct from N in a name (Niña is not Nia or Nina); ordinary
+// accents such as José/Jose do not identify a different person.
+const plainName = value => lib.text(value).replace(/Ñ/g, 'Ny').replace(/ñ/g, 'ny').normalize('NFD').replace(/\p{M}/gu, '');
+const comparisonName = value => lib.normName(plainName(value));
+function resultComparisonRow(reg, row) {
+  const copy = {...row};
+  if (!lib.text(copy.firstName) && !lib.text(copy.lastName) && lib.text(copy.fullName)) {
+    const parts = copy.fullName.split(',').map(lib.text);
+    if (parts.length === 2 && parts.every(Boolean)) { copy.lastName = parts[0]; copy.firstName = parts[1]; }
+  }
+  // Moodle can put the full middle name in FIRST NAME instead of in its own
+  // column. Strip it only when the remaining first name and the registration
+  // middle name both match exactly; never discard a genuinely different name.
+  const first = comparisonName(reg.firstName), middle = comparisonName(reg.middleName);
+  const field = comparisonName(copy.firstName), initial = middle && middle[0];
+  if (first && middle && (field === first + ' ' + middle || field === first + ' ' + initial) &&
+      (!lib.text(copy.middleName) || comparisonName(copy.middleName) === middle || comparisonName(copy.middleName) === initial)) {
+    copy.firstName = reg.firstName; if (!lib.text(copy.middleName)) copy.middleName = reg.middleName;
+  }
+  for (const field of ['firstName','middleName','lastName','fullName']) if (copy[field]) copy[field] = plainName(copy[field]);
+  return copy;
+}
 function resultNameDiffers(reg, row) {
   if (!reg) return false;
   const registered = intake.displayName(reg), result = resultName(row);
   // Moodle exports put the middle initial in FIRST NAME; registration keeps
-  // the middle name separately. Compare canonical display names as well.
-  if (registered && result && (lib.normName(registered) === lib.normName(result) || lib.normName(intake.fullNameOf(reg)) === lib.normName(result))) return false;
-  if (!lib.text(row.firstName) || !lib.text(row.lastName)) return Boolean(registered && result && lib.normName(registered) !== lib.normName(result));
-  return intake.nameDiscrepancy(reg, row).length > 0;
+  // the middle name separately. Compare canonical display names as well, while
+  // treating ordinary lost accents (José/Jose) as formatting, not a new name.
+  if (registered && result && (comparisonName(registered) === comparisonName(result) || comparisonName(intake.fullNameOf(reg)) === comparisonName(result))) return false;
+  const compared = resultComparisonRow(reg, row);
+  if (lib.text(compared.firstName) && lib.text(compared.lastName)) {
+    const canonical = intake.displayName(compared);
+    if (registered && canonical && comparisonName(registered) === comparisonName(canonical)) return false;
+    const registration = {...reg};
+    for (const field of ['firstName','middleName','lastName','fullName']) if (registration[field]) registration[field] = plainName(registration[field]);
+    return intake.nameDiscrepancy(registration, compared).length > 0;
+  }
+  return Boolean(registered && result && comparisonName(registered) !== comparisonName(result));
 }
 function programMatches(value, program) {
   if (!lib.text(value)) return true; // Legacy registration fixtures may omit it.
@@ -216,4 +246,4 @@ function planExistingResults(rows, registration, scope, passing = intake.PASSING
   });
   return { students, ready:students.filter(s => s.status === 'ready').length, held:students.filter(s => s.status === 'held').length };
 }
-module.exports = { planExistingResults, resolveExistingScope, scopeBatch, resultRowKey, resultCorrections, savedResultStudent };
+module.exports = { planExistingResults, resolveExistingScope, scopeBatch, resultName, resultRowKey, resultCorrections, savedResultStudent };

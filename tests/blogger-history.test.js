@@ -35,6 +35,16 @@ test('missing chunks, interrupted chunks and remaining pages are never called fi
   assert.match(failed.state, /finished with errors/);
 });
 
+test('normal Phase 3 history preserves QR generation and review separately from page errors', () => {
+  const summary = summarizeBloggerRuns([
+    chunk(0, {created:1, published:1, qr:1, processed:1, remaining:1, results:[{row:2,status:'CREATED',qrCreated:true}]}),
+    chunk(1, {updated:1, qrErrors:1, processed:1, remaining:0, results:[{row:3,status:'UPDATED',qrError:'Drive could not scan the QR'}]})
+  ])[0];
+  assert.equal(summary.state, 'finished with QR review — inspect');
+  assert.deepEqual({created:summary.counts.created,published:summary.counts.published,qr:summary.counts.qr,qrErrors:summary.counts.qrErrors,errors:summary.counts.errors}, {created:1,published:1,qr:1,qrErrors:1,errors:0});
+  assert.equal(summary.results[1].qrError, 'Drive could not scan the QR');
+});
+
 test('unrelated scopes and actors are not merged even when identifiers collide', () => {
   const list = [chunk(0, { remaining: 0 }), chunk(0, { remaining: 0 }, { batch: '154' }), chunk(0, { remaining: 0 }, { actor: 'other@example.com' })];
   assert.equal(summarizeBloggerRuns(list).length, 3);

@@ -2451,19 +2451,156 @@ test("phase 3: poster is previewed, shared and verified on the page", async () =
   assert.deepEqual(poster.permissions, [{ type: "anyone", role: "reader" }]);
 });
 
-test("phase 3: no result or missing page is skipped, not recreated", async () => {
+test("phase 3: an eligible missing page and QR are created, while no-result and ineligible rows stay skipped", async () => {
   const m = await withTab(undefined, PHASE1);
   await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
   await post(m, { action: "batch_posters", rows: [{ row: 2, posterUrl: POSTER }] });
-  const before = blogPages.size;
-  const preview = await post(m, { action: "blogger_preview", program: "NCB", batch: "153", publish: true });
+  const before = {pages:blogPages.size, uploads:uploads.length};
+  const scope = {program:'NCB', batch:'153', publish:true};
+  const preview = await post(m, { action: "blogger_preview", ...scope });
   assert.equal(preview.json.items.find(x => x.email === "nobody@gmail.com").action, "skip");
   const castro = preview.json.items.find(x => x.email === "castro.mpe@gmail.com");
-  assert.equal(castro.action, "skip");
-  assert.match(castro.notes.join(" "), /matching Blogger page/);
-  const run = await safePhase3Run(m, { publish: true });
-  assert.equal(run.json.summary.created, 0);
-  assert.equal(blogPages.size, before);
+  assert.equal(castro.action, 'create', JSON.stringify(castro));
+  assert.ok(castro.issues.includes('missing_page')); assert.ok(castro.previewFingerprint);
+  assert.match(castro.notes.join(' '), /complete listing.*new page and QR/i);
+  assert.equal(preview.json.items.find(x => x.email === 'abo.khatrisse@gmail.com').action, 'skip');
+  assert.deepEqual({pages:blogPages.size,uploads:uploads.length}, before);
+  const denied = await post(m, {action:'blogger_run', ...scope, approved:{[castro.row]:castro.previewFingerprint}});
+  assert.equal(denied.status, 400); assert.deepEqual({pages:blogPages.size,uploads:uploads.length}, before);
+  const run = await safePhase3Run(m, {publish:true});
+  assert.equal(run.status, 200, JSON.stringify(run.json)); assert.equal(run.json.summary.created, 1); assert.equal(run.json.summary.published, 1);
+  assert.equal(blogPages.size, before.pages + 1); assert.equal(uploads.length, before.uploads + 1);
+  const result = run.json.results.find(x => x.email === 'castro.mpe@gmail.com');
+  const page = blogPages.get(result.pageId); assert.equal(page.status, 'LIVE'); assert.equal(page.url, result.url);
+  assert.equal(lib.readPageFields(page.content).membershipNo, '26CP10D00300');
+  assert.equal(readQr(driveFiles.find(f => f.id === cell(TAB, 'AC2')).png), page.url);
+  assert.equal(sheet['FOR BLOGGER'].find(r => r[3] === result.pageId)[7], 'PASSED');
+  assert.equal(run.json.results.some(x => x.email === 'nobody@gmail.com'), false);
+});
+
+test('With Phase 1 Phase 3 creates all eligible missing pages sequentially and keeps failed students untouched', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  const aboPoster = '1AboPhase3Poster000000000000';
+  driveFiles.push({id:aboPoster, name:'ABO poster.png', folder:'1PosterFolder00000000000000', mimeType:'image/png', permissions:[]});
+  await post(m, {action:'batch_posters', rows:[{row:2,posterUrl:POSTER},{row:3,posterUrl:'https://drive.google.com/file/d/' + aboPoster + '/view'}]});
+  const scope = {program:'NCB',batch:'153',publish:true};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  const ready = preview.json.items.filter(i => i.action === 'create');
+  assert.deepEqual(ready.map(i => i.email), ['castro.mpe@gmail.com','abo.khatrisse@gmail.com']);
+  const failed = preview.json.items.filter(i => i.result === 'FAILED');
+  assert.ok(failed.length); assert.ok(failed.every(i => i.action === 'skip' && !i.previewFingerprint));
+  const approved = Object.fromEntries(ready.map(i => [i.row,i.previewFingerprint]));
+  const before = {pages:blogPages.size,uploads:uploads.length,failed:structuredClone(blogPages.get('2222222222222222222'))};
+  const first = await post(m, {action:'blogger_run', ...scope, approved, confirm:true});
+  assert.equal(first.status, 200, JSON.stringify(first.json)); assert.equal(first.json.summary.created, 1); assert.equal(first.json.remaining, 1);
+  const second = await post(m, {action:'blogger_run', ...scope, approved, confirm:true});
+  assert.equal(second.status, 200, JSON.stringify(second.json)); assert.equal(second.json.summary.created, 1, JSON.stringify(second.json)); assert.equal(second.json.remaining, 0);
+  assert.equal(blogPages.size, before.pages + 2); assert.equal(uploads.length, before.uploads + 2);
+  assert.deepEqual(blogPages.get('2222222222222222222'), before.failed);
+  for (const result of [...first.json.results,...second.json.results]) assert.equal(readQr(driveFiles.find(f => f.id === result.qrUrl.split('/')[5]).png), result.url);
+});
+
+test('With Phase 1 Phase 3 generates a missing QR on a current live page without a poster or Blogger PUT', async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, {action:'results_save', file:upload(RESULTS_WITH_NUMBERS)});
+  const h = sheet[TAB][0], row = sheet[TAB][1], id = '7123456789012345678', title = 'MABELLE PRINCESS CASTRO, NCB', url = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html';
+  const content = lib.newPageContent({photo:'https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w1200',name:'MABELLE PRINCESS CASTRO',programName:'National Certified Bookkeeper',membershipNo:'26CP10D00300',finalGrade:'88.00%',password:lib.generatePassword('CASTRO','26CP10D00300'),since:'December 15, 2026',until:'December 15, 2028'}, {template:fx.TEMPLATE}).content;
+  blogPages.set(id, {id,title,url,status:'LIVE',content});
+  row[h.indexOf('PAGE ID')] = id; row[h.indexOf('LIVE URL')] = url; row[h.indexOf('PAGE STATUS')] = 'Published'; row[h.indexOf('TITLE NAME')] = title;
+  const scope = {program:'NCB',batch:'153',rows:[2]};
+  const preview = await post(m, {action:'blogger_preview', ...scope});
+  assert.equal(preview.status, 200, JSON.stringify(preview.json)); const item = preview.json.items[0];
+  assert.equal(item.action, 'update', JSON.stringify(item)); assert.equal(item.qrOnly, true); assert.ok(item.previewFingerprint); assert.ok(item.posterMissing);
+  const before = puts.length, page = structuredClone(blogPages.get(id));
+  const run = await post(m, {action:'blogger_run', ...scope, approved:{[item.row]:item.previewFingerprint}, confirm:true});
+  assert.equal(run.status, 200, JSON.stringify(run.json)); assert.equal(run.json.summary.updated, 1); assert.equal(run.json.summary.qr, 1);
+  assert.equal(puts.length, before); assert.deepEqual(blogPages.get(id), page);
+  assert.equal(run.json.results[0].qrOnly, true); assert.equal(readQr(driveFiles.find(f => f.id === row[h.indexOf('QR FILE ID')]).png), url);
+  assert.equal(row[h.indexOf('QR STATUS')], 'SAVED'); assert.equal(row[h.indexOf('QR PAGE URL')], url);
+});
+
+test('With Phase 1 Phase 3 repairs a missing saved QR file and verifies a blank target without overwriting a matching QR', async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, {action:'results_save', file:upload(RESULTS_WITH_NUMBERS)});
+  const h = sheet[TAB][0], row = sheet[TAB][1], id = '7123456789012345678', title = 'MABELLE PRINCESS CASTRO, NCB', url = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html';
+  const content = lib.newPageContent({photo:'https://lh3.googleusercontent.com/d/1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy=w1200',name:'MABELLE PRINCESS CASTRO',programName:'National Certified Bookkeeper',membershipNo:'26CP10D00300',finalGrade:'88.00%',password:lib.generatePassword('CASTRO','26CP10D00300'),since:'December 15, 2026',until:'December 15, 2028'}, {template:fx.TEMPLATE}).content;
+  blogPages.set(id, {id,title,url,status:'LIVE',content});
+  row[h.indexOf('PAGE ID')] = id; row[h.indexOf('LIVE URL')] = url; row[h.indexOf('PAGE STATUS')] = 'Published'; row[h.indexOf('TITLE NAME')] = title;
+  row[h.indexOf('QR STATUS')] = 'SAVED'; row[h.indexOf('QR LINK')] = 'https://drive.google.com/file/d/1MissingQr000000000000000/view'; row[h.indexOf('QR FILE ID')] = '1MissingQr000000000000000'; row[h.indexOf('QR PAGE URL')] = url;
+  const scope = {program:'NCB',batch:'153',rows:[2]};
+  let preview = await post(m,{action:'blogger_preview',...scope}); let item = preview.json.items[0];
+  assert.equal(item.action,'update',JSON.stringify(item)); assert.equal(item.qrOnly,true); assert.ok(item.issues.includes('missing_qr')); assert.match(item.notes.join(' '),/saved QR reference is absent/);
+  const before = puts.length;
+  const run = await post(m,{action:'blogger_run',...scope,approved:{[item.row]:item.previewFingerprint},confirm:true});
+  assert.equal(run.status,200,JSON.stringify(run.json)); assert.equal(run.json.summary.qr,1); assert.equal(puts.length,before);
+  const fileId = row[h.indexOf('QR FILE ID')]; assert.notEqual(fileId,'1MissingQr000000000000000'); assert.equal(readQr(driveFiles.find(f => f.id === fileId).png),url);
+  row[h.indexOf('QR FILE ID')] = '1MissingQr000000000000000'; row[h.indexOf('QR LINK')] = 'https://drive.google.com/file/d/1MissingQr000000000000000/view';
+  preview = await post(m,{action:'blogger_preview',...scope}); item = preview.json.items[0];
+  assert.equal(item.action,'update',JSON.stringify(item)); assert.equal(item.qrOnly,true); assert.match(item.notes.join(' '),/saved QR reference does not identify/);
+  const uploadsBeforeRepair = uploads.length;
+  const reference = await post(m,{action:'blogger_run',...scope,approved:{[item.row]:item.previewFingerprint},confirm:true});
+  assert.equal(reference.status,200,JSON.stringify(reference.json)); assert.equal(reference.json.summary.qr || 0,0); assert.equal(uploads.length,uploadsBeforeRepair); assert.equal(row[h.indexOf('QR FILE ID')],fileId);
+  row[h.indexOf('QR PAGE URL')] = '';
+  preview = await post(m,{action:'blogger_preview',...scope}); item = preview.json.items[0];
+  assert.equal(item.action,'update',JSON.stringify(item)); assert.equal(item.qrOnly,true); assert.doesNotMatch(item.notes.join(' '),/differs from the recorded/);
+  const uploadsBefore = uploads.length;
+  const repaired = await post(m,{action:'blogger_run',...scope,approved:{[item.row]:item.previewFingerprint},confirm:true});
+  assert.equal(repaired.status,200,JSON.stringify(repaired.json)); assert.equal(repaired.json.summary.qr || 0,0); assert.equal(uploads.length,uploadsBefore); assert.equal(row[h.indexOf('QR FILE ID')],fileId); assert.equal(row[h.indexOf('QR PAGE URL')],url);
+});
+
+test('With Phase 1 Phase 3 updates a stale page and generates its missing QR after the page read-back', async () => {
+  const m = await withTab(undefined, PHASE3);
+  await post(m, {action:'blogger_run', prepare:true, confirm:true, program:'NCB',batch:'153',rows:[2]});
+  await post(m, {action:'results_save', mode:'all', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2,posterUrl:POSTER}]});
+  const h = sheet[TAB][0], row = sheet[TAB][1], old = row[h.indexOf('QR FILE ID')];
+  driveFiles = driveFiles.filter(f => f.id !== old);
+  for (const key of ['QR LINK','QR FILE ID','QR STATUS','QR PAGE URL']) row[h.indexOf(key)] = '';
+  const scope = {program:'NCB',batch:'153',rows:[2]};
+  const preview = await post(m, {action:'blogger_preview', ...scope}); const item = preview.json.items[0];
+  assert.equal(item.action, 'update', JSON.stringify(item)); assert.equal(item.qrOnly, undefined); assert.equal(item.qrNeedsGeneration, true);
+  const before = puts.length, uploadsBefore = uploads.length;
+  const run = await post(m, {action:'blogger_run', ...scope, approved:{[item.row]:item.previewFingerprint}, confirm:true});
+  assert.equal(run.status, 200, JSON.stringify(run.json)); assert.equal(run.json.summary.updated, 1); assert.equal(run.json.summary.qr, 1); assert.equal(puts.length, before + 1); assert.equal(uploads.length, uploadsBefore + 1);
+  assert.equal(lib.readPageFields(blogPages.get(item.pageId).content).membershipNo, '26CP10D00300');
+  assert.equal(readQr(driveFiles.find(f => f.id === row[h.indexOf('QR FILE ID')]).png), blogPages.get(item.pageId).url);
+});
+
+test('With Phase 1 Phase 3 holds duplicate titles and incomplete QR inventory before creating', async () => {
+  const m = await withTab(undefined, PHASE1);
+  await post(m, {action:'results_save', file:upload(RESULTS_WITH_NUMBERS)});
+  await post(m, {action:'batch_posters', rows:[{row:2,posterUrl:POSTER}]});
+  const scope = {program:'NCB',batch:'153',rows:[2]};
+  const title = 'MABELLE PRINCESS CASTRO, NCB';
+  for (const id of ['8123456789012345678','9123456789012345678']) blogPages.set(id, {id,title,url:'https://www.acti-passers.com/p/duplicate-' + id + '.html',status:'LIVE',content:''});
+  let preview = await post(m, {action:'blogger_preview', ...scope});
+  assert.equal(preview.json.items[0].action, 'skip'); assert.ok(preview.json.items[0].issues.includes('page_match')); assert.equal(preview.json.items[0].previewFingerprint, '');
+  assert.equal(puts.length, 0); assert.equal(uploads.length, 0);
+  blogPages.delete('8123456789012345678'); blogPages.delete('9123456789012345678');
+  const normal = respond;
+  respond = (req, entry) => {
+    if (entry.url.includes('/drive/v3/files') && decodeURIComponent(entry.url).includes('in parents')) return {body:{files:[],incompleteSearch:true}};
+    return normal(req, entry);
+  };
+  try { preview = await post(m, {action:'blogger_preview', ...scope}); } finally { respond = normal; }
+  assert.equal(preview.json.items[0].action, 'skip', JSON.stringify(preview.json.items[0])); assert.ok(preview.json.items[0].issues.includes('qr_review'));
+  assert.equal(puts.length, 0); assert.equal(uploads.length, 0);
+});
+
+test('With Phase 1 Phase 3 does not hold CBLP when the same email is also in CIAS', async () => {
+  const m = await withTab(undefined, PHASE1);
+  const h = sheet[TAB][0], copy = sheet[TAB][1].slice();
+  copy[h.indexOf('PROGRAM')] = 'CIAS'; copy[h.indexOf('BATCH')] = '10'; sheet[TAB].push(copy);
+  sheet[TAB][1][h.indexOf('PROGRAM')] = 'CBLP'; sheet[TAB][1][h.indexOf('BATCH')] = '10';
+  sheet[TAB][1][h.indexOf('RESULT')] = 'PASSED'; sheet[TAB][1][h.indexOf('GRADE')] = '88'; sheet[TAB][1][h.indexOf('CERT NO.')] = 'CBLP-CERT'; sheet[TAB][1][h.indexOf('POSTER LINK')] = POSTER;
+  sheet['FOR BLOGGER'].push(['MABELLE PRINCESS CASTRO, CIAS','MABELLE PRINCESS CASTRO','Published','8123456789012345678','https://www.acti-passers.com/p/mabelle-princess-castro-cias.html','castro.mpe@gmail.com','CIAS','PASSED']);
+  sheet['BLOG UPDATES'].push(['castro.mpe@gmail.com','CIAS','MABELLE PRINCESS CASTRO','CASTRO','','','','','8123456789012345678','Published','','']);
+  const preview = await post(m, {action:'blogger_preview', program:'CBLP',batch:'10',rows:[2]});
+  assert.equal(preview.status, 200, JSON.stringify(preview.json)); const row = preview.json.items[0];
+  assert.equal(row.action, 'create', JSON.stringify(row)); assert.ok(row.previewFingerprint); assert.doesNotMatch(row.notes.join(' '), /duplicate email|more than one.*email/i);
+  assert.equal(puts.length, 0); assert.equal(uploads.length, 0);
 });
 
 test("phase 3: a new page starts from the template page of the blog when one is configured", async () => {
@@ -6077,6 +6214,7 @@ test('existing-student result preview does not create FOR POSTER rows, pages, QR
   const out = await post(m, {action:'existing_results_preview', link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'});
   assert.equal(out.status, 200, JSON.stringify(out.json));
   assert.equal(out.json.dryRun, true);
+  assert.equal(out.json.savedBatch, null);
   assert.equal(out.json.ready, 1, JSON.stringify(out.json));
   assert.equal(out.json.students[0].result, 'PASSED');
   assert.deepEqual(sheet[TAB] || [], beforeTab);
@@ -6103,6 +6241,10 @@ test('independent batch save requires fresh confirmed preview, verifies storage 
   assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.verified, true);
   const saved = await post(m, {...body, action:'existing_results_view'});
   assert.equal(saved.json.batch.students[0].grade, '88.00%');
+  const afterSave = await post(m, {...body, action:'existing_results_preview'});
+  assert.equal(afterSave.json.savedBatch.id, saved.json.batch.id);
+  assert.equal(afterSave.json.savedBatch.students.length, 1);
+  assert.equal(afterSave.json.fingerprint, p.json.fingerprint, 'saved snapshot does not change the fresh result fingerprint');
   const mailBefore = sentMail.length;
   const previewMail = await post(m, {...body, action:'existing_email_preview'});
   assert.equal(previewMail.status, 200, JSON.stringify(previewMail.json));
@@ -6624,6 +6766,158 @@ test('page-list workbook chooses exactly one sheet with the eight headers', asyn
   workbook([{title:'First',rows},{title:'Second',rows}]);
   out = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:link});
   assert.equal(out.status, 400); assert.equal(out.json.code, 'page_sheet_ambiguous');
+});
+
+async function setupIndependentPages(m) {
+  linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'], ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
+  linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
+  linkedBook['FOR BLOGGER'] = [['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT']];
+  const scope = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'};
+  const p = await post(m, {...scope, action:'existing_results_preview'});
+  const saved = await post(m, {...scope, action:'existing_results_save', fingerprint:p.json.fingerprint, confirmCount:1, confirm:true});
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  return {...scope, pageListLink:scope.link, student:saved.json.batch.students[0], savedBatch:saved.json.batch};
+}
+
+test('Phase 3 updates a held Phase 2 PASSED student when the separate official results verify the identity', async () => {
+  const m = await signedIn(); const scope = await setupIndependentPages(m);
+  const held = {...scope.student,status:'held',reasons:['result name differs from registration']};
+  await m.store.update('blogger_existing_results',scope.savedBatch.id,{...scope.savedBatch,students:[],held:[held]});
+  const id = '7123456789012345678', url = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html', title = 'MABELLE PRINCESS CASTRO, NCB';
+  blogPages.set(id,{id,title,url,status:'LIVE',content:fx.TEMPLATE.replace('LINY O. YSITA',scope.student.fullName).replace('<td>pending</td>','<td>CERT123</td>')});
+  const pageRows = [['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT'],[title,scope.student.fullName,'Published',id,url,'wrong@example.com','NCB','PASSED']];
+  driveFiles.push({id:OFFICE_ID,name:'pages.xlsx',folder:'1Elsewhere0000000000000000',owner:'management@actinst.com',permissions:[],bytesBuffer:xlsxLib.writeXlsx([{title:'Pages',rows:pageRows}])});
+  posterFixtures();
+  const base = {program:'NCB',batch:'153',pageListLink:'https://drive.google.com/file/d/' + OFFICE_ID + '/view',posterFolder:POSTER_FOLDER};
+  const preview = await post(m,{...base,action:'existing_page_list_preview'});
+  assert.equal(preview.status,200,JSON.stringify(preview.json)); assert.equal(preview.json.savedBatch,true); assert.equal(preview.json.officialResults.state,'verified');
+  const row = preview.json.rows[0]; assert.equal(row.state,'ready',JSON.stringify(row)); assert.equal(row.phase2Held,true); assert.equal(row.email,scope.student.email); assert.equal(row.student.evidence,'official results');
+  assert.equal(preview.json.heldPassers[0].phase3State,'ready'); assert.equal(puts.length,0); assert.equal(sentMail.length,0);
+  const written = await post(m,{...base,action:'existing_page_list_update',email:row.email,rowKey:row.rowKey,pageId:id,fingerprint:row.fingerprint,emailOverrides:{[row.rowKey]:'forged@example.com'},confirm:true});
+  assert.equal(written.status,200,JSON.stringify(written.json)); assert.equal(written.json.status,'VERIFIED'); assert.equal(written.json.page.email,scope.student.email); assert.equal(puts.length,1); assert.equal(sentMail.length,0);
+});
+
+test('Phase 3 uses an explicit official results link without a saved Phase 2 batch and never trusts a page-list PASSED label alone', async () => {
+  const m = await signedIn();
+  linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'],['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
+  linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
+  const id = '7123456789012345678', url = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html', title = 'MABELLE PRINCESS CASTRO, NCB';
+  blogPages.set(id,{id,title,url,status:'LIVE',content:fx.TEMPLATE.replace('LINY O. YSITA','MABELLE PRINCESS CASTRO').replace('<td>pending</td>','<td>CERT123</td>')});
+  const pageRows = [['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT'],[title,'MABELLE PRINCESS CASTRO','Published',id,url,'castro.mpe@gmail.com','NCB','PASSED']];
+  driveFiles.push({id:OFFICE_ID,name:'pages.xlsx',folder:'1Elsewhere0000000000000000',owner:'management@actinst.com',permissions:[],bytesBuffer:xlsxLib.writeXlsx([{title:'Pages',rows:pageRows}])});
+  const pageLink = 'https://drive.google.com/file/d/' + OFFICE_ID + '/view', officialLink = 'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit';
+  const base = {program:'NCB',batch:'153',pageListLink:pageLink};
+  let out = await post(m,{...base,action:'existing_page_list_preview',resultsLink:pageLink});
+  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.savedBatch,false); assert.equal(out.json.officialResults.state,'unavailable'); assert.equal(out.json.rows[0].state,'held'); assert.ok(out.json.rows[0].reasons.includes('no verified PASSED result for this student and program'));
+  out = await post(m,{...base,action:'existing_page_list_preview',resultsLink:officialLink});
+  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.savedBatch,false); assert.equal(out.json.officialResults.state,'verified'); assert.equal(out.json.rows[0].state,'page_verified_poster_not_checked',JSON.stringify(out.json)); assert.equal(out.json.rows[0].student.evidence,'official results');
+  assert.equal((await m.store.list('blogger_existing_results')).length,0); assert.equal(puts.length,0); assert.equal(sentMail.length,0);
+  linkedBook.PASSED[1][4] = '0.60'; linkedBook.PASSED[1][5] = 'FAILED';
+  out = await post(m,{...base,action:'existing_page_list_preview',resultsLink:officialLink});
+  assert.equal(out.json.rows[0].state,'held'); assert.equal(out.json.rows[0].result,'FAILED'); assert.ok(out.json.rows[0].reasons.includes('FAILED students are never updated or generated'));
+  assert.equal(puts.length,0); assert.equal(sentMail.length,0);
+});
+
+test('Phase 3 prefers exact official results to legacy fallback and never uses a prefilled page-list link as evidence', async () => {
+  const m = await signedIn();
+  linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'],['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
+  linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
+  const pageRows = [['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT'],['','','','','','castro.mpe@gmail.com','NCB','PASSED']];
+  driveFiles.push({id:OFFICE_ID,name:'pages.xlsx',folder:'1Elsewhere0000000000000000',owner:'management@actinst.com',permissions:[],bytesBuffer:xlsxLib.writeXlsx([{title:'Pages',rows:pageRows}])});
+  const pageLink = 'https://drive.google.com/file/d/' + OFFICE_ID + '/view', samePage = 'https://docs.google.com/spreadsheets/d/' + OFFICE_ID + '/edit';
+  const officialLink = 'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', legacy = 'https://docs.google.com/spreadsheets/d/1Legacy000000000000000000000000000000/edit';
+  const base = {action:'existing_page_list_preview',program:'NCB',batch:'153',pageListLink:pageLink};
+  sheet['RESULT LINKS'] = [['PROGRAM','BATCH','LINK'],['NCB','154',legacy],['CBLP','153',legacy]];
+  let out = await post(m,{...base,link:samePage});
+  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.officialResults.state,'not_found'); assert.equal(out.json.rows[0].state,'held');
+  sheet['RESULT LINKS'].push(['NCB','153',officialLink]);
+  out = await post(m,{...base,link:legacy});
+  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.officialResults.state,'verified'); assert.equal(out.json.officialResults.link,officialLink); assert.equal(out.json.officialResults.from,'exact RESULT LINKS record');
+  sheet['RESULT LINKS'].push(['NCB','153',legacy]);
+  out = await post(m,{...base,link:officialLink});
+  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.officialResults.state,'ambiguous'); assert.equal(out.json.rows[0].state,'held');
+  out = await post(m,{...base,link:legacy,resultsLink:officialLink});
+  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.officialResults.state,'verified'); assert.equal(out.json.officialResults.from,'Phase 3 official results link');
+  const normal = respond;
+  respond = (req,entry) => entry.url.includes(fx.SHEET_ID) && decodeURIComponent(entry.url).includes('RESULT LINKS') ? {status:403,body:{error:{code:403,message:'The result links tab is unavailable.'}}} : normal(req,entry);
+  try {
+    out = await post(m,{...base,link:officialLink});
+    assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.officialResults.state,'verified'); assert.equal(out.json.officialResults.from,'provided results link');
+    out = await post(m,{...base,link:pageLink});
+    assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.officialResults.state,'unavailable'); assert.equal(out.json.rows[0].state,'held');
+  } finally { respond = normal; }
+  await setupIndependentPages(m);
+  sheet['RESULT LINKS'] = [['PROGRAM','BATCH','LINK'],['NCB','153',legacy]];
+  out = await post(m,{...base,link:legacy});
+  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.officialResults.state,'verified'); assert.equal(out.json.officialResults.link,officialLink); assert.equal(out.json.officialResults.from,'saved Phase 2 source');
+  assert.equal(puts.length,0); assert.equal(uploads.length,0); assert.equal(sentMail.length,0);
+});
+
+test('independent Phase 3 creates a missing live page and scanned QR for an absent linked passer, never failed or held students', async () => {
+  const m = await signedIn(); const scope = await setupIndependentPages(m);
+  const failed = {email:'failed@example.com',fullName:'FAILED STUDENT',program:'NCB',batch:'153',result:'FAILED',status:'ready',grade:'60%',certNumber:'FAIL1'};
+  const held = {email:'held@example.com',fullName:'HELD STUDENT',program:'NCB',batch:'153',result:'PASSED',status:'held',grade:'80%',certNumber:'HELD1',reasons:['registration identity needs review']};
+  await m.store.update('blogger_existing_results', scope.savedBatch.id, {...scope.savedBatch, students:[...scope.savedBatch.students, failed], held:[held]});
+  posterFixtures();
+  const before = {pages:blogPages.size, writes:puts.length, uploads:uploads.length, mail:sentMail.length};
+  const base = {program:scope.program,batch:scope.batch,pageListLink:scope.pageListLink,posterFolder:POSTER_FOLDER};
+  let preview = await post(m, {...base, action:'existing_page_list_preview'});
+  assert.equal(preview.status, 200, JSON.stringify(preview.json)); assert.equal(preview.json.rows.length, 0);
+  assert.deepEqual(preview.json.missing.map(s => s.email), [scope.student.email, failed.email]);
+  assert.deepEqual(preview.json.heldPassers.map(s => s.email), [held.email]);
+  assert.equal(preview.json.generation.length, 1); const row = preview.json.generation[0];
+  assert.equal(row.email, scope.student.email); assert.equal(row.action, 'page'); assert.equal(row.state, 'ready', JSON.stringify(row));
+  assert.equal(row.pageExists, false); assert.equal(row.qr.state, 'planned'); assert.ok(row.fingerprint);
+  assert.equal(row.password, undefined); assert.equal(row.nextContent, undefined); assert.equal(row.page, undefined);
+  assert.deepEqual({pages:blogPages.size,writes:puts.length,uploads:uploads.length,mail:sentMail.length}, before);
+  const req = {...base, action:'existing_page_list_generate', email:row.email, rowKey:row.rowKey, fingerprint:row.fingerprint};
+  let denied = await post(m, {...req, confirm:false}); assert.equal(denied.status, 400);
+  denied = await post(m, {...req, email:failed.email, confirm:true}); assert.equal(denied.status, 409);
+  denied = await post(m, {...req, email:held.email, confirm:true}); assert.equal(denied.status, 409);
+  assert.deepEqual({pages:blogPages.size,writes:puts.length,uploads:uploads.length,mail:sentMail.length}, before);
+  const out = await post(m, {...req, confirm:true});
+  assert.equal(out.status, 200, JSON.stringify(out.json)); assert.equal(out.json.status, 'VERIFIED'); assert.equal(out.json.pageCreated, true); assert.equal(out.json.qrCreated, true); assert.equal(out.json.partial, false);
+  assert.equal(blogPages.size, before.pages + 1); assert.equal(puts.length, before.writes + 1); assert.equal(uploads.length, before.uploads + 1); assert.equal(sentMail.length, before.mail);
+  const page = blogPages.get(out.json.page.pageId); assert.equal(page.status, 'LIVE'); assert.equal(page.title, 'MABELLE PRINCESS CASTRO, NCB'); assert.equal(lib.readPageFields(page.content).membershipNo, 'CERT123');
+  assert.equal(readQr(driveFiles.find(f => f.id === out.json.page.qrFileId).png), page.url);
+  assert.equal((await m.store.list('blogger_existing_pages')).length, 1);
+  assert.equal(sheet[TAB], undefined);
+  preview = await post(m, {...base, action:'existing_page_list_preview'});
+  assert.equal(preview.json.generation.length, 1); assert.equal(preview.json.generation[0].state, 'already_current', JSON.stringify(preview.json.generation));
+  assert.equal(uploads.length, before.uploads + 1);
+});
+
+test('independent Phase 3 generates a missing QR on a linked live page without changing Blogger or requiring a poster', async () => {
+  const m = await signedIn(); const scope = await setupIndependentPages(m);
+  const id = '7123456789012345678', url = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html', title = 'MABELLE PRINCESS CASTRO, NCB';
+  blogPages.set(id, {id,title,url,status:'LIVE',content:fx.TEMPLATE.replace('LINY O. YSITA',scope.student.fullName).replace('<td>pending</td>','<td>CERT123</td>')});
+  linkedBook['FOR BLOGGER'].push([title,scope.student.fullName,'Published',id,url,scope.student.email,'NCB','PASSED']);
+  const base = {program:scope.program,batch:scope.batch,pageListLink:scope.pageListLink};
+  const preview = await post(m, {...base, action:'existing_page_list_preview'});
+  assert.equal(preview.status, 200, JSON.stringify(preview.json)); assert.equal(preview.json.rows[0].state, 'page_verified_poster_not_checked');
+  assert.equal(preview.json.generation.length, 1); const row = preview.json.generation[0];
+  assert.equal(row.action, 'qr'); assert.equal(row.state, 'ready', JSON.stringify(row)); assert.equal(row.pageId, id); assert.equal(row.qr.state, 'missing');
+  const before = puts.length, content = blogPages.get(id).content;
+  const out = await post(m, {...base, action:'existing_page_list_generate', email:row.email, rowKey:row.rowKey, pageId:id, fingerprint:row.fingerprint, confirm:true});
+  assert.equal(out.status, 200, JSON.stringify(out.json)); assert.equal(out.json.status, 'VERIFIED'); assert.equal(out.json.qrCreated, true); assert.equal(out.json.pageCreated, false); assert.equal(out.json.changed, true);
+  assert.equal(puts.length, before); assert.equal(blogPages.get(id).content, content); assert.equal(uploads.length, 1);
+  assert.equal(readQr(driveFiles.find(f => f.id === out.json.page.qrFileId).png), url);
+  const again = await post(m, {...base, action:'existing_page_list_preview'}); assert.equal(again.json.generation.length, 0); assert.equal(uploads.length, 1);
+});
+
+test('independent generation holds duplicate Blogger titles and blank linked references while a repeated email in another program does not hold', async () => {
+  const m = await signedIn(); const scope = await setupIndependentPages(m); posterFixtures();
+  const base = {program:scope.program,batch:scope.batch,pageListLink:scope.pageListLink,posterFolder:POSTER_FOLDER};
+  const title = 'MABELLE PRINCESS CASTRO, NCB';
+  linkedBook['FOR BLOGGER'].push(['','','','', '',scope.student.email,'CIAS','PASSED']);
+  linkedBook['FOR BLOGGER'].push([title,scope.student.fullName,'', '', '',scope.student.email,'NCB','PASSED']);
+  let preview = await post(m, {...base, action:'existing_page_list_preview'});
+  assert.equal(preview.status, 200, JSON.stringify(preview.json)); assert.equal(preview.json.rows[1].state, 'needs_generation');
+  assert.equal(preview.json.generation[0].state, 'ready', JSON.stringify(preview.json.generation));
+  for (const id of ['8123456789012345678','9123456789012345678']) blogPages.set(id, {id,title,url:'https://www.acti-passers.com/p/duplicate-' + id + '.html',status:'LIVE',content:''});
+  preview = await post(m, {...base, action:'existing_page_list_preview'});
+  assert.equal(preview.json.generation[0].state, 'held'); assert.match(preview.json.generation[0].reasons.join(' '), /multiple Blogger pages/);
+  assert.equal(puts.length, 0); assert.equal(uploads.length, 0); assert.equal(sentMail.length, 0);
 });
 
 test('lost email lease leaves claims for review and sends no Gmail request', async () => {

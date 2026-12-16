@@ -14,7 +14,7 @@ function summarizeBloggerRuns(history) {
     const contiguous = chunks.every((chunk, index) => chunk.chunkIndex === index);
     const pending = chunks.some(chunk => !chunk.outcome || chunk.state !== "finished");
     const complete = contiguous && !pending && last.outcome && last.outcome.remaining === 0;
-    const counts = { updated: 0, created: 0, unchanged: 0, errors: 0, processed: 0 };
+    const counts = { updated: 0, created: 0, unchanged: 0, published: 0, qr: 0, qrErrors: 0, errors: 0, processed: 0 };
     const results = [];
     const uncertain = [];
     for (const chunk of chunks) {
@@ -28,7 +28,7 @@ function summarizeBloggerRuns(history) {
     return {
       batchRunId: first.batchRunId, program: first.program, batch: first.batch, actor: first.actor,
       startedAt: first.startedAt, lastActivityAt: last.finishedAt || last.startedAt,
-      state: complete ? (counts.errors ? "finished with errors — review" : "finished") : "incomplete or uncertain — review before retrying",
+      state: complete ? (counts.errors ? "finished with errors — review" : counts.qrErrors ? "finished with QR review — inspect" : "finished") : "incomplete or uncertain — review before retrying",
       chunks: chunks.length, missingChunks: !contiguous, remaining: last.outcome ? last.outcome.remaining : null,
       counts, results, uncertain, initialSkipped: (first.before && first.before.skipped) || [],
       initialSkippedComplete: first.chunkIndex === 0

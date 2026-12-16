@@ -3609,14 +3609,15 @@ test('Phase 3.5 distinguishes the shared-list workflow and navigation does not a
   assert.equal(t.calls.length, before);
 });
 
-test('the shared page list routes held identities back to Phase 2 without sending or saving', async () => {
+test('the shared page list keeps Phase 2 informational and routes only real conflicts without sending or saving', async () => {
   const t = await openIntake();
   await phase(t, 3);
   t.click({'data-act':'phase3-path','data-path':'upload-pages'});
   t.state.pageListProgram = 'CBLP'; t.state.pageListBatch = '10';
   assert.match(t.root.innerHTML, /Phase 2 supplies the email/);
   assert.match(t.root.innerHTML, /do not enter an email here/);
-  assert.match(t.root.innerHTML, /Ambiguous identities and held Phase 2 registrations stay held/);
+  assert.match(t.root.innerHTML, /Ambiguous identities and FAILED results stay held/);
+  assert.match(t.root.innerHTML, /held or absent Phase 2 snapshot alone does not block verified PASSED students/);
   const before = t.calls.length;
   t.click({'data-act':'phase','data-phase':'2','data-pane':'existing'});
   await settle();
@@ -3742,6 +3743,48 @@ test('Phase 3.5 missing page / QR shows QR-only issues without a link-page actio
   assert.match(t.root.innerHTML, /do not verify the Drive file/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="page-link-select" data-row="2"/);
   assert.match(t.root.innerHTML, /data-act="page-link-select" data-row="3"/);
+});
+
+test('With Phase 1 Phase 3 includes missing pages and QR-only work in ready, pilot and bulk confirmations', async () => {
+  const scope = {program:'CBLP', batch:'10'};
+  const items = [
+    {row:2,fullName:'New CBLP Passer',result:'PASSED',action:'create',issues:['missing_page'],previewFingerprint:'new',notes:[]},
+    {row:3,fullName:'QR CBLP Passer',result:'PASSED',action:'update',qrOnly:true,issues:['missing_qr'],previewFingerprint:'qr',notes:[]},
+    {row:4,fullName:'Failed Student',result:'FAILED',action:'skip',issues:['failed_result'],notes:[]}
+  ];
+  const preview = {dryRun:true,scope,counts:{create:1,update:1,skip:1},items};
+  const t = await openIntake({reply:p => p.action === 'blogger_run' ? {processed:1,remaining:0,summary:{created:1,updated:1,qr:2,qrErrors:0,errors:0},results:[]} : null});
+  await phase(t,3); await phase3Step(t,3);
+  t.state.viewProgram = scope.program; t.state.viewBatch = scope.batch;
+  t.state.blogger = preview; t.state.bloggerPreviewStale = false;
+  t.click({'data-act':'blogger-run'}); await idle(t);
+  const bulk = t.calls.filter(c => c.action === 'blogger_run')[0];
+  assert.deepEqual({...bulk.approved}, {'2':'new','3':'qr'});
+  assert.match(t.confirms.at(-1), /1 missing page\(s\) and their QR created.*1 QR-only/);
+  assert.doesNotMatch(t.confirms.at(-1), /Failed Student/);
+  await phase(t,3.5);
+  t.state.blogger = preview; t.state.bloggerPreviewStale = false;
+  t.click({'data-act':'review-pane','data-pane':'ready'});
+  assert.match(t.root.innerHTML,/New CBLP Passer/); assert.match(t.root.innerHTML,/QR CBLP Passer/); assert.doesNotMatch(t.root.innerHTML,/Failed Student/);
+  t.click({'data-act':'pilot-toggle','data-row':'2'}); t.click({'data-act':'pilot-toggle','data-row':'3'});
+  t.click({'data-act':'pilot-run'}); await idle(t);
+  const pilot = t.calls.filter(c => c.action === 'blogger_run')[1];
+  assert.deepEqual(Array.from(pilot.rows),[2,3]); assert.deepEqual({...pilot.approved},{'2':'new','3':'qr'});
+  assert.match(t.confirms.at(-1), /1 missing page\(s\) and their QR.*1 QR-only/);
+  t.state.blogger = preview; t.state.bloggerPreviewStale = false;
+  t.click({'data-act':'review-pane','data-pane':'missing-page'});
+  assert.match(t.root.innerHTML,/Review and create in Phase 3/); assert.match(t.root.innerHTML,/Review and generate QR in Phase 3/);
+  assert.doesNotMatch(t.root.innerHTML,/data-act="page-link-select" data-row="2"/); assert.doesNotMatch(t.root.innerHTML,/data-act="page-link-select" data-row="3"/);
+  t.click({'data-act':'phase','data-phase':'3','data-step':'3'}); await settle();
+  assert.equal(t.state.phaseThreeStep,3); assert.equal(t.state.phaseThreePane,'work');
+});
+
+test('With Phase 1 Phase 3 history and results expose QR review without hiding a verified page', async () => {
+  const t = await openIntake();
+  await phase(t,3.5);
+  t.state.intakeList = {batches:[],history:[{kind:'Blogger update chunk',program:'CBLP',batch:'10',before:{counts:{create:1,update:1},skipped:[]},outcome:{created:1,updated:1,qr:1,qrErrors:1,errors:0,remaining:0,results:[{row:2,name:'QR Student',status:'UPDATED',qrOnly:true,qrError:'Drive scan failed'}]}}],runSummaries:[{program:'CBLP',batch:'10',state:'finished with QR review — inspect',chunks:1,remaining:0,counts:{created:1,updated:1,qr:1,qrErrors:1,errors:0},results:[{row:2,name:'QR Student',status:'UPDATED',qrOnly:true,qrError:'Drive scan failed'}]}]};
+  t.click({'data-act':'review-pane','data-pane':'history'});
+  assert.match(t.root.innerHTML,/QR generated 1/); assert.match(t.root.innerHTML,/QR needs review 1/); assert.match(t.root.innerHTML,/Drive scan failed/); assert.match(t.root.innerHTML,/QR only/);
 });
 
 test('pilot runs only two or three explicitly selected preview rows and stops after an error', async () => {
@@ -3878,6 +3921,20 @@ test('fresh-start inventory is scoped and does not perform a reset', async () =>
   assert.equal(t.calls.some(c => c.action === 'intake_clear' || c.action === 'intake_delete'), false);
 });
 
+test('Phase 3 keeps the official results link separate from a manually replaced Page ID link', async () => {
+  const official = 'https://docs.google.com/spreadsheets/d/1OfficialResults000000000/edit';
+  const pages = 'https://docs.google.com/spreadsheets/d/1DifferentPageList00000000/edit';
+  const t = await openIntake({reply:p => p.action === 'existing_page_list_preview' ? {scope:{program:'CBLP',batch:'10'},rows:[]} : null});
+  await phase(t, 3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram = 'CBLP'; t.state.pageListBatch = '10'; t.state.existingLink = official;
+  t.api._test.INPUTS['page-list-link']({value:pages});
+  t.api._test.INPUTS['page-list-results-link']({value:official});
+  t.click({'data-act':'existing-page-preview'}); await settle();
+  const call = t.calls.find(c => c.action === 'existing_page_list_preview');
+  assert.equal(call.pageListLink,pages); assert.equal(call.resultsLink,official); assert.equal(call.emailOverrides,undefined);
+  assert.match(t.root.innerHTML, /Official results link/); assert.match(t.root.innerHTML, /Page ID list RESULT label alone is not proof/);
+});
+
 test('existing page preview accepts a shared Sheets link instead of upload', async () => {
   const t = await openIntake(); await phase(t, 3);
   t.click({'data-act':'phase3-path','data-path':'upload-pages'});
@@ -3991,6 +4048,15 @@ test('shared page rows show the Phase 2 email, no email field and simpler next a
   assert.match(t.root.innerHTML, /Other Program/); assert.match(t.root.innerHTML, /Show selected program only/);
 });
 
+test('Phase 3 shows a held Phase 2 snapshot as informational while a verified passer remains ready', async () => {
+  const row = {rowKey:'row_held_snapshot',line:2,fullName:'Ada Santos',email:'ada@example.com',sourceEmail:'ada@example.com',program:'NCB',pageId:'1234567890123456789',exactId:'1234567890123456789',url:'https://example.com/ada',state:'ready',fingerprint:'fresh',phase2Held:true,phase2Reasons:['multiple registration records']};
+  const t = await openIntake({reply:p => p.action === 'existing_page_list_preview' ? {scope:{program:'NCB',batch:'153'},rows:[row],heldPassers:[{email:'ada@example.com',fullName:'Ada Santos',reasons:['multiple registration records'],phase3State:'ready'}]} : {ok:true}});
+  await phase(t,3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram='NCB'; t.state.pageListBatch='153'; t.state.pageListLink='https://docs.google.com/spreadsheets/d/1ExampleSheet0000000000/edit';
+  t.click({'data-act':'existing-page-preview'}); await settle();
+  assert.match(t.root.innerHTML,/Phase 2 held snapshot \(informational\)/); assert.match(t.root.innerHTML,/Phase 2 held passers — informational, not a Phase 3 blocker/); assert.match(t.root.innerHTML,/Ready — update this page/); assert.match(t.root.innerHTML,/Update this page/);
+});
+
 test('Phase 3 uses the saved email automatically and never sends an email correction', async () => {
   const t = await openIntake({reply:p => p.action === 'existing_page_list_preview' ? {scope:{program:'NCB',batch:'153'}, rows:[{rowKey:'row_1',line:2,fullName:'Ada Santos',email:'ada@example.com',sourceEmail:'wrong@example.com',emailCorrected:true,emailCorrectionSource:'Phase 2 saved result',program:'NCB',pageId:'1234567890123456789',exactId:'1234567890123456789',url:'https://example.com/ada',state:'ready',fingerprint:'fresh-fp'}]} : {ok:true}});
   await phase(t, 3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
@@ -4034,6 +4100,27 @@ test('Phase 2 owns result email correction and requires a fresh preview before s
   t.click({'data-act':'existing-save'}); await settle();
   const save = t.calls.find(x => x.action === 'existing_results_save');
   assert.deepEqual(save.emailOverrides, {result_1:'ada@example.com'}); assert.equal(save.fingerprint, 'fresh'); assert.equal(save.confirm, true);
+});
+
+test('Phase 2 preview shows the saved snapshot separately and enables adding newly ready students without a separate view', async () => {
+  const scope = {program:'CBLP',batch:'10'};
+  const saved = {students:[{email:'saved@example.com',fullName:'Saved Student'}],held:[{email:'old@example.com',fullName:'Previously Held',reasons:['old name mismatch']}]};
+  const t = await openIntake({reply:p => p.action === 'existing_results_preview' ? {scope,ready:1,held:0,fingerprint:'fresh',savedBatch:saved,students:[{rowKey:'result_1',line:2,fullName:'Newly Ready',email:'new@example.com',status:'ready',reasons:[]}]} : p.action === 'existing_results_add_ready' ? {batch:{students:[...saved.students,{email:'new@example.com'}],held:[]}} : null});
+  await phase(t, 2); t.click({'data-act':'phase2-pane','data-pane':'existing'});
+  t.state.existingLink = 'https://docs.google.com/spreadsheets/d/1ExampleSheet0000000000/edit'; t.state.existingProgram = 'CBLP'; t.state.existingBatch = '10';
+  t.click({'data-act':'existing-preview'}); await settle();
+  assert.equal(t.state.existingSaved, saved);
+  assert.match(t.root.innerHTML, /saved snapshot; it can differ from the fresh preview/);
+  assert.match(t.root.innerHTML, /Saved held students · review in Phase 2 \(1\)/);
+  assert.match(t.root.innerHTML, /old name mismatch/);
+  assert.match(t.root.innerHTML, /Fresh preview:<\/strong> 1 ready · 0 held/);
+  assert.match(t.root.innerHTML, /Add 1 newly ready student\(s\)/);
+  assert.doesNotMatch(t.root.innerHTML, /Confirm and save ready results/);
+  assert.equal(t.calls.filter(c => c.action === 'existing_results_view').length, 0);
+  t.click({'data-act':'existing-save'}); await settle();
+  assert.equal(t.calls.filter(c => c.action === 'existing_results_save').length, 0);
+  t.click({'data-act':'existing-add-ready'}); await settle();
+  assert.deepEqual(t.calls.filter(c => c.action === 'existing_results_add_ready').map(c => [c.fingerprint,c.confirmCount,c.confirm]), [['fresh',1,true]]);
 });
 
 test('shared Phase 3 goes to 3.5, updates all ready sequentially, and shows not-updated reasons', async () => {
@@ -4104,6 +4191,41 @@ test('shared poster issues give distinct not-updated reasons and a failure expos
   t.click({'data-act':'review-pane','data-pane':'skipped'});
   assert.match(t.root.innerHTML, /data-act="existing-page-inspect" data-email="failed@example\.com"/);
   assert.match(t.root.innerHTML, /Blogger read-back did not match the preview; inspect before retrying/);
+});
+
+test('shared Phase 3 includes absent passers and QR operations in ready counts and confirms them separately in bulk', async () => {
+  const linked = {rowKey:'linked',line:2,fullName:'Linked Passer',email:'linked@example.com',program:'NCB',pageId:'1234567890123456789',exactId:'1234567890123456789',url:'https://example.com/linked',state:'ready',fingerprint:'linked-fp'};
+  const page = {rowKey:'generation_page',fullName:'New Passer',email:'new@example.com',program:'NCB',batch:'153',result:'PASSED',generation:true,action:'page',pageExists:false,state:'ready',fingerprint:'new-fp'};
+  const qr = {rowKey:'generation_qr',fullName:'QR Passer',email:'qr@example.com',program:'NCB',batch:'153',result:'PASSED',generation:true,action:'qr',pageExists:true,pageId:'2234567890123456789',url:'https://example.com/qr',state:'ready',fingerprint:'qr-fp'};
+  const failed = {rowKey:'failed',line:3,fullName:'Failed Student',email:'failed@example.com',program:'NCB',result:'FAILED',state:'held',reasons:['saved result is not PASSED']};
+  const held = {email:'held@example.com',fullName:'Held Passer',reasons:['registration identity needs review']};
+  const t = await openIntake({reply:p => p.action === 'existing_page_list_preview' ? {scope:{program:'NCB',batch:'153'},rows:[linked,failed],generation:[page,qr],missing:[{email:'new@example.com',fullName:'New Passer',result:'PASSED'}],heldPassers:[held]} : p.action === 'existing_page_list_generate' ? {status:'VERIFIED',changed:true,page:{pageId:'3234567890123456789',url:'https://example.com/new'}} : {status:'VERIFIED',changed:true}});
+  await phase(t, 3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram = 'NCB'; t.state.pageListBatch = '153'; t.state.pageListLink = 'https://docs.google.com/spreadsheets/d/1ExampleSheet0000000000/edit';
+  t.click({'data-act':'existing-page-preview'}); await settle();
+  assert.match(t.root.innerHTML, /3 ready/); assert.match(t.root.innerHTML, /Missing Blogger pages \/ QR codes — saved passers/); assert.match(t.root.innerHTML, /Create page \+ QR/); assert.match(t.root.innerHTML, /Generate QR/); assert.match(t.root.innerHTML, /Held Passer/);
+  t.click({'data-act':'page-list-next'}); await settle(); assert.equal(t.state.reviewPane, 'ready');
+  t.click({'data-act':'existing-page-update-all'}); await settle();
+  const actions = t.calls.filter(c => c.action === 'existing_page_list_update' || c.action === 'existing_page_list_generate');
+  assert.deepEqual(actions.map(c => [c.action,c.email]), [['existing_page_list_update','linked@example.com'],['existing_page_list_generate','new@example.com'],['existing_page_list_generate','qr@example.com']]);
+  assert.ok(actions.every(c => c.confirm === true && c.fingerprint));
+  assert.match(t.confirms.at(-1), /3 ready operations/); assert.match(t.confirms.at(-1), /1 missing live page\(s\) and their QR/); assert.match(t.confirms.at(-1), /1 missing QR code\(s\)/); assert.doesNotMatch(t.confirms.at(-1), /Failed Student|Held Passer/);
+  assert.equal(t.state.pageListRun.items.generation_page.status, 'updated'); assert.equal(t.state.pageListRun.items.generation_qr.status, 'updated');
+  t.click({'data-act':'review-pane','data-pane':'failed'}); assert.match(t.root.innerHTML, /Failed Student/); assert.doesNotMatch(t.root.innerHTML, /New Passer|QR Passer/);
+});
+
+test('shared Phase 3 handles a single missing page and reports a verified page with QR still held', async () => {
+  const row = {rowKey:'generation_only',fullName:'Only Passer',email:'only@example.com',program:'CBLP',batch:'10',result:'PASSED',generation:true,action:'page',pageExists:false,state:'ready',fingerprint:'single-fp'};
+  const t = await openIntake({reply:p => p.action === 'existing_page_list_preview' ? {scope:{program:'CBLP',batch:'10'},rows:[],generation:[row]} : p.action === 'existing_page_list_generate' ? {status:'VERIFIED',changed:true,partial:true,qrError:'QR file could not be verified',page:{pageId:'1234567890123456789',url:'https://example.com/only'}} : {ok:true}});
+  await phase(t, 3); t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.state.pageListProgram = 'CBLP'; t.state.pageListBatch = '10'; t.state.pageListLink = 'https://docs.google.com/spreadsheets/d/1ExampleSheet0000000000/edit';
+  t.click({'data-act':'existing-page-preview'}); await settle();
+  assert.match(t.root.innerHTML, /No linked rows for this program/); assert.match(t.root.innerHTML, /Only Passer/); assert.match(t.root.innerHTML, /1 ready/);
+  t.click({'data-act':'existing-page-generate','data-row-key':'generation_only','data-email':'only@example.com'}); await settle();
+  assert.match(t.confirms.at(-1), /Create a live Blogger page and its QR for Only Passer/); assert.match(t.confirms.at(-1), /No email or roster will be changed/);
+  const sent = t.calls.filter(c => c.action === 'existing_page_list_generate'); assert.equal(sent.length, 1); assert.equal(sent[0].confirm, true); assert.equal(sent[0].rowKey, 'generation_only');
+  assert.equal(t.state.pageListRun.items.generation_only.status, 'partial'); assert.match(t.root.innerHTML, /Page verified — QR needs review/); assert.match(t.root.innerHTML, /QR file could not be verified/);
+  t.click({'data-act':'page-list-next'}); await settle(); assert.equal(t.state.reviewPane, 'skipped'); assert.match(t.root.innerHTML, /Only Passer/);
 });
 
 test('row exact ID corrections are cleared when the shared source or saved scope changes', async () => {

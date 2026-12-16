@@ -90,6 +90,36 @@ test('a middle initial in a result first-name field is not a different person', 
   assert.equal(p.ready, 1); assert.equal(p.students[0].fullName, 'KHATRISSE JOY U. ABO'); assert.deepEqual(p.students[0].reasons, []);
 });
 
+test('Phase 2 recognizes a matching embedded middle initial or full middle name without accepting a different name', () => {
+  const reg = {byEmail:new Map([
+    ['abo@example.com',{firstName:'Khatrisse Joy',middleName:'Untalan',lastName:'Abo',program:'CBLP'}],
+    ['labao@example.com',{firstName:'Alleisa Dahlia',middleName:'Navarrosa',lastName:'Labao',program:'CBLP'}],
+    ['nia@example.com',{firstName:'Niña Keith',middleName:'Villanueva',lastName:'Dimayuga',program:'CBLP'}],
+    ['est@example.com',{firstName:'Akhieza Shaina',middleName:'Mendoza',lastName:'Esternob',program:'CBLP'}],
+    ['jose@example.com',{firstName:'José',lastName:'Santos',program:'CBLP'}]
+  ]), duplicates:[]};
+  const rows = [
+    {line:2,sourceEmail:'abo@example.com',firstName:'Khatrisse Joy U.',lastName:'Abo',grade:'88'},
+    {line:3,sourceEmail:'labao@example.com',firstName:'Alleisa Dahlia Navarrosa',lastName:'Labao',grade:'88'},
+    {line:4,sourceEmail:'nia@example.com',firstName:'Nia Keith V.',lastName:'Dimayuga',grade:'88'},
+    {line:5,sourceEmail:'est@example.com',firstName:'Akhieza Shaina M.',lastName:'Esternon',grade:'88'},
+    {line:6,sourceEmail:'jose@example.com',firstName:'Jose',lastName:'Santos',grade:'88'},
+    {line:7,sourceEmail:'abo@example.com',firstName:'Khatrisse Joy M.',middleName:'Mendoza',lastName:'Abo',grade:'88'},
+    {line:8,sourceEmail:'nia@example.com',firstName:'Nina Keith V.',lastName:'Dimayuga',grade:'88'}
+  ];
+  const result = planExistingResults(rows, reg, {program:'CBLP',batch:'10'});
+  assert.equal(result.students[0].status, 'held', 'the duplicate source email is independently held');
+  assert.ok(!result.students[0].reasons.includes('result name differs from registration'));
+  assert.equal(result.students[1].status, 'ready');
+  assert.ok(result.students[2].reasons.includes('result name differs from registration'));
+  assert.ok(result.students[3].reasons.includes('result name differs from registration'));
+  assert.equal(result.students[4].status, 'ready');
+  assert.ok(result.students[5].reasons.includes('result name differs from registration'));
+  assert.ok(result.students[6].reasons.includes('result name differs from registration'));
+  const single = planExistingResults([rows[0]], reg, {program:'CBLP',batch:'10'});
+  assert.equal(single.ready, 1);
+});
+
 test('identical registration copies require Phase 2 confirmation; differing copies stay held', () => {
   const record = {email:'abo@example.com',firstName:'Khatrisse Joy',middleName:'Untalan',lastName:'Abo',program:'CBLP - CERTIFIED BUSINESS LAW PARALEGALS',timestamp:'2026-11-04T17:04:23'};
   const reg = {byEmail:new Map([['abo@example.com',{...record,tab:'SOURCE'}]]), recordsByEmail:new Map([['abo@example.com',[{...record,tab:'SOURCE'},{...record,tab:'Mga Tugon sa Form 1'}]]]), duplicates:['abo@example.com']};

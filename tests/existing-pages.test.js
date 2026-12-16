@@ -15,7 +15,7 @@ test('duplicated identities, wrong titles and failed results remain held', () =>
   const other = changed({0:'ADA SANTOS, CBLP',7:'FAILED'});
   const plan = pageListPlan([HEADERS,row,other], batch);
   assert.ok(plan.every(x => x.state === 'held'));
-  assert.ok(plan[0].reasons.includes('duplicate email in linked list'));
+  assert.ok(plan[0].reasons.includes('duplicate email in linked list for this program'));
   assert.ok(plan[1].reasons.includes('duplicate page ID in linked list'));
   assert.ok(plan[1].reasons.includes('title differs from student and program'));
   assert.ok(plan[1].reasons.includes('listed result differs from saved result'));
@@ -35,7 +35,7 @@ test('blank linked RESULT uses the saved Phase 2 result without inferring a pass
   assert.ok(pageListPlan([HEADERS, blank], batch)[0].reasons.includes('listed result differs from saved result'));
 });
 
-test('held Phase 2 identities stay held but a unique ready name supplies a wrong linked email automatically', () => {
+test('an unverified held Phase 2 identity stays held but a unique ready name supplies a wrong linked email automatically', () => {
   const saved = {...batch, held:[{email:'held@example.com',fullName:'HELD STUDENT',program:'NCB',batch:'153',reasons:['multiple registration records']}]};
   const held = changed({0:'HELD STUDENT, NCB',1:'HELD STUDENT',3:'2234567890123456789',4:'https://www.example.com/p/held.html',5:'held@example.com'});
   const mismatch = changed({3:'3234567890123456789',4:'https://www.example.com/p/different.html',5:'different@example.com'});
@@ -47,15 +47,27 @@ test('held Phase 2 identities stay held but a unique ready name supplies a wrong
   assert.equal(plan[1].emailCorrectionSource, 'Phase 2 saved result');
 });
 
-test('duplicate linked emails are detected across programs and across distinct saved names', () => {
+test('duplicate linked emails are scoped to a program, and duplicate page IDs remain global', () => {
   const other = changed({0:'ADA SANTOS, CIAS',3:'2234567890123456789',4:'https://www.example.com/p/other.html',6:'CIAS'});
   const plan = pageListPlan([HEADERS,row,other], batch);
-  assert.ok(plan.every(x => x.state === 'held' && x.reasons.includes('duplicate email in linked list')));
-  assert.ok(plan[1].reasons.includes('no matching saved student and program'));
+  assert.equal(plan[0].state, 'needs_page_verification'); assert.deepEqual(plan[0].reasons, []);
+  assert.equal(plan[1].state, 'held'); assert.ok(plan[1].reasons.includes('no matching saved student and program'));
+  assert.ok(plan.every(x => !x.reasons.some(r => r.includes('duplicate email'))));
+  const sameId = changed({0:'ADA SANTOS, CIAS',6:'CIAS'});
+  assert.ok(pageListPlan([HEADERS,row,sameId], batch).every(x => x.reasons.includes('duplicate page ID in linked list')));
   const another = {email:'two@example.com',fullName:'BEN CRUZ',program:'NCB',batch:'153',result:'PASSED',grade:'80%',certNumber:'CERT2'};
   const sameSource = changed({0:'BEN CRUZ, NCB',1:'BEN CRUZ',3:'2234567890123456789',4:'https://www.example.com/p/ben.html',5:'wrong@example.com'});
   const wrong = changed({5:'wrong@example.com'});
-  assert.ok(pageListPlan([HEADERS,wrong,sameSource], {students:[...batch.students,another]}).every(x => x.state === 'held' && x.reasons.includes('duplicate email in linked list')));
+  assert.ok(pageListPlan([HEADERS,wrong,sameSource], {students:[...batch.students,another]}).every(x => x.state === 'held' && x.reasons.includes('duplicate email in linked list for this program')));
+});
+
+test('a legacy email-keyed exact ID applies only to the selected program when CIAS repeats the email', () => {
+  const cblp = {...batch.students[0], program:'CBLP',batch:'10'};
+  const linked = changed({0:'ADA SANTOS, CBLP',3:'1.68783808295618E+18',6:'CBLP'});
+  const cias = changed({0:'ADA SANTOS, CIAS',3:'2234567890123456789',4:'https://www.example.com/p/cias.html',6:'CIAS'});
+  const plan = pageListPlan([HEADERS,linked,cias], {scope:{program:'CBLP',batch:'10'},students:[cblp]}, {overrides:{'one@example.com':'1687838082956185875'}});
+  assert.equal(plan[0].exactId,'1687838082956185875'); assert.equal(plan[0].state,'needs_page_verification');
+  assert.equal(plan[1].exactId,'2234567890123456789'); assert.ok(plan.every(x => !x.reasons.some(r => r.includes('duplicate email'))));
 });
 
 test('PAGE ID is exact text only; rounded numeric cells and scientific notation are never expanded', () => {
@@ -95,17 +107,17 @@ test('blank linked email is supplied by Phase 2; exact ID remains independently 
   assert.equal(fixed.idSource, 'staff exact ID'); assert.equal(fixed.sourceEmail, ''); assert.equal(fixed.email, 'one@example.com');
 });
 
-test('held Phase 2 identities and ambiguous names are never bypassed', () => {
+test('ambiguous identities stay held even when one matching name is held in Phase 2', () => {
   const heldStudent = {email:'held@example.com',fullName:'ADA SANTOS',program:'NCB',batch:'153',reasons:['multiple registration records']};
   const saved = {...batch, held:[heldStudent]};
   const wrong = changed({5:'different@example.com'});
   const base = pageListPlan([HEADERS,wrong], saved)[0];
   assert.equal(base.nameMatch, null); assert.equal(base.phase2Held, true); assert.equal(base.state, 'held');
-  assert.ok(base.reasons.includes('same name is held in Phase 2; resolve the saved registration/result there'));
+  assert.ok(base.reasons.includes('multiple saved students match'));
   const heldEmail = changed({5:'held@example.com'});
   const held = pageListPlan([HEADERS,heldEmail], saved)[0];
   assert.equal(held.state, 'held'); assert.equal(held.student, null); assert.equal(held.phase2Held, true);
-  assert.ok(held.reasons.includes('this email is held in Phase 2; resolve the saved registration/result there'));
+  assert.ok(held.reasons.includes('saved registration identity is ambiguous or conflicts; verify the official result'));
   const alias = pageListPlan([HEADERS,heldEmail], saved, {emailOverrides:{[held.rowKey]:'one@example.com'}})[0];
   assert.equal(alias.state, 'held'); assert.equal(alias.email, 'held@example.com');
   const duplicateName = {students:[...batch.students, {...batch.students[0], email:'other@example.com'}]};
@@ -174,4 +186,53 @@ test('repeated header-like rows are not treated as students', () => {
   const repeated = ['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','email','PROGRAM','RESULT'];
   const plan = pageListPlan([HEADERS,repeated,row], batch);
   assert.equal(plan.length, 1); assert.equal(plan[0].fullName, 'ADA SANTOS'); assert.equal(plan[0].line, 3);
+});
+
+test('a held Phase 2 PASSED snapshot is informational when identity and fields are verified', () => {
+  const held = {...batch.students[0],status:'held',reasons:['missing exam date'],email:'held@example.com'};
+  const linked = changed({5:'wrong@example.com'});
+  const plan = pageListPlan([HEADERS,linked], {students:[],held:[held]})[0];
+  assert.equal(plan.state,'needs_page_verification'); assert.equal(plan.phase2Held,true); assert.equal(plan.student.email,'held@example.com');
+  assert.equal(plan.emailCorrectionSource,'Phase 2 held result'); assert.deepEqual(plan.reasons,[]);
+  const identical = {...held,reasons:['multiple registration records'],registrationReview:{kind:'identical_copies'}};
+  assert.equal(pageListPlan([HEADERS,changed({5:'held@example.com'})], {students:[],held:[identical]})[0].state,'needs_page_verification');
+});
+
+test('official results verify absent saved students but arbitrary linked PASSED labels do not', () => {
+  const official = {...batch.students[0],evidence:'official results',registrationChecked:true,sourceName:'ADA SANTOS'};
+  const linked = changed({5:'wrong@example.com',7:'PASSED'});
+  const absent = pageListPlan([HEADERS,linked], null)[0];
+  assert.equal(absent.state,'held'); assert.equal(absent.student,null); assert.ok(absent.reasons.includes('no verified PASSED result for this student and program'));
+  const verified = pageListPlan([HEADERS,linked], null,{evidence:[official]})[0];
+  assert.equal(verified.state,'needs_page_verification'); assert.equal(verified.student.email,'one@example.com'); assert.equal(verified.emailCorrectionSource,'official results');
+  const blank = pageListPlan([HEADERS,changed({7:''})], null,{evidence:[official]})[0];
+  assert.equal(blank.state,'needs_page_verification');
+  const failed = pageListPlan([HEADERS,changed({7:'PASSED'})], null,{evidence:[{...official,result:'FAILED'}]})[0];
+  assert.equal(failed.state,'held'); assert.equal(failed.result,'FAILED'); assert.ok(failed.reasons.includes('FAILED students are never updated or generated'));
+});
+
+test('official result status, identity, grade, certificate and Page ID conflicts stay held', () => {
+  const official = {...batch.students[0],evidence:'official results',registrationChecked:true,sourceName:'ADA SANTOS'};
+  const unknown = pageListPlan([HEADERS,row], {students:[]},{evidence:[{...official,result:'FOR CONSIDERATION',resultRaw:'FOR CONSIDERATION',reasons:['unrecognized result status']}]})[0];
+  assert.equal(unknown.state,'held'); assert.equal(unknown.result,'FOR CONSIDERATION'); assert.ok(unknown.reasons.some(r => r.includes('official result is not PASSED')));
+  const identity = pageListPlan([HEADERS,row], {students:[]},{evidence:[{...official,reasons:['result name differs from registration']}]})[0];
+  assert.equal(identity.state,'held'); assert.equal(identity.student,null); assert.ok(identity.reasons.includes('official result name differs from registration'));
+  const grade = pageListPlan([HEADERS,row], batch,{evidence:[{...official,grade:'90%'}]})[0];
+  assert.equal(grade.state,'held'); assert.ok(grade.reasons.includes('conflicting grades for this student and program'));
+  const certificate = pageListPlan([HEADERS,row], batch,{evidence:[{...official,certNumber:'DIFFERENT'}]})[0];
+  assert.equal(certificate.state,'held'); assert.ok(certificate.reasons.includes('conflicting certificate numbers for this student and program'));
+  const duplicate = changed({3:row[3],4:'https://www.example.com/p/other.html',5:'other@example.com',1:'OTHER STUDENT',0:'OTHER STUDENT, NCB'});
+  assert.ok(pageListPlan([HEADERS,row,duplicate], batch).every(r => r.reasons.includes('duplicate page ID in linked list')));
+});
+
+test('a stale held name mismatch can proceed only when the official result verifies the identity', () => {
+  const held = {...batch.students[0],status:'held',reasons:['result name differs from registration']};
+  const linked = changed({5:'one@example.com'});
+  const unverified = pageListPlan([HEADERS,linked], {students:[],held:[held]})[0];
+  assert.equal(unverified.state,'held'); assert.equal(unverified.student,null);
+  const official = {...batch.students[0],evidence:'official results',registrationChecked:true,sourceName:'ADA SANTOS',reasons:[]};
+  const verified = pageListPlan([HEADERS,linked], {students:[],held:[held]},{evidence:[official]})[0];
+  assert.equal(verified.state,'needs_page_verification'); assert.equal(verified.phase2Held,true); assert.equal(verified.student.email,'one@example.com');
+  const conflict = pageListPlan([HEADERS,linked], {students:[],held:[held]},{evidence:[{...official,reasons:['result name differs from registration']}]})[0];
+  assert.equal(conflict.state,'held'); assert.equal(conflict.student,null);
 });
