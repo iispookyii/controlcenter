@@ -29,7 +29,7 @@
 const crypto = require("crypto");
 const store = require("./_store");
 const {
-  SUPER_ADMINS, json, uid, logAudit
+  SUPER_ADMINS, json, uid, logAudit, PORTAL_HOSTS
 } = require("./_lib");
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -190,8 +190,13 @@ function connect(req, res, url) {
 }
 
 function safeLoginNext(value) {
-  const path = String(value || "");
-  return /^\/dashboard\.html(?:#\/[a-z0-9_-]+)?$/i.test(path) ? path : "/dashboard.html";
+  const raw = String(value || "");
+  if (/^\/dashboard\.html(?:#\/[a-z0-9_-]+)?$/i.test(raw)) return raw;
+  try {
+    const target = new URL(raw);
+    if (target.protocol === "https:" && PORTAL_HOSTS.has(target.hostname)) return target.toString();
+  } catch (_) { /* not an absolute URL */ }
+  return "/dashboard.html";
 }
 
 function oauthStateCookie(req) {
@@ -245,26 +250,59 @@ async function completeGoogleLogin(res, payload, code) {
     const activeStatus = new Set(["regular", "probationary", "active"]);
     const employeeActive = employee && employee.enrolled !== false && activeStatus.has(String(employee.status || "").trim().toLowerCase());
     const removed = await store.find("removedStaff", item => String(item.email || "").trim().toLowerCase() === email);
-    if (!employeeActive || removed || (user && (user.status !== "active" || user.role !== "staff"))) {
-      return page(res, 403, "Access denied", "<p>This Google account does not belong to an active ACTI staff member or admin.</p>");
-    }
-    if (!user) {
-      const newUser = {
-        id: uid("u"), email, name: String(employee.name || identity.name || email.split("@")[0]),
-        role: "staff", status: "active", createdAt: new Date().toISOString()
-      };
-      try {
-        user = await store.create("users", newUser);
-        await logAudit(user, "user_created", email, "Registered from an active staff roster record");
-      } catch (createError) {
-        // A concurrent first sign-in may have inserted this unique e-mail first.
-        user = await store.find("users", item => String(item.email || "").trim().toLowerCase() === email);
-        if (!user || user.role !== "staff" || user.status !== "active") throw createError;
+    const staffBlocked = Boolean(user && (user.status !== "active" || user.role !== "staff"));
+    if (employeeActive && !removed && !staffBlocked) {
+      if (!user) {
+        const newUser = {
+          id: uid("u"), email, name: String(employee.name || identity.name || email.split("@")[0]),
+          role: "staff", status: "active", createdAt: new Date().toISOString()
+        };
+        try {
+          user = await store.create("users", newUser);
+          await logAudit(user, "user_created", email, "Registered from an active staff roster record");
+        } catch (createError) {
+          // A concurrent first sign-in may have inserted this unique e-mail first.
+          user = await store.find("users", item => String(item.email || "").trim().toLowerCase() === email);
+          if (!user || user.role !== "staff" || user.status !== "active") throw createError;
+        }
+      } else if (user.name !== employee.name) {
+        user = await store.update("users", user.id, { name: employee.name }) || { ...user, name: employee.name };
       }
-    } else if (user.name !== employee.name) {
-      user = await store.update("users", user.id, { name: employee.name }) || { ...user, name: employee.name };
+      accountRole = "staff";
+    } else {
+      /* Not active staff — the student list is the only other door. A verified
+         Google identity must match an EXISTING active student record: nothing
+         is ever auto-created for an address that is not listed (spec §2.1:
+         linked record required, no duplicate accounts, contact ACTI when
+         unmatched). D3 (owner): Google sign-in only, no OTP. */
+      const student = await store.find("students", item =>
+        String(item.email || "").trim().toLowerCase() === email &&
+        !["inactive", "removed", "blocked"].includes(String(item.status || "active").trim().toLowerCase())
+      );
+      const studentUserOk = !user || (user.role === "student" && user.status === "active");
+      if (!student || !studentUserOk) {
+        return page(res, 403, "Access denied",
+          "<p>This Google account is not authorized — it is not on the ACTI student or staff list.</p>" +
+          "<p>Sign in with the Google account matching your registered ACTI e-mail address, or contact ACTI.</p>");
+      }
+      if (!user) {
+        const newUser = {
+          id: uid("u"), email, name: String(student.name || identity.name || email.split("@")[0]),
+          role: "student", status: "active", createdAt: new Date().toISOString()
+        };
+        try {
+          user = await store.create("users", newUser);
+          await logAudit(user, "user_created", email, "Registered from the ACTI student list");
+        } catch (createError) {
+          // A concurrent first sign-in may have inserted this unique e-mail first.
+          user = await store.find("users", item => String(item.email || "").trim().toLowerCase() === email);
+          if (!user || user.role !== "student" || user.status !== "active") throw createError;
+        }
+      } else if (student.name && user.name !== student.name) {
+        user = await store.update("users", user.id, { name: student.name }) || { ...user, name: student.name };
+      }
+      accountRole = "student";
     }
-    accountRole = "staff";
   }
   const session = {
     id: crypto.randomBytes(32).toString("base64url"),
@@ -279,7 +317,15 @@ async function completeGoogleLogin(res, payload, code) {
     `cc_sid=${encodeURIComponent(session.id)}; Path=/; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`,
     clearOauthStateCookie(secure)
   ]);
-  res.setHeader("Location", safeLoginNext(payload.next));
+  let next = safeLoginNext(payload.next);
+  if (accountRole === "student" && next === "/dashboard.html") {
+    // A student must never land on the office dashboard: return to the portal
+    // the sign-in started from (or the exam portal as the neutral fallback).
+    let cbHost = "";
+    try { cbHost = new URL(payload.r).hostname; } catch (_) { /* keep fallback */ }
+    next = PORTAL_HOSTS.has(cbHost) ? `https://${cbHost}/` : "https://examapp.acti.ph/";
+  }
+  res.setHeader("Location", next);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.statusCode = 302;
