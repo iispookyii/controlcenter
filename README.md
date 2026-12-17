@@ -9,6 +9,8 @@ Office management system with **backend API + database** (Vercel serverless func
 
 Google sign-in requires `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `CRON_SECRET` (or `CONCERNS_CRON_SECRET`) in the deployment environment. Register the exact callback `https://controlcenter.acti.ph/api/google/callback` in the OAuth web client and set `GOOGLE_OAUTH_REDIRECT_URI` to the same URI. Keep Vercel Deployment Protection enabled until the deployed OAuth flow has been confirmed end-to-end; then disable Vercel SSO separately.
 
+For a Vercel Preview pilot, register its stable branch callback separately in Google Cloud (for this branch: `https://controlcenter-git-arena-0034948f-controlcenter-iispookyii.vercel.app/api/google/callback`). The Preview-only `GOOGLE_OAUTH_REDIRECT_URI` can point there without changing Production. Sign-in from an immutable deployment URL moves to that stable branch host so the OAuth state cookie and callback use the same origin. Preview integrations may share live Google and Supabase data; use a limited pilot and do not treat Preview as an isolated test database.
+
 ## Main Admin
 - The two allowlisted owners are `actinst.admin@gmail.com` and `dcchamie25@gmail.com` (the latter cannot be blocked or deleted).
 - Can add, edit, block/unblock, and delete other admins

@@ -39,6 +39,16 @@ function signState(payload, key) {
   return `${body}.${sig}`;
 }
 
+function requestHost(req) {
+  return String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+}
+
+function previewBranchHost() {
+  if (process.env.VERCEL_ENV !== "preview") return "";
+  const host = String(process.env.VERCEL_BRANCH_URL || "").trim().toLowerCase();
+  return host.endsWith(".vercel.app") && !/[\/:?#@]/.test(host) ? host : "";
+}
+
 function googleCallbackUri(req) {
   const fixed = String(process.env.GOOGLE_OAUTH_REDIRECT_URI || "").trim();
   if (fixed) {
@@ -47,18 +57,35 @@ function googleCallbackUri(req) {
       const local = /^(localhost|127\.0\.0\.1)$/.test(parsed.hostname);
       if ((!local && parsed.protocol !== "https:") || (local && !["http:", "https:"].includes(parsed.protocol))) return "";
       if (parsed.username || parsed.password || parsed.search || parsed.hash) return "";
-      return parsed.pathname.replace(/\/+$/, "") === "/api/google/callback" ? fixed : "";
+      if (parsed.pathname.replace(/\/+$/, "") !== "/api/google/callback") return "";
+      const branch = previewBranchHost();
+      if (branch && ["controlcenter.acti.ph", "controlcenter-iispookyii.vercel.app", "controlcenter-kappa.vercel.app"].includes(parsed.host)) return `https://${branch}/api/google/callback`;
+      return fixed;
     } catch (_) { return ""; }
   }
-  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+  const host = requestHost(req);
   const allowed = new Set([
     "controlcenter.acti.ph",
     "controlcenter-iispookyii.vercel.app",
     "controlcenter-kappa.vercel.app",
     "controlcenter-git-arena-62641af7-controlcenter-iispookyii.vercel.app"
   ]);
+  if (previewBranchHost()) allowed.add(previewBranchHost());
   if (!allowed.has(host)) return "";
   return `https://${host}/api/google/callback`;
+}
+
+// The OAuth state cookie is host-specific. An immutable preview URL must first
+// move to the stable Vercel branch host, where Google returns to the callback.
+function previewLoginRedirect(req, redirect, next) {
+  const branch = previewBranchHost();
+  const deployment = String(process.env.VERCEL_URL || "").trim().toLowerCase();
+  if (!branch || !deployment || requestHost(req) !== deployment || deployment === branch) return "";
+  try {
+    const target = new URL(redirect);
+    if (target.protocol !== "https:" || target.host !== branch || target.pathname !== "/api/google/callback") return "";
+    return `https://${branch}/api/auth/google/start?next=${encodeURIComponent(next)}`;
+  } catch (_) { return ""; }
 }
 
 function startGoogle(req, res, requestUrl) {
@@ -69,6 +96,15 @@ function startGoogle(req, res, requestUrl) {
   }
   const redirect = googleCallbackUri(req);
   if (!redirect) return json(res, 400, { error: "This sign-in address is not configured for Google OAuth." });
+  const next = safeNext(requestUrl.searchParams.get("next"));
+  const canonical = previewLoginRedirect(req, redirect, next);
+  if (canonical) {
+    res.statusCode = 302;
+    res.setHeader("Location", canonical);
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    return res.end();
+  }
   const now = Date.now();
   const nonce = crypto.randomBytes(32).toString("hex");
   const state = signState({
@@ -76,7 +112,7 @@ function startGoogle(req, res, requestUrl) {
     t: now,
     r: redirect,
     purpose: "login",
-    next: safeNext(requestUrl.searchParams.get("next"))
+    next
   }, secret);
   const authUrl = new URL(AUTH_URL);
   authUrl.search = new URLSearchParams({

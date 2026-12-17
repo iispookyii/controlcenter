@@ -18,7 +18,7 @@ const ENV_KEYS = [
   "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_OAUTH_REDIRECT_URI", "CRON_SECRET", "CONCERNS_CRON_SECRET",
   "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "CONCERNS_FROM_NAME", "CONCERNS_REPLY_TO",
   "BLOGGER_OAUTH_CLIENT_ID", "BLOGGER_OAUTH_CLIENT_SECRET", "BLOGGER_OAUTH_REFRESH_TOKEN",
-  "VERCEL", "VERCEL_ENV"
+  "VERCEL", "VERCEL_ENV", "VERCEL_URL", "VERCEL_BRANCH_URL"
 ];
 
 const SENDER = "management@actinst.com";
@@ -183,6 +183,44 @@ test("Google sign-in start uses the registered callback, signed state, and a sam
   assert.match(res.headers["set-cookie"], /cc_oauth_state=/);
   assert.match(res.headers["set-cookie"], /Path=\/api\/google\/callback/);
   assert.match(res.headers["set-cookie"], /HttpOnly; SameSite=Lax; Secure/);
+});
+
+test("preview Google sign-in uses the stable branch host for the OAuth cookie and callback", async () => {
+  const branch = "controlcenter-git-arena-0034948f-controlcenter-iispookyii.vercel.app";
+  const deployment = "controlcenter-auhogutl5-iispookyii.vercel.app";
+  const redirect = `https://${branch}/api/google/callback`;
+  const { auth } = load({ ...GOOGLE_ENV, CRON_SECRET: "signin-secret", VERCEL: "1", VERCEL_ENV: "preview", VERCEL_URL: deployment, VERCEL_BRANCH_URL: branch, GOOGLE_OAUTH_REDIRECT_URI: redirect });
+  const fromDeployment = await get(auth, "/api/auth/google/start?next=%2Fdashboard.html%23%2Fblogger", {host:deployment, "x-forwarded-host":deployment});
+  assert.equal(fromDeployment.statusCode, 302);
+  const canonical = new URL(fromDeployment.headers.location);
+  assert.equal(canonical.origin, `https://${branch}`);
+  assert.equal(canonical.pathname, "/api/auth/google/start");
+  assert.equal(canonical.searchParams.get("next"), "/dashboard.html#/blogger");
+  assert.equal(fromDeployment.headers["set-cookie"], undefined, "the state cookie belongs to the branch host, not the immutable host");
+  const fromBranch = await get(auth, "/api/auth/google/start?next=%2Fdashboard.html%23%2Fblogger", {host:branch, "x-forwarded-host":branch});
+  assert.equal(fromBranch.statusCode, 302);
+  const authUrl = new URL(fromBranch.headers.location);
+  assert.equal(authUrl.origin, "https://accounts.google.com");
+  assert.equal(authUrl.searchParams.get("redirect_uri"), redirect);
+  assert.match(fromBranch.headers["set-cookie"], /cc_oauth_state=/);
+  const unsafe = await get(auth, "/api/auth/google/start?next=https%3A%2F%2Fevil.example", {host:deployment, "x-forwarded-host":deployment});
+  assert.equal(new URL(unsafe.headers.location).searchParams.get("next"), "/dashboard.html");
+});
+
+test("preview Google sign-in trusts only Vercel's branch host and does not redirect to production", async () => {
+  const branch = "controlcenter-git-arena-0034948f-controlcenter-iispookyii.vercel.app";
+  const deployment = "controlcenter-auhogutl5-iispookyii.vercel.app";
+  const { auth } = load({ ...GOOGLE_ENV, CRON_SECRET: "signin-secret", VERCEL: "1", VERCEL_ENV: "preview", VERCEL_URL: deployment, VERCEL_BRANCH_URL: branch });
+  const fromBranch = await get(auth, "/api/auth/google/start", {host:branch, "x-forwarded-host":branch});
+  assert.equal(new URL(fromBranch.headers.location).searchParams.get("redirect_uri"), `https://${branch}/api/google/callback`);
+  const unknown = await get(auth, "/api/auth/google/start", {host:"untrusted.example", "x-forwarded-host":"untrusted.example"});
+  assert.equal(unknown.statusCode, 400);
+  const production = load({ ...GOOGLE_ENV, CRON_SECRET: "signin-secret", VERCEL: "1", VERCEL_ENV: "preview", VERCEL_URL: deployment, VERCEL_BRANCH_URL: branch, GOOGLE_OAUTH_REDIRECT_URI: "https://controlcenter.acti.ph/api/google/callback" });
+  const fromDeployment = await get(production.auth, "/api/auth/google/start", {host:deployment, "x-forwarded-host":deployment});
+  assert.equal(new URL(fromDeployment.headers.location).origin, `https://${branch}`);
+  assert.equal(new URL(fromDeployment.headers.location).pathname, "/api/auth/google/start");
+  const stable = await get(production.auth, "/api/auth/google/start", {host:branch, "x-forwarded-host":branch});
+  assert.equal(new URL(stable.headers.location).searchParams.get("redirect_uri"), `https://${branch}/api/google/callback`);
 });
 
 test("Google callback creates a session only for an existing, verified super-admin; email-only login is rejected", async () => {
