@@ -1074,6 +1074,17 @@ var ACTIBlogger = (function (global) {
       }).join("") + '</ol></div>';
   }
 
+  /* A consistent "Start here" callout (polish batch #2): every empty phase
+     says, in the same shape, the FIRST press to make and why the phase is
+     safe to try. It disappears as soon as the phase holds data — a callout
+     that never leaves is just decoration. */
+  function startHere(action, why) {
+    return '<div class="bl-start-here" role="note">' +
+      '<span class="bl-start-here-tag">Start here</span>' +
+      '<span class="bl-start-here-text">' + action + "</span>" +
+      (why ? '<span class="bl-start-here-why">' + why + "</span>" : "") + "</div>";
+  }
+
   function phaseThreeFoot() {
     var current = Math.max(1, Math.min(3, Number(state.phaseThreeStep) || 1));
     var prev = current > 1 ? current - 1 : 0;
@@ -2732,7 +2743,12 @@ var ACTIBlogger = (function (global) {
         : state.phaseOnePane === "titles"
           ? genCard(intakeBatchScope())
           : phaseOneIntake();
-    return phaseOneTabs() + content;
+    var fresh = !state.intakeFile && !state.intake && !(state.intakeList && state.intakeList.total);
+    var callout = state.phaseOnePane === "intake" && fresh
+      ? startHere("Choose the CSV or Excel list of the students, then press <strong>Upload and read the list</strong>.",
+          "Reading writes nothing — you see every row first. <strong>Save for Poster</strong> is the press that writes to FOR POSTER (THIS WEEK).")
+      : "";
+    return phaseOneTabs() + callout + content;
   }
 
   /* Poster links belong with poster work in Phase 3, not among the list and
@@ -2747,7 +2763,13 @@ var ACTIBlogger = (function (global) {
     var nav = '<div class="bl-subtabs">' + [["phase1", "With Phase 1"], ["existing", "Existing students"]].map(function (item) {
       return '<button class="bl-subtab' + (state.phaseTwoPane === item[0] ? ' active' : '') + '" data-act="phase2-pane" data-pane="' + item[0] + '">' + item[1] + '</button>';
     }).join('') + '</div>';
-    if (state.phaseTwoPane !== 'existing') return nav + resultsCard() + mailCard();
+    if (state.phaseTwoPane !== 'existing') {
+      var startTwo = !state.results && !state.resultsView
+        ? startHere("Paste the results link under <strong>Step 1 · Exam results</strong> and press <strong>Check the link</strong>.",
+            "Check shows the PASSED and the FAILED and writes nothing; <strong>Save result</strong> is the press that writes them to the batch.")
+        : "";
+      return nav + startTwo + resultsCard() + mailCard();
+    }
     var p = state.existingPreview;
     var savedEmails = (state.existingSaved && state.existingSaved.students || []).map(function (s) { return String(s.email || '').toLowerCase(); });
     var newlyReady = p && state.existingSaved ? (p.students || []).filter(function (s) { return s.status === 'ready' && savedEmails.indexOf(String(s.email || '').toLowerCase()) < 0; }).length : 0;
@@ -2850,7 +2872,9 @@ var ACTIBlogger = (function (global) {
       var noPage = state.noPages ? (state.noPages.noPage || 0) : 0;
       var summary = d ? (d.toUpdate || 0) + " page(s) to review" : "load the batch and review its pages";
       if (noPage) summary += " · " + noPage + " without a page";
-      content = slide("p3-pages", "Load batch results and review the page list", summary,
+      content = (d ? "" : startHere("Choose the program and batch under <strong>The results of this batch</strong>, then press <strong>View the results</strong>.",
+          "This step only reads: the page list appears once the batch is loaded — nothing is written.")) +
+        slide("p3-pages", "Load batch results and review the page list", summary,
         phaseThreeReviewCard() + noPagesCard(), "", true);
     } else if (step === 2) {
       content = posterBlanksView() +
@@ -2890,7 +2914,12 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseFour() {
-    return resultsViewCard("The results of this batch",
+    var startFour = !state.resultsView
+      ? startHere("Press <strong>View the results</strong> for the batch above.",
+          "The certificate and the membership ID lists are built from exactly this saved list — a failure is never on a certificate.")
+      : "";
+    return startFour +
+      resultsViewCard("The results of this batch",
       "The same list the certificate is built from: the passers are the names of the list, and a failure is never on a certificate. " +
       "Nothing is written here.") + certCard();
   }

@@ -1294,6 +1294,30 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.match(t.root.innerHTML, /Certificate and membership ID/, "a step that does not exist changes nothing");
 });
 
+test("Start here: every empty phase names its first press, and the callout leaves when the phase has data", async () => {
+  const t = await openIntake();
+  /* Phase 1 opens on the upload pane with nothing chosen yet. */
+  assert.match(t.root.innerHTML, /class="bl-start-here"/);
+  assert.match(t.root.innerHTML, /bl-start-here-tag">Start here</);
+  assert.match(t.root.innerHTML, /Upload and read the list/);
+
+  await phase(t, 2);
+  assert.match(t.root.innerHTML, /class="bl-start-here"/, "Phase 2 without results says where to start");
+  assert.match(t.root.innerHTML, /Check the link/);
+  assert.doesNotMatch(t.root.innerHTML, /Upload the list of students/, "each phase keeps its own words");
+
+  await phase(t, 4);
+  assert.match(t.root.innerHTML, /class="bl-start-here"/, "Phase 4 without a viewed batch says where to start");
+  assert.match(t.root.innerHTML, /View the results/);
+
+  /* Data in the phase → the callout leaves; a callout that never leaves is
+     just decoration. */
+  t.state.results = { students: [] };
+  t.state.resultsView = { total: 1, passed: 1, failed: 0 };
+  await phase(t, 2);
+  assert.doesNotMatch(t.root.innerHTML, /class="bl-start-here"/, "a phase with data does not keep the callout");
+});
+
 test("Phase 1: edit and save the poster list, preview its download, confirm dates, then make pages and QR", async () => {
   const student = {
     ...CHECK.students[0], line: 2, program: "CBLP", batch: "CBLP BATCH", firstName: "Mabelle",

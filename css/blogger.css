@@ -104,6 +104,21 @@
 .bl-phase-check { color: var(--teal-dark, #0f766e); font-size: 0.72rem; font-weight: 700; line-height: 1; }
 .bl-phase.active .bl-phase-check { color: #fff; }
 .bl-phase-flow { margin: -4px 0 12px; color: var(--ink-dim); }
+/* "Start here" callout (polish #2): one shape for every empty phase —
+   a teal tag, the first press, and the reason it is safe. */
+.bl-start-here {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+  margin: 0 0 12px; padding: 9px 12px;
+  border: 1px dashed var(--teal); border-radius: 8px; background: #f0fdfa;
+  font-size: 0.78rem; line-height: 1.45; color: var(--ink);
+}
+.bl-start-here-tag {
+  flex: none; align-self: center;
+  background: var(--teal); color: #fff; border-radius: 999px;
+  padding: 2px 9px; font-size: 0.62rem; font-weight: 700;
+  letter-spacing: 0.05em; text-transform: uppercase;
+}
+.bl-start-here-why { flex-basis: 100%; color: var(--ink-dim); font-size: 0.72rem; }
 /* The word before the four chips, and the line under them that says what the
    open phase is for. */
 .bl-phases-label { margin-right: 2px; letter-spacing: 0.06em; text-transform: uppercase; font-size: 0.62rem; font-weight: 700; }
