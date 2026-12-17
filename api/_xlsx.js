@@ -311,31 +311,37 @@ function workbookParts(sheets) {
 }
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 /* One worksheet. A cell is a string (s) or a number (n); the header row is
    bold and every column keeps a width. */
 function worksheet(sheet) {
   const rows = Array.isArray(sheet.rows) ? sheet.rows : [];
   const widths = Array.isArray(sheet.widths) ? sheet.widths : [];
+  const textColumns = new Set(Array.isArray(sheet.textColumns) ? sheet.textColumns : []);
+  const hyperlinkColumns = new Set(Array.isArray(sheet.hyperlinkColumns) ? sheet.hyperlinkColumns : []);
+  const links = [];
   const rowXml = rows.map((row, r) => {
     const cells = (row || []).map((value, c) => {
       const ref = `${excelColumn(c)}${r + 1}`;
-      if (value === null || value === undefined || value === "") return "";
-      const style = r === 0 ? ' s="1"' : "";
-      if (typeof value === "number" && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
+      const asText = textColumns.has(c);
+      const style = r === 0 ? ` s="${asText ? 3 : 1}"` : asText ? ' s="2"' : "";
+      if (value === null || value === undefined || value === "") return asText ? `<c r="${ref}"${style}/>` : "";
+      if (r > 0 && hyperlinkColumns.has(c) && /^https?:\/\//i.test(String(value))) links.push({ ref, target: String(value), id: `rId${links.length + 1}` });
+      if (!asText && typeof value === "number" && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
       return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`;
     }).join("");
     return `<row r="${r + 1}">${cells}</row>`;
   }).join("");
   const cols = widths.length
-    ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Number(w) || 12}" customWidth="1"/>`).join("")}</cols>`
+    ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Number(w) || 12}" customWidth="1"${textColumns.has(i) ? ' style="2"' : ''}/>`).join("")}</cols>`
     : "";
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/>${cols}<sheetData>${rowXml}</sheetData></worksheet>`;
+  const hyperlinkXml = links.length ? `<hyperlinks>${links.map(link => `<hyperlink ref="${link.ref}" r:id="${link.id}"/>`).join("")}</hyperlinks>` : "";
+  return { xml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/>${cols}<sheetData>${rowXml}</sheetData>${hyperlinkXml}</worksheet>`, links };
 }
 
-/* sheets: [{ title, rows: [[...]], widths: [..] }] -> Buffer of an .xlsx file */
+/* sheets: [{ title, rows: [[...]], widths: [..], textColumns: [index], hyperlinkColumns: [index] }] -> Buffer */
 function writeXlsx(sheets) {
   const list = (Array.isArray(sheets) ? sheets : []).filter(s => s && Array.isArray(s.rows));
   if (!list.length) throw new Error("A workbook needs at least one sheet.");
@@ -348,9 +354,14 @@ function writeXlsx(sheets) {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
     { name: "xl/workbook.xml", body: workbook },
     { name: "xl/_rels/workbook.xml.rels", body: workbookRels },
-    { name: "xl/styles.xml", body: STYLES },
-    ...list.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, body: worksheet(s) }))
+    { name: "xl/styles.xml", body: STYLES }
   ];
+  list.forEach((sheet, i) => {
+    const part = worksheet(sheet);
+    files.push({ name: `xl/worksheets/sheet${i + 1}.xml`, body: part.xml });
+    if (part.links.length) files.push({ name: `xl/worksheets/_rels/sheet${i + 1}.xml.rels`, body: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${part.links.map(link => `<Relationship Id="${link.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEscape(link.target)}" TargetMode="External"/>`).join("")}</Relationships>` });
+  });
   void n;
   return zip(files);
 }

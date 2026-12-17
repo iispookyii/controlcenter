@@ -101,6 +101,32 @@ const INTAKE_HEADERS = [
   ...LIST_HEADERS, ...LIST_EXTRA.map(f => f.header), "ADDED AT", "ADDED BY", ...INTAKE_STATE.map(f => f.header)
 ];
 
+/* The Excel record is deliberately separate from the poster-list CSV. IDs
+   are always strings, and a blank page reference stays blank, never guessed. */
+const PAGE_RECORD_FIELDS = [
+  { key: "program", header: "PROGRAM", width: 14 },
+  { key: "batch", header: "BATCH", width: 14 },
+  { key: "sourceEmail", header: "SOURCE EMAIL", width: 36 },
+  { key: "fullName", header: "FULL NAME", width: 36 },
+  { key: "titleName", header: "TITLE NAME", width: 44 },
+  { key: "pageStatus", header: "PAGE STATUS", width: 22 },
+  { key: "pageId", header: "PAGE ID", width: 28 },
+  { key: "liveUrl", header: "LIVE URL", width: 65 },
+  { key: "qrUrl", header: "QR LINK", width: 55 },
+  { key: "qrStatus", header: "QR STATUS", width: 24 }
+];
+const PAGE_RECORD_HEADERS = PAGE_RECORD_FIELDS.map(field => field.header);
+function pageRecordRow(student) {
+  return PAGE_RECORD_FIELDS.map(field => {
+    if (field.key === "fullName") return text(student.displayName || student.fullName);
+    if (field.key === "pageId") {
+      const value = student[field.key], raw = text(value);
+      return /^\d{1,25}$/.test(raw) && (typeof value !== "number" || Number.isSafeInteger(value) && raw.length <= 15) ? raw : "";
+    }
+    return text(student[field.key]);
+  });
+}
+
 const MATCH = new Map();
 for (const field of LIST_FIELDS) for (const alias of field.match) MATCH.set(alias, field.key);
 
@@ -616,7 +642,8 @@ function parseIntake(values) {
     const s = { row: i + 1 };
     for (const field of fields) {
       const index = columns[field.key];
-      s[field.key] = index >= 0 ? text(cells[index]) : "";
+      const value = index >= 0 ? cells[index] : "";
+      s[field.key] = field.key === "pageId" && typeof value === "number" && (!Number.isSafeInteger(value) || text(value).length > 15) ? "" : text(value);
     }
     s.addedAt = columns.addedAt >= 0 ? text(cells[columns.addedAt]) : "";
     s.addedBy = columns.addedBy >= 0 ? text(cells[columns.addedBy]) : "";
@@ -1027,6 +1054,9 @@ module.exports = {
   POSTER_FIELDS,
   INTAKE_STATE,
   INTAKE_HEADERS,
+  PAGE_RECORD_FIELDS,
+  PAGE_RECORD_HEADERS,
+  pageRecordRow,
   BLANK_TAB,
   BLANK_HEADERS,
   REG_KEYS,

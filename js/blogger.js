@@ -96,6 +96,12 @@ var ACTIBlogger = (function (global) {
     intakeDatesConfirmedRow: 0,
     intakeDateSince: "",
     intakeDateUntil: "",
+    pageRecordProgram: "",
+    pageRecordBatch: "",
+    pageRecordRow: "",
+    pageRecordId: "",
+    pageRecordUrl: "",
+    pageRecordPreview: null,
     phase: 1,               // the step of New Batch that is open
     phaseTransition: "",    // forward or back while a phase page-turn animates
     phaseOnePane: "intake", // the Phase 1 workspace: list, QR, pages, or saved list
@@ -118,7 +124,6 @@ var ACTIBlogger = (function (global) {
     resultsProgram: "",
     resultsBatch: "",
     resultsMode: "passers",
-    resultsImportMissing: false,
     phaseTwoPane: "phase1",
     existingLink: "",
     existingProgram: "",
@@ -1016,26 +1021,25 @@ var ACTIBlogger = (function (global) {
     { n: 1, label: "Poster list + pages", hint: "save the list, then make draft pages with dates and QR pictures" },
     { n: 2, label: "Results", hint: "the results of the exam, from a file or a link" },
     { n: 3, label: "Update Blogger", hint: "the pages filled in, the posters, the publish" },
-    { n: 3.5, label: "Review & Fix", hint: "review batch exceptions and saved run history" },
     { n: 4, label: "Cert and ID list", hint: "the two lists downloaded from the saved results" }
   ];
   var PHASE_STEPS = {
     1: ["Upload the student list", "Save it to For Poster", "Confirm dates, then create pages", "QR is saved automatically"],
     2: ["Choose the results file or link", "Preview and check the results", "Save results to the batch", "Preview, then send e-mails if needed"],
-    3: ["Load batch results and review the page list", "Open No poster and save missing poster links", "Preview, then update Blogger; publish only if ready"],
-    3.5: ["Review workbook snapshot and saved run history", "With Phase 1: preview in Phase 3; without it: use the shared list in Phase 3"],
+    3: ["Preview the saved cohort", "Confirm & Update ready passers"],
     4: ["Check the batch and certificate numbers", "Download the certificate list", "Download the membership ID list"]
   };
-  var PHASE3_STEPS = ["The pages", "No poster", "Preview and update"];
+  var PHASE3_STEPS = ["Preview", "Confirm & Update", "Review & Fix"];
   var FILE_ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
   function phaseBar() {
     return '<div class="bl-phases" role="navigation" aria-label="The four phases of a batch">' +
       '<span class="bl-muted bl-phases-label">Phases</span>' +
       PHASES.map(function (p) {
-        var cls = "bl-phase" + (p.n === state.phase ? " active" : p.n < state.phase ? " done" : "");
+        var active = p.n === state.phase || p.n === 3 && state.phase === 3.5;
+        var cls = "bl-phase" + (active ? " active" : p.n < state.phase ? " done" : "");
         return '<button class="' + cls + '" data-act="phase" data-phase="' + p.n + '"' + disabled() +
-          (p.n === state.phase ? ' aria-current="step"' : "") + ' title="' + esc(p.hint) + '">' +
+          (active ? ' aria-current="step"' : "") + ' title="' + esc(p.hint) + '">' +
           '<span class="bl-phase-n">' + p.n + "</span><span>" + esc(p.label) + "</span></button>";
       }).join('<span class="bl-phase-arrow" aria-hidden="true">→</span>') + "</div>" +
       /* What the open phase is for, in one line under the bar, so the name does
@@ -1044,15 +1048,8 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseStepGuide() {
-    if (state.phase === 3 && state.phaseThreePane === "upload-pages") {
-      var independent = ['Choose program, batch and shared page list', 'Check shared page list (read-only)', 'Next: Phase 3.5 — Update all ready; review not updated'];
-      return '<div class="bl-phase-guide bl-phase3-guide" aria-label="Update Blogger steps"><span class="bl-phase-guide-title">Do in order</span><ol class="bl-phase-step-list">' + independent.map(function (step, index) {
-        var target = index === 0 ? 'blPageListLink' : index === 1 ? 'blPageListCheck' : 'blPageListPreview';
-        return '<li class="bl-phase3-step"><button type="button" class="bl-phase3-step-btn" data-act="page-list-step" data-target="' + target + '"><span class="bl-phase-step-n">' + (index + 1) + '</span><span>' + esc(step) + '</span></button></li>';
-      }).join('') + '</ol></div>';
-    }
     var steps = PHASE_STEPS[state.phase] || [];
-    var currentStep = state.phase === 3 ? Number(state.phaseThreeStep) || 1 : 0;
+    var currentStep = state.phase === 3 ? (state.phaseThreeStep === 3 ? 2 : Number(state.phaseThreeStep) || 1) : 0;
     var ariaLabel = state.phase === 3 ? "Update Blogger steps" : "Steps to follow in this phase";
     if (!steps.length) return "";
     return '<div class="bl-phase-guide' + (state.phase === 3 ? " bl-phase3-guide" : "") + '" aria-label="' + ariaLabel + '">' +
@@ -1062,22 +1059,24 @@ var ACTIBlogger = (function (global) {
         var cls = state.phase === 3 ? " class=\"bl-phase3-step" + (number === currentStep ? " active" : number < currentStep ? " visited" : "") + "\"" : "";
         var current = state.phase === 3 && number === currentStep ? ' aria-current="step"' : "";
         var label = '<span class="bl-phase-step-n">' + number + '</span><span>' + esc(step) + '</span>';
-        return '<li' + cls + '>' + (state.phase === 3 ? '<button type="button" class="bl-phase3-step-btn" data-act="phase3-step" data-step="' + number + '"' + current + disabled() + '>' + label + '</button>' : label) + '</li>';
+        return '<li' + cls + '>' + (state.phase === 3 ? '<span class="bl-phase3-step-btn"' + current + '>' + label + '</span>' : label) + '</li>';
       }).join("") + '</ol></div>';
   }
 
   /* Moving from one step to the next sends nothing and writes nothing. */
   function goPhase(n) {
     var wanted = Number(n);
-    if (!PHASES.some(function (p) { return p.n === wanted; })) return null;
+    if (wanted !== 3.5 && !PHASES.some(function (p) { return p.n === wanted; })) return null;
     var previous = state.phase;
+    if (wanted === 3.5) wanted = 3;
     state.phaseTransition = wanted === previous ? "" : (wanted > previous ? "forward" : "back");
-    if (wanted === 3 && previous !== 3) {
+    if (wanted === 3 && (previous !== 3 || Number(n) === 3 && state.phaseThreeStep === 3)) {
       state.phaseThreeStep = 1;
       state.phaseThreeTransition = "";
       state.phaseThreeOptionsOpen = false;
       if (state.phaseThreePane !== "upload-pages") state.phaseThreePane = "with-phase1";
     }
+    if (Number(n) === 3.5) state.phaseThreeStep = 3;
     state.phase = wanted;
     state.notice = null;
     paint();
@@ -1102,10 +1101,17 @@ var ACTIBlogger = (function (global) {
   /* The program and the batch Phase 2 should read: the one already chosen, or
      the one the tab holds. One combination on the tab is the answer; several
      are a question only a person can answer, so nothing is guessed. */
+  function clearViewScopeData() {
+    state.resultsView = null; state.cert = null; state.certProgram = ''; state.certBatch = '';
+    state.bloggerDetails = null; state.noPages = null; state.blogger = null; state.bloggerPreviewStale = true; state.bloggerPilotRows = {};
+    state.batchResetPreview = null; state.batchResetBackup = null; state.batchResetVerification = null; state.batchResetSelected = {}; state.batchResetOutcome = null; state.failedQrReview = null; state.failedQrOutcome = null; state.failedQrInspection = null;
+  }
+
   function phaseTwoScope() {
     var list = state.intakeList || {};
-    var program = state.viewProgram || state.resultsProgram;
-    var batch = state.viewBatch || state.resultsBatch;
+    var fromResults = state.phase === 2 && (state.resultsProgram || state.resultsBatch);
+    var program = fromResults ? state.resultsProgram : state.viewProgram || state.resultsProgram;
+    var batch = fromResults ? state.resultsBatch : state.viewBatch || state.resultsBatch;
     if (!program && !batch) {
       /* The tab itself is asked which batch it holds: one combination is the
          answer, several are a question only a person can answer. */
@@ -1452,11 +1458,6 @@ var ACTIBlogger = (function (global) {
       countBadge(lists[1][1].length, "without a result", "badge-warning") +
       countBadge(lists[2][1].length, "not in the tab", "badge-warning") +
       countBadge(lists[3][1].length, "ambiguous", "badge-warning") + "</div>" +
-      (r.seeded && r.seeded.saved
-        ? '<p class="hint" style="color:#065f46;"><strong>' + r.seeded.saved + "</strong> student(s) were saved to the tab from the same link first (it was empty), " +
-          "then the results were written onto them.</p>"
-        : "") +
-      (r.seeded && r.seeded.refused && r.seeded.refused.length ? '<details><summary>' + r.seeded.refused.length + ' not imported — review identity</summary><ul>' + r.seeded.refused.map(function (x) { return '<li>Row ' + esc(x.line) + ': ' + esc(x.fullName || x.email || 'unknown') + ' — ' + esc(x.reason) + '</li>'; }).join('') + '</ul></details>' : '') +
       (r.readByGrade
         ? '<p class="hint" style="color:#065f46;"><strong>' + r.readByGrade + "</strong> row(s) were read by their <strong>grade</strong>: the RESULT (or REMARKS / STATUS) column of the file is empty or says something that is not PASSED or FAILED. A grade at or above " + (r.passing || 75) + " counts as PASSED, below it as FAILED.</p>"
         : "") +
@@ -1477,10 +1478,8 @@ var ACTIBlogger = (function (global) {
           esc((r.scopeAsked && r.scopeAsked.program) || "that program") +
           (r.scopeAsked && r.scopeAsked.batch ? " · Batch " + esc(r.scopeAsked.batch) : "") +
           "</strong> yet, so there was nobody to write a result onto. The file has " +
-          r.total + " student(s): add them from this same link with <strong>Save the students, then the results</strong>, " +
-          'or save the student list in <strong>Phase 1</strong> first.</p>' +
+          r.total + " student(s). Save the student list in <strong>Phase 1</strong> first, then return to Phase 2.</p>" +
           '<div class="bl-inline" style="margin:6px 0 0;">' +
-          '<button class="btn-sm teal" data-act="results-link-save-students"' + disabled() + '>Save the students, then the results</button>' +
           '<button class="btn-sm" data-act="phase" data-phase="1"' + disabled() + '>Open Phase 1</button></div>'
         : "") +
       (!r.dryRun && !r.saved && !r.cohortEmpty && matched.length === 0
@@ -1560,7 +1559,7 @@ var ACTIBlogger = (function (global) {
         : ". Nothing has been written yet.") +
       "</p>" +
       resultTables(r) +
-      (r.ofLink ? "" : sayList(activePreviewRows(r.unmatched || []), "Not in the tab yet (missing students in this cohort are added when you save the link)")) +
+      (r.ofLink ? "" : sayList(activePreviewRows(r.unmatched || []), "Not in the Phase 1 roster (save them in Phase 1 first)")) +
       sayList(activePreviewRows(r.ambiguous || []), "More than one student matches") +
       sayList(activePreviewRows(r.noResult || []), "In the link, but without a result or a grade");
   }
@@ -1634,7 +1633,6 @@ var ACTIBlogger = (function (global) {
       '<div class="bl-inline" style="margin-top:8px;">' +
       '<button class="btn-sm teal" data-act="results-link-check"' + disabled() + ">Check the link</button>" +
       '<button class="btn-sm teal" data-act="results-link-save"' + disabled() + ">Save result</button>" +
-      '<button class="btn-sm" data-act="results-link-save-students"' + disabled() + '>Save result + add missing students</button>' +
       "</div>" +
       '<p class="bl-muted" style="margin:6px 0 0;">No press here writes a file. <strong>Check the link</strong> shows the PASSED and the FAILED with their names and writes nothing; ' +
       "<strong>Save result</strong> writes them into the batch and keeps the link for Phase 3 and Phase 4.</p>" +
@@ -1663,11 +1661,10 @@ var ACTIBlogger = (function (global) {
       '<div class="bl-row" style="margin-top:8px;">' +
       '<label class="bl-field bl-field-wide"><span>What to save</span>' +
       '<select class="bl-input" data-change="results-mode">' +
-      '<option value="passers"' + (state.resultsMode === "passers" ? " selected" : "") + ">save the passers and the failures (both get the e-mail)</option>" +
+      '<option value="passers"' + (state.resultsMode === "passers" ? " selected" : "") + ">save the passers and the failures (e-mail is separate and optional)</option>" +
       '<option value="all"' + (state.resultsMode === "all" ? " selected" : "") + ">also mark the students who are not in the file as FAILED</option>" +
       "</select></label></div>" +
-      '<label class="bl-check"><input type="checkbox" data-change="results-import-missing"' + (state.resultsImportMissing ? " checked" : "") + '> Import missing students from this results link (existing-page/update-only work)</label>' +
-      '<p class="hint">No page or QR is created. Missing students need a unique registration match; check unmatched names and consent. Blogger updates still require the correct existing page, complete details and poster.</p>' +
+      '<p class="hint">Phase 1 is required. Missing students must be saved in Phase 1 first; Phase 2 does not add roster rows.</p>' +
       resultsView(state.results) + savedBatchResultsInline() +
       "</div></div>";
   }
@@ -1697,7 +1694,7 @@ var ACTIBlogger = (function (global) {
 
   function certView(c) {
     if (!c) return "";
-    var rows = c.rows || [];
+    var rows = Array.isArray(c.rows) ? c.rows : [];
     return '<div class="bl-kv">' +
       countBadge(c.total, "passer" + (c.total === 1 ? "" : "s"), "badge-info") +
       countBadge(c.withNumber, "with a cert number", "badge-success") +
@@ -1705,7 +1702,7 @@ var ACTIBlogger = (function (global) {
       countBadge((c.missing || []).length, "no cert number", "badge-error") +
       "</div>" +
       ((c.missing || []).length
-        ? '<p class="hint">A passer without a cert number is not left blank in a list that will be printed. Put the numbers in the tab, or bring the passers in again from the link or the file.</p>'
+        ? '<p class="hint">A passer without a cert number is not left blank in a list that will be printed. Save the missing number with the Phase 2 results for this Phase 1 cohort.</p>'
         : "") +
       (rows.length ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Name on the certificate</th><th>CERT. NO.</th><th>Name check</th></tr></thead><tbody>' +
         rows.map(certRow).join("") + "</tbody></table></div>" : "");
@@ -1715,8 +1712,8 @@ var ACTIBlogger = (function (global) {
      above. The certificate card only says what that batch holds, and the two
      downloads read it — the staff never choose the same batch twice, and never
      wonder which of two dropdowns the download used. */
-  function certProgram() { return state.viewProgram || state.certProgram || ""; }
-  function certBatch() { return state.viewBatch || state.certBatch || ""; }
+  function certProgram() { var scope = phaseTwoScope() || {}; return scope.program || state.certProgram || ""; }
+  function certBatch() { var scope = phaseTwoScope() || {}; return scope.batch || state.certBatch || ""; }
 
   function certScopeView() {
     var list = state.certScopes || [];
@@ -1737,12 +1734,12 @@ var ACTIBlogger = (function (global) {
       '<div class="card-actions">' +
       /* The programs and batches are read when the phase opens, so the press
          that read them again is gone: three buttons did one read. */
-      '<button class="btn-sm teal" data-act="cert-check"' + disabled() + ">Get the details from step 2</button>" +
+      '<button class="btn-sm teal" data-act="cert-check"' + disabled() + ">Check Phase 3 and saved Phase 2 details</button>" +
       '<button class="btn-sm" data-act="cert-certificate"' + disabled() + ">Download the certificate list</button>" +
       '<button class="btn-sm" data-act="cert-membership"' + disabled() + ">Download the membership ID list</button>" +
       "</div></div>" +
-      '<div class="card-body"><p class="hint">The program and the batch are the ones chosen above; <strong>Get the details from step 2</strong> ' +
-      "reads the results saved there and compares each name with the registration sheet. The two downloads use the same choice.</p>" +
+      '<div class="card-body"><p class="hint">The program and batch are chosen above. <strong>Check Phase 3 and saved Phase 2 details</strong> ' +
+      "reads the saved results and checks Phase 3 completion. Every saved PASSED student must have recorded completion; FAILED students do not block it. A Phase 1 page reference alone is not enough. This also applies to both downloads.</p>" +
       certScopeView() +
       helpMore("What comes out of the two downloads", [
         "The results saved in step 2 carry the CERT. NO. with them; nothing is typed again here.",
@@ -1770,6 +1767,25 @@ var ACTIBlogger = (function (global) {
     document.body.removeChild(link);
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     return res;
+  }
+
+  function certDownload(kind) {
+    var label = kind === "membership" ? "The membership ID list" : "The certificate list";
+    return call({ action: "certificates_export", kind: kind, program: certProgram(), batch: certBatch() }, { quiet: true }).then(function (res) {
+      if (!res) return null; // call already displayed the API error; no download occurred.
+      if (typeof res.base64 !== "string" || !res.base64 || !res.fileName) {
+        state.notice = { text: "The server did not return a workbook. Nothing was downloaded; check again before retrying.", error: true };
+        paint(); return null;
+      }
+      try { saveWorkbook(res); }
+      catch (_) {
+        state.notice = { text: "The workbook could not be downloaded. Nothing was confirmed; check again before retrying.", error: true };
+        paint(); return null;
+      }
+      // The export returns a row count, not the checked rows. Keep the last
+      // checked details visible instead of replacing them with that summary.
+      toast(label + " was downloaded.", "success"); paint(); return res;
+    });
   }
 
   /* The list of the chosen batch, read from the tab. One function, so the
@@ -1907,15 +1923,15 @@ var ACTIBlogger = (function (global) {
   }
 
   function mailCard() {
-    return '<div class="card"><div class="card-header"><h3>Step 2 · Result e-mails</h3>' +
+    return '<div class="card"><div class="card-header"><h3>Step 2 · Result e-mails (optional)</h3>' +
       '<div class="card-actions">' +
       '<button class="btn-sm" data-act="mail-scopes"' + disabled() + ">Load the programs and batches</button>" +
       '<button class="btn-sm teal" data-act="mail-preview"' + disabled() + ">Preview the e-mails</button>" +
       '<button class="btn-sm" data-act="mail-send"' + disabled() + ">Send the e-mails</button>" +
       "</div></div>" +
       '<div class="card-body">' +
-      '<p class="hint">Choose the <strong>program</strong> and the <strong>batch</strong> below: they decide who is sent to, ' +
-      "and which bank account the e-mail carries.</p>" +
+      '<p class="hint">Sending is optional; saving results does not send e-mail. Choose the <strong>program</strong> and the <strong>batch</strong> below: they decide who is sent to, ' +
+      "and which bank account the e-mail carries. Preview and explicitly confirm before sending.</p>" +
       mailScopeView() +
       '<p class="hint">Bulk resend is disabled to prevent duplicate messages. Review each prior attempt before any retry.</p>' +
       '<p class="hint">A <strong>FAILED</strong> result never goes on a press of “Send the e-mails”: it is held back until its own tick is set below.</p>' +
@@ -2349,8 +2365,7 @@ var ACTIBlogger = (function (global) {
       "and the ones <strong>Update Blogger</strong> skipped because no poster was accessible. It is the <code>" + esc(list.tab || "NO POSTER") +
       "</code> tab of the workbook, written by the work itself. When a poster turns up in Drive, paste its link on its line and press " +
       "<strong>Save</strong> — then run <strong>Update Blogger</strong> (Preview first), because saving a link does not change a page. " +
-      "When the page already shows the poster and there is no link to paste, press <strong>Done</strong> on that line: the wait closes " +
-      "with the day and the name of who closed it, and the page is left as it is.</p>" +
+      "The wait stays open until the page and poster are verified; a manual Done button is not offered.</p>" +
       summary +
       (waiting.length
         ? '<div class="bl-subhead"><h4>Still waiting (' + waiting.length + ")</h4></div>" + table(waiting, false)
@@ -2623,24 +2638,27 @@ var ACTIBlogger = (function (global) {
   }
 
   function bloggerCard() {
-    /* Two buttons where the work happens, and the three that are pressed once
-       a batch — a strip of five equal buttons made nobody read any of them. */
+    var shared = !!state.pageListLink.trim();
+    var p = shared ? state.pageListPreview : state.blogger;
+    var stale = shared ? !p || state.pageListStale || state.pageListChecking : state.bloggerPreviewStale;
+    var exceptions = shared ? (p && pageListNotUpdated(pageListAllRows(p)).length > 0) : (p && (p.items || []).some(function (row) { var issues = row.issues || []; return row.result === "FAILED" || issues.some(function (issue) { return issue !== "already_current"; }) || row.action === "skip" && issues.indexOf("already_current") < 0; }));
     return '<div class="card"><div class="card-header"><h3>Update Blogger</h3>' +
       '<div class="card-actions">' +
-      '<button class="btn-sm' + (state.bloggerPreviewStale ? " teal" : "") + '" data-act="blogger-preview"' + disabled() + ">" +
-      (state.blogger && state.bloggerPreviewStale ? "Preview again" : "Preview") + "</button>" +
+      '<button class="btn-sm' + (stale ? " teal" : "") + '" data-act="blogger-preview"' + disabled() + ">" +
+      (p && stale ? "Preview again" : "Preview") + "</button>" +
       /* A run that has not been read first is a run nobody can name the size
          of. Update Blogger waits for the Preview, and says why in its title. */
-      '<button class="btn-sm' + (state.bloggerPreviewStale ? "" : " teal") + '" data-act="blogger-run"' +
-      (state.busy || state.bloggerPreviewStale ? " disabled" : "") +
-      (state.bloggerPreviewStale
+      '<button class="btn-sm' + (stale ? "" : " teal") + '" data-act="blogger-run"' +
+      (state.busy || stale ? " disabled" : "") +
+      (stale
         ? ' title="Press Preview first: it reads the pages and says what would change, and writes nothing."'
         : ' title="Write the grade, the number, the password, the picture and the dates of the pages the preview named."') +
-      ">Update Blogger</button>" +
+      ">Confirm &amp; Update</button>" +
+      (exceptions ? '<button class="btn-sm" data-act="phase3-step" data-step="3">Review &amp; Fix</button>' : "") +
       "</div></div>" +
       '<div class="card-body"><p class="hint"><strong>Preview</strong> first: it reads the pages, says what would change and how many, and changes nothing. ' +
-      "<strong>Update Blogger</strong> updates complete passers in the chosen program and batch, creates missing pages and QR codes when eligible, and leaves failed students alone. Missing posters are recorded under No poster; mismatched page titles stay held. " +
-      (state.bloggerPreviewStale ? "<strong>Update Blogger is waiting for a Preview.</strong>" : "The Preview above is the list this run writes.") + "</p>" +
+      "<strong>Confirm &amp; Update</strong> updates eligible saved passers in the chosen cohort. Missing pages and QR codes require confirmation. FAILED, ambiguous identities and Page ID/URL conflicts stay held; no email is sent. " +
+      (stale ? "<strong>Confirm &amp; Update is waiting for a Preview.</strong>" : "The Preview is the list this run writes.") + "</p>" +
       /* The screen opens on what the preview says, not on a row of controls
          that belong to the run: a tick above a disabled button is a question
          that looks answerable before the list it belongs to has been read. */
@@ -2648,8 +2666,40 @@ var ACTIBlogger = (function (global) {
       /* Ticks are shown only once a preview has named what they change; after
          that they stay, even when they are stale, so nothing jumps under the
          hand that ticked it. */
-      (state.blogger ? afterPreviewRow() : "") +
-      connectionView(state.connection) + bloggerView(state.blogger) + "</div></div>";
+      (!shared && state.blogger ? afterPreviewRow() : "") +
+      connectionView(state.connection) + (shared ? phaseThreeSharedPreview() : bloggerView(state.blogger)) + "</div></div>";
+  }
+
+  function pageRecordScope() {
+    var fromIntake = intakeBatchScope(true) || {}, fromPhase2 = phaseTwoScope() || {};
+    var base = {program:fromIntake.program || fromPhase2.program || '', batch:fromIntake.batch || fromPhase2.batch || ''};
+    var program = state.pageRecordProgram || base.program, batch = state.pageRecordBatch || base.batch;
+    if (state.pageRecordProgram && base.program && state.pageRecordProgram.toUpperCase() !== base.program.toUpperCase() && !state.pageRecordBatch) batch = '';
+    if (state.pageRecordBatch && base.batch && state.pageRecordBatch.trim().replace(/^BATCH\s*/i, '') !== base.batch.trim().replace(/^BATCH\s*/i, '') && !state.pageRecordProgram) program = '';
+    return {program:program, batch:batch};
+  }
+
+  function pageRecordCard() {
+    var scope = pageRecordScope(), p = state.pageRecordPreview;
+    var rows = (state.intakeList && state.intakeList.rows || []).filter(function (row) {
+      return !scope.program || !scope.batch || String(row.program || '').toUpperCase() === scope.program.toUpperCase() && String(row.batch || '').trim().replace(/^BATCH\s*/i, '') === scope.batch.trim().replace(/^BATCH\s*/i, '');
+    });
+    var selected = rows.find(function (row) { return String(row.row) === String(state.pageRecordRow); });
+    if (p && (!p.scope || p.scope.program !== scope.program || p.scope.batch !== scope.batch || !p.student || String(p.student.row) !== String(state.pageRecordRow))) p = null;
+    var page = p && p.page || {};
+    return '<div class="card"><div class="card-header"><h3>Page records · exact Blogger reference</h3></div><div class="card-body">' +
+      '<p class="hint">Phase 1 owns the roster and exact live URL/Page ID. Download an Excel template or the saved cohort; 19-digit Page IDs remain text. Verify an existing page through authenticated Blogger before recording it. No guessed references, Blogger changes or email are made here.</p>' +
+      '<div class="bl-inline"><button class="btn-sm" data-act="intake-export-template"' + disabled() + '>Download Excel template</button> <button class="btn-sm" data-act="intake-export-records"' + (state.busy || !scope.program || !scope.batch ? ' disabled' : '') + '>Download page records (Excel)</button></div>' +
+      '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" id="blPageRecordProgram" data-input="page-record-program" value="' + esc(scope.program) + '" placeholder="NCB"></label><label class="bl-field"><span>Batch</span><input class="bl-input" id="blPageRecordBatch" data-input="page-record-batch" value="' + esc(scope.batch) + '" placeholder="153"></label></div>' +
+      '<label class="bl-field"><span>Saved student</span><select class="bl-input" data-change="page-record-row"><option value="">— choose a saved student —</option>' + rows.map(function (row) { return '<option value="' + esc(row.row) + '"' + (String(row.row) === String(state.pageRecordRow) ? ' selected' : '') + '>' + esc(row.displayName || row.fullName || row.sourceEmail || 'Row ' + row.row) + ' · ' + esc(row.sourceEmail || '') + '</option>'; }).join('') + '</select></label>' +
+      '<label class="bl-field"><span>Workbook row number (if not shown)</span><input class="bl-input" data-input="page-record-row-number" value="' + esc(state.pageRecordRow) + '" placeholder="2"></label>' +
+      (selected ? '<p class="hint">Saved reference: ' + esc(selected.pageId || 'no Page ID yet') + (selected.liveUrl ? ' · ' + link(selected.liveUrl, 'View saved page') : '') + '</p>' : '') +
+      '<div class="bl-row"><label class="bl-field"><span>Page ID (optional, exact text)</span><input class="bl-input" data-input="page-record-id" value="' + esc(state.pageRecordId) + '" placeholder="19-digit ID"></label><label class="bl-field"><span>Existing page URL (optional)</span><input class="bl-input" data-input="page-record-url" value="' + esc(state.pageRecordUrl) + '" placeholder="https://www.acti-passers.com/p/…"></label></div>' +
+      '<p class="hint">Leave both blank to discover a single exact authenticated title for this student and program. Ambiguous titles or conflicting saved references stay held.</p>' +
+      '<button class="btn-sm teal" data-act="intake-page-lookup"' + (state.busy || !scope.program || !scope.batch || !state.pageRecordRow ? ' disabled' : '') + '>Verify page (read-only)</button> ' +
+      '<button class="btn-sm" data-act="intake-page-record"' + (state.busy || !p || !p.fingerprint || p.alreadyRecorded || p.recorded ? ' disabled' : '') + '>Confirm &amp; record in Phase 1</button>' +
+      (p ? '<p class="hint">' + esc(p.note || '') + '</p><p><strong>' + esc(page.title || '') + '</strong> · ' + esc(page.pageId || page.id || '') + ' · ' + esc(page.status || '') + (page.url ? ' · ' + link(page.url, 'View verified page') : '') + (p.alreadyRecorded ? ' · already recorded' : '') + '</p>' : '') +
+      '</div></div>';
   }
 
   function phaseOneIntake() {
@@ -2695,7 +2745,7 @@ var ACTIBlogger = (function (global) {
     var content = state.phaseOnePane === "list"
       ? intakeListCard()
       : state.phaseOnePane === "pages"
-        ? intakeNextCard() + batchPagesCard(intakeBatchScope(true))
+        ? intakeNextCard() + pageRecordCard() + batchPagesCard(pageRecordScope())
         : state.phaseOnePane === "titles"
           ? genCard(intakeBatchScope())
           : phaseOneIntake();
@@ -2724,10 +2774,11 @@ var ACTIBlogger = (function (global) {
   function syncExistingToPageList() {
     var oldLink = state.pageListLink, oldResults = state.pageListResultsLink, oldProgram = state.pageListProgram, oldBatch = state.pageListBatch;
     var savedLink = state.existingSaved && state.existingSaved.source && state.existingSaved.source.link || '';
-    if (!state.pageListLinkManual) state.pageListLink = state.existingLink.trim();
-    if (!state.pageListResultsLinkManual) state.pageListResultsLink = state.existingLink.trim() || savedLink;
-    if (!state.pageListProgramManual) state.pageListProgram = state.existingProgram;
-    if (!state.pageListBatchManual) state.pageListBatch = state.existingBatch;
+    var mainLink = state.resultsLink.trim() || (state.resultsView && state.resultsView.link) || '';
+    if (mainLink || !state.pageListResultsLinkManual) state.pageListResultsLink = mainLink || state.existingLink.trim() || savedLink;
+    var scope = phaseTwoScope() || {};
+    state.pageListProgram = scope.program || "";
+    state.pageListBatch = scope.batch || "";
     if (oldLink !== state.pageListLink || oldProgram !== state.pageListProgram || oldBatch !== state.pageListBatch) invalidatePageList(oldProgram !== state.pageListProgram || oldBatch !== state.pageListBatch, false, oldLink !== state.pageListLink);
     else if (oldResults !== state.pageListResultsLink) invalidatePageList(false, true);
   }
@@ -2917,15 +2968,26 @@ var ACTIBlogger = (function (global) {
     return null;
   }
 
+  function syncPhaseTwoReview() {
+    var scope = phaseTwoScope() || {};
+    var link = state.resultsLink.trim() || (state.resultsView && state.resultsView.link) || '';
+    if (link && link !== state.existingLink.trim()) {
+      state.existingLink = link; state.existingScope = null; state.existingScopeLink = ''; state.existingScopeError = ''; state.existingPreview = null; state.existingPreviewStale = false; state.existingSaved = null; state.existingResultDrafts = {};
+    }
+    if (scope.program && scope.batch && (state.existingProgram !== scope.program || state.existingBatch !== scope.batch)) {
+      state.existingProgram = scope.program; state.existingBatch = scope.batch; state.existingPreview = null; state.existingPreviewStale = false; state.existingSaved = null; state.existingResultDrafts = {};
+    }
+  }
+
   function existingScopeHint() {
     if (state.existingScopeLoading) return 'Reading Program and Batch from the shared link…';
     if (state.existingScopeError) return state.existingScopeError;
     if (!state.existingLink.trim()) return state.existingProgram && state.existingBatch
-      ? 'Program and Batch came from Phase 3. View saved batch works without a results link; paste the results link to preview or add held students.'
-      : 'Paste the results link first. Program and Batch stay disabled until a link is entered.';
+      ? 'Program and Batch came from the Phase 2 selection. View saved review history, or enter the official link in the main Phase 2 screen.'
+      : 'Enter the official results link in the main Phase 2 screen first.';
     if (state.existingScope && state.existingScope.note) return state.existingScope.note;
     if (state.existingScope && state.existingScope.scope && state.existingScope.scope.program && state.existingScope.scope.batch) return 'Program and Batch were detected from the link. Check them before previewing results.';
-    return 'Program and Batch will be detected automatically. If the link does not identify one cohort, enter the missing value here.';
+    return 'Program and Batch come from the main Phase 2 selection; choose the exact cohort there if needed.';
   }
 
   function existingResultDraft(key) { return state.existingResultDrafts[key] || (state.existingResultDrafts[key] = {}); }
@@ -2955,34 +3017,28 @@ var ACTIBlogger = (function (global) {
       '<input class="bl-input" id="blResultEmail-' + esc(key) + '" type="email" autocomplete="off" data-input="existing-result-email" data-row-key="' + esc(key) + '" value="' + esc(value) + '" placeholder="Registration email for this student"></label>' +
       (candidates.length ? '<div class="bl-sub">Matching registration email(s): ' + candidates.map(function (c) { return '<button class="btn-sm" data-act="existing-result-use-email" data-row-key="' + esc(key) + '" data-email="' + esc(c.email) + '">' + esc(c.email) + (c.duplicate ? ' · duplicate registration' : '') + '</button>'; }).join(' ') + '</div>' : '<div class="bl-sub">No matching registration email was found for this name and program. Do not guess.</div>') +
       (review ? '<label class="bl-field"><span><input type="checkbox" data-change="existing-result-identity" data-row-key="' + esc(key) + '" data-fingerprint="' + esc(review.fingerprint) + '"' + (checked ? ' checked' : '') + '> I checked the identical registration copies in ' + esc((review.tabs || []).join(' and ')) + ' and confirm this is the same student.</span></label>' : '') +
-      '<div class="bl-sub">Preview again to validate; then confirm and save or add newly ready students. Phase 3 will use the saved email automatically.</div></div>';
+      '<div class="bl-sub">Preview again to validate the held identity; then save the results in the main Phase 2 screen. Phase 3 uses the saved roster email.</div></div>';
   }
 
   function phaseTwo() {
-    var nav = '<div class="bl-subtabs">' + [["phase1", "With Phase 1"], ["existing", "Existing students"]].map(function (item) {
-      return '<button class="bl-subtab' + (state.phaseTwoPane === item[0] ? ' active' : '') + '" data-act="phase2-pane" data-pane="' + item[0] + '">' + item[1] + '</button>';
-    }).join('') + '</div>';
+    var nav = '<div class="bl-page-actions"><button class="btn-sm" data-act="phase2-pane" data-pane="' + (state.phaseTwoPane === 'existing' ? 'phase1' : 'existing') + '">' + (state.phaseTwoPane === 'existing' ? 'Back to Results' : 'Review held results (optional)') + '</button> ' +
+      '<button class="btn-sm teal" data-act="phase" data-phase="3" title="Open Phase 3; nothing is saved or sent"' + disabled() + '>Next: Phase 3 →</button></div>';
     if (state.phaseTwoPane !== 'existing') return nav + resultsCard() + mailCard();
+    syncPhaseTwoReview();
     var p = state.existingPreview;
-    var savedEmails = (state.existingSaved && state.existingSaved.students || []).map(function (s) { return String(s.email || '').toLowerCase(); });
-    var newlyReady = p && state.existingSaved ? (p.students || []).filter(function (s) { return s.status === 'ready' && savedEmails.indexOf(String(s.email || '').toLowerCase()) < 0; }).length : 0;
-    return nav + '<div class="card"><div class="card-header"><h3>Existing students · Results preview</h3></div><div class="card-body">' +
-      '<p class="hint">Independent results: no FOR POSTER, page or QR is created. Phase 2 owns saved result-email corrections. Correct held identities here when needed, preview again, then save or add newly ready results. Phase 3 can independently verify held or absent PASSED students; a saved hold is not a Phase 3 blocker. Each email must be previewed and confirmed individually.</p>' +
-      '<p class="hint">Phase 2.5 membership-link email: Coming soon (deferred). Phase 3.5 Review &amp; Fix is a separate, existing phase.</p>' +
-      '<label class="bl-field bl-field-wide"><span>Results link</span><input class="bl-input" id="blExistingLink" data-input="existing-link" data-change="existing-link" type="url" value="' + esc(state.existingLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…" aria-describedby="blExistingScopeHint"></label>' +
+    return nav + '<div class="card"><div class="card-header"><h3>Linked results review · Phase 2</h3></div><div class="card-body">' +
+      '<p class="hint">This exception review uses the same saved Phase 1 roster and Phase 2 link. Correct held identities here when needed, then preview and save results in the main Phase 2 screen. No roster rows are created.</p>' +
+      '<p class="hint">Results link: ' + (state.existingLink ? esc(state.existingLink) : 'enter it in the main Phase 2 screen') + '</p>' +
       '<p class="hint" id="blExistingScopeHint" aria-live="polite">' + esc(existingScopeHint()) + '</p>' +
-      '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" id="blExistingProgram" data-input="existing-program" value="' + esc(state.existingProgram) + '"' + (!state.existingLink.trim() ? ' disabled' : '') + ' aria-describedby="blExistingScopeHint"></label>' +
-      '<label class="bl-field"><span>Batch</span><input class="bl-input" id="blExistingBatch" data-input="existing-batch" value="' + esc(state.existingBatch) + '"' + (!state.existingLink.trim() ? ' disabled' : '') + ' aria-describedby="blExistingScopeHint"></label></div>' +
-      '<button class="btn-sm teal" id="blExistingPreview" data-act="existing-preview"' + (disabled() || !state.existingLink.trim() || !state.existingProgram.trim() || !state.existingBatch.trim() ? ' disabled' : '') + '>Preview existing students</button> ' +
+      '<p class="hint">Program / batch: ' + esc(state.existingProgram || 'choose in Phase 2') + ' · ' + esc(state.existingBatch || 'choose in Phase 2') + '</p>' +
+      '<button class="btn-sm teal" id="blExistingPreview" data-act="existing-preview"' + (disabled() || !state.existingLink.trim() || !state.existingProgram.trim() || !state.existingBatch.trim() ? ' disabled' : '') + '>Preview linked results</button> ' +
       '<button class="btn-sm" id="blExistingView" data-act="existing-view"' + (disabled() || !state.existingProgram.trim() || !state.existingBatch.trim() ? ' disabled' : '') + '>View saved batch</button> ' +
       (state.existingLink.trim() && (state.existingScopeError || (state.existingScope && (!state.existingProgram || !state.existingBatch))) ? '<button class="btn-sm" data-act="existing-scope"' + disabled() + '>Recheck link</button> ' : '') +
-      (p && p.ready && !state.existingSaved ? '<button class="btn-sm" data-act="existing-save"' + (state.existingPreviewStale ? ' disabled' : disabled()) + '>Confirm and save ready results</button>' : '') +
-      (newlyReady ? '<button class="btn-sm" data-act="existing-add-ready"' + (state.existingPreviewStale ? ' disabled' : disabled()) + '>Add ' + newlyReady + ' newly ready student(s)</button>' : '') +
-      (state.existingSaved ? '<p>Saved independently: ' + esc((state.existingSaved.students || []).length) + ' student(s); ' + esc((state.existingSaved.held || []).length) + ' held. This is the saved snapshot; it can differ from the fresh preview below. Saved results cannot be overwritten. Only newly ready students can be added after confirmation.</p><button class="btn-sm" data-act="existing-email-preview"' + disabled() + '>Preview result emails</button> <button class="btn-sm" data-act="existing-phase3-review"' + disabled() + '>Check Phase 3 compatibility</button>' : '') +
-      (state.existingSaved && (state.existingSaved.held || []).length ? '<details><summary>Saved held students · review in Phase 2 (' + esc(state.existingSaved.held.length) + ')</summary><p class="hint">These are the saved reasons, not a fresh check. Paste the original results link and preview again to correct a held registration email or confirm identical registration copies. This snapshot alone does not block Phase 3; do not enter an email there.</p>' + state.existingSaved.held.map(function (s) { return '<p>' + esc(s.fullName || 'Unnamed') + ' · ' + esc(s.email) + ' · ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') + '</details>' : '') +
-      (state.existingPhase3Review ? '<h4>Phase 3 compatibility · read-only</h4><p class="hint">This checks roster alignment only. It does not verify pages or posters. To update an existing page without a Phase 1 row, open Update Blogger → Without Phase 1 · Shared link.</p>' + (state.existingPhase3Review.students || []).map(function (s) { return '<p>' + esc(s.fullName) + ' · ' + esc(s.state) + ' ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') : '') +
+      (state.existingSaved ? '<p>Saved review snapshot: ' + esc((state.existingSaved.students || []).length) + ' student(s); ' + esc((state.existingSaved.held || []).length) + ' held. This is historical review evidence only; it does not replace saving results to the Phase 1 roster.</p>' : '') +
+      (state.existingSaved && (state.existingSaved.held || []).length ? '<details><summary>Saved held students · review in Phase 2 (' + esc(state.existingSaved.held.length) + ')</summary><p class="hint">These are the saved reasons, not a fresh check. Paste the original results link and preview again to correct a held registration email or confirm identical registration copies. This snapshot does not replace Phase 2 results saved to the roster; do not enter an email in Phase 3.</p>' + state.existingSaved.held.map(function (s) { return '<p>' + esc(s.fullName || 'Unnamed') + ' · ' + esc(s.email) + ' · ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') + '</details>' : '') +
+      (state.existingPhase3Review ? '<h4>Phase 3 compatibility · read-only</h4><p class="hint">This checks alignment with the Phase 1 roster only. It does not verify pages or posters. Save missing students in Phase 1 before Phase 3.</p>' + (state.existingPhase3Review.students || []).map(function (s) { return '<p>' + esc(s.fullName) + ' · ' + esc(s.state) + ' ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') : '') +
       (state.existingMail ? '<h4>Email review · individual send</h4><p class="hint">Confirm each student separately. Uncertain attempts stay held unless staff attest to positive non-delivery evidence. Corrections require an identity check; retries can still duplicate an email if the evidence is wrong.</p><div style="max-height:400px;overflow:auto">' + (state.existingMail.students || []).map(function (s) { return '<details><summary>' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</summary><p>' + esc((s.reasons || []).join('; ')) + '</p>' + ((s.correctionHistory || []).length ? '<p>Address history: ' + (s.correctionHistory || []).map(function (h) { return esc(h.from) + ' → ' + esc(h.to) + ' (' + esc(h.at) + ' · ' + esc(h.by) + ' · ' + esc(h.reason) + ')'; }).join('<br>') + '</p>' : '') + (s.delivery ? '<p>Attempt: ' + esc(s.delivery.status) + ' · ' + esc(s.delivery.startedAt || '') + ' · ' + esc(s.delivery.error || '') + (s.delivery.review ? '<br>Staff-attested review: ' + esc(s.delivery.review.evidence) + ' · ' + esc(s.delivery.review.by) : '') + ((s.delivery.attempts || []).length ? '<br>Earlier attempts: ' + s.delivery.attempts.map(function (a) { return esc(a.status) + ' · ' + esc(a.email) + ' · ' + esc(a.startedAt) + (a.review ? ' · ' + esc(a.review.evidence) : ''); }).join('<br>') : '') + '</p>' : '') + (s.state === 'uncertain' && s.delivery && s.delivery.id ? '<label class="bl-field"><span>Evidence found in sender mailbox (20+ characters)</span><input class="bl-input" data-input="existing-review-evidence" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-review-sent" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Record reviewed as sent</button> <button class="btn-sm" data-act="existing-review-nondelivery" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Record positive non-delivery evidence</button><p class="hint">Staff attestation only; Control Center does not verify Gmail. Absence from Sent alone is not proof. Retry can duplicate a message if the evidence is wrong.</p>' : '') + '<strong>' + esc(s.subject) + '</strong><pre style="white-space:pre-wrap">' + esc(s.body) + '</pre>' + (['ready','blocked','retry_ready','retry_blocked'].indexOf(s.state) >= 0 ? '<label class="bl-field"><span>Corrected address</span><input class="bl-input" data-input="existing-correct-address" data-email="' + esc(s.originalEmail) + '"></label><label class="bl-field"><span>Reason / identity check</span><input class="bl-input" data-input="existing-correct-reason" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-email-correct" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Confirm corrected address</button>' : '') + (['ready','retry_ready'].indexOf(s.state) >= 0 ? '<button class="btn-sm" data-act="existing-email-send" data-email="' + esc(s.email) + '"' + disabled() + '>Confirm and send this email</button>' : '') + '</details>'; }).join('') + '</div>' : '') +
-      (p ? '<p><strong>Fresh preview:</strong> ' + esc(p.ready) + ' ready · ' + esc(p.held) + ' held. ' + (state.existingPreviewStale ? 'Changes need another preview; save/add is disabled.' : 'Nothing saved by preview. Review the current reasons below before adding newly ready students.') + '</p><div style="max-height:400px;overflow:auto"><table><thead><tr><th>Student</th><th>Email</th><th>Result</th><th>Grade</th><th>Status / reasons</th></tr></thead><tbody>' +
+      (p ? '<p><strong>Fresh preview:</strong> ' + esc(p.ready) + ' ready · ' + esc(p.held) + ' held. ' + (state.existingPreviewStale ? 'Changes need another preview; recheck the held identity before saving results in the main Phase 2 screen.' : 'Nothing saved by preview. Review current reasons below, then save the results in the main Phase 2 screen.') + '</p><div style="max-height:400px;overflow:auto"><table><thead><tr><th>Student</th><th>Email</th><th>Result</th><th>Grade</th><th>Status / reasons</th></tr></thead><tbody>' +
         (p.students || []).map(function (s) { return '<tr><td>' + esc(s.fullName) + '</td><td>' + esc(s.email) + (s.emailCorrected ? '<div class="bl-sub">Original: ' + esc(s.sourceEmail || 'blank') + '</div>' : '') + '</td><td>' + esc(s.result) + '</td><td>' + esc(s.grade) + '</td><td>' + esc(s.status) + ' ' + esc((s.reasons || []).join('; ')) + (s.registrationConfirmed ? '<div class="bl-sub">Identical registration copies confirmed in Phase 2.</div>' : '') + (s.status === 'held' ? existingResultControls(s) : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') +
       '</div></div>';
   }
@@ -2991,12 +3047,12 @@ var ACTIBlogger = (function (global) {
      missing posters, then preview and write the Blogger changes. */
   function phaseThreeStepTo(value) {
     var wanted = Number(value);
+    if (wanted === 2) wanted = 1;
     if (!(wanted >= 1 && wanted <= PHASE3_STEPS.length) || wanted === state.phaseThreeStep) return null;
     var previous = state.phaseThreeStep;
     state.phaseThreeStep = wanted;
     state.phaseThreeTransition = wanted > previous ? "forward" : "back";
-    state.phaseThreePane = wanted === 2 ? "missing" : "work";
-    state.phaseThreeOptionsOpen = false;
+    if (wanted !== 1) state.phaseThreeOptionsOpen = false;
     paint();
     var guide = root && root.querySelector ? root.querySelector(".bl-phase3-guide") : null;
     if (guide && typeof guide.scrollIntoView === "function") guide.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3055,36 +3111,30 @@ var ACTIBlogger = (function (global) {
     return '<div class="card"><div class="card-header"><h3>Review this batch</h3></div>' +
       '<div class="card-body">' +
       resultsViewCard("The results of this batch",
-        "The program and the batch are read from the tab; choose one, then press <strong>View the results</strong>. Nothing is written here.", true) +
+        "The program and batch come from Phase 1; choose the same cohort, then press <strong>View the results</strong>. Nothing is written here.", true) +
       bloggerDetailsCard(true) +
       "</div></div>";
   }
 
   function phaseThreeStepContent() {
     var step = Number(state.phaseThreeStep) || 1;
-    var content;
-    if (step === 1) {
-      var d = state.bloggerDetails;
-      var noPage = state.noPages ? (state.noPages.noPage || 0) : 0;
-      var summary = d ? (d.toUpdate || 0) + " page(s) to review" : "load the batch and review its pages";
-      if (noPage) summary += " · " + noPage + " without a page";
-      content = slide("p3-pages", "Load batch results and review the page list", summary,
-        phaseThreeReviewCard() + noPagesCard(), "", true);
-    } else if (step === 2) {
-      content = posterBlanksView() +
-        '<div class="bl-phase3-options"><button class="btn-sm" data-act="phase3-options">' +
-        (state.phaseThreeOptionsOpen ? "Hide other poster tools" : "Other poster tools (optional)") + "</button>" +
-        (state.phaseThreeOptionsOpen
-          ? '<div class="bl-phase3-options-body">' + posterFinderCard() + posterCardHolder() + "</div>"
-          : "") + "</div>";
-    } else {
-      var counts = state.blogger && state.blogger.counts;
-      var summary = counts ? (counts.create + counts.update) + " page(s) to write" : "preview the changes, then update";
-      content = slide("p3-update", "Preview and update Blogger", summary,
-        bloggerCard() + missingCard(), "", true);
-    }
-    var motion = state.phaseThreeTransition ? " bl-page-enter-" + state.phaseThreeTransition : "";
-    return '<div class="bl-phase3-content' + motion + '" data-substep="' + step + '">' + content + '</div>';
+    if (step === 3) return '<div class="bl-phase3-content" data-substep="3"><div class="bl-page-actions"><button class="btn-sm" data-act="phase3-step" data-step="1">Back to Preview / Confirm &amp; Update</button></div>' + reviewCenter() + '</div>';
+    var content = phaseThreeReviewCard() + phaseThreeSharedInput() + bloggerCard() +
+      '<div class="bl-phase3-options"><button class="btn-sm" data-act="phase3-options">' +
+      (state.phaseThreeOptionsOpen ? "Hide poster tools" : "No poster / poster tools (optional)") + "</button>" +
+      (state.phaseThreeOptionsOpen ? '<div class="bl-phase3-options-body">' + posterBlanksView() + posterFinderCard() + posterCardHolder() + noPagesCard() + missingCard() + "</div>" : "") + "</div>";
+    return '<div class="bl-phase3-content' + (state.phaseThreeTransition ? ' bl-page-enter-' + state.phaseThreeTransition : '') + '" data-substep="' + step + '">' + content + '</div>';
+  }
+
+  function phaseThreeSharedInput() {
+    syncExistingToPageList();
+    var shared = !!state.pageListLink.trim();
+    return '<div class="card"><div class="card-body"><details class="bl-help"' + (shared ? ' open' : '') + '><summary>Shared Page ID link (optional)</summary>' +
+      '<p class="hint">Use only for this saved Phase 1 cohort and its Phase 2 results. Paste the shared Google Sheets or Drive workbook containing Page IDs, not an individual Blogger page URL. IDs must stay text. No email is sent.</p>' +
+      '<label class="bl-field"><span>Page ID link (optional)</span><input class="bl-input" id="blPageListLink" data-input="page-list-link" type="url" value="' + esc(state.pageListLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…" aria-describedby="blPageListLinkHint"' + (state.pageListRun && state.pageListRun.running ? ' disabled' : '') + '></label>' +
+      '<p class="hint" id="blPageListLinkHint">Required columns: TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT. The program, batch and official results link come from the same cohort; they are not entered again here.</p>' +
+      '<label class="bl-field"><span>Poster Drive folder (if using the shared list)</span><input class="bl-input" id="blPageListPosterFolder" data-input="page-list-poster-folder" value="' + esc(state.pageListPosterFolder) + '" placeholder="https://drive.google.com/drive/folders/…"' + (state.pageListRun && state.pageListRun.running ? ' disabled' : '') + '></label>' +
+      '</details></div></div>';
   }
 
   function pageListPayload() {
@@ -3114,17 +3164,17 @@ var ACTIBlogger = (function (global) {
     var reasons = (row.reasons || []).join('; '), poster = row.poster || {};
     if (row.generation && row.state === 'ready') return row.action === 'qr' ? 'Generate a QR for the verified live URL. Existing QR files are preserved; no Blogger content is changed.' : row.pageExists ? (row.needsUpdate ? 'Update the discovered page with a verified backup and preserve its URL.' : 'Save the verified existing page link; no Blogger content change is needed.') : 'Create a live page and its QR only after confirmation. The complete Blogger title listing found no matching page.';
     if (row.state === 'needs_generation') return 'No Page ID or URL is listed. Phase 3 checks Blogger separately before offering a new page.';
-    if (row.generation && row.state === 'held') return /saved grade|certificate number|multiple saved students|same name|registration|identity/.test(reasons) ? 'Review the result or identity conflict below before generating. Phase 2 owns email corrections; a held snapshot alone is not a blocker. No page or QR was changed.' : 'Review the reason below before generating. No page or QR was changed.';
-    if (row.state === 'ready') return 'Review the Page ID, URL and fields below, then press Update this page or Update all in Ready to update.';
+    if (row.generation && row.state === 'held') return /saved grade|certificate number|multiple saved students|same name|registration|identity/.test(reasons) ? 'Review the result or identity conflict below before generating. Phase 2 owns email corrections; a held snapshot is not a replacement for Phase 2 results. No page or QR was changed.' : 'Review the reason below before generating. No page or QR was changed.';
+    if (row.state === 'ready') return 'Review the Page ID, URL and fields below, then press Confirm &amp; Update.';
     if (row.state === 'already_current') return 'No Blogger content change is needed. Save verified link records the association.';
     if (row.state === 'interrupted') return 'Press Inspect page before retrying. Do not update while REVIEW is set.';
     if (!(row.generation && row.action === 'qr') && poster.state === 'missing') return 'No matching poster was found in the supplied Drive folder. Check the folder and poster filename, then check again.';
     if (!(row.generation && row.action === 'qr') && poster.state === 'ambiguous') return 'More than one poster matches this student. Review the candidate files and correct the folder or filenames, then check again.';
     if (!(row.generation && row.action === 'qr') && poster.state === 'scan_incomplete') return 'The Drive poster listing was incomplete; uniqueness or absence cannot be verified. Use a smaller folder or restore access, then check again.';
     if (row.state === 'page_verified_poster_not_checked') return 'Page identity is verified. Add the poster Drive folder, then check again.';
-    if (row.state === 'needs_page_verification') return 'Press Check shared page list (read-only) to verify the page with Blogger.';
+    if (row.state === 'needs_page_verification') return 'Press Preview to verify the page with Blogger.';
     if (/different exact page is already linked|exact page is already linked to a different/.test(reasons)) return 'Open View history and review the saved page link before changing the Page ID.';
-    if (/linked email already matches|full name differs|title differs from student and program|multiple saved students|listed result differs|saved result is not PASSED|saved grade or certificate|identity is ambiguous|official result|registration match not found/.test(reasons)) return 'Review the identity or official result conflict below. Phase 2 owns email corrections; a held snapshot alone does not block Phase 3. Do not update this row yet.';
+    if (/linked email already matches|full name differs|title differs from student and program|multiple saved students|listed result differs|saved result is not PASSED|saved grade or certificate|identity is ambiguous|official result|registration match not found/.test(reasons)) return 'Review the identity or official result conflict below. Phase 2 owns email corrections; a held snapshot is not a replacement for Phase 2 results. Do not update this row yet.';
     if (!row.student && row.nameMatch) return 'A result has the same name and program. Review the other held reasons; Phase 3 does not change email.';
     if (!row.exactId || row.invalidOverride) return 'Copy the complete Page ID as text, then check again. Do not enter scientific notation.';
     if (/no verified PASSED|no matching saved student and program/.test(reasons)) return 'No verified PASSED result was found. Supply the official results link if available; a Page ID list label alone is not proof. This does not prove a live page is missing.';
@@ -3135,7 +3185,6 @@ var ACTIBlogger = (function (global) {
     var key = pageListRowKey(row), poster = row.poster || {}, status = pageListState(row), outcome = pageListOutcome(row);
     var sourceEmail = row.sourceEmail !== undefined ? row.sourceEmail : row.email || '';
     var exact = Object.prototype.hasOwnProperty.call(state.pageListOverrides, key) ? state.pageListOverrides[key] : '';
-    var updateDisabled = state.pageListStale || state.pageListChecking ? ' disabled' : disabled();
     var guidance = outcome && outcome.status === 'updated' ? (row.generation ? 'Completed and verified. No email or roster was changed.' : 'Updated and verified by Blogger read-back.') : outcome && outcome.status === 'current' ? 'Already current; no Blogger content change was needed.' : outcome && outcome.status === 'partial' ? 'Page verified; QR still needs review: ' + outcome.reason : outcome && outcome.status === 'failed' ? 'Not updated: ' + outcome.reason + ' Check again before retrying.' : pageListGuidance(row);
     if (outcome && outcome.status === 'updated') status = ['Updated — verified', 'current'];
     if (outcome && outcome.status === 'current') status = ['Already current — no change', 'current'];
@@ -3163,8 +3212,6 @@ var ACTIBlogger = (function (global) {
       ((poster.files || []).map(function (f) { return '<div>' + esc(f.fileName) + (f.thumb ? zoomFace(f.thumb, f.fileName, f.previewUrl, f.url) : '') + (f.url ? ' ' + link(f.url, 'Open original') : '') + '</div>'; }).join('')) +
       (row.expected ? '<div class="bl-sub">Expected: ' + esc(row.expected.name) + ' · ' + esc(row.expected.program) + ' · ' + esc(row.expected.grade) + ' · ' + esc(row.expected.certificateNumber) + '</div>' : '') +
       (row.changes && row.changes.length ? '<div class="bl-sub">Fields: ' + esc(row.changes.join(', ')) + '</div>' : '') +
-      (!pageListFailed(row) && row.state === 'ready' && row.fingerprint && (!outcome || outcome.status !== 'updated' && outcome.status !== 'current' && outcome.status !== 'partial') ? '<button class="btn-sm teal bl-page-action" data-act="' + (row.generation ? 'existing-page-generate' : 'existing-page-update') + '" data-row-key="' + esc(key) + '" data-email="' + esc(row.email) + '"' + (outcome && outcome.status === 'failed' ? ' disabled' : updateDisabled) + '>' + (row.generation ? (row.action === 'qr' ? 'Generate QR' : row.pageExists ? (row.needsUpdate ? 'Update discovered page' : 'Save verified page link') : 'Create page + QR') : 'Update this page') + '</button>' : '') +
-      (!row.generation && row.state === 'already_current' && row.fingerprint && (!outcome || outcome.status !== 'updated' && outcome.status !== 'current') ? '<button class="btn-sm bl-page-action" data-act="existing-page-update" data-row-key="' + esc(key) + '" data-email="' + esc(row.email) + '"' + updateDisabled + '>Save verified link</button>' : '') +
       (row.state === 'interrupted' ? '<button class="btn-sm bl-page-action" data-act="existing-page-inspect" data-email="' + esc(row.email) + '"' + disabled() + '>Inspect page</button>' : '') + '</td></tr>';
   }
 
@@ -3181,8 +3228,8 @@ var ACTIBlogger = (function (global) {
         var items = Object.keys(run.items).map(function (k) { return run.items[k]; });
         var updated = items.filter(function (i) { return i.status === 'updated'; }).length, current = items.filter(function (i) { return i.status === 'current'; }).length, failed = items.filter(function (i) { return i.status === 'failed'; }).length, partial = items.filter(function (i) { return i.status === 'partial'; }).length;
         state.notice = {text:updated + ' updated and verified · ' + current + ' already current · ' + failed + ' not updated.' + (partial ? ' ' + partial + ' page(s) verified; QR needs review.' : '') + ' ' + (failed || partial ? 'Review the reasons before retrying.' : items.some(function (i) { return i.generation; }) ? 'No email or roster was changed.' : 'No page, QR, roster or email was created.'), error:failed > 0 || partial > 0};
-        if (all && state.phase === 3 && state.pageListPreview) { state.reviewPane = pageListNotUpdated(pageListAllRows(state.pageListPreview)).length ? 'skipped' : 'current'; goPhase(3.5); }
-        else if (all && state.phase === 3.5) state.reviewPane = pageListNotUpdated(pageListAllRows(state.pageListPreview)).length ? 'skipped' : 'current';
+        if (all && state.phase === 3 && state.pageListPreview && pageListNotUpdated(pageListAllRows(state.pageListPreview)).length) { state.reviewPane = 'skipped'; phaseThreeStepTo(3); }
+        else if (all && state.phase === 3 && state.phaseThreeStep === 3) state.reviewPane = 'current';
         paint(); return Promise.resolve(run);
       }
       var row = rows[index++];
@@ -3204,10 +3251,8 @@ var ACTIBlogger = (function (global) {
   }
 
   function pageListActions(rows) {
-    var ready = pageListReady(rows), skipped = pageListNotUpdated(rows);
-    var next = '<button class="btn-sm teal" data-act="page-list-next"' + disabled() + '>Next: Phase 3.5 — Review &amp; Fix</button>';
-    var all = ready.length ? '<button class="btn-sm teal" data-act="existing-page-update-all"' + (state.pageListStale || state.pageListChecking ? ' disabled' : disabled()) + '>Update all (' + ready.length + ')</button>' : '';
-    return '<div class="bl-page-actions">' + all + ' ' + next + (skipped.length ? ' <button class="btn-sm" data-act="page-list-skipped"' + disabled() + '>Review not updated (' + skipped.length + ')</button>' : '') + '</div>';
+    var skipped = pageListNotUpdated(rows);
+    return skipped.length ? '<div class="bl-page-actions"><button class="btn-sm" data-act="page-list-skipped"' + disabled() + '>Review not updated (' + skipped.length + ')</button></div>' : '';
   }
 
   function pageListRunReport() {
@@ -3225,7 +3270,7 @@ var ACTIBlogger = (function (global) {
   function sharedPageReview(nav) {
     var p = state.pageListPreview, rows = pageListAllRows(p), selected = pageListSelected(rows);
     var scope = p && p.scope || {};
-    if (!p || !scope.program || !scope.batch || !pageListScopeMatches(scope)) return nav + '<div class="card"><div class="card-body"><h3>Without Phase 1 · Review &amp; Fix</h3><p>Run Check shared page list in Phase 3 first. This view shows the checked program and batch, not all batches.</p><button class="btn-sm teal" data-act="phase" data-phase="3" data-path="upload-pages"' + disabled() + '>Go to shared page list</button></div></div>';
+    if (!p || !scope.program || !scope.batch || !pageListScopeMatches(scope)) return nav + '<div class="card"><div class="card-body"><h3>Shared page list · Review &amp; Fix</h3><p>Run Preview in Phase 3 first. This view shows the checked program and batch, not all batches.</p><button class="btn-sm teal" data-act="phase" data-phase="3" data-step="1"' + disabled() + '>Go to Phase 3</button></div></div>';
     var pane = state.reviewPane, ready = pageListReady(rows), skipped = pageListNotUpdated(rows), current = pageListCurrent(rows);
     var shown = [];
     if (pane === 'ready') shown = ready;
@@ -3239,26 +3284,27 @@ var ACTIBlogger = (function (global) {
     if (pane === 'failed') shown = selected.filter(pageListFailed);
     var history = state.pageListHistory;
     var titles = {overview:'Overview',ready:'Ready to update',skipped:'Not updated — reasons and next actions',poster:'No poster',match:'Page match / duplicates',details:'Incomplete details',interrupted:'Interrupted / failed','missing-page':'Missing pages / QR codes',failed:'Failed students’ pages',current:'Verified current',history:'Run history'};
-    var intro = pane === 'ready' ? 'Only verified ready operations are included in Update all. Existing URLs are preserved; missing pages and QR codes are generated only when explicitly confirmed. No email or roster is changed.' : pane === 'skipped' ? 'These linked rows or verified passers were not updated. The reason and next action are shown for each; open a live page or review the official result when indicated. Phase 2 owns email corrections.' : pane === 'poster' ? 'A page verified without a poster is not ready. Add or correct the poster Drive folder, then check again. A missing QR for an already verified page can be generated separately.' : pane === 'current' ? 'These pages were already current or were verified after this run. No extra Blogger update is needed.' : '';
-    return nav + '<div class="card"><div class="card-header"><h3>Without Phase 1 · ' + esc(titles[pane] || 'Review & Fix') + '</h3></div><div class="card-body"><p><strong>' + esc(scope.program) + ' · Batch ' + esc(scope.batch) + '</strong> · ' + ready.length + ' ready · ' + skipped.length + ' not updated · ' + current.length + ' current / verified</p>' +
-      '<div class="bl-page-actions"><button class="btn-sm" data-act="phase" data-phase="3" data-path="upload-pages"' + disabled() + '>Back to Phase 3 · Shared link</button> <button class="btn-sm" data-act="phase" data-phase="2" data-pane="existing"' + disabled() + '>Go to Phase 2</button></div>' + pageListRunReport() +
-      (state.pageListStale ? '<p class="bl-page-stale">The inputs changed or the latest check did not finish. Check the shared page list again before updating.</p>' : '') +
+    var intro = pane === 'ready' ? 'Only verified ready operations are included in Confirm &amp; Update. Existing URLs are preserved; missing pages and QR codes are generated only when explicitly confirmed. No email or roster is changed.' : pane === 'skipped' ? 'These linked rows or verified passers were not updated. The reason and next action are shown for each; open a live page or review the official result when indicated. Phase 2 owns email corrections.' : pane === 'poster' ? 'A page verified without a poster is not ready. Add or correct the poster Drive folder, then check again. A missing QR for an already verified page is handled by the same confirmation.' : pane === 'current' ? 'These pages were already current or were verified after this run. No extra Blogger update is needed.' : '';
+    return nav + '<div class="card"><div class="card-header"><h3>Shared page list · ' + esc(titles[pane] || 'Review & Fix') + '</h3></div><div class="card-body"><p><strong>' + esc(scope.program) + ' · Batch ' + esc(scope.batch) + '</strong> · ' + ready.length + ' ready · ' + skipped.length + ' not updated · ' + current.length + ' current / verified</p>' +
+      '<div class="bl-page-actions"><button class="btn-sm" data-act="phase" data-phase="3" data-step="1"' + disabled() + '>Back to Preview / Confirm &amp; Update</button> <button class="btn-sm" data-act="phase" data-phase="2" data-pane="existing"' + disabled() + '>Go to Phase 2</button></div>' + pageListRunReport() +
+      (state.pageListStale ? '<p class="bl-page-stale">The inputs changed or the latest preview did not finish. Preview again before updating.</p>' : '') +
       (pane === 'overview' ? '<p>Start in <strong>Ready to update</strong>, then review <strong>All skipped</strong> for anything not updated. Each row keeps its reason and live-page link.</p>' + pageListActions(rows) : '') +
-      (pane === 'ready' ? '<p class="hint">' + intro + '</p>' + (ready.length ? '<button class="btn-sm teal" data-act="existing-page-update-all"' + (state.pageListStale || state.pageListChecking ? ' disabled' : disabled()) + '>Update all (' + ready.length + ')</button>' : '<p>No ready pages. Review All skipped for reasons, or return to Phase 3 to check again.</p>') : '') +
+      (pane === 'ready' ? '<p class="hint">' + intro + '</p>' + (ready.length ? '<button class="btn-sm teal" data-act="phase3-step" data-step="1">Back to Confirm &amp; Update (' + ready.length + ')</button>' : '<p>No ready pages. Review All skipped for reasons, or return to Phase 3 to preview again.</p>') : '') +
       (pane === 'history' ? '<button class="btn-sm" data-act="existing-page-history"' + disabled() + '>View history</button>' + (history && history.scope && history.scope.program === scope.program && history.scope.batch === scope.batch ? runHistory({history:history.history || []}) : '<p class="hint">History is read-only. Per-page updates are verified and recorded individually.</p>') : '') +
       (pane === 'missing-page' ? '<p>Missing pages are checked against the complete authenticated Blogger listing; missing QR codes are checked in the configured program/batch Drive folder. Only ready passers can generate them, and only after confirmation. Ambiguous identities, page references and QR files stay held.</p>' : '') +
       (pane === 'failed' ? '<p>Failed results are not eligible for updates, page creation or QR generation. No failed student’s page is created or deleted here.</p>' : '') +
       (intro && pane !== 'ready' ? '<p class="hint">' + intro + '</p>' : '') +
       (shown.length ? '<div class="bl-wrap"><table class="bl-table bl-page-table"><thead><tr><th>Student / verified email</th><th>Live Page ID / URL</th><th>Status / next action</th></tr></thead><tbody>' + shown.map(pageListRow).join('') + '</tbody></table></div>' : pane !== 'overview' && pane !== 'history' && pane !== 'missing-page' ? '<p>No matching rows in this check.</p>' : '') +
       (pane === 'skipped' && (p.missing || []).length ? '<h4>Results not matched in the linked list</h4><p class="hint">This does not by itself prove a live page is missing. Verified passers are checked separately against Blogger and shown above when a page or QR can be generated.</p><ul>' + (p.missing || []).map(function (s) { return '<li>' + esc(s.fullName || s.email) + ' — ' + esc(s.reason || 'student and program not in linked page list') + '</li>'; }).join('') + '</ul>' : '') +
-      (pane === 'skipped' && (p.heldPassers || []).length ? '<h4>Phase 2 held passers — informational, not a Phase 3 blocker</h4><ul>' + p.heldPassers.map(function (s) { return '<li>' + esc(s.fullName || s.email) + ' — ' + esc((s.reasons || []).join('; ') || s.reason || 'Phase 2 snapshot only') + (s.phase3State ? ' · Phase 3: ' + esc(s.phase3State) : '') + '</li>'; }).join('') + '</ul>' : '') + '</div></div>';
+      (pane === 'skipped' && (p.heldPassers || []).length ? '<h4>Phase 2 held passers — review the saved result</h4><ul>' + p.heldPassers.map(function (s) { return '<li>' + esc(s.fullName || s.email) + ' — ' + esc((s.reasons || []).join('; ') || s.reason || 'Phase 2 snapshot only') + (s.phase3State ? ' · Phase 3: ' + esc(s.phase3State) : '') + '</li>'; }).join('') + '</ul>' : '') + '</div></div>';
   }
 
   function phaseThree() {
-    var nav = '<div class="bl-subtabs">' + [["with-phase1", "With Phase 1"], ["upload-pages", "Without Phase 1 · Shared link"]].map(function (item) {
-      return '<button class="bl-subtab' + ((item[0] === 'with-phase1' ? state.phaseThreePane !== 'upload-pages' : state.phaseThreePane === item[0]) ? ' active' : '') + '" data-act="phase3-path" data-path="' + item[0] + '">' + item[1] + '</button>';
-    }).join('') + '</div>';
-    if (state.phaseThreePane !== 'upload-pages') return nav + phaseThreeStepContent();
+    return phaseThreeStepContent();
+  }
+
+  function phaseThreeSharedPreview() {
+    if (!state.pageListLink.trim()) return '';
     var p = state.pageListPreview, history = state.pageListHistory, inspection = state.pageListInspection;
     if (p && !pageListScopeMatches(p.scope)) p = null;
     if (history && !pageListScopeMatches(history.scope)) history = null;
@@ -3269,30 +3315,19 @@ var ACTIBlogger = (function (global) {
     var shown = state.pageListShowOtherPrograms ? linkedRows : linkedSelected;
     var counts = {ready:pageListReady(rows).length, held:0, current:pageListCurrent(rows).length, verified:0};
     selected.forEach(function (r) { var outcome = pageListOutcome(r); if (outcome && (outcome.status === 'updated' || outcome.status === 'current')) return; if (r.state === 'held' || r.state === 'interrupted' || outcome && (outcome.status === 'failed' || outcome.status === 'partial')) counts.held++; else if (r.state === 'page_verified_poster_not_checked') counts.verified++; });
-    return nav + '<div class="card"><div class="card-header"><h3>Without Phase 1 · Existing Blogger page list</h3></div><div class="card-body">' +
-      '<p class="hint">1. Choose the program, batch and shared Page ID link. 2. Run a read-only check. 3. Continue to Phase 3.5, update ready passers and review every row not updated. Missing Blogger pages and QR codes are generated only after explicit confirmation; existing live URLs are preserved. Failed students are excluded. No email is sent.</p>' +
-      '<p class="hint">Required columns: TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT. Keep PAGE ID as text. The Phase 2 link is prefilled when available; replace it here if the page list is a different workbook. The official results link is separate and is used only to verify held or absent saved students.</p>' +
-      '<p class="hint">Phase 2 supplies the email when saved; it is a gate, not a blocker. If the linked email is wrong or blank, Phase 3 automatically uses a unique verified name and program; do not enter an email here. First and last names are matched even when Blogger omits a middle name; conflicting middle names stay held. Ambiguous identities and FAILED results stay held; a held or absent Phase 2 snapshot alone does not block verified PASSED students. Exact Page ID, title, URL, program, certificate and poster checks still apply. No email is sent.</p>' +
-      '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" id="blPageListProgram" data-input="page-list-program" value="' + esc(state.pageListProgram) + '"' + (state.pageListRun && state.pageListRun.running ? ' disabled' : '') + '></label>' +
-      '<label class="bl-field"><span>Batch</span><input class="bl-input" id="blPageListBatch" data-input="page-list-batch" value="' + esc(state.pageListBatch) + '"' + (state.pageListRun && state.pageListRun.running ? ' disabled' : '') + '></label></div>' +
-      '<label class="bl-field"><span>Page ID link</span><input class="bl-input" id="blPageListLink" data-input="page-list-link" type="url" value="' + esc(state.pageListLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…" aria-describedby="blPageListLinkHint"' + (state.pageListRun && state.pageListRun.running ? ' disabled' : '') + '></label>' +
-      '<p class="hint" id="blPageListLinkHint">Paste the shared Google Sheets or Drive workbook link containing the Page IDs, not an individual Blogger page URL.</p>' +
-      '<label class="bl-field"><span>Official results link (optional if saved or recorded)</span><input class="bl-input" id="blPageListResultsLink" data-input="page-list-results-link" type="url" value="' + esc(state.pageListResultsLink) + '" placeholder="https://docs.google.com/spreadsheets/d/…" aria-describedby="blPageListResultsLinkHint"' + (state.pageListRun && state.pageListRun.running ? ' disabled' : '') + '></label>' +
-      '<p class="hint" id="blPageListResultsLinkHint">Use the official results workbook for held or absent saved students. It must contain result rows with GRADE or CERT. NO.; a Page ID list RESULT label alone is not proof. The saved Phase 2 source or one exact RESULT LINKS record is used automatically when available.</p>' +
-      '<label class="bl-field"><span>Poster Drive folder (required for page updates)</span><input class="bl-input" id="blPageListPosterFolder" data-input="page-list-poster-folder" value="' + esc(state.pageListPosterFolder) + '" placeholder="https://drive.google.com/drive/folders/…"' + (state.pageListRun && state.pageListRun.running ? ' disabled' : '') + '></label>' +
-      '<button class="btn-sm teal" id="blPageListCheck" data-act="existing-page-preview"' + disabled() + '>' + (state.pageListChecking ? 'Checking pages…' : 'Check shared page list (read-only)') + '</button> <button class="btn-sm" data-act="existing-page-history" aria-label="View saved page links and history"' + disabled() + '>View history</button> <button class="btn-sm" data-act="phase" data-phase="2" data-pane="existing" aria-label="Go to Phase 2 · Existing students"' + disabled() + '>Go to Phase 2</button>' +
+    return '<div class="card"><div class="card-header"><h3>Shared Page ID list · preview</h3></div><div class="card-body">' +
       '<div id="blPageListPreview">' + (p ? '<p class="hint">' + esc(p.note) + '</p>' +
         (p.officialResults && p.officialResults.state !== 'verified' ? '<p class="hint">Official results: ' + esc(p.officialResults.reason || p.officialResults.state) + '</p>' : p.officialResults && p.officialResults.state === 'verified' ? '<p class="hint">Official results: ' + esc(p.officialResults.name || 'linked workbook') + (p.officialResults.sheet ? ' · ' + esc(p.officialResults.sheet) : '') + ' · ' + esc(p.officialResults.students || 0) + ' result row(s).' + (p.officialResults.registrationChecked === false ? ' Registration could not be checked; known identity conflicts still stay held.' : '') + '</p>' : '') +
-        (state.pageListStale ? '<p class="bl-page-stale"><strong>Check again before updating.</strong> The fields changed or the latest check did not finish. The rows below are from the previous check; update buttons are disabled.</p>' : '') +
+        (state.pageListStale ? '<p class="bl-page-stale"><strong>Preview again before updating.</strong> The fields changed or the latest check did not finish. The rows below are from the previous check; update buttons are disabled.</p>' : '') +
         (state.pageListCorrectionNotice ? '<p class="bl-page-stale">' + esc(state.pageListCorrectionNotice) + '</p>' : '') +
-        '<div class="bl-page-summary"><strong>' + esc(state.pageListProgram || 'Selected program') + ':</strong> ' + counts.ready + ' ready · ' + counts.held + ' held · ' + counts.current + ' already current · ' + counts.verified + ' page verified, poster not checked.<div class="bl-sub">These are linked page rows, not the number of saved Phase 2 students. Missing-page and QR operations are listed separately below.</div>' +
-        (other ? ' <button class="btn-sm" data-act="page-list-programs">' + (state.pageListShowOtherPrograms ? 'Show selected program only' : 'Show other programs (' + other + ')') + '</button>' : '') + '</div>' + pageListActions(rows) + pageListRunReport() +
+        '<div class="bl-page-summary"><strong>' + esc(state.pageListProgram || 'Selected program') + ':</strong> ' + counts.ready + ' ready · ' + counts.held + ' held · ' + counts.current + ' already current · ' + counts.verified + ' page verified, poster not checked.<div class="bl-sub">These are linked page rows, not the roster count. Only saved Phase 1 students with Phase 2 results are eligible; missing-page and QR operations are listed separately below.</div>' +
+        (other ? ' <button class="btn-sm" data-act="page-list-programs">' + (state.pageListShowOtherPrograms ? 'Show selected program only' : 'Show other programs (' + other + ')') + '</button>' : '') + '</div>' + pageListRunReport() +
         (shown.length ? '<div class="bl-wrap"><table class="bl-table bl-page-table"><thead><tr><th>Student / verified email</th><th>Live Page ID / URL</th><th>Status / next action</th></tr></thead><tbody>' + shown.map(pageListRow).join('') + '</tbody></table></div>' : '<p class="hint">No linked rows for this program. Use Show other programs to inspect the rest, or check the shared link.</p>') +
-        (generation.length ? '<h4>Missing Blogger pages / QR codes — saved passers and verified official passers</h4><p class="hint">Blogger and Drive are checked before any creation. Existing QR files are preserved; failed students are excluded.</p><div class="bl-wrap"><table class="bl-table bl-page-table"><thead><tr><th>Student / verified email</th><th>Page / QR</th><th>Status / next action</th></tr></thead><tbody>' + generation.map(pageListRow).join('') + '</tbody></table></div>' : '') +
-        ((p.heldPassers || []).length ? '<h4>Phase 2 held passers — informational, not a Phase 3 blocker</h4><ul>' + p.heldPassers.map(function (s) { return '<li>' + esc(s.fullName || s.email) + ' — ' + esc((s.reasons || []).join('; ') || s.reason || 'Phase 2 snapshot only') + (s.phase3State ? ' · Phase 3: ' + esc(s.phase3State) : '') + '</li>'; }).join('') + '</ul>' : '') +
-        ((p.missing || []).length ? '<h4>Results not matched in the linked list</h4><p class="hint">This does not by itself prove a live page is missing. Verified passers are checked against Blogger separately; only conflicting identities stay held. Failed students are never generated.</p><ul>' + (p.missing || []).map(function (s) { return '<li>' + esc(s.fullName || s.email) + (s.fullName && s.email ? ' · ' + esc(s.email) : '') + (s.result ? ' · ' + esc(s.result) : '') + (s.poster ? ' (poster: ' + esc(s.poster.state) + ')' : '') + '</li>'; }).join('') + '</ul>' : '') : '') + '</div>' +
+        (generation.length ? '<h4>Missing Blogger pages / QR codes — saved Phase 1 cohort passers</h4><p class="hint">Only passers saved in Phase 1 with Phase 2 results are eligible. Blogger and Drive are checked before any creation; existing QR files are preserved and failed students are excluded.</p><div class="bl-wrap"><table class="bl-table bl-page-table"><thead><tr><th>Student / verified email</th><th>Page / QR</th><th>Status / next action</th></tr></thead><tbody>' + generation.map(pageListRow).join('') + '</tbody></table></div>' : '') +
+        ((p.heldPassers || []).length ? '<h4>Phase 2 held passers — review the saved result</h4><ul>' + p.heldPassers.map(function (s) { return '<li>' + esc(s.fullName || s.email) + ' — ' + esc((s.reasons || []).join('; ') || s.reason || 'Phase 2 snapshot only') + (s.phase3State ? ' · Phase 3: ' + esc(s.phase3State) : '') + '</li>'; }).join('') + '</ul>' : '') +
+        ((p.missing || []).length ? '<h4>Results not matched in the linked list</h4><p class="hint">This does not by itself prove a live page is missing. Only passers in the saved Phase 1 cohort are checked against Blogger; conflicting identities stay held and failed students are never generated.</p><ul>' + (p.missing || []).map(function (s) { return '<li>' + esc(s.fullName || s.email) + (s.fullName && s.email ? ' · ' + esc(s.email) : '') + (s.result ? ' · ' + esc(s.result) : '') + (s.poster ? ' (poster: ' + esc(s.poster.state) + ')' : '') + '</li>'; }).join('') + '</ul>' : '') : '') + '</div>' +
       (inspection ? '<h4>Authenticated inspection</h4><p>' + esc(inspection.note) + '</p><ul>' + Object.keys(inspection.checks || {}).map(function (k) { return '<li>' + esc(k) + ': ' + esc(inspection.checks[k]) + '</li>'; }).join('') + '</ul>' + (inspection.eligibleForResolution ? '<button class="btn-sm teal" data-act="existing-page-reconcile"' + disabled() + '>Confirm current page and clear REVIEW</button>' : '') : '') +
-      (history ? '<h4>Independent page links and history</h4><ul>' + (history.records || []).map(function (r) { return '<li>' + esc(r.fullName || r.email) + ' · ' + esc(r.status) + ' · ' + esc(r.pageId) + (r.url ? ' · ' + link(r.url, 'View live page') : '') + (r.emailCorrected ? ' · linked email: ' + esc(r.sourceEmail || 'blank') + ' → saved email: ' + esc(r.email) : '') + (r.status === 'REVIEW' ? ' <button class="btn-sm" data-act="existing-page-inspect" data-email="' + esc(r.email) + '"' + disabled() + '>Inspect page</button>' : '') + '</li>'; }).join('') + '</ul>' + runHistory({history:history.history || []}) : '') + '</div></div>';
+      (history ? '<h4>Shared page links and history</h4><ul>' + (history.records || []).map(function (r) { return '<li>' + esc(r.fullName || r.email) + ' · ' + esc(r.status) + ' · ' + esc(r.pageId) + (r.url ? ' · ' + link(r.url, 'View live page') : '') + (r.emailCorrected ? ' · linked email: ' + esc(r.sourceEmail || 'blank') + ' → saved email: ' + esc(r.email) : '') + (r.status === 'REVIEW' ? ' <button class="btn-sm" data-act="existing-page-inspect" data-email="' + esc(r.email) + '"' + disabled() + '>Inspect page</button>' : '') + '</li>'; }).join('') + '</ul>' + runHistory({history:history.history || []}) : '') + '</div></div>';
   }
 
   function phaseFour() {
@@ -3469,12 +3504,12 @@ var ACTIBlogger = (function (global) {
     var nav = '<div class="bl-subtabs" role="tablist" aria-label="Review and Fix">' + panes.map(function (p) {
       return '<button class="bl-subtab' + (state.reviewPane === p[0] ? ' active' : '') + '" data-act="review-pane" data-pane="' + p[0] + '" role="tab" aria-selected="' + (state.reviewPane === p[0] ? 'true' : 'false') + '">' + esc(p[1]) + '</button>';
     }).join('') + '</div>';
-    if (state.phaseThreePane === 'upload-pages') return sharedPageReview(nav);
+    if (state.pageListLink.trim()) return sharedPageReview(nav);
     if (state.reviewPane === "overview") return nav + batchDashboard() + resetInventoryCard();
     if (state.reviewPane === "history") return nav + batchDashboard();
     if (state.reviewPane === "failed") return nav + failedPagesCard();
     var preview = state.blogger && state.blogger.dryRun && !state.bloggerPreviewStale ? state.blogger : null;
-    if (!preview) return nav + '<div class="card"><div class="card-body"><p>Choose a program and batch in Phase 3 and press Preview for With Phase 1. This view only shows that preview; it does not scan all batches or verify old history.</p><p class="hint">For live pages without Phase 1, use Without Phase 1 · Shared link and press Check shared page list, then continue to Phase 3.5 to update ready pages and review reasons for anything not updated.</p><button class="btn-sm" data-act="phase" data-phase="3"' + disabled() + '>Go to Phase 3</button> <button class="btn-sm" data-act="phase" data-phase="3" data-path="upload-pages"' + disabled() + '>Go to shared page list</button></div></div>';
+    if (!preview) return nav + '<div class="card"><div class="card-body"><p>Choose a program and batch in Phase 3 and press Preview. This view only shows that preview; it does not scan all batches or verify old history.</p><p class="hint">If needed, add a shared Page ID link as an optional input in Phase 3; Phase 1 and Phase 2 are still required.</p><button class="btn-sm" data-act="phase" data-phase="3"' + disabled() + '>Go to Phase 3</button></div></div>';
     var items = (preview.items || []).filter(function (item) {
       var issues = item.issues || [];
       if (state.reviewPane === "ready") return item.action === "update" || item.action === "create";
@@ -3487,8 +3522,8 @@ var ACTIBlogger = (function (global) {
       if (state.reviewPane === "current") return issues.indexOf("already_current") >= 0;
       return false;
     });
-    var rows = items.map(function (item) { return '<tr><td>' + (state.reviewPane === "ready" && item.pictureUrl ? zoomFace(item.pictureUrl, item.fullName || 'Student poster') : '') + esc(item.fullName || item.email || '—') + '</td><td>' + esc(item.title || '—') + '</td><td>' + esc(item.qrOnly ? 'QR only' : item.action || '—') + '</td><td>' + esc((item.notes || []).join('; ') || '—') + (state.reviewPane === "missing-page" && (item.issues || []).indexOf("missing_page") >= 0 ? (item.action === 'create' ? ' <button class="btn-sm teal" data-act="phase" data-phase="3" data-step="3">Review and create in Phase 3</button>' : ' <button class="btn-sm" data-act="page-link-select" data-row="' + Number(item.row) + '">Link existing page</button>') : '') + (state.reviewPane === "missing-page" && item.qrOnly ? ' <button class="btn-sm teal" data-act="phase" data-phase="3" data-step="3">Review and generate QR in Phase 3</button>' : '') + (state.reviewPane === 'missing-page' && item.qrUrl ? ' ' + link(item.qrUrl, 'Inspect saved QR') : '') + (state.reviewPane === "interrupted" && (item.issues || []).indexOf("interrupted") >= 0 ? ' <button class="btn-sm" data-act="interrupted-select" data-row="' + Number(item.row) + '">Inspect page</button>' : '') + (state.reviewPane === "ready" && item.previewFingerprint ? ' <button class="btn-sm" data-act="pilot-toggle" data-row="' + Number(item.row) + '" aria-pressed="' + (state.bloggerPilotRows[item.row] ? 'true' : 'false') + '">' + (state.bloggerPilotRows[item.row] ? 'Remove from pilot' : 'Select for pilot') + '</button>' : '') + '</td></tr>'; }).join('');
-    return nav + '<div class="card"><div class="card-header"><h3>Selected preview: ' + esc((preview.scope && preview.scope.program) || '—') + ' · Batch ' + esc((preview.scope && preview.scope.batch) || '—') + '</h3></div><div class="card-body"><p class="hint">These categories are based on the latest preview, not a complete audit. Checks may stop at the first issue, so other issues can be hidden. Failed results do not establish a safe page match or authorize deletion. Always check All skipped and saved run history. A missing row does not prove the page is resolved. For Update All, return to Phase 3 and review the complete preview.</p>' +
+    var rows = items.map(function (item) { return '<tr><td>' + (state.reviewPane === "ready" && item.pictureUrl ? zoomFace(item.pictureUrl, item.fullName || 'Student poster') : '') + esc(item.fullName || item.email || '—') + '</td><td>' + esc(item.title || '—') + '</td><td>' + esc(item.qrOnly ? 'QR only' : item.action || '—') + '</td><td>' + esc((item.notes || []).join('; ') || '—') + (state.reviewPane === "missing-page" && (item.issues || []).indexOf("missing_page") >= 0 ? (item.action === 'create' ? ' <button class="btn-sm teal" data-act="phase" data-phase="3" data-step="2">Review and create in Phase 3</button>' : ' <button class="btn-sm" data-act="page-link-select" data-row="' + Number(item.row) + '">Link existing page</button>') : '') + (state.reviewPane === "missing-page" && item.qrOnly ? ' <button class="btn-sm teal" data-act="phase" data-phase="3" data-step="2">Review and generate QR in Phase 3</button>' : '') + (state.reviewPane === 'missing-page' && item.qrUrl ? ' ' + link(item.qrUrl, 'Inspect saved QR') : '') + (state.reviewPane === "interrupted" && (item.issues || []).indexOf("interrupted") >= 0 ? ' <button class="btn-sm" data-act="interrupted-select" data-row="' + Number(item.row) + '">Inspect page</button>' : '') + (state.reviewPane === "ready" && item.previewFingerprint ? ' <button class="btn-sm" data-act="pilot-toggle" data-row="' + Number(item.row) + '" aria-pressed="' + (state.bloggerPilotRows[item.row] ? 'true' : 'false') + '">' + (state.bloggerPilotRows[item.row] ? 'Remove from pilot' : 'Select for pilot') + '</button>' : '') + '</td></tr>'; }).join('');
+    return nav + '<div class="card"><div class="card-header"><h3>Selected preview: ' + esc((preview.scope && preview.scope.program) || '—') + ' · Batch ' + esc((preview.scope && preview.scope.batch) || '—') + '</h3></div><div class="card-body"><p class="hint">These categories are based on the latest preview, not a complete audit. Checks may stop at the first issue, so other issues can be hidden. Failed results do not establish a safe page match or authorize deletion. Always check All skipped and saved run history. A missing row does not prove the page is resolved. For Confirm &amp; Update, return to Phase 3 and review the complete preview.</p>' +
       (state.reviewPane === "missing-page" ? '<p class="hint">Eligible missing pages can be created after preview and confirmation. Saved workbook status and target alone do not verify the Drive file or scan the QR; eligible missing QR references are checked in the complete Drive folder and matching images are scanned to the exact page URL and preserved. Saved mismatches and prior QR review states are not overwritten. Linking a page does not create or alter a QR.</p>' + pageLinkCard(preview) : '') +
       (state.reviewPane === "interrupted" ? interruptedCard(preview) : '') +
       (state.reviewPane === "current" ? '<p class="hint">These pages matched the checked fields at preview time; this is not proof that earlier issues were resolved or that the page has not changed since. For recorded outcomes, see Run history.</p>' : '') +
@@ -3500,7 +3535,6 @@ var ACTIBlogger = (function (global) {
     var phasePage = state.phase === 1 ? phaseOne()
       : state.phase === 2 ? phaseTwo()
       : state.phase === 3 ? phaseThree()
-      : state.phase === 3.5 ? reviewCenter()
       : phaseFour();
     var motion = state.phaseTransition ? " bl-page-enter-" + state.phaseTransition : "";
     return '<div class="bl-batch-work">' + phaseBar() +
@@ -3914,31 +3948,27 @@ var ACTIBlogger = (function (global) {
     phase: function (el) {
       var wanted = Number(el.getAttribute("data-phase"));
       if (wanted === 2 && el.getAttribute("data-pane") === "existing") {
-        state.phaseTwoPane = "existing";
-        if (!state.existingProgram && state.pageListProgram) state.existingProgram = state.pageListProgram;
-        if (!state.existingBatch && state.pageListBatch) state.existingBatch = state.pageListBatch;
+        state.phaseTwoPane = "existing"; syncPhaseTwoReview();
       }
-      if (wanted === 3 && el.getAttribute("data-path") === "upload-pages") {
-        state.phaseThreePane = "upload-pages";
-        syncExistingToPageList();
+      if (wanted === 3 && state.phase === 2 && (state.resultsProgram || state.resultsBatch)) {
+        // Carry the exact Phase 2 pair, never mix a new program with an old batch.
+        var program = state.resultsProgram || '', batch = state.resultsBatch || '';
+        if (state.viewProgram !== program || state.viewBatch !== batch) clearViewScopeData();
+        state.viewProgram = program;
+        state.viewBatch = batch;
       }
+      if (wanted === 3) syncExistingToPageList();
       var moved = goPhase(el.getAttribute("data-phase"));
       if (wanted === 3 && el.getAttribute('data-step')) phaseThreeStepTo(el.getAttribute('data-step'));
       /* Step 4 needs to know which programs and batches the tab has, so its two
          lists are filled from the tab itself and nobody types "153" by hand. */
       if (state.phase === 4 && state.certScopes === null) return ACTIONS["cert-scopes"]();
-      /* With Phase 1 opens with its answers already read. The shared-link pane
-         instead waits for its own explicit Check; never run legacy reads there. */
-      if (state.phase === 3 && state.tab === "intake" && state.phaseThreePane !== "upload-pages") return ACTIONS["phase3-load"]();
+      /* The optional shared list waits for the main Preview; the normal workflow reads its own answers. */
+      if (state.phase === 3 && state.tab === "intake" && state.phaseThreeStep !== 3 && !state.pageListLink.trim()) return ACTIONS["phase3-load"]();
       return moved;
     },
 
-    "phase3-path": function (el) {
-      var independent = el.getAttribute('data-path') === 'upload-pages';
-      state.phaseThreePane = independent ? 'upload-pages' : 'with-phase1';
-      if (independent) syncExistingToPageList();
-      paint();
-    },
+    "phase3-path": function () { syncExistingToPageList(); paint(); },
     "page-list-step": function (el) {
       var target = el.getAttribute('data-target');
       if (['blPageListLink','blPageListCheck','blPageListPreview'].indexOf(target) < 0) return null;
@@ -3991,11 +4021,11 @@ var ACTIBlogger = (function (global) {
     },
     "page-list-next": function () {
       if (!state.pageListPreview || !pageListScopeMatches(state.pageListPreview.scope)) return null;
-      state.reviewPane = pageListReady(pageListAllRows(state.pageListPreview)).length ? 'ready' : 'skipped';
-      goPhase(3.5); return null;
+      state.reviewPane = 'skipped';
+      goPhase(3); phaseThreeStepTo(3); return null;
     },
     "page-list-skipped": function () {
-      state.reviewPane = 'skipped'; goPhase(3.5); return null;
+      state.reviewPane = 'skipped'; goPhase(3); phaseThreeStepTo(3); return null;
     },
     "existing-page-history": function () {
       if (!state.pageListProgram || !state.pageListBatch) return null;
@@ -4014,7 +4044,7 @@ var ACTIBlogger = (function (global) {
       state.pageListInspection = null; state.pageListPreview = null;
       return call({action:'existing_page_list_reconcile', program:p.scope.program, batch:p.scope.batch, email:r.email, fingerprint:p.fingerprint, confirm:true}, {quiet:true}).then(function (res) { if (res) state.notice = {text:res.note || 'REVIEW cleared after authenticated inspection.', error:false}; state.pageListHistory = null; paint(); return res; });
     },
-    "phase2-pane": function (el) { state.phaseTwoPane = el.dataset.pane === 'existing' ? 'existing' : 'phase1'; paint(); },
+    "phase2-pane": function (el) { state.phaseTwoPane = el.dataset.pane === 'existing' ? 'existing' : 'phase1'; if (state.phaseTwoPane === 'existing') syncPhaseTwoReview(); paint(); },
     "existing-scope": function () { return requestExistingScope(state.existingLink.trim(), true); },
     "existing-preview": function () {
       if (!state.existingLink || !state.existingProgram || !state.existingBatch) { state.notice = { text: 'Enter the results link, then check the detected program and batch.', error: true }; paint(); return null; }
@@ -4023,7 +4053,7 @@ var ACTIBlogger = (function (global) {
     },
     "existing-view": function () {
       if (!state.existingProgram || !state.existingBatch) { state.notice = { text:'Enter the program and batch.', error:true }; paint(); return null; }
-      return call({ action:'existing_results_view', program:state.existingProgram, batch:state.existingBatch }, { quiet:true }).then(function (r) { state.existingSaved = r && r.batch || null; if (r && r.batch && r.batch.source && r.batch.source.link && !state.existingLink) { state.existingLink = r.batch.source.link; syncExistingToPageList(); } if (r && !r.batch) state.notice = {text:'No independent batch is saved for this scope.', error:false}; paint(); return r; });
+      return call({ action:'existing_results_view', program:state.existingProgram, batch:state.existingBatch }, { quiet:true }).then(function (r) { state.existingSaved = r && r.batch || null; if (r && r.batch && r.batch.source && r.batch.source.link && !state.existingLink) { state.existingLink = r.batch.source.link; syncExistingToPageList(); } if (r && !r.batch) state.notice = {text:'No linked review snapshot is saved for this scope.', error:false}; paint(); return r; });
     },
     "existing-result-use-email": function (el) {
       var key = String(el.getAttribute('data-row-key') || ''), email = String(el.getAttribute('data-email') || '');
@@ -4094,7 +4124,7 @@ var ACTIBlogger = (function (global) {
       if (["intake", "list", "pages", "titles"].indexOf(pane) < 0) return null;
       state.phaseOnePane = pane;
       paint();
-      if (pane === "pages") return ACTIONS["batch-pages"]();
+      if (pane === "pages") { if (state.intakeList === null) return intakeLoad(); return ACTIONS["batch-pages"](); }
       if (pane === "list" && state.intakeList === null) return intakeLoad();
       return null;
     },
@@ -4145,7 +4175,9 @@ var ACTIBlogger = (function (global) {
     "phase3-pane": function (el) {
       var pane = el.getAttribute("data-pane");
       if (pane !== "missing" && pane !== "work") return;
-      return phaseThreeStepTo(pane === "missing" ? 2 : 1);
+      if (pane === "missing") state.phaseThreeOptionsOpen = true;
+      if (state.phaseThreeStep === 1) { paint(); return null; }
+      return phaseThreeStepTo(1);
     },
     /* The two answers this phase needs are read once, when the phase opens:
        what is left to write, and who still has no poster. The staff should not
@@ -4195,7 +4227,7 @@ var ACTIBlogger = (function (global) {
     /* The pages a batch already has, and the QR folder of the batch: read
        only, so the staff can look without pressing anything that writes. */
     "batch-pages": function () {
-      var scope = intakeBatchScope();
+      var scope = pageRecordScope();
       if (!scope.program || !scope.batch) {
         state.notice = { text: "Save or choose one program and batch first to read its pages.", error: true };
         paint();
@@ -4615,7 +4647,7 @@ var ACTIBlogger = (function (global) {
        link the results came from is shown with them. */
     "cert-check": function () {
       return call({ action: "certificates_check", program: certProgram(), batch: certBatch() },
-        { into: "cert", toast: "The details were read from step 2. Nothing was written." });
+        { into: "cert", toast: "Saved Phase 2 details and Phase 3 completion were checked. Nothing was written." });
     },
     "results-view": function () {
       state.viewProgram = state.resultsProgram || state.viewProgram;
@@ -4651,38 +4683,9 @@ var ACTIBlogger = (function (global) {
         return r;
       });
     },
-    /* The zero save the owner hit: the tab has nobody in that program and
-       batch, so 237 results had nowhere to go. This press adds the students of
-       the same link to that cohort and saves their results in one go — the
-       same path as Save, with the seeding made explicit instead of hoped for. */
     "results-link-save-students": function () {
-      if (!state.resultsLink) {
-        state.notice = { text: "Paste the Google Sheets or Drive link of the results first.", error: true };
-        paint();
-        return null;
-      }
-      if (!state.resultsProgram || !state.resultsBatch) {
-        state.notice = { text: "Choose one exact Program and Batch first, so the students are added under the right cohort.", error: true };
-        paint();
-        return null;
-      }
-      if (state.resultsMode === "all") { state.notice = { text: "Use results-only mode when importing missing students; absent students must not be marked failed.", error: true }; paint(); return null; }
-      if (!ask("Add the students of this link to " + state.resultsProgram + " · Batch " + state.resultsBatch +
-        " if they are missing, then save their results?")) return null;
-      return call({ action: "results_link_save", link: state.resultsLink, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode, importMissing: true },
-        { into: "results", toast: "The students were added and the results saved." }).then(function (res) {
-          state.linkCheck = null;
-          if (res && res.scope) {
-            state.viewProgram = res.scope.program || state.resultsProgram;
-            state.viewBatch = res.scope.batch || state.resultsBatch;
-            state.mailProgram = state.viewProgram;
-            state.mailBatch = state.viewBatch;
-            if (state.viewProgram) state.resultsProgram = state.viewProgram;
-            if (state.viewBatch) state.resultsBatch = state.viewBatch;
-          }
-          paint();
-          return afterIntake(res);
-        });
+      state.notice = { text: "Phase 2 cannot add students. Save them in Phase 1 first, then return to Phase 2.", error: true };
+      paint(); return goPhase(1);
     },
     "results-link-save": function () {
       if (!state.resultsLink) {
@@ -4698,9 +4701,8 @@ var ACTIBlogger = (function (global) {
          number. This is not the list of a new batch, so its name is not read
          out here: the server knows which tab holds the students and says so in
          its own answer. */
-      if (state.resultsImportMissing && state.resultsMode === "all") { state.notice = { text: "Use results-only mode when importing missing students; absent students must not be marked failed.", error: true }; paint(); return null; }
-      if (!ask("Save the results behind that link to the rows of the students in the workbook?" + (state.resultsImportMissing ? " Missing students with a unique registration match will be added; no pages or QR codes will be created." : ""))) return null;
-      return call({ action: "results_link_save", link: state.resultsLink, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode, importMissing: state.resultsImportMissing },
+      if (!ask("Save these results only to the students already in the Phase 1 roster? Missing students must be saved in Phase 1 first.")) return null;
+      return call({ action: "results_link_save", link: state.resultsLink, program: state.resultsProgram, batch: state.resultsBatch, mode: state.resultsMode },
         { into: "results", toast: "The results were saved from the link." }).then(function (res) {
           state.linkCheck = null;
           /* What was just written is read back from the tab, once: the screen
@@ -4727,14 +4729,8 @@ var ACTIBlogger = (function (global) {
           return afterIntake(res);
         });
     },
-    "cert-certificate": function () {
-      return call({ action: "certificates_export", kind: "certificate", program: certProgram(), batch: certBatch() },
-        { quiet: true }).then(function (res) { saveWorkbook(res); state.cert = res; toast("The certificate list was downloaded.", "success"); paint(); return res; });
-    },
-    "cert-membership": function () {
-      return call({ action: "certificates_export", kind: "membership", program: certProgram(), batch: certBatch() },
-        { quiet: true }).then(function (res) { saveWorkbook(res); state.cert = res; toast("The membership ID list was downloaded.", "success"); paint(); return res; });
-    },
+    "cert-certificate": function () { return certDownload("certificate"); },
+    "cert-membership": function () { return certDownload("membership"); },
     "mail-scopes": function () {
       /* Two reads: who has a result, and the institute of each program (the
          bank account the second question reads back). Both are read-only. */
@@ -4884,6 +4880,7 @@ var ACTIBlogger = (function (global) {
       });
     },
     "blogger-preview": function () {
+      if (state.pageListLink.trim()) { syncExistingToPageList(); return ACTIONS["existing-page-preview"](); }
       var scope = phaseTwoScope();
       if (!scope || !scope.program || !scope.batch) {
         state.notice = { text: "Choose the program and batch under The results of this batch before previewing.", error: true }; paint(); return null;
@@ -4931,6 +4928,7 @@ var ACTIBlogger = (function (global) {
       });
     },
     "blogger-run": function () {
+      if (state.pageListLink.trim()) { syncExistingToPageList(); return ACTIONS["existing-page-update-all"](); }
       if (state.bloggerPreviewStale) {
         state.notice = { text: "Press Preview first: it reads the pages and says what would change. It writes nothing.", error: true };
         paint();
@@ -5209,6 +5207,29 @@ var ACTIBlogger = (function (global) {
         return load(false);
       });
     },
+    "intake-export-template": function () {
+      return call({action:'intake_export', kind:'template'}, {quiet:true}).then(function (r) { if (r) saveWorkbook(r); return r; });
+    },
+    "intake-export-records": function () {
+      var scope = pageRecordScope();
+      if (!scope.program || !scope.batch) return null;
+      return call({action:'intake_export', kind:'records', program:scope.program, batch:scope.batch}, {quiet:true}).then(function (r) { if (r) saveWorkbook(r); return r; });
+    },
+    "intake-page-lookup": function () {
+      var scope = pageRecordScope();
+      if (!scope.program || !scope.batch || !state.pageRecordRow) return null;
+      state.pageRecordPreview = null;
+      return call({action:'intake_page_lookup', program:scope.program, batch:scope.batch, row:Number(state.pageRecordRow), pageId:state.pageRecordId.trim(), url:state.pageRecordUrl.trim()}, {into:'pageRecordPreview', quiet:true});
+    },
+    "intake-page-record": function () {
+      var scope = pageRecordScope(), p = state.pageRecordPreview;
+      if (!p || !p.fingerprint || p.alreadyRecorded || p.recorded || !p.student || String(p.student.row) !== String(state.pageRecordRow) || !p.scope || p.scope.program !== scope.program || p.scope.batch !== scope.batch) return null;
+      if (!ask('Record the verified exact Page ID and live URL for ' + (p.student.fullName || p.student.email) + ' in Phase 1? No Blogger, Drive or email change will be made.')) return null;
+      return call({action:'intake_page_record', program:scope.program, batch:scope.batch, row:Number(state.pageRecordRow), pageId:state.pageRecordId.trim(), url:state.pageRecordUrl.trim(), fingerprint:p.fingerprint, confirm:true}, {quiet:true}).then(function (r) {
+        if (r && r.recorded) { state.pageRecordPreview = r; state.notice = {text:'Verified Page ID and live URL recorded in Phase 1.', error:false}; state.intakeList = null; intakeLoad(); }
+        paint(); return r;
+      });
+    },
     "intake-refresh": function () { return intakeLoad(); },
 
     "emails-refresh": function () { return emailsLoad(true); },
@@ -5345,6 +5366,11 @@ var ACTIBlogger = (function (global) {
     "pages-query": function (el) {
       state.pagesQuery = String(el.value || "");
     },
+    "page-record-program": function (el) { state.pageRecordProgram = String(el.value || ''); state.pageRecordRow = ''; state.pageRecordPreview = null; },
+    "page-record-batch": function (el) { state.pageRecordBatch = String(el.value || ''); state.pageRecordRow = ''; state.pageRecordPreview = null; },
+    "page-record-row-number": function (el) { state.pageRecordRow = String(el.value || '').trim(); state.pageRecordPreview = null; },
+    "page-record-id": function (el) { state.pageRecordId = String(el.value || ''); state.pageRecordPreview = null; },
+    "page-record-url": function (el) { state.pageRecordUrl = String(el.value || ''); state.pageRecordPreview = null; },
     "intake-program": function (el) { state.intakeProgram = String(el.value || ""); },
     "intake-batch": function (el) { state.intakeBatch = String(el.value || ""); },
     "intake-date-since": function (el) { state.intakeDateSince = String(el.value || ""); state.intakeDatesConfirmedRow = 0; },
@@ -5387,14 +5413,12 @@ var ACTIBlogger = (function (global) {
     "view-program": function (el) {
       state.viewProgram = String(el.value || "");
       if (!state.viewProgram) state.resultsProgram = "";
-      state.resultsView = null; state.bloggerDetails = null; state.noPages = null; state.blogger = null; state.bloggerPreviewStale = true;
-      state.batchResetPreview = null; state.batchResetBackup = null; state.batchResetVerification = null; state.batchResetSelected = {}; state.batchResetOutcome = null; state.failedQrReview = null; state.failedQrOutcome = null; state.failedQrInspection = null;
+      clearViewScopeData();
     },
     "view-batch": function (el) {
       state.viewBatch = String(el.value || "");
       if (!state.viewBatch) state.resultsBatch = "";
-      state.resultsView = null; state.bloggerDetails = null; state.noPages = null; state.blogger = null; state.bloggerPreviewStale = true;
-      state.batchResetPreview = null; state.batchResetBackup = null; state.batchResetVerification = null; state.batchResetSelected = {}; state.batchResetOutcome = null; state.failedQrReview = null; state.failedQrOutcome = null; state.failedQrInspection = null;
+      clearViewScopeData();
     },
     "email-name": function (el) { state.emailName = String(el.value || ""); },
     "email-grade": function (el) { state.emailGrade = String(el.value || ""); },
@@ -5425,12 +5449,12 @@ var ACTIBlogger = (function (global) {
     "dates-bytitle": function (el) { state.byTitle = !!el.checked; },
     "photos-all": function (el) { state.photosAll = !!el.checked; },
     "photos-pick": function (el) { state.picks[el.getAttribute("data-row")] = String(el.value || ""); },
+    "page-record-row": function (el) { state.pageRecordRow = String(el.value || ''); state.pageRecordId = ''; state.pageRecordUrl = ''; state.pageRecordPreview = null; paint(); },
     "intake-file": function (el) { return intakeFileChosen(el); },
     "existing-link": function (el) { return existingLinkChanged(el.value, true); },
     "existing-result-identity": function (el) { var key = String(el.getAttribute('data-row-key') || ''); if (key) { existingResultDraft(key).identity = el.checked ? String(el.getAttribute('data-fingerprint') || '') : ''; state.existingPreviewStale = true; paint(); } },
     "poster-file": function (el) { return fileChosen(el, "posterFile", "Press “Save the poster links”."); },
     "results-mode": function (el) { state.resultsMode = el.value === "all" ? "all" : "passers"; },
-    "results-import-missing": function (el) { state.resultsImportMissing = !!el.checked; },
     "results-program": function (el) { state.resultsProgram = String(el.value || ""); },
     "results-batch": function (el) { state.resultsBatch = String(el.value || ""); },
     /* One failure, chosen by a human: the row number travels, never the

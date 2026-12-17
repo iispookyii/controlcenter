@@ -599,10 +599,16 @@ async function phase3DoneUpdates() {
     .map(row => [String(row.pageId), row]));
 }
 
+function phase3QrHeld(row, url) {
+  if (!row) return false;
+  const status = lib.text(row.qrStatus), target = lib.text(row.qrPageUrl), page = lib.text(url || row.liveUrl);
+  return /^(REVIEW|ERROR|TRASHED|DELETED)\b/i.test(status) || !!(target && page && target !== page);
+}
+
 function phase3Done(row, updates) {
   const saved = updates && updates.get(String(lib.text(row && row.pageId)));
-  if (!saved || row.publicHold || phase3PrivacyHold(row) || lib.text(row.result).toUpperCase() !== "PASSED" ||
-      !lib.text(row.posterUrl) || /^(REVIEW|CREATING|DELETED)\b/i.test(lib.text(row.pageStatus)) ||
+  if (!saved || row.publicHold || phase3PrivacyHold(row) || intake.resultOf(row, intake.PASSING_GRADE) !== "PASSED" ||
+      !exactPageId(row.pageId) || !lib.text(row.posterUrl) || /^(REVIEW|CREATING|DELETED)\b/i.test(lib.text(row.pageStatus)) || phase3QrHeld(row) ||
       !lib.normEmail(row.sourceEmail) || lib.normEmail(row.sourceEmail) !== lib.normEmail(saved.email) ||
       !lib.normProgram(row.program) || lib.normProgram(row.program) !== lib.normProgram(saved.program)) return false;
   /* A later results save or a changed photo means the successful write is
@@ -1717,6 +1723,38 @@ async function intakeView() {
   };
 }
 
+function pageRecordWorkbook(rows) {
+  const guide = [
+    ["FIELD / STEP", "INSTRUCTIONS"],
+    ["Workflow", "Phase 1 → Phase 2 → Phase 3 → Phase 4. Save the student list in Phase 1 first."],
+    ["PAGE ID", "Keep as Text. Paste the full Blogger ID (usually 19 digits); never use a rounded number or scientific notation."],
+    ["LIVE URL", "Use the exact URL returned by authenticated Blogger. A draft address is not public until published; leave it blank if unavailable."],
+    ["Control Center", "The saved FOR POSTER (THIS WEEK) roster is the record. This Excel file is a download/template, not a shared workbook updater."],
+    ["Apps Script", "Read-only helper for Page ID discovery only. It must not write Blogger, Sheets, Drive permissions, or this record."],
+    ["Page references", "If a page already exists, verify its ID/URL and title in Phase 1 before recording it. Do not guess or overwrite a different saved reference."],
+    ["Export", "Download Excel records again after page creation or verification. The export includes all saved rows for one exact program and batch."],
+    ["Results / certificates", "Phase 2 saves results; Phase 3 updates Blogger; Phase 4 downloads certificate and membership lists. No email is sent by Phase 3."]
+  ];
+  return xlsx.writeXlsx([
+    { title: "Page Records", rows: [intake.PAGE_RECORD_HEADERS, ...rows.map(intake.pageRecordRow)], widths: intake.PAGE_RECORD_FIELDS.map(field => field.width), textColumns: [1, 6], hyperlinkColumns: [7, 8] },
+    { title: "Guide", rows: guide, widths: [25, 115] }
+  ]);
+}
+const excelFilePart = value => lib.text(value).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase() || 'ALL';
+async function intakeExport(body) {
+  const template = lib.text(body.kind) === 'template';
+  if (!template && lib.text(body.kind) && lib.text(body.kind) !== 'records') throw lib.fail('bad_export', 'Choose the Phase 1 template or records export.', 400);
+  let cohort = null;
+  if (!template) cohort = phase1Cohort(await readIntakeTab(), body, { exact: true });
+  const buffer = pageRecordWorkbook(template ? [] : cohort.rows);
+  return {
+    fileName: template ? 'phase1-page-record-template.xlsx' : `phase1_page_records_${excelFilePart(cohort.program)}_${excelFilePart(cohort.batch)}.xlsx`,
+    mimeType: XLSX_MIME, base64: buffer.toString('base64'), rows: template ? 0 : cohort.rows.length,
+    ...(cohort ? { scope: { program: cohort.program, batch: cohort.batch } } : {}),
+    summary: template ? 'Phase 1 Excel template' : `${cohort.rows.length} Phase 1 page record(s)`
+  };
+}
+
 function blankIntakeRowRange(row) {
   const last = lib.colLetter(intake.INTAKE_HEADERS.length - 1);
   return {
@@ -2266,6 +2304,37 @@ async function readIntakeTab() {
     if (e && e.code === "missing_tab") return { columns: {}, rows: [] };
     throw e;
   }
+}
+
+/* The roster saved in Phase 1 is the prerequisite, not a result link or a
+   separate page-list snapshot. Historical saved roster rows also qualify. */
+function phase1Cohort(tab, body, options = {}) {
+  let program = lib.text(body && body.program), batch = lib.text(body && body.batch);
+  const scopes = new Map();
+  for (const row of tab.rows || []) {
+    const p = lib.text(row.program), b = lib.text(row.batch);
+    if (p && b) scopes.set(`${lib.normProgram(p)}|${lib.normBatch(b)}`, { program: p, batch: b });
+  }
+  if (!options.exact && (!program || !batch)) {
+    const possible = [...scopes.values()].filter(scope => (!program || lib.normProgram(scope.program) === lib.normProgram(program)) && (!batch || lib.sameBatch(scope.batch, batch)));
+    if (possible.length === 1) ({ program, batch } = possible[0]);
+  }
+  if (!program || !batch) throw lib.fail('scope_required', 'Choose the exact program and batch saved in Phase 1.', 400);
+  const rows = (tab.rows || []).filter(row => lib.normProgram(row.program) === lib.normProgram(program) && lib.sameBatch(row.batch, batch));
+  if (!rows.length) throw lib.fail('phase1_required', `Phase 1 is required first. Save the student list for ${program} · Batch ${batch} in FOR POSTER (THIS WEEK) before continuing.`, 409);
+  return { program: lib.text(rows[0].program) || program, batch: lib.text(rows[0].batch) || batch, rows };
+}
+function requirePhase2(cohort) {
+  if (!cohort.rows.some(row => intake.resultOf(row, intake.PASSING_GRADE))) {
+    throw lib.fail('phase2_required', `Phase 2 is required first. Save exam results for ${cohort.program} · Batch ${cohort.batch} before Phase 3.`, 409);
+  }
+  return cohort;
+}
+async function sequentialCohort(body, phase, options) {
+  const tab = await readIntakeTab();
+  const cohort = phase1Cohort(tab, body, options);
+  if (phase >= 3) requirePhase2(cohort);
+  return { ...cohort, tab };
 }
 
 /* body.file -> the rows of the uploaded CSV or Excel file. */
@@ -3249,11 +3318,12 @@ function readByGradeWhenTheResultIsSilent(rows, passing) {
 
 /* The file against the tab: who passed, who failed, and who is not in the file. */
 async function resultsPlan(body, forWrite, source) {
+  if (body.importMissing === true) throw lib.fail('phase1_required', 'Phase 2 cannot add students. Save missing students in Phase 1 first, then return to Phase 2.', 409);
   const upload = source || readResults(body);
   const sheet = upload.sheet || (upload.linked && upload.linked.sheet) || null;
-  const tab = forWrite ? await ensureIntakeTab(0) : await readIntakeTab();
-  const program = lib.normProgram(body.program);
-  const batch = lib.normBatch(body.batch);
+  const tab = await readIntakeTab();
+  let program = lib.normProgram(body.program);
+  let batch = lib.normBatch(body.batch);
   const given = Array.isArray(body.rows) && body.rows.length;
   if (!given && (!program || !batch)) {
     const keys = new Set(tab.rows.map(r => `${intake.norm(r.program)}|${intake.norm(r.batch)}`));
@@ -3261,6 +3331,11 @@ async function resultsPlan(body, forWrite, source) {
       throw lib.fail("scope_required",
         `The ${intake.INTAKE_TAB} tab has students of ${keys.size} different program and batch combinations. Choose the program and the batch this file is for.`, 400);
     }
+  }
+  if (forWrite) {
+    const cohort = phase1Cohort(tab, body);
+    program = lib.normProgram(cohort.program); batch = lib.normBatch(cohort.batch);
+    body = { ...body, program: cohort.program, batch: cohort.batch };
   }
   const inScope = scopeRows(tab.rows, body);
   const wrongScope = (upload.rows || []).filter(r =>
@@ -3292,7 +3367,7 @@ async function resultsPlan(body, forWrite, source) {
       noResult.push({ line: r.line, email: r.sourceEmail, fullName: r.fullName, reason: why });
     }
   }
-  const found = intake.matchResults(withResult, inScope, { passing, emailOnly: body.importMissing === true });
+  const found = intake.matchResults(withResult, inScope, { passing });
   const matched = found.matched.map(m => ({
     line: m.line, row: m.row, fullName: m.student.displayName || m.student.fullName, email: m.student.sourceEmail,
     program: m.student.program, batch: m.student.batch, result: m.result, grade: m.grade, gradeScale: m.gradeScale, examDate: m.examDate, matchedBy: m.matchedBy,
@@ -3306,7 +3381,7 @@ async function resultsPlan(body, forWrite, source) {
   const touched = new Set(matched.map(m => m.row));
   /* A student who is in the file but has no result is not "absent": the file
      simply does not say what the result is. */
-  const inFile = new Set(intake.matchResults(noResult, inScope, { passing, emailOnly: body.importMissing === true }).matched.map(m => m.row));
+  const inFile = new Set(intake.matchResults(noResult, inScope, { passing }).matched.map(m => m.row));
   const failedByAbsence = inScope.filter(r => !touched.has(r.row) && !inFile.has(r.row))
     .map(r => ({ ...studentBase(r), reason: "not in the file" }));
   const passed = matched.filter(m => m.result === "PASSED");
@@ -4104,7 +4179,7 @@ async function bloggerPlan(body) {
     }
   }
   for (const row of scopeRows(tab.rows, body)) {
-    const result = lib.text(row.result).toUpperCase();
+    const result = intake.resultOf(row, intake.PASSING_GRADE);
     const base = { ...studentBase(row), result, grade: row.grade };
     const item = { ...base, action: "skip", pageId: "", title: "", url: "", status: "", fields: [], notes: [],
       issues: body.safePhase3 && result === "FAILED" ? ["failed_result"] : [], student: row };
@@ -4500,6 +4575,7 @@ async function bloggerRunLocked(body, user, held) {
      is a separate, confirmed step. A batch of 300 pages made a day early is
      the point; a batch published before the exam is a mistake. */
   if (body.prepare !== true && (!lib.text(body.program) || !lib.text(body.batch))) throw lib.fail("scope_required", "Choose a program and batch before updating Blogger.", 400);
+  if (body.prepare !== true) await sequentialCohort(body, 3, { exact: true });
   if (body.pilot === true) {
     const rows = Array.isArray(body.rows) ? body.rows : [];
     const valid = rows.length >= 2 && rows.length <= 3 && rows.every(n => Number.isInteger(n) && n >= 2) && new Set(rows).size === rows.length;
@@ -4530,7 +4606,8 @@ async function bloggerRunLocked(body, user, held) {
   const historyId = await beginRunHistory(body.prepare === true ? "draft page chunk" : "Blogger update chunk", body, {
     counts: plan.counts, selected: batch.length, remaining,
     selectedPages: batch.map(i => ({ row: i.row, name: i.student && (i.student.fullName || i.student.displayName) || "", pageId: i.pageId, title: i.title })),
-    skipped: plan.items.filter(i => i.action === "skip").map(i => ({ row: i.row, name: i.student && (i.student.fullName || i.student.displayName) || "", reason: (i.notes || []).join("; ") }))
+    skipped: plan.items.filter(i => i.action === "skip").map(i => ({ row: i.row, name: i.student && (i.student.fullName || i.student.displayName) || "", reason: (i.notes || []).join("; ") })),
+    verifiedCurrent: body.prepare === true ? [] : plan.items.filter(i => i.action === "skip" && i.issues.includes("already_current") && !i.issues.some(issue => ["missing_qr","qr_review","qr_mismatch","no_poster","page_match","missing_details","interrupted","page_read_failed"].includes(issue)) && i.page && i.student && intake.resultOf(i.student,intake.PASSING_GRADE) === "PASSED").map(i => ({row:i.row,email:i.student.sourceEmail,pageId:i.pageId,url:i.page.url,fingerprint:phase3Fingerprint(i),issues:i.issues}))
   }, user);
   const state = { qr: null, posters: new Map(), shared: new Set() };
   const next = { pages: 0, updates: 0 };
@@ -5024,6 +5101,8 @@ async function bloggerMakePages(body, user) {
     throw lib.fail("confirm_required",
       "Making the Blogger pages is confirmed with confirm: true.", 400);
   }
+  const cohort = await sequentialCohort(body, 3, { exact: false });
+  body = {...body, program:cohort.program, batch:cohort.batch};
   const plan = await bloggerPlan({ ...body, publish: true });
   const { tab, wb, settings } = plan;
   const todo = noPagesOf(plan);
@@ -5239,6 +5318,73 @@ async function bloggerPagesView(body) {
       pictureUrl: lib.normalizePhoto(row.posterUrl || row.photo, 220).url
     }))
   };
+}
+
+/* Phase 1: discover or verify an existing Blogger reference, without changing
+   Blogger. Apps Script may supply a candidate, but only authenticated Blogger
+   can establish the exact ID, URL and student/program title. */
+async function intakePageLookup(body) {
+  const tab = await readIntakeTab();
+  const cohort = phase1Cohort(tab, body, { exact: true });
+  const rowNumber = Number(body.row);
+  const row = cohort.rows.find(r => r.row === rowNumber);
+  if (!Number.isInteger(rowNumber) || rowNumber < 2 || !row) throw lib.fail('page_link_scope', 'Choose a saved Phase 1 student in the selected program and batch.', 400);
+  for (const key of ['pageId', 'titleName', 'pageStatus', 'liveUrl']) {
+    if (!lib.cellRange(intake.INTAKE_TAB, tab.columns, rowNumber, key)) throw lib.fail('page_link_columns', 'The Phase 1 page-reference columns are missing; no link was saved.', 409);
+  }
+  if (!intake.isEmail(row.sourceEmail) || !lib.text(row.displayName) || !lib.text(row.program)) throw lib.fail('page_link_identity', 'A saved email, student name and program are required to find a page.', 409);
+  const identityRows = cohort.rows.filter(r => lib.normEmail(r.sourceEmail) === lib.normEmail(row.sourceEmail));
+  if (identityRows.length !== 1) throw lib.fail('page_link_ambiguous', 'The student is duplicated in this Phase 1 batch; no page reference was recorded.', 409);
+  if (/^(REVIEW|CREATING)\b/i.test(lib.text(row.pageStatus))) throw lib.fail('page_link_review', 'This Phase 1 row is marked REVIEW or Creating; inspect the interrupted operation before recording a page.', 409);
+  const suppliedId = body.pageId === undefined || body.pageId === null ? '' : lib.text(body.pageId);
+  const suppliedUrl = lib.text(body.url);
+  if (suppliedId && (typeof body.pageId !== 'string' || !exactPageId(suppliedId))) throw lib.fail('page_link_id', 'Paste the complete PAGE ID as text (digits only); rounded or scientific values are not accepted.', 400);
+  if (suppliedUrl && !/^https:\/\//i.test(suppliedUrl)) throw lib.fail('page_link_url', 'Use the full HTTPS Blogger URL; a public URL is never fetched directly.', 400);
+  const savedId = lib.text(row.pageId), savedUrl = lib.text(row.liveUrl);
+  if (savedId && suppliedId && savedId !== suppliedId || savedUrl && suppliedUrl && savedUrl !== suppliedUrl) throw lib.fail('page_link_conflict', 'This student already has a different saved PAGE ID or LIVE URL; nothing was changed.', 409);
+  let id = suppliedId || savedId;
+  let page;
+  if (id) {
+    if (!exactPageId(id)) throw lib.fail('page_link_id', 'The saved PAGE ID is not exact; use authenticated title discovery instead of guessing.', 409);
+    page = await getPage(id);
+  } else {
+    const titles = await livePageTitles();
+    const exact = Array.from(titles.values()).flat().filter(p => p && pageTitleMatches(p.title, row, row.program));
+    const candidates = suppliedUrl ? exact.filter(p => lib.text(p.url) === suppliedUrl) : exact;
+    if (candidates.length !== 1 || !exactPageId(candidates[0].id)) throw lib.fail('page_link_ambiguous', suppliedUrl ? 'The supplied URL did not uniquely match this student and program in the authenticated Blogger listing.' : 'No single authenticated Blogger page matched this student and program; paste a verified ID or URL, or review duplicate titles.', 409);
+    id = String(candidates[0].id);
+    page = await getPage(id);
+  }
+  if (!page || !exactPageId(page.id) || String(page.id) !== String(id || page.id) || !lib.text(page.url) || !/^(LIVE|DRAFT)$/i.test(lib.text(page.status)) || !pageTitleMatches(page.title, row, row.program)) throw lib.fail('page_link_identity', 'Blogger did not verify the exact ID, URL, status and student/program title; nothing was recorded.', 409);
+  if (suppliedUrl && suppliedUrl !== lib.text(page.url) || savedUrl && savedUrl !== lib.text(page.url)) throw lib.fail('page_link_conflict', 'The authenticated Blogger URL differs from the supplied or saved URL; nothing was changed.', 409);
+  if (tab.rows.some(r => r.row !== row.row && (lib.text(r.pageId) && lib.text(r.pageId) === String(page.id) || lib.text(r.liveUrl) && lib.text(r.liveUrl) === lib.text(page.url)))) throw lib.fail('page_link_conflict', 'Another Phase 1 student already references this exact page; nothing was recorded.', 409);
+  const fields = lib.readPageFields(page.content);
+  if (fields.name && !pageNameMatches(fields.name, row)) throw lib.fail('page_link_identity', 'The authenticated page name conflicts with this Phase 1 student; nothing was recorded.', 409);
+  const view = await emailView();
+  const config = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program));
+  if (fields.program && (!config || !lib.text(config.programName) || lib.normName(fields.program) !== lib.normName(config.programName))) throw lib.fail('page_link_identity', 'The authenticated page program conflicts with this Phase 1 batch; nothing was recorded.', 409);
+  const wb = await loadWorkbook();
+  const records = [...wb.pages.rows, ...wb.updates.rows];
+  if (records.some(r => (lib.text(r.pageId) === String(page.id) && (lib.text(r.email) && lib.normEmail(r.email) !== lib.normEmail(row.sourceEmail) || lib.text(r.program) && lib.normProgram(r.program) !== lib.normProgram(row.program))) || (lib.normEmail(r.email) === lib.normEmail(row.sourceEmail) && lib.normProgram(r.program) === lib.normProgram(row.program) && lib.text(r.pageId) && lib.text(r.pageId) !== String(page.id) && !/^deleted$/i.test(lib.text(r.pageStatus))))) throw lib.fail('page_link_conflict', 'A workbook page reference conflicts with this student or page; nothing was recorded.', 409);
+  const reference = { pageId: String(page.id), url: lib.text(page.url), title: lib.text(page.title), status: lib.text(page.status) };
+  const fingerprint = crypto.createHash('sha256').update(JSON.stringify({row:row.row,email:row.sourceEmail,program:row.program,batch:row.batch,reference})).digest('hex');
+  return { dryRun: true, scope: { program: cohort.program, batch: cohort.batch }, student: studentBase(row), page: reference, fingerprint, alreadyRecorded: savedId === reference.pageId && savedUrl === reference.url, note: 'Read-only authenticated Blogger verification. Recording changes only the Phase 1 roster, not Blogger, Drive or email.' };
+}
+async function intakePageRecord(body, user) {
+  if (body.confirm !== true || !lib.text(body.fingerprint)) throw lib.fail('confirm_required', 'Verify the exact page and confirm before recording it in Phase 1.', 400);
+  const preview = await intakePageLookup(body);
+  if (preview.fingerprint !== lib.text(body.fingerprint)) throw lib.fail('preview_changed', 'The student or Blogger page changed. Verify again before recording.', 409);
+  const tab = await readIntakeTab();
+  const row = tab.rows.find(r => r.row === Number(body.row));
+  if (!row || lib.normEmail(row.sourceEmail) !== lib.normEmail(preview.student.email) || lib.normProgram(row.program) !== lib.normProgram(preview.scope.program) || !lib.sameBatch(row.batch, preview.scope.batch) || lib.text(row.pageId) && lib.text(row.pageId) !== preview.page.pageId || lib.text(row.liveUrl) && lib.text(row.liveUrl) !== preview.page.url) throw lib.fail('preview_changed', 'The Phase 1 roster changed after verification; nothing was recorded.', 409);
+  const values = { pageId: preview.page.pageId, liveUrl: preview.page.url, titleName: preview.page.title, pageStatus: pageStatusLabel(preview.page.status) };
+  if (!preview.alreadyRecorded) {
+    await writeCells({ raw: intakeCells(tab.columns, row.row, values), typed: [] }, intake.INTAKE_TAB);
+    const saved = (await readIntakeTab()).rows.find(r => r.row === row.row);
+    if (!saved || lib.text(saved.pageId) !== values.pageId || lib.text(saved.liveUrl) !== values.liveUrl || lib.text(saved.titleName) !== values.titleName || lib.text(saved.pageStatus) !== values.pageStatus || lib.normEmail(saved.sourceEmail) !== lib.normEmail(row.sourceEmail)) throw lib.fail('page_record_unverified', 'The Phase 1 page reference could not be verified on workbook read-back; inspect before retrying.', 503);
+    await appendLog(user, 'PHASE 1 PAGE RECORD', `${row.displayName}: ${values.pageId} ${values.liveUrl}`);
+  }
+  return { ...preview, dryRun: false, recorded: true, note: 'Verified PAGE ID and LIVE URL recorded in Phase 1. Blogger, Drive and email were not changed.' };
 }
 
 /* A pasted URL is resolved only from the blog's own complete page listing;
@@ -5741,6 +5887,7 @@ async function growGrid(title, row) {
 
 async function bloggerPreview(body) {
   if (body.prepare !== true && (!lib.text(body.program) || !lib.text(body.batch))) throw lib.fail("scope_required", "Choose a program and batch before previewing Blogger.", 400);
+  if (body.prepare !== true) await sequentialCohort(body, 3, { exact: true });
   const plan = await bloggerPlan(body.prepare === true ? body : { ...body, safePhase3: true });
   /* Missing or unreadable posters are skipped and shown before any write. */
   const missing = plan.items
@@ -6592,18 +6739,60 @@ async function connectionCheck() {
 
 /* ---------- phase 4: the certificate and the membership lists ---------- */
 
+function phase3Completion(row, cohort, updates, linked, history) {
+  if (row.publicHold || phase3PrivacyHold(row) || /^(REVIEW|CREATING|DELETED)\b/i.test(lib.text(row.pageStatus)) || phase3QrHeld(row)) return false;
+  const email = lib.normEmail(row.sourceEmail), id = lib.text(row.pageId), url = lib.text(row.liveUrl);
+  if (!email || (id && !exactPageId(id))) return false;
+  // A Phase 3 verified record can establish a page even when Phase 1 has no
+  // reference. If a roster reference exists it must not conflict with it.
+  const matches = (candidateId, candidateUrl, requireUrl) => exactPageId(candidateId) && (!id || id === lib.text(candidateId)) &&
+    (!url || (candidateUrl ? url === lib.text(candidateUrl) : !requireUrl)) && !phase3QrHeld(row, candidateUrl);
+  const linkedStudent = linked.filter(record => record && lib.normEmail(record.email) === email &&
+    lib.normProgram(record.program || record.scope && record.scope.program) === lib.normProgram(cohort.program) &&
+    lib.sameBatch(record.batch || record.scope && record.scope.batch, cohort.batch));
+  if (linkedStudent.some(record => (id && record.pageId && id !== lib.text(record.pageId)) || (url && record.url && url !== lib.text(record.url)) ||
+      (!id || !record.pageId || id === lib.text(record.pageId)) && (!url || !record.url || url === lib.text(record.url)) &&
+      (/^REVIEW\b/i.test(lib.text(record.status)) || record.qrError || phase3QrHeld(record, record.url)))) return false;
+  if (phase3Done(row, updates)) return true;
+  const linkedMatch = linkedStudent.some(record => {
+    if (record.status !== 'VERIFIED' || record.verified !== true || !matches(record.pageId, record.url, true)) return false;
+    if (['page_create', 'qr'].includes(record.operation) && (!/^SAVED$/i.test(lib.text(record.qrStatus)) || record.qrVerified !== true)) return false;
+    return true;
+  });
+  if (linkedMatch) return true;
+  return history.some(run => {
+    if (!run || run.kind !== 'Blogger update chunk' || run.state !== 'finished' || lib.normProgram(run.program) !== lib.normProgram(cohort.program) || !lib.sameBatch(run.batch, cohort.batch)) return false;
+    const result = (run.outcome && run.outcome.results || []).some(item => item && lib.normEmail(item.email) === email &&
+      matches(item.pageId, item.url, false) && !item.error && !item.qrError && ['UPDATED','PUBLISHED','CREATED'].includes(lib.text(item.status).toUpperCase()) &&
+      (item.action === 'update' || item.action === 'create') && (item.action !== 'create' || item.qrVerified !== false) && (!item.qrOnly || item.qrVerified === true));
+    const current = (run.before && run.before.verifiedCurrent || []).some(item => item && lib.normEmail(item.email) === email &&
+      matches(item.pageId, item.url, true) && lib.text(item.fingerprint) && !item.qrError &&
+      !(item.issues || []).some(issue => ['missing_qr','qr_review','qr_mismatch'].includes(issue)));
+    return result || current;
+  });
+}
+
 /* Every passer of the scope, ready for the two lists. The registration sheet is
    the source of truth for a name, so the certificate and the membership ID are
    built from it. A name in the file of passers that disagrees with it is
    reported next to the row: nothing is corrected silently. */
 async function certificatesPlan(body) {
-  const tab = await ensureIntakeTab(0);
+  const cohort = await sequentialCohort(body, 4, { exact: false });
+  const passers = cohort.rows.filter(r => intake.resultOf(r, intake.PASSING_GRADE) === 'PASSED');
+  const [updates, linked, history] = await Promise.all([phase3DoneUpdates(), store.list(EXISTING_PAGES), store.list(RUN_HISTORY)]);
+  const incomplete = passers.filter(row => !phase3Completion(row, cohort, updates, linked, history));
+  if (incomplete.length) {
+    const students = incomplete.map(row => ({row:row.row, fullName:lib.text(row.displayName || row.fullName), email:lib.text(row.sourceEmail)}));
+    const names = students.map(s => (s.fullName || s.email || `roster row ${s.row}`) + (s.fullName && s.email ? ` (${s.email})` : '')).join('; ');
+    const error = lib.fail('phase3_required', `Phase 3 is required first. All saved PASSED students must have recorded Phase 3 completion before checking or downloading Phase 4 lists. Still incomplete (${students.length}): ${names}. Open Phase 3, Preview and Confirm & Update for each listed student (or resolve the held item), then check again. A Phase 1 page reference alone is not completion evidence.`, 409);
+    error.incomplete = students;
+    throw error;
+  }
   /* "Passed" is read from the result, or from the grade when the file carried
      only a grade — the same reading as the poster scan and the pages. Reading
      the RESULT column alone left a passer out of the two lists (and off the
      certificate) because her result was saved as a number. */
-  const inScope = scopeRows(tab.rows, body)
-    .filter(r => intake.resultOf(r, intake.PASSING_GRADE) === "PASSED");
+  const inScope = passers;
   const rows = [];
   const discrepancies = [];
   const missing = [];
@@ -6892,6 +7081,7 @@ async function readDriveWorkbook(id) {
 /* What is behind the link, in the same words as an uploaded file: the same
    plan, so "not in the tab" is answered here and not only after a save. */
 async function resultsLinkCheck(body) {
+  if (body.importMissing === true) throw lib.fail('phase1_required', 'Phase 2 cannot add students. Save missing students in Phase 1 first, then return to Phase 2.', 409);
   const source = await resultsFromLink(body);
   /* The comparison with the tab is a second answer, never a condition of the
      first. When the tab cannot be read — the workbook is not shared with the
@@ -6997,7 +7187,7 @@ async function resultsLinkCheck(body) {
    parsed once, and the same plan and the same save run from there. A batch
    saved from a link and a batch saved from a file end up identical in the tab,
    and the check a moment before says exactly what the save will do. */
-/* Preview an existing-student cohort independently of FOR POSTER. This first
+/* Preview linked results for the Phase 1 cohort. This first
    stage does not save results or send mail; mismatches must stay on hold. */
 async function existingScopeForSource(source, chosen) {
   const names = [source.name, source.linked && source.linked.sheet && (source.linked.sheet.picked || source.linked.sheet.sheetName)].filter(Boolean);
@@ -7020,11 +7210,19 @@ async function existingResultsPreview(body) {
   const detected = await existingScopeForSource(source, body);
   if (!detected.program || !detected.batch) throw lib.fail('scope_required', detected.note || 'The link does not identify one exact program and batch. Enter the missing value after checking the source.', 400);
   const scope = { program:detected.program, batch:detected.batch };
+  const cohort = phase1Cohort(await readIntakeTab(), scope, { exact: true });
   const registration = await loadRegistration(registrationSheetId(body), { strict:true });
   const saved = await store.get(EXISTING_RESULTS, existingBatchId(scope.program, scope.batch));
   const emailOverrides = {...(saved && saved.emailOverrides || {}), ...(body.emailOverrides && typeof body.emailOverrides === 'object' && !Array.isArray(body.emailOverrides) ? body.emailOverrides : {})};
   const identityConfirmations = {...(saved && saved.identityConfirmations || {}), ...(body.identityConfirmations && typeof body.identityConfirmations === 'object' && !Array.isArray(body.identityConfirmations) ? body.identityConfirmations : {})};
   const plan = planExistingResults(source.rows, registration, scope, intake.PASSING_GRADE, {emailOverrides, identityConfirmations});
+  for (const student of plan.students) {
+    if (!cohort.rows.some(row => lib.normEmail(row.sourceEmail) === lib.normEmail(student.email))) {
+      student.status = 'held'; student.reasons = [...new Set([...(student.reasons || []), 'student is not in the saved Phase 1 roster; save them in Phase 1 before Phase 2'])];
+    }
+  }
+  plan.ready = plan.students.filter(student => student.status === 'ready').length;
+  plan.held = plan.students.filter(student => student.status === 'held').length;
   if (plan.students.length > 500) throw lib.fail("batch_too_large", "This preview is limited to 500 students; split the results into smaller batches.", 400);
   const fingerprint = crypto.createHash("sha256").update(JSON.stringify({scope, students:plan.students})).digest("hex");
   return { dryRun:true, scope, detected, source:{ name:source.name, kind:source.kind, sheet:source.linked && source.linked.sheet && (source.linked.sheet.picked || source.linked.sheet.sheetName) || '', link:lib.text(body.link) }, fingerprint,
@@ -7065,7 +7263,10 @@ async function existingResultsSave(body, user) {
   try {
     const plan = await existingResultsPreview(body);
     const id = existingBatchId(plan.scope.program, plan.scope.batch);
-    if (await store.get(EXISTING_RESULTS, id)) throw lib.fail("existing_batch", "This program and batch already has independent results. They cannot be overwritten; review the saved batch.", 409);
+    const cohort = phase1Cohort(await readIntakeTab(), plan.scope, { exact: true });
+    const rosterEmails = new Set(cohort.rows.map(row => lib.normEmail(row.sourceEmail)));
+    if (plan.students.some(student => student.status === 'ready' && !rosterEmails.has(lib.normEmail(student.email)))) throw lib.fail('phase1_required', 'Phase 2 cannot add a student missing from the Phase 1 roster. Save the student in Phase 1 first.', 409);
+    if (await store.get(EXISTING_RESULTS, id)) throw lib.fail("existing_batch", "This program and batch already has saved linked results. They cannot be overwritten; review the saved batch.", 409);
     if (body.fingerprint !== plan.fingerprint || Number(body.confirmCount) !== plan.ready) throw lib.fail("preview_changed", "The source or registration changed, or the count differs. Preview and confirm again.", 409);
     if (!plan.ready) throw lib.fail("nothing_ready", "No unambiguous results are ready to save.", 409);
     const corrections = resultCorrections(plan, {}, user);
@@ -7094,8 +7295,11 @@ async function existingResultsAddReady(body, user) {
   try {
     const plan = await existingResultsPreview(body);
     const id = existingBatchId(plan.scope.program, plan.scope.batch);
+    const cohort = phase1Cohort(await readIntakeTab(), plan.scope, { exact: true });
+    const rosterEmails = new Set(cohort.rows.map(row => lib.normEmail(row.sourceEmail)));
+    if (plan.students.some(student => student.status === 'ready' && !rosterEmails.has(lib.normEmail(student.email)))) throw lib.fail('phase1_required', 'Phase 2 cannot add a student missing from the Phase 1 roster. Save the student in Phase 1 first.', 409);
     const saved = await store.get(EXISTING_RESULTS, id);
-    if (!saved) throw lib.fail("batch_not_found", "No independent batch exists for this scope.", 404);
+    if (!saved) throw lib.fail("batch_not_found", "No saved Phase 2 review exists for this scope.", 404);
     if (body.fingerprint !== plan.fingerprint) throw lib.fail("preview_changed", "The source or registration changed. Preview again.", 409);
     const original = new Map(saved.students.map(s => [lib.normEmail(s.email), s]));
     for (const old of saved.students) {
@@ -7125,22 +7329,23 @@ async function existingResultsAddReady(body, user) {
   } finally { try { await held.release(); } catch (_) {} }
 }
 
-/* Read-only bridge: never insert independent students into FOR POSTER or pass
+/* Read-only bridge: never insert linked students into FOR POSTER or pass
    virtual row numbers to the Phase 3 writer. It identifies which existing
    roster records could be considered by the existing Phase 3 safety checks. */
 async function existingPhase3Review(body) {
   const batch = (await existingResultsView(body)).batch;
-  if (!batch) throw lib.fail("batch_not_found", "No independent batch is saved for this scope.", 404);
+  if (!batch) throw lib.fail("batch_not_found", "No saved Phase 2 review exists for this scope.", 404);
   const tab = await readIntakeTab();
+  phase1Cohort(tab, body, { exact: true });
   const students = batch.students.map(s => {
     const matches = tab.rows.filter(r => lib.normEmail(r.sourceEmail) === lib.normEmail(s.email) && lib.normProgram(r.program) === lib.normProgram(s.program) && lib.sameBatch(r.batch, s.batch));
     const reasons = [];
-    if (!matches.length) reasons.push("no matching Phase 1 roster row; use the independent existing-page list path to verify and update an existing page");
+    if (!matches.length) reasons.push("no matching Phase 1 roster row; save this student in Phase 1 before continuing to Phase 3");
     if (matches.length > 1) reasons.push("multiple matching roster rows");
     if (matches.length === 1) {
       const row = matches[0];
-      if (lib.text(row.result).toUpperCase() !== s.result) reasons.push("roster result differs");
-      if (lib.text(lib.formatGrade(row.grade)) !== lib.text(s.grade)) reasons.push("roster grade differs");
+      if (intake.resultOf(row, intake.PASSING_GRADE) !== s.result) reasons.push("roster result differs");
+      if (lib.text(lib.formatGrade(row.grade, row.gradeScale)) !== lib.text(s.grade)) reasons.push("roster grade differs");
       if (lib.text(row.certNumber) !== lib.text(s.certNumber)) reasons.push("roster certificate number differs");
       if (intake.nameDiscrepancy(row, {fullName:s.fullName}).length) reasons.push("roster student name differs");
     }
@@ -7208,8 +7413,8 @@ function markPageIdDuplicates(rows) {
   }
 }
 
-/* Phase 2 is informational for the shared-link path. The separate official
-   result source can verify held or absent saved students; a page-list RESULT
+/* Phase 2 results are required for the shared-link input. The official
+   result source may verify conflicts for the same roster; a page-list RESULT
    column by itself is never an official result. Nothing is saved here. */
 async function existingPageOfficial(body, batch, scope) {
   const explicit = lib.text(body.resultsLink), legacy = lib.text(body.link), pageList = lib.text(body.pageListLink);
@@ -7226,7 +7431,7 @@ async function existingPageOfficial(body, batch, scope) {
     } catch (e) { if (e && e.fatal) throw e; if (!fallback) return {evidence:[], source:{state:'unavailable', reason:'The exact official result link could not be read: ' + shortSaid(e)}}; }
   }
   if (!link && fallback) { link = fallback; sourceFrom = 'provided results link'; }
-  if (!link) return {evidence:[], source:{state:'not_found', reason:'No official results link was found for this exact program and batch. Phase 2 is not required for saved ready students; held or absent students need an official results link.'}};
+  if (!link) return {evidence:[], source:{state:'not_found', reason:'No official results link was found for this exact program and batch. Saved Phase 2 roster results are still required; held or absent student results need verification from the official source.'}};
   try {
     const linked = await readLinkedSheet(link), parsed = intake.resultsFromRows(linked.rows);
     const heads = (parsed.headers || []).map(lib.normHeader);
@@ -7264,7 +7469,7 @@ async function existingPageOfficial(body, batch, scope) {
   }
 }
 
-/* Independent Phase 3 generation is separate from editing the linked list.
+/* Shared-list Phase 3 generation is separate from editing the linked list.
    It only considers verified PASSED results, checks Blogger's complete title
    listing, and never treats an incomplete Drive listing as an absent QR. */
 function existingGenerationKey(batchId, email) { return 'generation_' + hash([batchId, lib.normEmail(email)]); }
@@ -7274,6 +7479,13 @@ function existingStudentRow(student, poster) {
     firstName:parts.first.join(' '), middleName:parts.middle.join(' '), lastName:parts.last.join(' ') || surnameOf(student),
     program:student.program, batch:student.batch, grade:student.grade, certNumber:student.certNumber, posterUrl:poster && poster.url || ''};
 }
+function pageCertificatePlaceholder(content, value) {
+  const number = lib.text(value);
+  if (/^(pending|for update|updating|n\/a|none|—|-)$/i.test(number)) return true;
+  // Only a truly blank editable field counts; a missing field or a wrapped
+  // value is not evidence that the certificate was deliberately left blank.
+  return /<td[^>]*>\s*(?:<[^>]+>\s*)*MEMBERSHIP\s*NUMBER:\s*<\/td>\s*<td[^>]*>(?:\s|&nbsp;|&#(?:160|x0*a0);)*<\/td>/i.test(String(content || ''));
+}
 function generationPageIssues(page, student, programName, allowPending, allowDraft) {
   const fields = lib.readPageFields(page && page.content);
   const issues = [];
@@ -7282,7 +7494,7 @@ function generationPageIssues(page, student, programName, allowPending, allowDra
   if (!page || !pageTitleMatches(page.title, student, student.program)) issues.push('Blogger page title differs from the saved student and program');
   if (!fields.name || !pageNameMatches(fields.name, student)) issues.push('Blogger page name differs or is missing');
   if (!programName || !fields.program || lib.normName(fields.program) !== lib.normName(programName)) issues.push('Blogger page program differs or is missing');
-  const number = lib.text(fields.membershipNo), pending = !number || /^(pending|for update|updating|n\/a|none|—|-)$/i.test(number);
+  const number = lib.text(fields.membershipNo), pending = pageCertificatePlaceholder(page && page.content, number);
   if (number !== lib.text(student.certNumber) && !(allowPending && pending)) issues.push('Blogger page certificate number differs or is missing');
   return issues;
 }
@@ -7383,6 +7595,10 @@ async function existingGenerationPlan(batch, rows, savedPages, wb, programs, pos
       if (verifiedLinked.length !== 1) { generation.push({...base, action:'page', reasons:['multiple linked rows are verified for this saved student; review duplicates']}); continue; }
       const row = verifiedLinked[0], page = row.page;
       if (prior && prior.status === 'REVIEW') { generation.push({...base, action:'page', pageId:prior.pageId || '', url:prior.url || '', state:'interrupted', reasons:['previous independent page operation is uncertain; inspect and reconcile before retrying']}); continue; }
+      // A linked page update must first replace its certificate placeholder.
+      // The QR-only shortcut is for an exact current certificate, not a page
+      // that still needs a verified poster/content update.
+      if (row.certificatePlaceholder) continue;
       const qr = await existingQrFor(existingStudentRow(student), page.url, await getInventory(), prior);
       if (qr.state === 'matched') continue;
       const item = qrItem(page, row); item.qr = qr;
@@ -7404,7 +7620,8 @@ async function existingGenerationPlan(batch, rows, savedPages, wb, programs, pos
     const item = {...base, action:'page', linkedRowKey:reference && reference.rowKey || '', pageExists:false};
     const known = new Map();
     const add = (id, source) => { const exact = exactPageId(id); if (exact && !known.has(exact)) known.set(exact, source); };
-    if (prior && prior.pageId) add(prior.pageId, 'independent page history');
+    if (prior && prior.pageId) add(prior.pageId, 'saved page history');
+    if (student.pageId) add(student.pageId, 'Phase 1 roster');
     for (const p of wb.pages.rows) if (lib.normEmail(p.email) === email && lib.normProgram(p.program) === lib.normProgram(student.program)) add(p.pageId, 'FOR BLOGGER exact email/program');
     for (const u of wb.updates.rows) if (lib.normEmail(u.email) === email && lib.normProgram(u.program) === lib.normProgram(student.program)) add(u.pageId, 'BLOG UPDATES exact email/program');
     const found = await getTitles();
@@ -7415,10 +7632,12 @@ async function existingGenerationPlan(batch, rows, savedPages, wb, programs, pos
     if (uniqueActual.length === 1) add(uniqueActual[0].id, 'authenticated Blogger title');
     if (known.size > 1) { item.reasons.push('multiple exact page references match this student and program; no page was guessed'); generation.push(item); continue; }
     const id = known.size === 1 ? [...known.keys()][0] : '';
+    if (student.liveUrl && uniqueActual.length === 1 && lib.text(uniqueActual[0].url) && lib.text(uniqueActual[0].url) !== lib.text(student.liveUrl)) { item.reasons.push('authenticated Blogger URL differs from the saved Phase 1 reference; inspect before generating'); generation.push(item); continue; }
     let page = null;
     if (id) {
       try { page = await getPage(id); }
       catch (e) { if (e && e.fatal) throw e; item.reasons.push('a known Blogger page reference could not be read; inspect before generating another page'); generation.push(item); continue; }
+      if (student.liveUrl && lib.text(page.url) && lib.text(page.url) !== lib.text(student.liveUrl)) { item.reasons.push('authenticated Blogger URL differs from the saved Phase 1 reference; inspect before generating'); generation.push(item); continue; }
       const issues = generationPageIssues(page, student, programName, true);
       if (issues.length) { item.reasons.push(...issues); item.pageId = id; item.url = lib.text(page.url); generation.push(item); continue; }
       const other = savedPages.find(p => p.id !== (prior && prior.id) && (p.pageId === id || p.url === page.url));
@@ -7485,7 +7704,25 @@ async function existingGenerationPlan(batch, rows, savedPages, wb, programs, pos
   return generation;
 }
 
-/* Check the shared FOR BLOGGER list against an independently saved cohort.
+/* Optional linked inputs may only enrich the exact saved roster. An official
+   result or historical snapshot never adds a student to this cohort. */
+function phase1RosterMatch(rows, student) {
+  const email = lib.normEmail(student && student.email), name = lib.text(student && (student.fullName || student.sourceName));
+  const rosterName = row => ({firstName:row.firstName, lastName:row.lastName, middleName:row.middleName, fullName:row.displayName || row.fullName});
+  const byEmail = email ? rows.filter(row => lib.normEmail(row.sourceEmail) === email) : [];
+  if (byEmail.length) return byEmail.length === 1 && (!name || pageNameMatches(name, rosterName(byEmail[0]))) ? byEmail[0] : null;
+  const byName = name ? rows.filter(row => pageNameMatches(name, rosterName(row))) : [];
+  return byName.length === 1 ? byName[0] : null;
+}
+function cohortStudent(row, student) {
+  const roster = phase1RosterMatch(row, student);
+  if (!roster) return null;
+  const canonicalEmail = lib.normEmail(roster.sourceEmail);
+  if (!intake.isEmail(canonicalEmail) || student.registrationChecked === false && lib.normEmail(student.email) && lib.normEmail(student.email) !== canonicalEmail) return null;
+  return {...student, email:canonicalEmail, fullName:roster.displayName || student.fullName, program:roster.program, batch:roster.batch};
+}
+
+/* Check the optional shared FOR BLOGGER list against the saved Phase 1 cohort.
    This is read-only; URL identity is confirmed through the authenticated
    Blogger API rather than requesting arbitrary URLs from the linked file. */
 async function existingPageListPreview(body, options) {
@@ -7500,8 +7737,16 @@ async function existingPageListPreview(body, options) {
     if (officialLink) scope = (await existingResultsScope({...body,link:officialLink})).scope;
     if (!scope.program || !scope.batch) throw lib.fail('scope_required','Choose the exact program and batch for the shared page list.',400);
   }
+  const phase1 = phase1Cohort(await readIntakeTab(), scope, { exact: true });
+  requirePhase2(phase1);
+  scope = {program:phase1.program,batch:phase1.batch};
   const saved = (await existingResultsView({...body,...scope})).batch;
   let batch = saved ? {...saved,id:saved.id || existingBatchId(scope.program,scope.batch),scope:scope} : {id:existingBatchId(scope.program,scope.batch),scope,students:[],held:[],fingerprint:''};
+  const rosterStudents = phase1.rows.filter(row => intake.resultOf(row, intake.PASSING_GRADE) && intake.isEmail(row.sourceEmail)).map(row => ({...studentBase(row), result:intake.resultOf(row,intake.PASSING_GRADE), grade:row.grade, certNumber:row.certNumber, pageId:row.pageId, liveUrl:row.liveUrl, source:'phase1 roster'}));
+  const known = new Set(rosterStudents.map(student => lib.normEmail(student.email)));
+  const legacy = (saved && Array.isArray(saved.students) ? saved.students : []).map(student => cohortStudent(phase1.rows, student)).filter(student => student && !known.has(lib.normEmail(student.email)) && !phase1.rows.some(row => lib.normEmail(row.sourceEmail) === lib.normEmail(student.email) && intake.resultOf(row,intake.PASSING_GRADE)));
+  batch.students = [...rosterStudents, ...legacy];
+  batch.held = (saved && Array.isArray(saved.held) ? saved.held : []).map(student => cohortStudent(phase1.rows, student)).filter(Boolean);
   let file;
   let tabs;
   try { tabs = await via('sheets', 'metaIn', id); }
@@ -7546,12 +7791,32 @@ async function existingPageListPreview(body, options) {
     }
   }
   const official = await existingPageOfficial(body,batch,scope);
+  official.evidence = (official.evidence || []).map(student => cohortStudent(phase1.rows, student)).filter(Boolean);
   const evidenceFingerprint = hash({scope,source:official.source && {state:official.source.state,link:official.source.link || '',registrationChecked:official.source.registrationChecked},evidence:official.evidence});
   batch = {...batch,fingerprint:hash([batch.fingerprint || '',evidenceFingerprint])};
   const cohort = pageListCohort(batch,{program:scope.program,batch:scope.batch,evidence:official.evidence});
   const savedPages = await store.list(EXISTING_PAGES);
   const rows = pageListPlan(file.rows, batch, {program:scope.program,batch:scope.batch,evidence:official.evidence,types:file.types, overrides:body.pageIdOverrides,
     savedCorrections:savedPages.filter(r => r.batchId === batch.id)});
+  for (const row of rows) {
+    if (lib.normProgram(row.program) !== lib.normProgram(scope.program)) continue;
+    const roster = phase1RosterMatch(phase1.rows, {email:row.email, fullName:row.fullName});
+    if (!roster) continue;
+    const savedId = exactPageId(roster.pageId), savedUrl = lib.text(roster.liveUrl);
+    if (savedId && row.exactId && savedId !== row.exactId || savedUrl && row.url && savedUrl !== row.url) {
+      row.state = 'held'; row.reasons.push('linked Page ID or URL differs from the saved Phase 1 reference; inspect before updating');
+    } else if (savedId && savedUrl && row.generationCandidate && !row.suppliedId && !row.url) {
+      row.pageId = savedId; row.exactId = savedId; row.url = savedUrl; row.idSource = 'Phase 1 roster'; row.generationCandidate = false;
+      if (/^(LIVE|PUBLISHED)$/i.test(lib.text(roster.pageStatus))) { row.status = 'LIVE'; if (!row.reasons.length) row.state = 'needs_page_verification'; }
+      else { row.state = 'held'; row.reasons.push('the Phase 1 page is not marked live; verify its status before updating'); }
+    } else if (savedId && !row.exactId && !row.suppliedId && savedUrl && row.url === savedUrl) {
+      row.pageId = savedId; row.exactId = savedId; row.idSource = 'Phase 1 roster'; row.reasons = row.reasons.filter(reason => !reason.startsWith('missing or invalid exact page ID'));
+      if (!row.reasons.length) row.state = 'needs_page_verification';
+    } else if (savedUrl && row.exactId && (!savedId || savedId === row.exactId) && !row.url) {
+      row.url = savedUrl; row.reasons = row.reasons.filter(reason => reason !== 'invalid HTTPS page URL');
+      if (!row.reasons.length) row.state = 'needs_page_verification';
+    }
+  }
   if (!rows.length && !cohort.students.some(s => s.phase3Eligible && s.result === 'PASSED')) throw lib.fail("empty_page_list", "No page entries were found in the list.", 400);
   const [view, wb] = await Promise.all([emailView(), loadWorkbook()]);
   const programs = view.programs;
@@ -7597,13 +7862,16 @@ async function existingPageListPreview(body, options) {
       if (lib.normName(page.title) !== lib.normName(row.title) && !(pageTitleMatches(page.title, row.student, row.program) && pageTitleMatches(row.title, row.student, row.program))) reasons.push("Blogger page title differs from linked title");
       if (!lib.text(fields.name) || !pageNameMatches(fields.name, row.student)) reasons.push("Blogger page name differs or is missing");
       if (!program || !lib.text(fields.program) || lib.normName(fields.program) !== lib.normName(program.programName)) reasons.push("Blogger page program differs or is missing");
-      if (!lib.text(fields.membershipNo) || lib.text(fields.membershipNo) !== lib.text(row.student.certNumber)) reasons.push("Blogger page certificate number differs or is missing");
+      const number = lib.text(fields.membershipNo), expected = lib.text(row.student.certNumber);
+      const placeholder = !!expected && !pageCertificatePlaceholder('', expected) && number !== expected && pageCertificatePlaceholder(page.content, number);
+      if (placeholder) row.certificatePlaceholder = true;
+      if (!expected || pageCertificatePlaceholder('', expected) || (number !== expected && !placeholder)) reasons.push("Blogger page certificate number differs or is missing");
       const recordId = existingPageRecordId(batch.id, row.email);
       const saved = savedPages.find(r => r.id === recordId);
       const other = savedPages.find(r => r.id !== recordId && (r.pageId === row.pageId || r.url === row.url));
-      if (saved && (saved.pageId !== row.pageId || saved.url !== row.url)) reasons.push('a different exact page is already linked to this independent student');
-      if (other) reasons.push('this exact page is already linked to a different independent student or batch');
-      if (saved && saved.status === 'REVIEW') reasons.push('previous independent Blogger update is uncertain; inspect and reconcile before retrying');
+      if (saved && (saved.pageId !== row.pageId || saved.url !== row.url)) reasons.push('a different exact page is already linked to this student');
+      if (other) reasons.push('this exact page is already linked to a different student or batch');
+      if (saved && saved.status === 'REVIEW') reasons.push('previous Blogger update is uncertain; inspect and reconcile before retrying');
       row.savedLink = saved ? {status:saved.status, pageId:saved.pageId, url:saved.url, backupId:saved.backupId || '', error:saved.error || ''} : null;
       row.page = page; row.programName = program && program.programName || '';
       row.reasons.push(...reasons);
@@ -7693,7 +7961,7 @@ async function existingPageListPreview(body, options) {
   const publicRows = options && options.internal === true ? rows : rows.map(({page, nextContent, password, ...row}) => row);
   const publicGeneration = options && options.internal === true ? generation : generation.map(({page, nextContent, password, ...row}) => row);
   return {dryRun:true, scope:batch.scope, file:{name:file.name, kind:file.kind, sheet:file.sheetName || ''}, rows:publicRows, generation:publicGeneration, missing, heldPassers, posterScan, officialResults:official.source, savedBatch:Boolean(saved),
-    note:'Read-only check. Phase 2 is a gate, not a blocker: verified PASSED students can proceed even when held or absent from the saved batch. The official results source verifies held or absent students; a Page ID list RESULT label alone does not prove a pass. Phase 3 does not accept email corrections or send email. A matched poster and complete fields are required for page creation or updates. Missing pages and QR codes are generated only after explicit confirmation; no page, QR, email or roster was changed by this check.'};
+    note:'Read-only check for the saved Phase 1 cohort. Phase 2 results are required; the official results source may verify conflicts for the same roster, and a Page ID list RESULT label alone does not prove a pass. Phase 3 does not accept email corrections or send email. A matched poster and complete fields are required. Missing pages and QR codes need explicit confirmation; this check changes nothing.'};
 }
 
 function existingPageRecordId(batchId, email) { return 'page_' + hash([batchId, lib.normEmail(email)]); }
@@ -7705,7 +7973,7 @@ function existingPageViewRecord(record) {
 async function existingPageSaveRecord(record, previous) {
   if (previous) await store.update(EXISTING_PAGES, record.id, record); else await store.create(EXISTING_PAGES, record);
   const checked = await store.get(EXISTING_PAGES, record.id);
-  if (!checked || stableJson(checked) !== stableJson(record)) throw lib.fail('page_record_uncertain', 'The independent page identity/outcome could not be verified; inspect history before retrying.', 503);
+  if (!checked || stableJson(checked) !== stableJson(record)) throw lib.fail('page_record_uncertain', 'The page identity/outcome could not be verified; inspect history before retrying.', 503);
   return checked;
 }
 function existingPageChecks(page, record) {
@@ -7740,7 +8008,7 @@ async function existingPageListUpdate(body, user) {
     if (prior && prior.status === 'REVIEW') throw lib.fail('page_review_required', 'A previous attempt is uncertain; inspect and reconcile it before retrying.', 409);
     if (prior && (prior.pageId !== row.pageId || prior.url !== row.url)) throw lib.fail('page_identity', 'A different page is already linked; no update was attempted.', 409);
     const other = (await store.list(EXISTING_PAGES)).find(r => r.id !== id && (r.pageId === row.pageId || r.url === row.url));
-    if (other) throw lib.fail('page_identity', 'This exact page is already linked to a different independent student or batch; no update was attempted.', 409);
+    if (other) throw lib.fail('page_identity', 'This exact page is already linked to a different student or batch; no update was attempted.', 409);
     const current = await getPage(row.pageId);
     if (String(current.id || '') !== row.pageId || current.title !== row.page.title || current.url !== row.url || current.status !== row.page.status || current.content !== row.page.content) throw lib.fail('page_changed', 'The Blogger page changed after preview; nothing was updated.', 409);
     let backup = null;
@@ -7751,7 +8019,8 @@ async function existingPageListUpdate(body, user) {
     }
     const at = new Date().toISOString();
     const attempts = prior ? [...(prior.attempts || []), Object.fromEntries(Object.entries(prior).filter(([k]) => k !== 'attempts'))].slice(-20) : [];
-    const record = {id, batchId, scope:preview.scope, program:preview.scope.program, batch:preview.scope.batch, email:row.email, sourceEmail:row.sourceEmail, emailCorrected:!!row.emailCorrected, emailCorrectionSource:prior && prior.emailCorrectionSource || row.emailCorrectionSource || '', rowKey:row.rowKey, fullName:row.student.fullName, result:row.student.result, grade:row.student.grade, certNumber:row.student.certNumber, pageId:row.pageId, linkedPageId:row.suppliedId, idSource:row.idSource, url:row.url, title:row.page.title, status:'REVIEW', startedAt:at, finishedAt:'', actor:lib.text(user && user.email), fingerprint:row.fingerprint, backupId:backup ? backup.id : prior && prior.backupId || '', expected:row.expected, passwordHash:hash(row.password), posterFileId:row.poster.fileId, changes:row.changes, attempts, error:''};
+    const record = {id, batchId, scope:preview.scope, program:preview.scope.program, batch:preview.scope.batch, email:row.email, sourceEmail:row.sourceEmail, emailCorrected:!!row.emailCorrected, emailCorrectionSource:prior && prior.emailCorrectionSource || row.emailCorrectionSource || '', rowKey:row.rowKey, fullName:row.student.fullName, result:row.student.result, grade:row.student.grade, certNumber:row.student.certNumber, pageId:row.pageId, linkedPageId:row.suppliedId, idSource:row.idSource, url:row.url, title:row.page.title, status:'REVIEW', startedAt:at, finishedAt:'', actor:lib.text(user && user.email), fingerprint:row.fingerprint, backupId:backup ? backup.id : prior && prior.backupId || '', expected:row.expected, passwordHash:hash(row.password), posterFileId:row.poster.fileId, changes:row.changes, attempts, error:'',
+      qrStatus:prior && prior.qrStatus || '', qrError:prior && prior.qrError || '', qrVerified:!!(prior && prior.qrVerified), qrFileId:prior && prior.qrFileId || '', qrUrl:prior && prior.qrUrl || '', qrPageUrl:prior && prior.qrPageUrl || ''};
     await existingPageSaveRecord(record, prior);
     const history = await beginRunHistory('independent Blogger update', preview.scope, {student:row.email, pageId:row.pageId, title:row.page.title, backupId:record.backupId, changes:row.changes}, user);
     try {
@@ -7764,7 +8033,7 @@ async function existingPageListUpdate(body, user) {
       if (!photo.url || photo.from !== 'poster' || photo.note) throw lib.fail('poster_unavailable', 'The poster could not be opened to everyone with the link; no Blogger update was attempted.', 409);
       const latest = await getPage(row.pageId);
       if (String(latest.id || '') !== row.pageId || latest.title !== row.page.title || latest.url !== row.url || latest.status !== row.page.status || latest.content !== row.page.content) throw lib.fail('page_changed', 'The page changed after the review marker; inspect before retrying.', 409);
-      await requireActiveLease(held, 'blogger_lease_lost', 'The Blogger write lock was lost. The independent page record remains REVIEW; inspect before retrying.');
+      await requireActiveLease(held, 'blogger_lease_lost', 'The Blogger write lock was lost. The page record remains REVIEW; inspect before retrying.');
       if (row.state === 'ready') await putPage(row.pageId, lib.pagePayload(latest, row.nextContent));
       const verified = await getPage(row.pageId);
       const checks = existingPageChecks(verified, record);
@@ -7797,7 +8066,7 @@ async function existingPageListGenerate(body, user) {
     const prior = await store.get(EXISTING_PAGES, id);
     if (prior && (prior.status === 'REVIEW' || row.action === 'qr' && prior.qrStatus === 'REVIEW')) throw lib.fail('page_review_required', 'A previous independent page or QR operation is uncertain; inspect and reconcile it before retrying.', 409);
     const other = (await store.list(EXISTING_PAGES)).find(r => r.id !== id && row.pageId && (r.pageId === row.pageId || row.url && r.url === row.url));
-    if (other) throw lib.fail('page_identity', 'This exact page is already linked to a different independent student or batch; nothing changed.', 409);
+    if (other) throw lib.fail('page_identity', 'This exact page is already linked to a different student or batch; nothing changed.', 409);
     const wb = await loadWorkbook(), synthetic = existingStudentRow(row.student, row.poster), at = new Date().toISOString();
     let latest = null, backup = null, photo = null;
     if (row.pageId) {
@@ -7835,7 +8104,7 @@ async function existingPageListGenerate(body, user) {
     let pageCreated = false, changed = false, qrCreated = false, qrError = '', qrFile = null;
     try {
       if (row.action === 'page') {
-        await requireActiveLease(held, 'blogger_lease_lost', 'The Blogger write lock was lost. The independent page record remains REVIEW; inspect before retrying.');
+        await requireActiveLease(held, 'blogger_lease_lost', 'The Blogger write lock was lost. The page record remains REVIEW; inspect before retrying.');
         if (!latest) {
           if (PAGE_DELAY_MS > 0) await pause(PAGE_DELAY_MS);
           const made = await createPage({title:row.title, content:row.nextContent, status:'LIVE'});
@@ -7890,14 +8159,16 @@ async function existingPageListGenerate(body, user) {
 }
 async function existingPageListView(body) {
   const scope = resetScope(body), batchId = existingBatchId(scope.program, scope.batch);
+  await sequentialCohort(scope, 3, { exact: true });
   const [records, history] = await Promise.all([store.list(EXISTING_PAGES), store.list(RUN_HISTORY)]);
   return {scope, records:records.filter(r => r.batchId === batchId).map(existingPageViewRecord), history:history.filter(r => r.kind === 'independent Blogger update' && lib.normProgram(r.program) === lib.normProgram(scope.program) && lib.sameBatch(r.batch, scope.batch))};
 }
 async function existingPageInspect(body) {
   const scope = resetScope(body);
-  if (!intake.isEmail(body.email)) throw lib.fail('page_identity', 'Choose the exact independent student email.', 400);
+  await sequentialCohort(scope, 3, { exact: true });
+  if (!intake.isEmail(body.email)) throw lib.fail('page_identity', 'Choose the exact saved student email.', 400);
   const id = existingPageRecordId(existingBatchId(scope.program, scope.batch), body.email), record = await store.get(EXISTING_PAGES, id);
-  if (!record) throw lib.fail('page_record_missing', 'No independent page link is recorded for this student.', 404);
+  if (!record) throw lib.fail('page_record_missing', 'No shared page link is recorded for this student.', 404);
   let page = null, discovered = false, checks = {}, qr = null;
   if (record.pageId) {
     try { page = await getPage(record.pageId); } catch (e) { if (e && e.fatal) throw e; if (!e || e.status !== 404) throw e; }
@@ -7948,13 +8219,16 @@ async function existingPageReconcile(body, user) {
    durable claim; uncertain attempts remain held for later reconciliation. */
 async function existingEmailPreview(body) {
   const batch = (await existingResultsView(body)).batch;
-  if (!batch) throw lib.fail("batch_not_found", "Save or select an independent batch first.", 404);
+  if (!batch) throw lib.fail("batch_not_found", "No saved Phase 2 review exists for this scope.", 404);
   const [view, wb, logRows, ledger, legacyTab, corrections] = await Promise.all([emailView(), loadWorkbook(), readMailLog(), store.list("blogger_existing_mail"), readIntakeTab(), store.list("blogger_existing_email_corrections")]);
+  const cohort = phase1Cohort(legacyTab, batch.scope || body, {exact:true});
+  const rosterEmails = new Set(cohort.rows.map(row => lib.normEmail(row.sourceEmail)));
   const from = mailFrom(wb.settings);
   const append = /^(1|true|yes|on)$/i.test(lib.text(wb.settings.EMAIL_APPEND_PASSWORD));
   const sent = new Set(logRows.filter(r => /^SENT$/i.test(r.status)).map(r => mailLogKey(r.email, r.program, r.result)));
   const students = batch.students.map(s => {
     const reasons = [];
+    if (!rosterEmails.has(lib.normEmail(s.email))) reasons.push("student is not in the saved Phase 1 roster; save them in Phase 1 before sending");
     const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(s.program));
     const template = view.template[s.result.toLowerCase()] || {};
     const correction = corrections.find(c => c.id === existingMailId(batch.id, s.email));
@@ -8113,9 +8387,7 @@ async function existingEmailSend(body, user) {
 }
 
 async function resultsLinkSave(body, user) {
-  if (body.importMissing === true && body.mode === "all") {
-    throw lib.fail("import_mode", "When importing missing students, do not mark absent students as failed. Choose the normal results-only mode.", 400);
-  }
+  if (body.importMissing === true) throw lib.fail('phase1_required', 'Phase 2 cannot add students. Save missing students in Phase 1 first, then return to Phase 2.', 409);
   const source = await resultsFromLink(body);
   /* The batch is worked out from the link and the name of the file; what was
      chosen on the screen is only the tie-break. A scope nobody had to type is
@@ -8133,114 +8405,15 @@ async function resultsLinkSave(body, user) {
     (lib.text(r.program) && lib.normProgram(r.program) !== lib.normProgram(body.program)) ||
     (lib.text(r.batch) && !lib.sameBatch(r.batch, body.batch)));
   if (mismatch) throw lib.fail("result_scope_mismatch", "The result link contains a different program or batch from the selection; nothing was saved.", 400);
-  /* A result is written onto a student who is already in the tab, and the tab
-     of a batch whose list was never saved holds nobody. The link carries the
-     names too, so the list is saved from the same link first — once, and only
-     when the tab is empty. Nobody has to go back to Phase 1 to make Phase 2
-     work. */
-  const seeded = await seedListFromSource(source, body, user);
-  if (seeded && typeof seeded.refused === "string") {
-    throw lib.fail("scope_required",
-      `Could not safely save this new cohort: ${seeded.refused}. Choose the exact Program and Batch for this results file, then save again.`, 400);
-  }
-  /* One save, after the list is in the tab: resultsPlan reads the tab it is
-     about to write to, so seeding first is what makes the match see them. */
-  /* One plan for the save and for the record: the link is read once, and the
-     scope written down is the one the tab really holds, not the one guessed on
-     the screen — a student saved without a batch is a student no scope finds. */
-  // Rejected identities must not sneak back in through result matching.
-  const refusedEmails = new Set((seeded && seeded.refused || []).map(r => lib.normEmail(r.email)));
-  const safeSource = body.importMissing === true ? { ...source, rows: source.rows.filter(r => !refusedEmails.has(lib.normEmail(r.sourceEmail))) } : source;
-  const { scope, ...answer } = await resultsSave(body, user, safeSource);
+  /* Phase 2 only writes results onto the exact cohort saved by Phase 1.
+     A results link must never create that cohort or import missing students. */
+  phase1Cohort(await readIntakeTab(), body, { exact: true });
+  const { scope, ...answer } = await resultsSave(body, user, source);
   const record = await recordResultLink({
     program: scope.program, batch: scope.batch, link: body.link,
     students: (scope && scope.total) || 0, passed: (scope && scope.passed) || 0, failed: (scope && scope.failed) || 0
   }, user);
-  /* `seeded: null` says out loud that nothing was written before the results:
-     the tab already had its students. */
-  return { ...answer, seeded: seeded || null, linkSaved: Boolean(record), scope, detected: wanted };
-}
-
-/* The names in a results link also form a batch list. When Phase 1 was
-   skipped, add only the missing students in the selected program and batch;
-   other cohorts already in the workbook are left untouched. */
-async function seedListFromSource(source, body, user) {
-  const tab = await readIntakeTab();
-  const importing = body.importMissing === true;
-  if (tab.rows.length && !importing) return null;
-  const program = lib.text(body.program);
-  const batch = lib.text(body.batch);
-  const wantedProgram = lib.normProgram(program);
-  const wantedBatch = lib.normBatch(batch);
-  /* source.rows is already parsed from the link: one student per row, with a
-     name and/or e-mail. Fill only absent scope cells, then add rows for this
-     cohort that are not already in the tab. The list's other batches are not
-     imported by this save. */
-  const sourceStudents = (source.rows || []).filter(r => r.sourceEmail || r.fullName)
-    .map(r => ({
-      ...r,
-      program: lib.text(r.program) || program,
-      batch: lib.text(r.batch) || batch
-    }));
-  /* If the batch already exists and every result student is already present,
-     Phase 1 is unnecessary and no scope is needed to seed anything. Otherwise
-     refuse to create rows until both values are clear. */
-  if (!wantedProgram || !wantedBatch) {
-    const alreadyPresent = sourceStudents.length > 0 && sourceStudents.every(student => {
-      const email = lib.normEmail(student.sourceEmail);
-      return email && tab.rows.some(row => lib.normEmail(row.sourceEmail) === email &&
-        (!lib.text(student.program) || lib.normProgram(row.program) === lib.normProgram(student.program)) &&
-        (!lib.text(student.batch) || lib.sameBatch(row.batch, student.batch)));
-    });
-    if (alreadyPresent) return null;
-    return { refused: "the exact program and batch could not both be determined" };
-  }
-  const students = sourceStudents.filter(r => lib.normProgram(r.program) === wantedProgram && lib.normBatch(r.batch) === wantedBatch);
-  if (!students.length) return { refused: "the link has no named students in the selected program and batch" };
-  const id = registrationSheetId(body);
-  const index = await loadRegistration(id);
-  // For an existing roster, only import a result when the email uniquely
-  // identifies both a source row and a registration record. Unknown,
-  // duplicate or contradictory identities must remain unmatched for review.
-  let eligible = students;
-  const refused = [];
-  if (importing) {
-    const counts = new Map();
-    for (const row of students) {
-      const key = lib.normEmail(row.sourceEmail);
-      if (key) counts.set(key, (counts.get(key) || 0) + 1);
-    }
-    eligible = students.filter(row => {
-      const address = lib.normEmail(row.sourceEmail);
-      const reg = index.byEmail.get(address);
-      let reason = "";
-      if (!intake.isEmail(address)) reason = "missing or invalid email";
-      else if (counts.get(address) !== 1) reason = "duplicate email in results";
-      else if (!reg) reason = "not found in registration";
-      else if (index.duplicates.includes(address)) reason = "multiple registration records";
-      else if (intake.nameDiscrepancy(reg, row).length) reason = "result name differs from registration";
-      if (reason) refused.push({ line: row.line, email: address, fullName: row.fullName, reason });
-      return !reason;
-    });
-  }
-  const merged = intake.mergeList(eligible, index);
-  const target = await ensureIntakeTab(merged.students.length);
-  const seen = new Set(target.rows.map(intake.intakeKey));
-  const values = [];
-  const addedAt = nowText();
-  for (const student of merged.students) {
-    const key = intake.intakeKey(student);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    values.push(intake.intakeRowValues(target.heads, student, addedAt, user && user.email));
-  }
-  if (!values.length) return { saved: 0, skipped: merged.students.length, refused, importedMissing: importing };
-  const width = Math.max(...values.map(r => r.length));
-  const last = lib.colLetter(width - 1);
-  const padded = values.map(r => (r.length === width ? r : [...r, ...new Array(width - r.length).fill("")]));
-  await writeCells({ raw: [{ range: intakeRange(`A${target.nextRow}:${last}${target.nextRow + padded.length - 1}`), values: padded }], typed: [] });
-  await appendLog(user, "NEW BATCH", `${padded.length} students saved to ${intake.INTAKE_TAB} (from the results link)`);
-  return { saved: padded.length, skipped: merged.students.length - padded.length, refused, importedMissing: importing };
+  return { ...answer, seeded: null, linkSaved: Boolean(record), scope, detected: wanted };
 }
 
 /* ---------- the record of a saved link, and the view of the results ---------- */
@@ -8434,7 +8607,7 @@ async function resultsView(body) {
 
 /* Legacy tools that write Blogger pages must serialize with the batch update.
    External writers do not participate; this lease is not a Blogger-side CAS. */
-// Serialize both ways of appending students to the shared roster. Vercel's
+// Serialize Phase 1 roster appends and Phase 2 linked result writes. Vercel's
 // Blogger function is bounded to 60 seconds; the ten-minute lease exceeds it.
 const ROSTER_APPEND_ACTIONS = new Set(["intake_save", "results_link_save"]);
 async function runRosterWriter(run, body, user) {
@@ -8452,7 +8625,7 @@ async function runRosterWriter(run, body, user) {
 // edits and other external clients cannot participate in this lease.
 const PAGE_WRITE_ACTIONS = new Set([
   "update_details", "set_password", "update_dates", "apply_photos", "blogger_make_pages", "page_restore", "page_link_confirm", "interrupted_page_resolve", "failed_page_delete",
-  "intake_save", "intake_update", "intake_delete", "intake_clear", "batch_reset_backup", "batch_reset_confirm", "batch_reset_restore", "results_save", "results_clear", "results_link_save",
+  "intake_save", "intake_page_record", "intake_update", "intake_delete", "intake_clear", "batch_reset_backup", "batch_reset_confirm", "batch_reset_restore", "results_save", "results_clear", "results_link_save",
   "batch_generate", "batch_posters", "posters_save", "posters_link", "posters_done", "poster_decide",
   "save_dates", "generate_passwords", "sync_pages", "records_clear", "pictures_share", "pictures_open", "email_setup", "email_program_save"
 ]);
@@ -8480,6 +8653,9 @@ const ACTIONS = {
   make_photo_public: makePhotoPublic,
   make_photos_public: makePhotosPublic,
   intake_check: intakeCheck,
+  intake_export: intakeExport,
+  intake_page_lookup: intakePageLookup,
+  intake_page_record: intakePageRecord,
   intake_save: intakeSave,
   intake_update: intakeUpdate,
   intake_delete: intakeDelete,
@@ -8630,6 +8806,6 @@ module.exports = async (req, res) => {
     await logAudit(check.user, `blogger_${action}`, action, meta);
     return json(res, 200, { ok: true, ...result });
   } catch (e) {
-    return json(res, e.status || 500, { error: e.message || "The action failed.", code: e.code || "error" });
+    return json(res, e.status || 500, { error: e.message || "The action failed.", code: e.code || "error", ...(Array.isArray(e.incomplete) ? { incomplete: e.incomplete } : {}) });
   }
 };

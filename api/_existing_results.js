@@ -1,5 +1,6 @@
-/* Phase 2 independent-cohort planner. It never reads or writes FOR POSTER,
-   Blogger, QR or e-mail state. Ambiguous identities remain held. */
+/* Pure Phase 2 identity and scope planner. The route applies these checks to
+   the saved Phase 1 cohort; this module itself never writes roster, Blogger,
+   QR or e-mail state. Ambiguous identities remain held. */
 const crypto = require('crypto');
 const intake = require('./_intake');
 const lib = require('./_blogger');

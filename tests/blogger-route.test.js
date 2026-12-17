@@ -1765,6 +1765,43 @@ const withTab = async (env, list) => {
   return m;
 };
 
+// The optional Phase 2 review and Phase 3 linked input never create a roster.
+// These helpers explicitly prepare it through Phase 1, including a saved result
+// when the test is about Phase 3 rather than a prerequisite refusal.
+async function prepareRoster(m, program = 'NCB', cohort = '153', emails = ['castro.mpe@gmail.com']) {
+  const known = {'castro.mpe@gmail.com':['Mabelle Princess','Castro'], 'abo.khatrisse@gmail.com':['Khatrisse Joy','Abo'], 'nobody@gmail.com':['No','Body'], 'joshuajosephpuno@gmail.com':['Joshua Joseph','Puno'], 'failed@example.com':['Failed','Student'], 'held@example.com':['Held','Student']};
+  const rows = emails.map(email => { const names = known[email] || ['', '']; return {'SOURCE EMAIL':email,'FIRST NAME':names[0],'LAST NAME':names[1], CONSENT:'YES', PROGRAM:program, BATCH:cohort}; });
+  const saved = await post(m, {action:'intake_save', file:upload(batch.csv(rows))});
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  return saved;
+}
+async function saveRosterResults(m, program = 'NCB', cohort = '153', email = 'castro.mpe@gmail.com', grade = '88', cert = 'CERT123') {
+  const file = 'EMAIL,FULL NAME,GRADE,CERT. NO.\r\n' + email + ',,' + grade + ',' + cert + '\r\n';
+  const saved = await post(m, {action:'results_save', program, batch:cohort, mode:'passers', file:upload(file)});
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  return saved;
+}
+function markPhase3Evidence(email) {
+  const parsed = intake.parseIntake(sheet[TAB]), h = sheet[TAB][0];
+  const students = email ? parsed.rows.filter(r => r.sourceEmail === email) : parsed.rows.filter(r => r.program === 'NCB' && r.batch === '153' && intake.resultOf(r, intake.PASSING_GRADE) === 'PASSED');
+  if (email) assert.equal(students.length, 1, 'Phase 1 roster row exists');
+  for (const student of students) {
+    const row = sheet[TAB][student.row - 1], pageId = String(7123456789012345677n + BigInt(student.row - 1));
+    const url = intake.pageUrl('https://www.acti-passers.com', intake.titleNameOf(student));
+    row[h.indexOf('PAGE ID')] = pageId;
+    row[h.indexOf('LIVE URL')] = url;
+    row[h.indexOf('PAGE STATUS')] = 'Published';
+    row[h.indexOf('POSTER LINK')] = 'https://drive.google.com/file/d/1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF/view';
+    row[h.indexOf('QR STATUS')] = 'SAVED';
+    row[h.indexOf('QR FILE ID')] = '1QrEvidence' + String(student.row).padStart(16, '0');
+    row[h.indexOf('QR LINK')] = 'https://drive.google.com/file/d/' + row[h.indexOf('QR FILE ID')] + '/view';
+    row[h.indexOf('QR PAGE URL')] = url;
+    const updates = sheet['BLOG UPDATES'], columns = lib.parseUpdates(updates).columns, r = new Array(updates[0].length).fill('');
+    for (const [key,value] of Object.entries({email:student.sourceEmail, program:student.program, pageId, pageStatus:'Published', status:'UPDATED', photo:'https://drive.google.com/file/d/1CAaz4hxlpDSlnR7DzVQhxjvHM5Bvj_BF/view', finalGrade:lib.formatGrade(row[h.indexOf('GRADE')])})) if (columns[key] !== undefined) r[columns[key]] = value;
+    updates.push(r);
+  }
+}
+
 // QR generation tests start from saved page IDs and URLs, as Phase 1 now
 // requires. These are mock sheet records; no real Blogger pages are touched.
 function markMockPagesForQr() {
@@ -2758,6 +2795,7 @@ test("phase 4: a certificate list carries the registration name in proper case a
      still carries the two passers alone. */
   assert.equal(saved.json.saved, 3, "the passers and the failure the file names");
 
+  markPhase3Evidence();
   const check = await post(m, { action: "certificates_check" });
   assert.equal(check.status, 200);
   assert.equal(check.json.total, 2);
@@ -2776,6 +2814,7 @@ test("phase 4: the membership list has four columns, in capitals, with the middl
   const m = await withTab();
   await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
 
+  markPhase3Evidence();
   const res = await post(m, { action: "certificates_export", kind: "membership" });
   assert.equal(res.status, 200);
   assert.equal(res.json.mimeType, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -2801,6 +2840,7 @@ test("phase 4: a middle initial typed in FIRST NAME prints once on the certifica
   row[2] = "Untalan";
   row[3] = "Abo";
 
+  markPhase3Evidence();
   const check = await post(m, { action: "certificates_check" });
   const abo = check.json.rows.find(r => r.certNumber === "26CP10D00301");
   assert.equal(abo.name, "Khatrisse Joy U. Abo");
@@ -2817,6 +2857,7 @@ test("phase 4: the certificate list is two columns, the registration name and th
   const m = await withTab();
   await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
 
+  markPhase3Evidence();
   const res = await post(m, { action: "certificates_export", kind: "certificate" });
   assert.equal(res.status, 200);
   assert.equal(res.json.fileName, "cert_NCB_153.xlsx");
@@ -2841,6 +2882,7 @@ test("phase 4: a name in the result file that disagrees with the registration is
   assert.notEqual(cell(TAB, "AM3"), "", "the difference is written in the tab");
   assert.match(cell(TAB, "AM3"), /last name: registration "Abo", result file "Abbo"/);
 
+  markPhase3Evidence();
   const check = await post(m, { action: "certificates_check" });
   assert.equal(check.json.discrepancies.length, 2);
   const abo = check.json.discrepancies.find(d => /Abo/.test(d.name));
@@ -2858,6 +2900,7 @@ test("phase 4: a passer without a cert number stops the download instead of prin
     "abo.khatrisse@gmail.com,Khatrisse Joy,U.,Abo,PASSED\r\n";
   await post(m, { action: "results_save", file: upload(file), mode: "passers" });
 
+  markPhase3Evidence();
   const check = await post(m, { action: "certificates_check" });
   assert.equal(check.json.total, 2);
   assert.equal(check.json.withNumber, 0);
@@ -2869,19 +2912,152 @@ test("phase 4: a passer without a cert number stops the download instead of prin
   assert.match(res.json.error, /Mabelle Princess Castro/);
 });
 
+test('strict phase flow: Phase 1 roster, saved Phase 2 results and Phase 3 completion are separate prerequisites', async () => {
+  const m = await signedIn();
+  const scope = {program:'NCB', batch:'153'};
+  const link = 'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit';
+  linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS'], ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED']];
+  linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS']];
+  const noRoster = await post(m, {...scope, action:'results_link_save', link});
+  assert.equal(noRoster.status, 409); assert.equal(noRoster.json.code, 'phase1_required');
+  const noPhase1 = await post(m, {...scope, action:'blogger_preview'});
+  assert.equal(noPhase1.status, 409); assert.equal(noPhase1.json.code, 'phase1_required');
+  await prepareRoster(m);
+  const withoutResults = await post(m, {...scope, action:'blogger_preview'});
+  assert.equal(withoutResults.status, 409); assert.equal(withoutResults.json.code, 'phase2_required');
+  const withoutSharedResults = await post(m, {...scope, action:'existing_page_list_preview', pageListLink:link});
+  assert.equal(withoutSharedResults.status, 409); assert.equal(withoutSharedResults.json.code, 'phase2_required');
+  const noPhase2 = await post(m, {...scope, action:'certificates_check'});
+  assert.equal(noPhase2.status, 409); assert.equal(noPhase2.json.code, 'phase2_required');
+  await saveRosterResults(m);
+  const header = sheet[TAB][0], row = sheet[TAB][1];
+  row[header.indexOf('PAGE ID')] = '7123456789012345678';
+  row[header.indexOf('LIVE URL')] = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html';
+  row[header.indexOf('PAGE STATUS')] = 'Published';
+  const noCompletion = await post(m, {...scope, action:'certificates_check'});
+  assert.equal(noCompletion.status, 409); assert.equal(noCompletion.json.code, 'phase3_required');
+  assert.match(noCompletion.json.error, /page reference alone is not completion evidence/i);
+  const noExport = await post(m, {...scope, action:'certificates_export', kind:'certificate'});
+  assert.equal(noExport.status, 409); assert.equal(noExport.json.code, 'phase3_required');
+  assert.equal(sentMail.length, 0); assert.equal(puts.length, 0);
+});
+
+test('phase 4: every saved PASSED student must finish Phase 3; FAILED and other cohorts do not block', async () => {
+  const m = await withTab();
+  await post(m, {action:'results_save', file:upload(CERT_RESULTS), mode:'passers'});
+  await prepareRoster(m, 'CBLP', '10', ['held@example.com']);
+  await saveRosterResults(m, 'CBLP', '10', 'held@example.com', '88', 'CERT-OTHER');
+  const scope = {program:'NCB', batch:'153'};
+  for (const action of ['certificates_check','certificates_export']) {
+    const denied = await post(m, {...scope, action, ...(action === 'certificates_export' ? {kind:'membership'} : {})});
+    assert.equal(denied.status, 409); assert.equal(denied.json.code, 'phase3_required');
+    assert.deepEqual(denied.json.incomplete.map(s => s.email), ['castro.mpe@gmail.com','abo.khatrisse@gmail.com']);
+    assert.match(denied.json.error, /All saved PASSED students/); assert.match(denied.json.error, /MABELLE PRINCESS CASTRO/); assert.match(denied.json.error, /KHATRISSE JOY U\. ABO/);
+    assert.doesNotMatch(denied.json.error, /NO BODY|held@example\.com/);
+  }
+  markPhase3Evidence('castro.mpe@gmail.com');
+  for (const kind of ['certificate','membership']) {
+    const denied = await post(m, {...scope, action:'certificates_export', kind});
+    assert.equal(denied.status, 409); assert.deepEqual(denied.json.incomplete.map(s => s.email), ['abo.khatrisse@gmail.com']);
+    assert.doesNotMatch(denied.json.error, /MABELLE PRINCESS CASTRO/);
+  }
+  markPhase3Evidence('abo.khatrisse@gmail.com');
+  const checked = await post(m, {...scope, action:'certificates_check'});
+  assert.equal(checked.status, 200, JSON.stringify(checked.json)); assert.equal(checked.json.total, 2);
+  assert.deepEqual(checked.json.rows.map(r => r.certNumber), ['26CP10D00300','26CP10D00301']);
+  for (const kind of ['certificate','membership']) assert.equal((await post(m, {...scope, action:'certificates_export', kind})).status, 200);
+});
+
+test('phase 4: recorded QR failures and unresolved QR work are not completion', async () => {
+  const m = await withTab();
+  await post(m, {action:'results_save', file:upload(CERT_RESULTS), mode:'passers'});
+  markPhase3Evidence();
+  const scope = {program:'NCB', batch:'153'}, h = sheet[TAB][0], abo = sheet[TAB].find(r => r[h.indexOf('SOURCE EMAIL')] === 'abo.khatrisse@gmail.com');
+  abo[h.indexOf('QR STATUS')] = 'REVIEW - QR requires inspection';
+  let denied = await post(m, {...scope, action:'certificates_check'});
+  assert.equal(denied.status, 409); assert.deepEqual(denied.json.incomplete.map(s => s.email), ['abo.khatrisse@gmail.com']);
+  abo[h.indexOf('QR STATUS')] = 'SAVED';
+  abo[h.indexOf('QR PAGE URL')] = 'https://www.acti-passers.com/p/different.html';
+  denied = await post(m, {...scope, action:'certificates_export', kind:'certificate'});
+  assert.equal(denied.status, 409); assert.deepEqual(denied.json.incomplete.map(s => s.email), ['abo.khatrisse@gmail.com']);
+  abo[h.indexOf('QR PAGE URL')] = abo[h.indexOf('LIVE URL')];
+  assert.equal((await post(m, {...scope, action:'certificates_check'})).status, 200);
+  const pageId = abo[h.indexOf('PAGE ID')];
+  sheet['BLOG UPDATES'] = sheet['BLOG UPDATES'].filter(r => r[0] !== 'abo.khatrisse@gmail.com');
+  abo[h.indexOf('QR STATUS')] = '';
+  const item = {email:'abo.khatrisse@gmail.com', pageId, action:'update', status:'UPDATED', qrOnly:true, qrVerified:false, qrError:'Drive QR scan failed'};
+  const history = await m.store.create('blogger_run_history', {id:'qr-failed', kind:'Blogger update chunk', state:'finished', ...scope, outcome:{results:[item]}});
+  denied = await post(m, {...scope, action:'certificates_check'});
+  assert.equal(denied.status, 409); assert.deepEqual(denied.json.incomplete.map(s => s.email), ['abo.khatrisse@gmail.com']);
+  await m.store.update('blogger_run_history', history.id, {...history, outcome:{results:[{...item, qrError:''}]}});
+  denied = await post(m, {...scope, action:'certificates_check'});
+  assert.equal(denied.status, 409, 'QR-only history without verified QR is not completion');
+  await m.store.update('blogger_run_history', history.id, {...history, outcome:{results:[{...item, qrError:'', qrVerified:true}]}});
+  assert.equal((await post(m, {...scope, action:'certificates_check'})).status, 200);
+  const current = {email:'abo.khatrisse@gmail.com', pageId, url:abo[h.indexOf('LIVE URL')], fingerprint:'verified', issues:['missing_qr']};
+  await m.store.update('blogger_run_history', history.id, {...history, outcome:{}, before:{verifiedCurrent:[current]}});
+  denied = await post(m, {...scope, action:'certificates_check'});
+  assert.equal(denied.status, 409, 'a current-page snapshot with missing QR is not completion');
+  await m.store.update('blogger_run_history', history.id, {...history, outcome:{}, before:{verifiedCurrent:[{...current, issues:[]}]}});
+  assert.equal((await post(m, {...scope, action:'certificates_check'})).status, 200);
+});
+
+test('phase 4: a verified linked Phase 3 QR can complete a passer without a Phase 1 page reference', async () => {
+  const m = await signedIn();
+  await prepareRoster(m); await saveRosterResults(m);
+  const scope = {program:'NCB', batch:'153'}, pageId = '7123456789012345678', url = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html';
+  const record = {id:'linked-completion', ...scope, email:'castro.mpe@gmail.com', status:'VERIFIED', verified:true, operation:'qr', pageId, url, qrStatus:'SAVED', qrVerified:true, qrPageUrl:url};
+  await m.store.create('blogger_existing_pages', record);
+  assert.equal((await post(m, {...scope, action:'certificates_check'})).status, 200);
+  const h = sheet[TAB][0], row = sheet[TAB][1];
+  row[h.indexOf('PAGE ID')] = '8123456789012345678';
+  assert.equal((await post(m, {...scope, action:'certificates_check'})).status, 409, 'a conflicting roster page reference is not bypassed');
+  row[h.indexOf('PAGE ID')] = '';
+  row[h.indexOf('LIVE URL')] = 'https://www.acti-passers.com/p/different.html';
+  assert.equal((await post(m, {...scope, action:'certificates_check'})).status, 409, 'a conflicting URL is not bypassed');
+  row[h.indexOf('LIVE URL')] = '';
+  await m.store.update('blogger_existing_pages', record.id, {...record, qrStatus:'REVIEW', qrError:'QR not verified'});
+  const denied = await post(m, {...scope, action:'certificates_export', kind:'membership'});
+  assert.equal(denied.status, 409); assert.deepEqual(denied.json.incomplete.map(s => s.email), ['castro.mpe@gmail.com']);
+});
+
+test('phase 4: an all-FAILED cohort needs no Phase 3 work but has no lists to export', async () => {
+  const m = await signedIn();
+  await prepareRoster(m); await saveRosterResults(m, 'NCB', '153', 'castro.mpe@gmail.com', '60', 'CERT-FAILED');
+  const scope = {program:'NCB', batch:'153'};
+  const checked = await post(m, {...scope, action:'certificates_check'});
+  assert.equal(checked.status, 200, JSON.stringify(checked.json)); assert.equal(checked.json.total, 0); assert.deepEqual(checked.json.rows, []);
+  const denied = await post(m, {...scope, action:'certificates_export', kind:'certificate'});
+  assert.equal(denied.status, 400); assert.equal(denied.json.code, 'no_passers');
+});
+
+test('Phase 2 rejects legacy roster import flags on previews as well as linked saves', async () => {
+  const m = await withTab();
+  const body = {program:'NCB', batch:'153', importMissing:true, file:upload('EMAIL,GRADE\r\ncastro.mpe@gmail.com,88\r\n')};
+  const before = clone(sheet[TAB]);
+  const preview = await post(m, {...body, action:'results_check'});
+  assert.equal(preview.status, 409); assert.equal(preview.json.code, 'phase1_required');
+  const save = await post(m, {...body, action:'results_save'});
+  assert.equal(save.status, 409); assert.equal(save.json.code, 'phase1_required');
+  const linked = await post(m, {...body, action:'results_link_check', link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit'});
+  assert.equal(linked.status, 409); assert.equal(linked.json.code, 'phase1_required');
+  assert.deepEqual(sheet[TAB], before);
+});
+
 test("phase 4: an empty scope says so instead of downloading an empty list", async () => {
   const m = await withTab();
   const res = await post(m, { action: "certificates_export", kind: "membership" });
-  assert.equal(res.status, 400);
-  assert.equal(res.json.code, "no_passers");
+  assert.equal(res.status, 409);
+  assert.equal(res.json.code, "phase2_required");
 });
 
 test("phase 4: the program and the batch choose the passers, and a shape the staff cannot see is refused", async () => {
   const m = await withTab();
   await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
+  markPhase3Evidence();
   const other = await post(m, { action: "certificates_check", program: "NCB", batch: "999" });
-  assert.equal(other.status, 200);
-  assert.equal(other.json.total, 0);
+  assert.equal(other.status, 409);
+  assert.equal(other.json.code, "phase1_required");
   const mine = await post(m, { action: "certificates_check", program: "NCB", batch: "153" });
   assert.equal(mine.json.total, 2);
 });
@@ -2889,6 +3065,7 @@ test("phase 4: the program and the batch choose the passers, and a shape the sta
 test("phase 4: the download is a real .xlsx that another reader opens", async () => {
   const m = await withTab();
   await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });
+  markPhase3Evidence();
   const res = await post(m, { action: "certificates_export", kind: "membership" });
   const buffer = Buffer.from(res.json.base64, "base64");
   /* The ZIP signature, the parts every workbook needs, and the sheet. */
@@ -2943,6 +3120,7 @@ test("phase 4: the same results can be saved from the link instead of an upload"
   /* The number travelled with the result into the tab, and Phase 4 can now
      build both lists from it. */
   assert.equal(cell(TAB, "AI2"), "26CP10D00300");
+  markPhase3Evidence();
   const cert = await post(m, { action: "certificates_export", kind: "certificate" });
   assert.equal(cert.status, 200);
   const book = xlsxLib.readXlsx(Buffer.from(cert.json.base64, "base64"));
@@ -3464,6 +3642,7 @@ test("phase 4: a result saved as a grade alone still makes the two lists", async
   /* The results file has a GRADE column and no RESULT column: the tab keeps
      the grade, and the word PASSED is never written. A passer is a passer. */
   await post(m, { action: "results_save", file: upload(RESULTS_WITH_NUMBERS) });
+  markPhase3Evidence();
   const check = await post(m, { action: "certificates_check", program: "NCB", batch: "153" });
   assert.equal(check.status, 200);
   assert.deepEqual(check.json.rows.map(r => r.certNumber).sort(), ["26CP10D00300", "26CP10D00301"],
@@ -3632,10 +3811,9 @@ test("phase 2: a tab with rows offers exactly those, and nothing from the exam-l
   assert.equal(res.json.empty, false);
 });
 
-test("phase 2: a link saves the list and its results in one press, on an empty tab", async () => {
-  /* No Phase 1 first: an empty tab and a link that carries the names and the
-     results. The save writes the students and then the results onto them, in
-     one press, so the screens are usable without a detour. */
+test("phase 2: a linked save refuses to seed an empty tab without Phase 1", async () => {
+  /* No Phase 1 first: an empty tab and a link that carries names and results.
+     The save must refuse; a results link never creates the roster. */
   const m = await signedIn();
   sheet[TAB] = [["SOURCE EMAIL", "FIRST NAME", "LAST NAME", "FULL NAME", "PROGRAM", "BATCH"]];
   linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
@@ -3645,11 +3823,9 @@ test("phase 2: a link saves the list and its results in one press, on an empty t
     ["1", "Puno, Joshua Joseph", "Puno", "Joshua Joseph", "joshuajosephpuno@gmail.com", "0.65", "FAILED"]];
   const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
   const res = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10" });
-  assert.equal(res.status, 200, JSON.stringify(res.json));
-  assert.equal(res.json.seeded.saved, 3, "the three names of the link were written to the tab first");
-  assert.equal(res.json.saved, 3, JSON.stringify({seeded:res.json.seeded, unmatched:res.json.unmatched}));
-  assert.equal(res.json.passed, 2);
-  assert.equal(res.json.failed, 1);
+  assert.equal(res.status, 409, JSON.stringify(res.json));
+  assert.equal(res.json.code, 'phase1_required');
+  assert.equal(sheet[TAB].length, 1, 'no roster was written');
 });
 
 test("phase 2: the check shows the names of the link, even when the tab has nobody yet", async () => {
@@ -3729,7 +3905,7 @@ test("phase 2: the program and the batch of a link are worked out, not typed", a
      batch is the number in the name of the file. The save uses them, so a
      scope nobody typed cannot be typed wrong. */
   const m = await signedIn();
-  sheet[TAB] = [["SOURCE EMAIL", "FIRST NAME", "LAST NAME", "FULL NAME", "PROGRAM", "BATCH"]];
+  await prepareRoster(m, 'CBLP', '10', ['castro.mpe@gmail.com']);
   /* The workbook names the program, the way the real one does in EMAIL
      PROGRAMS and in the tab of its exam list. */
   sheet["CBLP-EXAMLIST"] = [["NAME", "EMAIL"], ["Castro, Mabelle", "castro.mpe@gmail.com"]];
@@ -3762,7 +3938,7 @@ test("phase 2: the link that saved a batch is kept, and the list is read back fr
      later steps never ask for it again. Nothing is shared: the record is a tab
      of the workbook management@actinst.com owns. */
   const m = await signedIn();
-  sheet[TAB] = [["SOURCE EMAIL", "FIRST NAME", "LAST NAME", "FULL NAME", "PROGRAM", "BATCH"]];
+  await prepareRoster(m, 'CBLP', '10', ['castro.mpe@gmail.com','abo.khatrisse@gmail.com','joshuajosephpuno@gmail.com']);
   linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
     ["1", "Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "26CP10D00300", "0.88", "PASSED"],
     ["2", "Abo, Khatrisse Joy U.", "Abo", "Khatrisse Joy U.", "abo.khatrisse@gmail.com", "26CP10D00301", "0.90", "PASSED"]];
@@ -3852,7 +4028,7 @@ test("completed Phase 3 page writes are marked in Phase 1 and Phase 2 views with
   assert.equal(sheet[TAB].length, before, "hiding a completed row never deletes the source record");
 });
 
-test("phase 2: a results link adds a missing batch without Phase 1, even when other batches are already in the tab", async () => {
+test("phase 2: a results link cannot import a missing batch, even when another batch exists", async () => {
   const m = await withTab(); // NCB Batch 153 is already saved
   const before = (sheet[TAB] || []).length;
   linkedBook["PASSED"] = [["No.", "Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
@@ -3860,13 +4036,9 @@ test("phase 2: a results link adds a missing batch without Phase 1, even when ot
   linkedBook["FAILED"] = [["No.", "Name", "Last name", "First name", "Email address", "GRADE", "REMARKS"]];
   const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
   const res = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10", importMissing: true });
-  assert.equal(res.status, 200, JSON.stringify(res.json));
-  assert.equal(res.json.seeded.saved, 1, "the CBLP student is added from the link; NCB rows are kept");
-  assert.equal(res.json.saved, 1, "the result is written after the student is added");
-  assert.deepEqual(res.json.scope, { program: "CBLP", batch: "10", total: 1, passed: 1, failed: 0 });
-  assert.equal(sheet[TAB].length, before + 1);
-  assert.equal(cell(TAB, "AF" + sheet[TAB].length), "PASSED");
-  assert.equal(cell(TAB, "AG" + sheet[TAB].length), "88.00%");
+  assert.equal(res.status, 409, JSON.stringify(res.json));
+  assert.equal(res.json.code, "phase1_required");
+  assert.equal(sheet[TAB].length, before);
 });
 
 test("phase 2: a link does not duplicate a list that is already saved", async () => {
@@ -3935,6 +4107,8 @@ test("step 3: the scan says which names it looked for, so a poster can be named 
 
 test("CBLP saved-photo override is rejected because posters are mandatory", async () => {
   const m = await withTab();
+  await prepareRoster(m, "CBLP", "10", ["castro.mpe@gmail.com"]);
+  await saveRosterResults(m, "CBLP", "10");
   const preview = await post(m, { action: "blogger_preview", program: "CBLP", batch: "10", savedPhotoOverride: true });
   assert.equal(preview.status, 400);
   assert.equal(preview.json.code, "poster_required");
@@ -4555,11 +4729,9 @@ test("phase 2: a save onto an empty cohort says the cohort is empty, and why not
     action: "results_save", program: "NCB", batch: "999",
     file: upload("EMAIL,GRADE\r\noutsider@gmail.com,88\r\n")
   });
-  assert.equal(res.status, 200, JSON.stringify(res.json));
-  assert.equal(res.json.saved, 0);
-  assert.equal(res.json.cohortEmpty, true, "the screen is told the cohort has no students");
-  assert.deepEqual(res.json.scopeAsked, { program: "NCB", batch: "999" });
-  assert.equal(res.json.scopeAsked.batch, "999", "and which cohort was asked for");
+  assert.equal(res.status, 409, JSON.stringify(res.json));
+  assert.equal(res.json.code, "phase1_required");
+  assert.match(res.json.error, /NCB · Batch 999/);
 });
 
 test("phase 2: a cohort that is empty is not confused with a batch that is only unread", async () => {
@@ -5038,7 +5210,8 @@ test("safe phase 3: scoped poster updates, missing poster queue, title safety an
   const noScope = await post(m, { action: "blogger_run", confirm: true });
   assert.equal(noScope.status, 400);
   const wrong = await post(m, { action: "blogger_preview", program: "CBLP", batch: "10" });
-  assert.equal(wrong.json.items.length, 0);
+  assert.equal(wrong.status, 409);
+  assert.equal(wrong.json.code, "phase1_required");
   const preview = await post(m, { action: "blogger_preview", ...scope });
   assert.equal(preview.status, 200);
   assert.deepEqual(preview.json.scope, scope);
@@ -5658,7 +5831,7 @@ test("Blogger update history preserves scope, skipped reasons and outcomes after
   assert.equal(record.outcome.updated, 0);
 });
 
-test("update-only: an opted-in results link can import missing students into a nonempty roster without creating pages", async () => {
+test("phase 2: opted-in imports are refused without changing a nonempty roster", async () => {
   const m = await withTab();
   linkedBook["PASSED"] = [["Name", "Last name", "First name", "Email address", "CERT. NO.", "GRADE", "REMARKS"],
     ["Castro, Mabelle Princess", "Castro", "Mabelle Princess", "castro.mpe@gmail.com", "26CP10D00300", "0.88", "PASSED"]];
@@ -5666,13 +5839,12 @@ test("update-only: an opted-in results link can import missing students into a n
   const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
   const pagesBefore = blogPages.size;
   const res = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10", importMissing: true });
-  assert.equal(res.status, 200, JSON.stringify(res.json));
-  assert.equal(res.json.seeded.saved, 1, JSON.stringify(res.json.seeded));
-  assert.equal(res.json.saved, 1);
+  assert.equal(res.status, 409, JSON.stringify(res.json));
+  assert.equal(res.json.code, "phase1_required");
   assert.equal(blogPages.size, pagesBefore);
   const again = await post(m, { action: "results_link_save", link, mode: "passers", program: "CBLP", batch: "10", importMissing: true });
-  assert.equal(again.status, 200);
-  assert.equal(again.json.seeded.saved, 0);
+  assert.equal(again.status, 409);
+  assert.equal(again.json.code, "phase1_required");
 });
 
 test("update-only: reject absent-as-failed mode before importing", async () => {
@@ -5680,7 +5852,8 @@ test("update-only: reject absent-as-failed mode before importing", async () => {
   const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
   const before = JSON.stringify(sheet[TAB]);
   const res = await post(m, { action: "results_link_save", link, mode: "all", program: "NCB", batch: "153", importMissing: true });
-  assert.equal(res.json.code, "import_mode");
+  assert.equal(res.status, 409);
+  assert.equal(res.json.code, "phase1_required");
   assert.equal(JSON.stringify(sheet[TAB]), before);
 });
 
@@ -5694,11 +5867,8 @@ test("update-only: unknown and duplicate identities stay unimported and do not m
   const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit";
   const before = JSON.stringify(sheet[TAB]);
   const res = await post(m, { action: "results_link_save", link, mode: "passers", program: "NCB", batch: "153", importMissing: true });
-  assert.equal(res.status, 200, JSON.stringify(res.json));
-  assert.equal(res.json.seeded.saved, 0);
-  assert.ok(res.json.seeded.refused.some(x => /not found/.test(x.reason)));
-  assert.equal(res.json.seeded.refused.filter(x => /duplicate/.test(x.reason)).length, 2);
-  assert.equal(res.json.saved, 0, "refused identities are never written through the result matcher");
+  assert.equal(res.status, 409, JSON.stringify(res.json));
+  assert.equal(res.json.code, "phase1_required");
   assert.equal(JSON.stringify(sheet[TAB]), before);
 });
 
@@ -5929,6 +6099,7 @@ test('QR repair failure keeps existing references and target for review', async 
 
 test('pilot rejects invalid, duplicate or unpreviewed row selections before work', async () => {
   const m = await withTab(undefined, PHASE3);
+  await post(m, {action:"results_save", mode:"all", file:upload(RESULTS_WITH_NUMBERS)});
   for (const rows of [[], [2], [2,2], [2,3,4,5], ['2',3]]) {
     const result = await post(m, {action:'blogger_run', program:'NCB', batch:'153', pilot:true, rows, approved:{2:'x',3:'y'}, confirm:true});
     assert.equal(result.status, 400, JSON.stringify(result.json));
@@ -6205,7 +6376,7 @@ test('QR save requires a verified in-progress marker and holds uncertain retries
 });
 
 test('existing-student result preview does not create FOR POSTER rows, pages, QR or emails', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m, 'NCB', '153', ['castro.mpe@gmail.com']);
   const beforeTab = clone(sheet[TAB] || []);
   const beforePages = blogPages.size, beforeUploads = uploads.length, beforeMail = sentMail.length;
   linkedBook['PASSED'] = [['Name','Last name','First name','Email address','GRADE','REMARKS'],
@@ -6224,7 +6395,7 @@ test('existing-student result preview does not create FOR POSTER rows, pages, QR
 });
 
 test('independent batch save requires fresh confirmed preview, verifies storage and refuses overwrite', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m, 'NCB', '153', ['castro.mpe@gmail.com']);
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS'],
     ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED']];
   linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS']];
@@ -6253,7 +6424,7 @@ test('independent batch save requires fresh confirmed preview, verifies storage 
   assert.equal(sentMail.length, mailBefore);
   r = await post(m, {...body, action:'existing_results_save', confirm:true, confirmCount:1, fingerprint:p.json.fingerprint});
   assert.equal(r.status, 409);
-  assert.equal(sheet[TAB], undefined);
+  assert.equal(sheet[TAB].length, 2, "the roster was prepared in Phase 1 and not imported by Phase 2");
 });
 
 test('legacy Phase 2 view restores only a unique result link for its exact scope', async () => {
@@ -6274,11 +6445,12 @@ test('legacy Phase 2 view restores only a unique result link for its exact scope
 });
 
 test('Phase 2 saves a verified result email and Phase 3 consumes it without an email override', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m, 'NCB', '153', ['castro.mpe@gmail.com']);
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'],
     ['Castro, Mabelle Princess','Castro','Mabelle Princess','wrong@example.com','0.88','PASSED','CERT123']];
   linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
   const scope = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'};
+  await saveRosterResults(m, 'NCB', '153', 'castro.mpe@gmail.com', '88', 'CERT123');
   let p = await post(m, {...scope, action:'existing_results_preview'});
   assert.equal(p.json.ready, 0); assert.equal(p.json.students[0].registrationCandidates[0].email, 'castro.mpe@gmail.com');
   const key = p.json.students[0].rowKey;
@@ -6317,6 +6489,7 @@ test('uncertain or interrupted email attempts stay blocked even when resend is r
 });
 
 async function setupIndependentEmail(m) {
+  await prepareRoster(m);
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS'], ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED']];
   linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS']];
   const body = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'};
@@ -6375,7 +6548,7 @@ test('independent email rejects a preview if its template changes before sending
 });
 
 test('independent held students can be added only after fresh re-preview without changing saved students', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m, 'NCB', '153', ['castro.mpe@gmail.com','abo.khatrisse@gmail.com']);
   registration['Mga Tugon sa Form 1'][3][2] = 'NCB - NATIONAL CERTIFIED BOOKKEEPER';
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS'],
     ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED'],
@@ -6429,9 +6602,23 @@ test('uncertain independent delivery can be attested sent with evidence but neve
   assert.equal(retry.status, 409);
 });
 
+test('Phase 2 held-result bridge recognizes a roster grade when the result column is blank', async () => {
+  const m = await signedIn(); const scope = await setupIndependentEmail(m);
+  await saveRosterResults(m, 'NCB', '153', 'castro.mpe@gmail.com', '88', '');
+  const header = sheet[TAB][0], row = sheet[TAB][1];
+  row[header.indexOf('RESULT')] = '';
+  row[header.indexOf('GRADE')] = '0.88';
+  const out = await post(m, {...scope, action:'existing_phase3_review'});
+  assert.equal(out.status, 200, JSON.stringify(out.json));
+  assert.equal(out.json.students[0].state, 'requires_phase3_preview');
+  assert.deepEqual(out.json.students[0].reasons, []);
+});
+
 test('independent Phase 3 bridge is read-only and holds students with no roster', async () => {
   const m = await signedIn(); const body = await setupIndependentEmail(m);
   const beforePages = blogPages.size, beforeTab = clone(sheet[TAB] || []);
+  const id = (await m.store.list("blogger_existing_results"))[0].id, record = await m.store.get("blogger_existing_results", id);
+  await m.store.update("blogger_existing_results", id, {...record, students:[{...record.students[0], email:"absent@example.com"}]});
   const out = await post(m, {...body, action:'existing_phase3_review'});
   assert.equal(out.status, 200, JSON.stringify(out.json));
   assert.equal(out.json.students.length, 1); assert.equal(out.json.students[0].state, 'held');
@@ -6570,11 +6757,12 @@ test('QR generation never guesses a page URL and rejects a mismatched Blogger pa
 });
 
 test('eight-column shared Blogger page list checks authenticated page against independent results without writing', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m, 'NCB', '153', ['castro.mpe@gmail.com']);
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'],
     ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
   linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
   const scope = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'};
+  await saveRosterResults(m, 'NCB', '153', 'castro.mpe@gmail.com', '88', 'CERT123');
   const p = await post(m, {...scope, action:'existing_results_preview'});
   const saved = await post(m, {...scope, action:'existing_results_save', fingerprint:p.json.fingerprint, confirmCount:1, confirm:true});
   assert.equal(saved.status, 200, JSON.stringify(saved.json));
@@ -6654,11 +6842,12 @@ test('eight-column shared Blogger page list checks authenticated page against in
 });
 
 test('shared page email comes from Phase 2 automatically, stays read-only until confirmed, and records the saved name to the live ID', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m, 'NCB', '153', ['castro.mpe@gmail.com']);
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'],
     ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
   linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
   const scope = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'NCB', batch:'153'};
+  await saveRosterResults(m, 'NCB', '153', 'castro.mpe@gmail.com', '88', 'CERT123');
   const p = await post(m, {...scope, action:'existing_results_preview'});
   const saved = await post(m, {...scope, action:'existing_results_save', fingerprint:p.json.fingerprint, confirmCount:1, confirm:true});
   assert.equal(saved.status, 200, JSON.stringify(saved.json));
@@ -6715,10 +6904,11 @@ test('shared page email comes from Phase 2 automatically, stays read-only until 
 });
 
 test('shared page identity accepts omitted middle names, recovers by URL and exposes high-resolution poster preview', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m, 'CBLP', '10', ['abo.khatrisse@gmail.com']);
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'], ['Abo,Khatrisse Joy U.','Abo','Khatrisse Joy U.','abo.khatrisse@gmail.com','0.88','PASSED','CERT-ABO']];
   linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
   const scope = {link:'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit', program:'CBLP', batch:'10'};
+  await saveRosterResults(m, 'CBLP', '10', 'abo.khatrisse@gmail.com', '88', 'CERT-ABO');
   const p = await post(m, {...scope, action:'existing_results_preview'}); assert.equal(p.json.ready, 1, JSON.stringify(p.json));
   const saved = await post(m, {...scope, action:'existing_results_save', fingerprint:p.json.fingerprint, confirmCount:1, confirm:true}); assert.equal(saved.status, 200, JSON.stringify(saved.json));
   const s = saved.json.batch.students[0], id = '7123456789012345678', url = 'https://www.acti-passers.com/p/khatrisse-joy-abo-cblp.html';
@@ -6751,6 +6941,7 @@ test('shared page identity accepts omitted middle names, recovers by URL and exp
 
 test('page-list workbook chooses exactly one sheet with the eight headers', async () => {
   const m = await signedIn(); const scope = await setupIndependentEmail(m);
+  await saveRosterResults(m);
   const xlsx = require('../api/_xlsx');
   const headers = ['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT'];
   const workbook = (sheets) => {
@@ -6769,6 +6960,8 @@ test('page-list workbook chooses exactly one sheet with the eight headers', asyn
 });
 
 async function setupIndependentPages(m) {
+  await prepareRoster(m);
+  await saveRosterResults(m);
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'], ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
   linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
   linkedBook['FOR BLOGGER'] = [['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT']];
@@ -6791,14 +6984,14 @@ test('Phase 3 updates a held Phase 2 PASSED student when the separate official r
   const base = {program:'NCB',batch:'153',pageListLink:'https://drive.google.com/file/d/' + OFFICE_ID + '/view',posterFolder:POSTER_FOLDER};
   const preview = await post(m,{...base,action:'existing_page_list_preview'});
   assert.equal(preview.status,200,JSON.stringify(preview.json)); assert.equal(preview.json.savedBatch,true); assert.equal(preview.json.officialResults.state,'verified');
-  const row = preview.json.rows[0]; assert.equal(row.state,'ready',JSON.stringify(row)); assert.equal(row.phase2Held,true); assert.equal(row.email,scope.student.email); assert.equal(row.student.evidence,'official results');
+  const row = preview.json.rows[0]; assert.equal(row.state,'ready',JSON.stringify(row)); assert.equal(row.phase2Held,true); assert.equal(row.email,scope.student.email); assert.equal(row.student.evidence,'Phase 2 saved result', 'the roster result is canonical; official evidence verifies the historical hold');
   assert.equal(preview.json.heldPassers[0].phase3State,'ready'); assert.equal(puts.length,0); assert.equal(sentMail.length,0);
   const written = await post(m,{...base,action:'existing_page_list_update',email:row.email,rowKey:row.rowKey,pageId:id,fingerprint:row.fingerprint,emailOverrides:{[row.rowKey]:'forged@example.com'},confirm:true});
   assert.equal(written.status,200,JSON.stringify(written.json)); assert.equal(written.json.status,'VERIFIED'); assert.equal(written.json.page.email,scope.student.email); assert.equal(puts.length,1); assert.equal(sentMail.length,0);
 });
 
 test('Phase 3 uses an explicit official results link without a saved Phase 2 batch and never trusts a page-list PASSED label alone', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m); await saveRosterResults(m);
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'],['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
   linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
   const id = '7123456789012345678', url = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html', title = 'MABELLE PRINCESS CASTRO, NCB';
@@ -6808,9 +7001,9 @@ test('Phase 3 uses an explicit official results link without a saved Phase 2 bat
   const pageLink = 'https://drive.google.com/file/d/' + OFFICE_ID + '/view', officialLink = 'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit';
   const base = {program:'NCB',batch:'153',pageListLink:pageLink};
   let out = await post(m,{...base,action:'existing_page_list_preview',resultsLink:pageLink});
-  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.savedBatch,false); assert.equal(out.json.officialResults.state,'unavailable'); assert.equal(out.json.rows[0].state,'held'); assert.ok(out.json.rows[0].reasons.includes('no verified PASSED result for this student and program'));
+  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.savedBatch,false); assert.equal(out.json.officialResults.state,'unavailable'); assert.equal(out.json.rows[0].state,'page_verified_poster_not_checked', 'the saved Phase 2 roster result is independent of the page-list PASSED label');
   out = await post(m,{...base,action:'existing_page_list_preview',resultsLink:officialLink});
-  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.savedBatch,false); assert.equal(out.json.officialResults.state,'verified'); assert.equal(out.json.rows[0].state,'page_verified_poster_not_checked',JSON.stringify(out.json)); assert.equal(out.json.rows[0].student.evidence,'official results');
+  assert.equal(out.status,200,JSON.stringify(out.json)); assert.equal(out.json.savedBatch,false); assert.equal(out.json.officialResults.state,'verified'); assert.equal(out.json.rows[0].state,'page_verified_poster_not_checked',JSON.stringify(out.json)); assert.equal(out.json.rows[0].student.evidence,'Phase 2 saved result');
   assert.equal((await m.store.list('blogger_existing_results')).length,0); assert.equal(puts.length,0); assert.equal(sentMail.length,0);
   linkedBook.PASSED[1][4] = '0.60'; linkedBook.PASSED[1][5] = 'FAILED';
   out = await post(m,{...base,action:'existing_page_list_preview',resultsLink:officialLink});
@@ -6819,7 +7012,7 @@ test('Phase 3 uses an explicit official results link without a saved Phase 2 bat
 });
 
 test('Phase 3 prefers exact official results to legacy fallback and never uses a prefilled page-list link as evidence', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m); await saveRosterResults(m);
   linkedBook.PASSED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.'],['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','CERT123']];
   linkedBook.FAILED = [['Name','Last name','First name','Email address','GRADE','REMARKS','CERT. NO.']];
   const pageRows = [['TITLE NAME','FULL NAME','PAGE STATUS','PAGE ID','LIVE URL','EMAIL','PROGRAM','RESULT'],['','','','','','castro.mpe@gmail.com','NCB','PASSED']];
@@ -6863,8 +7056,8 @@ test('independent Phase 3 creates a missing live page and scanned QR for an abse
   const base = {program:scope.program,batch:scope.batch,pageListLink:scope.pageListLink,posterFolder:POSTER_FOLDER};
   let preview = await post(m, {...base, action:'existing_page_list_preview'});
   assert.equal(preview.status, 200, JSON.stringify(preview.json)); assert.equal(preview.json.rows.length, 0);
-  assert.deepEqual(preview.json.missing.map(s => s.email), [scope.student.email, failed.email]);
-  assert.deepEqual(preview.json.heldPassers.map(s => s.email), [held.email]);
+  assert.deepEqual(preview.json.missing.map(s => s.email), [scope.student.email], "a snapshot cannot add a roster student");
+  assert.deepEqual(preview.json.heldPassers.map(s => s.email), [], "held snapshot identities outside Phase 1 are not imported");
   assert.equal(preview.json.generation.length, 1); const row = preview.json.generation[0];
   assert.equal(row.email, scope.student.email); assert.equal(row.action, 'page'); assert.equal(row.state, 'ready', JSON.stringify(row));
   assert.equal(row.pageExists, false); assert.equal(row.qr.state, 'planned'); assert.ok(row.fingerprint);
@@ -6881,10 +7074,52 @@ test('independent Phase 3 creates a missing live page and scanned QR for an abse
   const page = blogPages.get(out.json.page.pageId); assert.equal(page.status, 'LIVE'); assert.equal(page.title, 'MABELLE PRINCESS CASTRO, NCB'); assert.equal(lib.readPageFields(page.content).membershipNo, 'CERT123');
   assert.equal(readQr(driveFiles.find(f => f.id === out.json.page.qrFileId).png), page.url);
   assert.equal((await m.store.list('blogger_existing_pages')).length, 1);
-  assert.equal(sheet[TAB], undefined);
+  assert.equal(sheet[TAB].length, 2, "Phase 3 never changes the Phase 1 roster");
   preview = await post(m, {...base, action:'existing_page_list_preview'});
   assert.equal(preview.json.generation.length, 1); assert.equal(preview.json.generation[0].state, 'already_current', JSON.stringify(preview.json.generation));
   assert.equal(uploads.length, before.uploads + 1);
+});
+
+test('linked Phase 3 can fill a verified certificate placeholder but holds concrete conflicts and defers QR until the page is updated', async () => {
+  const m = await signedIn(); const scope = await setupIndependentPages(m);
+  const id = '7123456789012345678', url = 'https://www.acti-passers.com/p/mabelle-princess-castro-ncb.html', title = 'MABELLE PRINCESS CASTRO, NCB';
+  const template = fx.TEMPLATE.replace('LINY O. YSITA', scope.student.fullName);
+  const page = {id,title,url,status:'LIVE',content:template}; blogPages.set(id, page);
+  linkedBook['FOR BLOGGER'].push([title,scope.student.fullName,'Published',id,url,scope.student.email,'NCB','PASSED']);
+  const base = {program:scope.program,batch:scope.batch,pageListLink:scope.pageListLink};
+  for (const value of ['pending','FOR UPDATE','updating','N/A','none','—','-','','&nbsp;']) {
+    page.content = template.replace('<td>pending</td>', '<td>' + value + '</td>');
+    const preview = await post(m, {...base,action:'existing_page_list_preview'});
+    assert.equal(preview.status,200,JSON.stringify(preview.json));
+    assert.equal(preview.json.rows[0].state,'page_verified_poster_not_checked',JSON.stringify(preview.json.rows[0]));
+    assert.equal(preview.json.rows[0].certificatePlaceholder,true,value);
+    assert.equal(preview.json.generation.length,0,value);
+  }
+  for (const content of [
+    template.replace('<td>pending</td>','<td>DIFFERENT-CERT</td>'),
+    template.replace('<tr><td>MEMBERSHIP NUMBER:</td><td>pending</td></tr>',''),
+    template.replace('<td>pending</td>','<td><span>DIFFERENT-CERT</span></td>')
+  ]) {
+    page.content = content;
+    const preview = await post(m, {...base,action:'existing_page_list_preview'});
+    assert.equal(preview.status,200,JSON.stringify(preview.json));
+    assert.equal(preview.json.rows[0].state,'held',JSON.stringify(preview.json.rows[0]));
+    assert.ok(preview.json.rows[0].reasons.includes('Blogger page certificate number differs or is missing'));
+    assert.ok(!preview.json.generation.some(r => r.action === 'qr' && r.state === 'ready'));
+  }
+  assert.equal(puts.length,0); assert.equal(uploads.length,0); assert.equal(sentMail.length,0);
+  page.content = template; posterFixtures();
+  const preview = await post(m, {...base,action:'existing_page_list_preview',posterFolder:POSTER_FOLDER});
+  const row = preview.json.rows[0]; assert.equal(row.state,'ready',JSON.stringify(row));
+  assert.ok(row.changes.includes('membership number')); assert.equal(preview.json.generation.length,0);
+  const update = await post(m, {...base,action:'existing_page_list_update',posterFolder:POSTER_FOLDER,email:row.email,rowKey:row.rowKey,pageId:id,fingerprint:row.fingerprint,confirm:true});
+  assert.equal(update.status,200,JSON.stringify(update.json)); assert.equal(update.json.status,'VERIFIED'); assert.equal(update.json.changed,true);
+  assert.equal(lib.readPageFields(blogPages.get(id).content).membershipNo,'CERT123'); assert.equal(blogPages.get(id).url,url);
+  assert.ok(update.json.page.backupId); assert.equal(puts.length,1); assert.equal(uploads.length,0); assert.equal(sentMail.length,0);
+  const after = await post(m, {...base,action:'existing_page_list_preview',posterFolder:POSTER_FOLDER});
+  assert.equal(after.json.rows[0].state,'already_current',JSON.stringify(after.json.rows[0]));
+  assert.equal(after.json.rows[0].certificatePlaceholder,undefined);
+  assert.equal(after.json.generation[0].action,'qr'); assert.equal(after.json.generation[0].state,'ready',JSON.stringify(after.json.generation));
 });
 
 test('independent Phase 3 generates a missing QR on a linked live page without changing Blogger or requiring a poster', async () => {
@@ -7034,7 +7269,7 @@ test('batch reset inventory requires exact scope and never changes the roster or
 });
 
 test('existing results scope auto-detects from the link without registration, then preview and save can omit scope', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m, 'NCB', '153', ['castro.mpe@gmail.com']);
   linkedTitle = 'Exam results';
   linkedBook['EXAM RESULTS'] = [['Name','Last name','First name','Email address','GRADE','REMARKS','PROGRAM','BATCH'],
     ['Castro, Mabelle Princess','Castro','Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED','NCB','153']];
@@ -7051,7 +7286,7 @@ test('existing results scope auto-detects from the link without registration, th
 });
 
 test('existing scope reads the native workbook title or result tab and holds missing or mixed cohorts', async () => {
-  const m = await signedIn();
+  const m = await signedIn(); await prepareRoster(m, 'NCB', '153', ['castro.mpe@gmail.com']); await prepareRoster(m, 'CBLP', '10', ['castro.mpe@gmail.com']);
   const link = 'https://docs.google.com/spreadsheets/d/' + LINK_ID + '/edit';
   linkedTitle = 'CBLP BATCH 10';
   linkedBook.PASSED = [['Name','Email address','GRADE','REMARKS'], ['Castro, Mabelle Princess','castro.mpe@gmail.com','0.88','PASSED']];
