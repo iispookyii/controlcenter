@@ -1000,17 +1000,29 @@ var ACTIBlogger = (function (global) {
   var FILE_ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
   function phaseBar() {
+    /* A saved mark appears only when the workbook really holds that phase's
+       work for the loaded context — a visit is not an achievement, and the
+       bar should not pretend otherwise (UX polish, 2026-12-17). */
+    function phaseSavedMark(n) {
+      if (n === 1) return !!(state.intakeList && state.intakeList.exists && state.intakeList.total);
+      if (n === 2 || n === 4) return !!(state.resultsView && state.resultsView.total);
+      return false;
+    }
     return '<div class="bl-phases" role="navigation" aria-label="The four phases of a batch">' +
       '<span class="bl-muted bl-phases-label">Phases</span>' +
       PHASES.map(function (p) {
         var cls = "bl-phase" + (p.n === state.phase ? " active" : p.n < state.phase ? " done" : "");
+        var mark = phaseSavedMark(p.n) ? '<span class="bl-phase-check" title="saved in the workbook">✓</span>' : "";
         return '<button class="' + cls + '" data-act="phase" data-phase="' + p.n + '"' + disabled() +
           (p.n === state.phase ? ' aria-current="step"' : "") + ' title="' + esc(p.hint) + '">' +
-          '<span class="bl-phase-n">' + p.n + "</span><span>" + esc(p.label) + "</span></button>";
+          '<span class="bl-phase-n">' + p.n + "</span><span>" + esc(p.label) + "</span>" + mark + "</button>";
       }).join('<span class="bl-phase-arrow" aria-hidden="true">→</span>') + "</div>" +
       /* What the open phase is for, in one line under the bar, so the name does
          not have to carry the whole explanation. */
-      (PHASES.find(function (p) { return p.n === state.phase; }) ? '<p class="hint bl-phase-hint">' + esc(PHASES.find(function (p) { return p.n === state.phase; }).hint) + "</p>" : "");
+      (PHASES.find(function (p) { return p.n === state.phase; }) ? '<p class="hint bl-phase-hint">' + esc(PHASES.find(function (p) { return p.n === state.phase; }).hint) + "</p>" : "") +
+      /* The whole journey in one line, always visible: staff should never have
+         to guess where this phase sits in the batch. */
+      '<p class="hint bl-phase-flow">One batch flows in order: <strong>1</strong> list &amp; draft pages → <strong>2</strong> results &amp; e-mails → <strong>3</strong> fill &amp; publish the pages → <strong>4</strong> certificate &amp; ID lists.</p>';
   }
 
   function phaseStepGuide() {
@@ -1019,12 +1031,42 @@ var ACTIBlogger = (function (global) {
     var currentStep = state.phase === 3 ? Number(state.phaseThreeStep) || 1 : 0;
     var ariaLabel = state.phase === 3 ? "Update Blogger steps" : "Steps to follow in this phase";
     if (!steps.length) return "";
+    /* Honest progress for the phases staff follow step by step: a step is
+       marked done only when the workbook really holds its work — never just
+       because the phase was opened (UX polish, 2026-12-17). */
+    var doneFlags = {};
+    if (state.phase === 1) {
+      doneFlags[1] = !!state.intakeFile;
+      doneFlags[2] = !!(state.intakeList && state.intakeList.exists && state.intakeList.total);
+    } else if (state.phase === 2) {
+      doneFlags[1] = !!state.results;
+      doneFlags[2] = !!state.results;
+      doneFlags[3] = !!(state.resultsView && state.resultsView.total);
+      doneFlags[4] = !!(state.mailSend && state.mailSend.sent);
+    }
+    var guided = state.phase === 1 || state.phase === 2;
+    var firstOpen = 0;
+    if (guided) {
+      for (var gi = 0; gi < steps.length; gi++) {
+        if (!doneFlags[gi + 1]) { firstOpen = gi + 1; break; }
+      }
+    }
     return '<div class="bl-phase-guide' + (state.phase === 3 ? " bl-phase3-guide" : "") + '" aria-label="' + ariaLabel + '">' +
       '<span class="bl-phase-guide-title">Do in order</span>' +
       '<ol class="bl-phase-step-list">' + steps.map(function (step, index) {
         var number = index + 1;
-        var cls = state.phase === 3 ? " class=\"bl-phase3-step" + (number === currentStep ? " active" : number < currentStep ? " visited" : "") + "\"" : "";
-        var current = state.phase === 3 && number === currentStep ? ' aria-current="step"' : "";
+        var cls;
+        if (state.phase === 3) {
+          cls = ' class="bl-phase3-step' + (number === currentStep ? " active" : number < currentStep ? " visited" : "") + '"';
+        } else if (guided && doneFlags[number]) {
+          cls = ' class="is-done"';
+        } else if (guided && number === firstOpen) {
+          cls = ' class="is-current"';
+        } else {
+          cls = "";
+        }
+        var current = (state.phase === 3 && number === currentStep) || (guided && number === firstOpen && !doneFlags[number])
+          ? ' aria-current="step"' : "";
         return '<li' + cls + current + '><span class="bl-phase-step-n">' + number + '</span><span>' + esc(step) + '</span></li>';
       }).join("") + '</ol></div>';
   }

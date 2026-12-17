@@ -99,6 +99,11 @@
 .bl-phase.active .bl-phase-n { background: rgba(255, 255, 255, 0.28); color: #fff; }
 .bl-phase.done .bl-phase-n { background: #f0fdfa; color: var(--teal-dark); }
 .bl-phase-arrow { color: var(--ink-dim); font-size: 0.8rem; }
+/* Saved marks: a green tick on a phase whose work the workbook really holds.
+   Visited phases keep their teal outline; only real data earns the tick. */
+.bl-phase-check { color: var(--teal-dark, #0f766e); font-size: 0.72rem; font-weight: 700; line-height: 1; }
+.bl-phase.active .bl-phase-check { color: #fff; }
+.bl-phase-flow { margin: -4px 0 12px; color: var(--ink-dim); }
 /* The word before the four chips, and the line under them that says what the
    open phase is for. */
 .bl-phases-label { margin-right: 2px; letter-spacing: 0.06em; text-transform: uppercase; font-size: 0.62rem; font-weight: 700; }
@@ -130,6 +135,12 @@
   display: inline-flex; flex: none; width: 17px; height: 17px; align-items: center; justify-content: center;
   border-radius: 50%; background: #eef2f6; color: #64748b; font-size: 0.58rem; font-weight: 700;
 }
+/* Step guide progress (Phases 1 and 2): done = the workbook holds the work,
+   current = the next thing to do. Phase 3 keeps its own active/visited pair. */
+.bl-phase-step-list li.is-done { color: var(--teal-dark, #0f766e); }
+.bl-phase-step-list li.is-done .bl-phase-step-n { background: #0f766e; color: #fff; }
+.bl-phase-step-list li.is-current { color: var(--ink); font-weight: 700; }
+.bl-phase-step-list li.is-current .bl-phase-step-n { background: var(--teal); color: #fff; }
 .bl-phase-page { transform-origin: center center; backface-visibility: hidden; }
 .bl-phase3-guide { scroll-margin-top: 54px; }
 .bl-phase3-guide .bl-phase3-step.active { color: var(--ink, #1f2937); font-weight: 700; }
