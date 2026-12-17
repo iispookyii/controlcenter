@@ -1050,6 +1050,68 @@ test("saving the template changes the one text every program uses", async () => 
   assert.equal((await m.store.get("blogger_email_template", "PASSED")).subject, "Passed: [Program]", "a refused save changes nothing");
 });
 
+test("the With Link kind is a separate, PASSED-only template, planned as its own e-mail (D5)", async () => {
+  const m = await signedIn();
+  await post(m, { action: "email_template_save", result: "PASSED", subject: "Instruction text", body: "Body [Name]" });
+  const saved = await post(m, {
+    action: "email_template_save", result: "PASSED", kind: "link",
+    subject: "Passed — apply online, [Program]",
+    body: "Dear [Name],\n\nApply at https://membership.acti.ph/\n"
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.kind, "link");
+  assert.equal((await m.store.get("blogger_email_template", "PASSED|link")).subject, "Passed — apply online, [Program]");
+  assert.equal((await m.store.get("blogger_email_template", "PASSED")).subject, "Instruction text", "the instruction id is untouched by a link save");
+  assert.equal(lastLog()[2], "EMAIL TEMPLATE");
+
+  const view = await get(m, "?view=emails");
+  assert.equal(view.json.template.passedLink.subject, "Passed — apply online, [Program]");
+  assert.equal(view.json.template.passed.subject, "Instruction text");
+  assert.match(view.json.template.failed.body, /regret to inform you/i, "FAILED keeps its own text");
+
+  for (const bad of [
+    { action: "email_template_save", result: "FAILED", kind: "link", subject: "x", body: "y" },
+    { action: "email_template_save", result: "PASSED", kind: "both", subject: "x", body: "y" },
+    { action: "results_email_preview", kind: "both" }
+  ]) {
+    const out = await post(m, bad);
+    assert.equal(out.status, 400, JSON.stringify(bad));
+    assert.equal(out.json.code, "invalid_kind");
+  }
+
+  const preview = await post(m, {
+    action: "email_preview", program: "NCB", name: "Ana", grade: "81", examDate: "Dec 1, 2026",
+    drafts: { PASSED_LINK: { subject: "", body: "Go to https://membership.acti.ph/ now, [Name]" } }
+  });
+  assert.equal(preview.status, 200);
+  assert.match(preview.json.passedLink.body, /Go to https:\/\/membership\.acti\.ph\/ now, Ana/);
+  assert.equal(preview.json.passed.subject, "Instruction text", "the instruction preview is not touched by the link draft");
+
+  /* a planned run: PASSED rows carry the link kind, FAILED never does, and
+     the two kinds plan different messages (different fingerprints) */
+  const w = await withTab();
+  const file = upload("EMAIL,FULL NAME,GRADE,RESULT,EXAM DATE\r\n" +
+    "castro.mpe@gmail.com,Mabelle Princess Castro,88,PASSED,\"November 29, 2026\"\r\n" +
+    "abo.khatrisse@gmail.com,Khatrisse Joy Abo,70,FAILED,\"November 29, 2026\"\r\n");
+  assert.equal((await post(w, { action: "results_save", file, mode: "all" })).status, 200);
+
+  const linkPrev = await post(w, { action: "results_email_preview", kind: "link" });
+  assert.equal(linkPrev.status, 200);
+  const castro = linkPrev.json.students.find(s => /castro/.test(s.email));
+  const abo = linkPrev.json.students.find(s => /abo/.test(s.email));
+  assert.equal(castro.kind, "link");
+  assert.equal(castro.templateSource, "Control Center template (with membership link)");
+  assert.match(castro.body, /membership\.acti\.ph/);
+  assert.equal(abo.kind, "instruction", "FAILED always uses With Instruction");
+  assert.doesNotMatch(abo.body, /membership\.acti\.ph/, "a failure is never sent to the membership portal");
+
+  const instrPrev = await post(w, { action: "results_email_preview" });
+  const castroAgain = instrPrev.json.students.find(s => /castro/.test(s.email));
+  assert.equal(castroAgain.kind, "instruction");
+  assert.doesNotMatch(castroAgain.body, /membership\.acti\.ph/);
+  assert.notEqual(castro.previewFingerprint, castroAgain.previewFingerprint, "the kind is part of the fingerprint: preview again after switching");
+});
+
 test("a program is saved in its row; an institute that is not listed is refused", async () => {
   const m = await signedIn();
   const ncb = email.DEFAULT_PROGRAMS.find(p => p.program === "NCB");

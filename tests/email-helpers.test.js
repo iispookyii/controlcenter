@@ -185,3 +185,18 @@ test("the message keeps its line breaks and loses what cannot be printed", () =>
   assert.equal(email.cleanBody("y".repeat(30), 10), "yyyyyyyyyy");
   assert.equal(email.cleanBody(undefined), "");
 });
+
+/* ---------- the two kinds (owner D5, 2026-12-17) ---------- */
+
+test("the With Link kind is the PASSED e-mail that points at the membership portal", () => {
+  assert.deepEqual(email.KINDS, ["instruction", "link"]);
+  const link = email.DEFAULT_TEMPLATE.PASSED_LINK;
+  assert.match(link.body, /https:\/\/membership\.acti\.ph\//, "the link kind carries the portal URL");
+  assert.notEqual(link.body, email.DEFAULT_TEMPLATE.PASSED.body, "the two kinds really differ");
+  assert.equal(link.subject, email.DEFAULT_TEMPLATE.PASSED.subject, "only the body carries the link");
+  const known = new Set(email.PLACEHOLDERS.map(p => p.name.toUpperCase()));
+  const words = `${link.subject}\n${link.body}`.match(/\[[^\]]+\]/g) || [];
+  assert.ok(words.length > 5, "the link kind is still the full PASSED letter");
+  for (const word of words) assert.ok(known.has(word.slice(1, -1).toUpperCase()), `${word}`);
+  assert.equal(email.DEFAULT_TEMPLATE.FAILED_LINK, undefined, "FAILED never gets a link kind");
+});

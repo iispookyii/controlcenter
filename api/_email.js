@@ -31,6 +31,11 @@
 
 const TABS = { template: "EMAIL TEMPLATE", programs: "EMAIL PROGRAMS", institutes: "EMAIL INSTITUTES" };
 const RESULTS = ["PASSED", "FAILED"];
+/* Two kinds of result e-mail (owner decision D5, 2026-12-17): "instruction"
+   is today's wording; "link" is the PASSED e-mail that points the passer at
+   the ACTI membership portal. Only PASSED ever gets the link kind — a FAILED
+   result must not be sent to the membership portal. */
+const KINDS = ["instruction", "link"];
 
 const TEMPLATE_FIELDS = [
   { key: "result", header: "RESULT", max: 10 },
@@ -144,6 +149,19 @@ const DEFAULT_TEMPLATE = {
       NOTICE
     ].join("\n")
   }
+};
+
+/* PASSED · With Link — the same PASSED words with the way to apply online
+   (owner D5: this is the ONE template that carries the membership link).
+   The URL is plain, visible, editable text in the body — not a hidden
+   setting — so "all templates editable" stays literally true. */
+DEFAULT_TEMPLATE.PASSED_LINK = {
+  subject: DEFAULT_TEMPLATE.PASSED.subject,
+  body: DEFAULT_TEMPLATE.PASSED.body.replace(
+    "Congratulations! You are now eligible to apply for the [Designation] awarded by the [Institute Name].",
+    "Congratulations! You are now eligible to apply for the [Designation] awarded by the [Institute Name].\n\n" +
+      "Apply for your Membership ID and Certification online through the ACTI Membership Portal: https://membership.acti.ph/"
+  )
 };
 
 /* The institutes, their bank account, and what the document says about them. */
@@ -399,6 +417,7 @@ function render(template, ctx) {
 module.exports = {
   TABS,
   RESULTS,
+  KINDS,
   TEMPLATE_FIELDS,
   PROGRAM_FIELDS,
   INSTITUTE_FIELDS,

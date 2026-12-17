@@ -1848,10 +1848,11 @@ function emailTemplateRow(parsed, result) {
 /* What the page shows. A tab that does not exist yet is answered with the
    text that "Create the e-mail tabs" would write. */
 async function emailView() {
-  const [programs, institutes, passed, failed] = await Promise.all([
+  const [programs, institutes, passed, failed, passedLink] = await Promise.all([
     readEmailTab(email.TABS.programs, lib.colLetter(email.PROGRAM_HEADERS.length - 1)),
     readEmailTab(email.TABS.institutes, lib.colLetter(email.INSTITUTE_HEADERS.length - 1)),
-    store.get("blogger_email_template", "PASSED"), store.get("blogger_email_template", "FAILED")
+    store.get("blogger_email_template", "PASSED"), store.get("blogger_email_template", "FAILED"),
+    store.get("blogger_email_template", "PASSED|link")
   ]);
   const p = programs ? email.parsePrograms(programs) : null;
   const i = institutes ? email.parseInstitutes(institutes) : null;
@@ -1861,7 +1862,9 @@ async function emailView() {
     tabNames: { template: "Control Center template", programs: email.TABS.programs, institutes: email.TABS.institutes },
     template: {
       passed: passed ? { row:0, subject:passed.subject, body:passed.body } : { row:0, ...email.DEFAULT_TEMPLATE.PASSED },
-      failed: failed ? { row:0, subject:failed.subject, body:failed.body } : { row:0, ...email.DEFAULT_TEMPLATE.FAILED }
+      failed: failed ? { row:0, subject:failed.subject, body:failed.body } : { row:0, ...email.DEFAULT_TEMPLATE.FAILED },
+      /* the PASSED · With Link kind (D5); the built-in text until it is saved */
+      passedLink: passedLink ? { row:0, subject:passedLink.subject, body:passedLink.body } : { row:0, ...email.DEFAULT_TEMPLATE.PASSED_LINK }
     },
     programs: p ? p.rows : email.DEFAULT_PROGRAMS.map(r => ({ row: 0, ...r })),
     institutes: i ? i.rows : email.DEFAULT_INSTITUTES.map(r => ({ row: 0, ...r })),
@@ -1918,6 +1921,12 @@ function emailCells(title, columns, fields, row, values) {
 async function emailTemplateSave(body, user) {
   const result = lib.text(body.result).toUpperCase();
   if (!email.RESULTS.includes(result)) throw lib.fail("invalid_result", "Choose PASSED or FAILED.", 400);
+  /* kind (D5): instruction is the default and keeps the historical ids;
+     link is the PASSED-only template that carries membership.acti.ph. */
+  const kind = lib.text(body.kind).toLowerCase() || "instruction";
+  if (!email.KINDS.includes(kind)) throw lib.fail("invalid_kind", "Choose With Instruction or With Link.", 400);
+  if (kind === "link" && result !== "PASSED") throw lib.fail("invalid_kind", "Only the PASSED result has a With Link template.", 400);
+  const id = kind === "link" ? "PASSED|link" : result;
   const subject = email.cleanLine(body.subject, 300);
   const text = email.cleanBody(body.body, 30000);
   if (!subject || !text) throw lib.fail("empty_template", "The subject and the message of the template cannot be empty.", 400);
@@ -1927,14 +1936,15 @@ async function emailTemplateSave(body, user) {
   catch (_) { throw lib.fail("send_lock_unavailable", "Email lock unavailable; template not saved.", 503); }
   if (!held.ok) throw lib.fail("send_in_progress", "An email operation is in progress; try again later.", 409);
   try {
-    const before = await store.get("blogger_email_template", result);
-    const value = { id:result, subject, body:text };
-    if (before) await store.update("blogger_email_template", result, value);
+    const before = await store.get("blogger_email_template", id);
+    const value = { id, subject, body:text };
+    if (before) await store.update("blogger_email_template", id, value);
     else await store.create("blogger_email_template", value);
-    const saved = await store.get("blogger_email_template", result);
+    const saved = await store.get("blogger_email_template", id);
     if (!saved || saved.subject !== subject || saved.body !== text) throw lib.fail("template_save_uncertain", "Template save could not be verified; refresh before retrying.", 503);
-    await appendLog(user, "EMAIL TEMPLATE", `${result} template saved`);
-    return { result, row:0, created:!before, subject, body:text };
+    const label = kind === "link" ? `${result} with-link` : result;
+    await appendLog(user, "EMAIL TEMPLATE", `${label} template saved`);
+    return { result, kind, row:0, created:!before, subject, body:text };
   } finally { try { await held.release(); } catch (_) {} }
 }
 
@@ -1987,16 +1997,21 @@ async function emailPreview(body) {
   const institute = view.institutes.find(i => i.institute === program.institute) || {};
   const drafts = body.drafts && typeof body.drafts === "object" ? body.drafts : {};
   const student = { name: lib.text(body.name), grade: lib.text(body.grade), examDate: lib.text(body.examDate) };
-  const one = (result) => {
-    const draft = drafts[result] && typeof drafts[result] === "object" ? drafts[result] : {};
-    const saved = view.template[result.toLowerCase()];
+  const one = (result, templateKey, draftKey) => {
+    const draft = drafts[draftKey || result] && typeof drafts[draftKey || result] === "object" ? drafts[draftKey || result] : {};
+    const saved = view.template[templateKey || result.toLowerCase()];
     const template = {
       subject: lib.text(draft.subject) || saved.subject,
       body: email.cleanBody(draft.body, 30000) || saved.body
     };
     return email.render(template, { result, program, institute, student });
   };
-  return { program: program.program, institute: program.institute, student, passed: one("PASSED"), failed: one("FAILED") };
+  return {
+    program: program.program, institute: program.institute, student,
+    passed: one("PASSED"), failed: one("FAILED"),
+    /* PASSED · With Link (D5): previewed and edited like the other two */
+    passedLink: one("PASSED", "passedLink", "PASSED_LINK")
+  };
 }
 
 /* ---------- a new batch: the three phases ---------- */
@@ -3333,6 +3348,11 @@ function appendPassword(text, password) {
 async function mailPlan(body) {
   const [tab, view, wb, logRows, independentLog] = await Promise.all([readIntakeTab(), emailView(), loadWorkbook(), readMailLog(), store.list("blogger_existing_mail")]);
   // One Control Center template per result for every program, including CTP.
+  /* kind (D5): which of the two PASSED templates this run would use. The
+     FAILED e-mail is always the instruction kind — no link for a failure. */
+  const askedKind = lib.text(body.kind).toLowerCase();
+  if (askedKind && !email.KINDS.includes(askedKind)) throw lib.fail("invalid_kind", "Choose With Instruction or With Link.", 400);
+  const kind = askedKind || "instruction";
   /* the addresses the delivery log already holds as sent */
   const loggedSent = new Set(logRows.filter(r => /^SENT$/i.test(r.status)).map(r => mailLogKey(r.email, r.program, r.result)));
   const loggedUncertain = new Set(logRows.filter(r => /^(ERROR|SENDING)/i.test(r.status)).map(r => mailLogKey(r.email, r.program, r.result)));
@@ -3349,12 +3369,15 @@ async function mailPlan(body) {
   for (const row of scopeRows(tab.rows, body)) {
     const result = lib.text(row.result).toUpperCase();
     if (!result) continue;
-    const base = { ...studentBase(row), result, grade: row.grade };
+    const kindFor = result === "PASSED" ? kind : "instruction";
+    const base = { ...studentBase(row), result, grade: row.grade, kind: kindFor };
     const sent = /^SENT$/i.test(lib.text(row.emailStatus));
     const key = `${lib.normProgram(row.program)}|${result}`;
     const program = view.programs.find(p => lib.normProgram(p.program) === lib.normProgram(row.program)) || null;
-    const template = view.template[result.toLowerCase()] || {};
-    base.templateSource = "Control Center template (all programs)";
+    const template = view.template[kindFor === "link" ? "passedLink" : result.toLowerCase()] || {};
+    base.templateSource = kindFor === "link"
+      ? "Control Center template (with membership link)"
+      : "Control Center template (all programs)";
     const reasons = [];
     if (!intake.isEmail(row.sourceEmail)) reasons.push("no e-mail address");
     if (!program) reasons.push(`${row.program || "the program"} is not in the e-mail programs`);
@@ -3574,7 +3597,7 @@ async function singlePhaseOneMailPlan(body) {
   const row = Number(body.row);
   if (!lib.text(body.program) || !lib.text(body.batch) || !Number.isInteger(row) || row < 2) throw lib.fail("scope_required", "Choose the exact program, batch and student row.", 400);
   const scope = {program:lib.text(body.program), batch:lib.text(body.batch)};
-  const plan = await mailPlan({ ...scope, rows:[row], sendFailedRows:[row], resend:false });
+  const plan = await mailPlan({ ...scope, rows:[row], sendFailedRows:[row], resend:false, kind: lib.text(body.kind) });
   if (plan.students.length !== 1 || plan.students[0].row !== row) throw lib.fail("student_not_found", "Exactly one matching student with a saved result is required.", 409);
   const student = plan.students[0];
   const fingerprint = crypto.createHash("sha256").update(stableJson({scope, from:plan.from, student})).digest("hex");
@@ -3682,8 +3705,12 @@ async function sendResultEmails(body, user, checkedPlan, held) {
       lastError = error;
     }
     finals.set(s.row, { emailStatus: status, emailAt: at });
-    results.push({ row: s.row, fullName: s.fullName, email: s.email, result: s.result, status, at, error });
-    ledger.push([at, s.email, s.program || "", s.result, s.subject || "", status, error ? error.slice(0, 200) : ""]);
+    results.push({ row: s.row, fullName: s.fullName, email: s.email, result: s.result, kind: s.kind || "instruction", status, at, error });
+    /* the kind rides in DETAIL (only the non-default one is marked, so old
+       rows and instruction sends keep their exact DETAIL text) */
+    const detail = (error ? error.slice(0, 200) : "") +
+      (s.kind === "link" ? (error ? " · " : "") + "kind:link" : "");
+    ledger.push([at, s.email, s.program || "", s.result, s.subject || "", status, detail]);
     if (fatal) break;
   }
   /* every claim is closed, also when Google refused everything half way; a

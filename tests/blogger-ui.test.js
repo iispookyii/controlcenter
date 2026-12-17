@@ -542,7 +542,7 @@ test("Email Templates: one template, the programs, the institutes, and the previ
   assert.equal(t.calls.length, 1, "opening the tab previews the first program");
   assert.deepEqual(t.calls[0], {
     action: "email_preview", program: "NCB", name: "Juan Dela Cruz", grade: "88%", examDate: "November 29, 2026",
-    drafts: { PASSED: { subject: "", body: "" }, FAILED: { subject: "", body: "" } }
+    drafts: { PASSED: { subject: "", body: "" }, FAILED: { subject: "", body: "" }, PASSED_LINK: { subject: "", body: "" } }
   });
   assert.match(html, /Exam Result — NCB \(PASSED\)/);
   assert.match(html, /You passed the NCB examination with 88%/);
@@ -1393,7 +1393,7 @@ test("New Batch step 2: the e-mails are previewed and sent, and a failure never 
   await settle();
   t.click({ "data-act": "mail-preview" });
   await settle();
-  assert.deepEqual(t.calls[1], { action: "results_email_preview", program: "NCB", batch: "153", resend: false, sendFailedRows: [] });
+  assert.deepEqual(t.calls[1], { action: "results_email_preview", program: "NCB", batch: "153", resend: false, sendFailedRows: [], kind: "instruction" });
   const html = t.root.innerHTML;
   assert.match(html, /2 with a result/);
   assert.match(html, /1 ready/);
@@ -1438,8 +1438,8 @@ test("New Batch step 2: the e-mails are previewed and sent, and a failure never 
 
   t.click({ "data-act": "mail-yes-bank" });
   await idle(t);
-  assert.deepEqual(t.calls[2], { action: "results_email_send", program: "NCB", batch: "153", approved: {"2":"preview-row-2"}, sendFailedRows: [], confirm: true });
-  assert.deepEqual(t.calls[3], { action: "results_email_send", program: "NCB", batch: "153", approved: {"2":"preview-row-2"}, sendFailedRows: [], confirm: true }, "the sending goes on until nothing is left");
+  assert.deepEqual(t.calls[2], { action: "results_email_send", program: "NCB", batch: "153", approved: {"2":"preview-row-2"}, sendFailedRows: [], confirm: true, kind: "instruction" });
+  assert.deepEqual(t.calls[3], { action: "results_email_send", program: "NCB", batch: "153", approved: {"2":"preview-row-2"}, sendFailedRows: [], confirm: true, kind: "instruction" }, "the sending goes on until nothing is left");
   /* The answer of the last round is on the card, and the two rounds are added
      up in the run's own notice. */
   assert.match(t.root.innerHTML, /2 e-mail\(s\) sent, 1 could not be sent\./, "the two batches are added up");

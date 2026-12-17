@@ -8,8 +8,10 @@
      New Batch         a new batch in three steps: 1 the list, the titles, the
                        QR pictures and the posters; 2 the results and the
                        result e-mails; 3 Blogger, the pages themselves
-     Email Templates   one PASSED and one FAILED e-mail for every program,
-                       the programs, the institutes, and a preview
+     Email Templates   two kinds of result e-mail (owner D5): With Instruction
+                       (one PASSED, one FAILED) and With Link — the PASSED
+                       e-mail that points at https://membership.acti.ph/ —
+                       plus the programs, the institutes, and a preview
      Update Details    picture, membership number, grade and password of a page
      Passwords         the Del123 rule: first 3 letters of the last name +
                        last 3 characters of the membership number
@@ -141,6 +143,7 @@ var ACTIBlogger = (function (global) {
     mailSend: null,         // the last results_email_send answer
     mailSingle: null,       // individual result email preview
     mailResend: false,
+    mailKind: "instruction", // which PASSED template: instruction | link (D5)
     /* The failures ticked ONE BY ONE: row -> true. There is no "send all the
        failures" switch, on purpose: a failure is a decision about one student,
        and two ways to say yes is one way to send one by mistake. */
@@ -1940,6 +1943,13 @@ var ACTIBlogger = (function (global) {
       '<p class="hint">Choose the <strong>program</strong> and the <strong>batch</strong> below: they decide who is sent to, ' +
       "and which bank account the e-mail carries.</p>" +
       mailScopeView() +
+      '<label class="bl-field"><span>E-mail kind for PASSED results</span><select class="bl-input" data-change="mail-kind"' + disabled() + ">" +
+      '<option value="instruction"' + (state.mailKind !== "link" ? " selected" : "") + ">With Instruction</option>" +
+      '<option value="link"' + (state.mailKind === "link" ? " selected" : "") + ">With Link — https://membership.acti.ph/</option>" +
+      "</select></label>" +
+      (state.mailKind === "link"
+        ? '<p class="hint" style="color:#92400e;">With Link is the PASSED e-mail that points the passer to the membership portal. Send it only after <strong>membership.acti.ph</strong> is live; a FAILED result always uses With Instruction.</p>'
+        : "") +
       '<p class="hint">Bulk resend is disabled to prevent duplicate messages. Review each prior attempt before any retry.</p>' +
       '<p class="hint">A <strong>FAILED</strong> result never goes on a press of “Send the e-mails”: it is held back until its own tick is set below.</p>' +
       helpMore("Who is sent to, and how a send is remembered", [
@@ -3070,6 +3080,20 @@ var ACTIBlogger = (function (global) {
     ["accountName", "Account name", 250], ["accountNumber", "Account number", 120]
   ];
   var EMAIL_RESULTS = ["PASSED", "FAILED"];
+  /* The three editable template blocks (owner D5): the two instruction
+     templates and the PASSED With Link template — the one that carries
+     https://membership.acti.ph/. draftKey is the draft map's key, rowKey the
+     server's template answer key. */
+  var EMAIL_TEMPLATE_BLOCKS = [
+    { draftKey: "PASSED", rowKey: "passed", result: "PASSED", kind: "instruction", title: "PASSED — With Instruction" },
+    { draftKey: "FAILED", rowKey: "failed", result: "FAILED", kind: "instruction", title: "FAILED — With Instruction" },
+    { draftKey: "PASSED_LINK", rowKey: "passedLink", result: "PASSED", kind: "link", title: "PASSED — With Link (membership.acti.ph)" }
+  ];
+  var EMAIL_TEMPLATE_SAVES = {
+    PASSED: { result: "PASSED", kind: "instruction", label: "PASSED" },
+    FAILED: { result: "FAILED", kind: "instruction", label: "FAILED" },
+    PASSED_LINK: { result: "PASSED", kind: "link", label: "PASSED (With Link)" }
+  };
 
   function emailsLoad(preview) {
     if (!deps.api.bloggerEmails) return Promise.resolve(null);
@@ -3099,7 +3123,7 @@ var ACTIBlogger = (function (global) {
   function emailPreviewRun() {
     if (!state.emails || !state.emailProgram) return null;
     var drafts = {};
-    EMAIL_RESULTS.forEach(function (result) { drafts[result] = emailDraft(result); });
+    EMAIL_TEMPLATE_BLOCKS.forEach(function (b) { drafts[b.draftKey] = emailDraft(b.draftKey); });
     return call({
       action: "email_preview", program: state.emailProgram,
       name: state.emailName, grade: state.emailGrade, examDate: state.emailExamDate, drafts: drafts
@@ -3119,23 +3143,24 @@ var ACTIBlogger = (function (global) {
 
   function emailTemplateCard() {
     var t = (state.emails && state.emails.template) || {};
-    var blocks = EMAIL_RESULTS.map(function (result) {
-      var row = t[result.toLowerCase()] || {};
-      var draft = state.emailDraft[result];
-      return '<div class="bl-email-edit"><h4>' + result + "</h4>" +
-        '<label class="bl-label" for="blEmailSubject' + result + '">Subject</label>' +
-        '<input class="bl-input bl-wide" id="blEmailSubject' + result + '" data-input="email-draft" data-result="' + result + '" value="' + esc(draft ? draft.subject : row.subject) + '">' +
-        '<label class="bl-label" for="blEmailBody' + result + '">Message</label>' +
-        '<textarea class="bl-textarea" id="blEmailBody' + result + '" data-input="email-draft" data-result="' + result + '" rows="18" spellcheck="false">' + esc(draft ? draft.body : row.body) + "</textarea>" +
+    var blocks = EMAIL_TEMPLATE_BLOCKS.map(function (b) {
+      var row = t[b.rowKey] || {};
+      var draft = state.emailDraft[b.draftKey];
+      return '<div class="bl-email-edit"><h4>' + b.title + "</h4>" +
+        '<label class="bl-label" for="blEmailSubject' + b.draftKey + '">Subject</label>' +
+        '<input class="bl-input bl-wide" id="blEmailSubject' + b.draftKey + '" data-input="email-draft" data-result="' + b.draftKey + '" value="' + esc(draft ? draft.subject : row.subject) + '">' +
+        '<label class="bl-label" for="blEmailBody' + b.draftKey + '">Message</label>' +
+        '<textarea class="bl-textarea" id="blEmailBody' + b.draftKey + '" data-input="email-draft" data-result="' + b.draftKey + '" rows="18" spellcheck="false">' + esc(draft ? draft.body : row.body) + "</textarea>" +
         '<div class="card-actions" style="margin-top:8px;">' +
-        '<button class="btn-sm teal" data-act="email-template-save" data-result="' + result + '"' + disabled() + ">Save the " + result + " template</button>" +
-        '<button class="btn-sm" id="blEmailUndo' + result + '" data-act="email-template-undo" data-result="' + result + '"' +
+        '<button class="btn-sm teal" data-act="email-template-save" data-result="' + b.draftKey + '" data-kind="' + b.kind + '"' + disabled() + ">Save the " + b.title + " template</button>" +
+        '<button class="btn-sm" id="blEmailUndo' + b.draftKey + '" data-act="email-template-undo" data-result="' + b.draftKey + '"' +
           (draft ? "" : ' style="display:none"') + ">Undo my changes</button>" +
         "</div></div>";
     }).join("");
     return '<div class="card"><div class="card-header"><h3>One template for every program</h3>' +
       '<div class="card-actions"><button class="btn-sm" data-act="emails-refresh"' + disabled() + ">" + (state.emailsLoading ? "Loading…" : "Refresh") + "</button></div></div>" +
       '<div class="card-body"><p class="hint">The same PASSED e-mail and the same FAILED e-mail are sent to every program, including CTP. These templates are saved in Control Center, not read from a linked template sheet. ' +
+      "The PASSED e-mail comes in two kinds: <strong>With Instruction</strong> (the steps) and <strong>With Link</strong> — the one that points the passer to https://membership.acti.ph/, to be sent only after that portal is live. " +
       "What changes from program to program, and from institute to institute, is written in square brackets and taken from the two tables below. " +
       "A line that uses <code>[FB Group]</code>, and the lines after it up to the next blank line, are left out when the program has no Facebook group. " +
       "Nothing is sent from this tab.</p>" +
@@ -3143,12 +3168,12 @@ var ACTIBlogger = (function (global) {
       '<div class="bl-grid" style="margin-top:12px;">' + blocks + "</div></div></div>";
   }
 
-  function emailPreviewBox(result) {
-    var r = state.emailPreview && state.emailPreview[result.toLowerCase()];
-    if (!r) return "<div><h4>" + result + '</h4><p class="hint">Press Preview to see the e-mail of the chosen program.</p></div>';
+  function emailPreviewBox(title, key) {
+    var r = state.emailPreview && state.emailPreview[key || String(title).toLowerCase()];
+    if (!r) return "<div><h4>" + title + '</h4><p class="hint">Press Preview to see the e-mail of the chosen program.</p></div>';
     var chips = (r.missing || []).map(function (m) { return '<span class="bl-chip bl-chip-warn">[' + esc(m) + "] has no value</span>"; }).join("") +
       (r.unknown || []).map(function (m) { return '<span class="bl-chip bl-chip-warn">[' + esc(m) + "] is not a placeholder</span>"; }).join("");
-    return "<div><h4>" + result + "</h4>" +
+    return "<div><h4>" + title + "</h4>" +
       (chips ? '<div class="bl-chips">' + chips + "</div>" : "") +
       '<div class="bl-email-subject">' + esc(r.subject) + '</div><pre class="bl-email">' + esc(r.body) + "</pre></div>";
   }
@@ -3167,7 +3192,7 @@ var ACTIBlogger = (function (global) {
       '<input class="bl-input" data-input="email-examdate" value="' + esc(state.emailExamDate) + '" placeholder="Exam date">' +
       "</div>" +
       '<p class="hint">The e-mail a student of the chosen program would receive. The text you typed above is used even when it is not saved yet.</p>' +
-      '<div class="bl-grid">' + emailPreviewBox("PASSED") + emailPreviewBox("FAILED") + "</div></div></div>";
+      '<div class="bl-grid">' + emailPreviewBox("PASSED") + emailPreviewBox("FAILED") + emailPreviewBox("PASSED — WITH LINK", "passedLink") + "</div></div></div>";
   }
 
   function emailCell(value, isLink) {
@@ -4223,7 +4248,7 @@ var ACTIBlogger = (function (global) {
       /* Read again with the ticks as they are now, and say the count out loud
          so the staff see what the next press would do before they press it. */
       var picked = failPickedRows();
-      return call({ action: "results_email_preview", program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, sendFailedRows: picked },
+      return call({ action: "results_email_preview", program: state.mailProgram, batch: state.mailBatch, resend: state.mailResend, sendFailedRows: picked, kind: state.mailKind },
         { into: "mail", quiet: true }).then(function (r) {
         if (picked.length) toast(picked.length + " failure(s) ticked: they go with the passers.", "success");
         return r;
@@ -4233,14 +4258,14 @@ var ACTIBlogger = (function (global) {
       if (!state.mailProgram || !state.mailBatch) { state.notice = {text:'Choose the exact program and batch.', error:true}; paint(); return null; }
       var row = Number(el.getAttribute('data-row'));
       state.mailSingle = null;
-      return call({action:'results_email_single_preview', program:state.mailProgram, batch:state.mailBatch, row:row}, {into:'mailSingle', quiet:true}).then(function (r) { paint(); return r; });
+      return call({action:'results_email_single_preview', program:state.mailProgram, batch:state.mailBatch, row:row, kind:state.mailKind}, {into:'mailSingle', quiet:true}).then(function (r) { paint(); return r; });
     },
     "mail-single-send": function () {
       var p = state.mailSingle, s = p && p.student;
       if (!s || s.state !== 'ready') return null;
       if (!ask('Send the previewed ' + s.result + ' email ONLY to ' + s.fullName + ' at ' + s.email + ' for ' + p.scope.program + ' · Batch ' + p.scope.batch + '?')) return null;
       state.mailSingle = null;
-      return call({action:'results_email_single_send', program:p.scope.program, batch:p.scope.batch, row:s.row, fingerprint:p.fingerprint, confirm:true}, {into:'mailSend', quiet:true}).then(function (r) { state.mail = null; if (r) state.notice = {text:(r.sent || 0) + ' email(s) sent; review delivery history.', error:!!r.failed}; paint(); return r; });
+      return call({action:'results_email_single_send', program:p.scope.program, batch:p.scope.batch, row:s.row, fingerprint:p.fingerprint, confirm:true, kind:state.mailKind}, {into:'mailSend', quiet:true}).then(function (r) { state.mail = null; if (r) state.notice = {text:(r.sent || 0) + ' email(s) sent; review delivery history.', error:!!r.failed}; paint(); return r; });
     },
     "mail-send": function () {
       if (!state.mailProgram && !state.mailBatch) {
@@ -4284,7 +4309,7 @@ var ACTIBlogger = (function (global) {
       state.mailStep = 3;
       state.mailConfirmed = (state.mailProgram || "") + "|" + (state.mailBatch || "");
       paint();
-      return runLoop("results_email_send", { program: state.mailProgram, batch: state.mailBatch, approved:approved, sendFailedRows: failPickedRows(), confirm: true }, "mailSend", false, function (r) {
+      return runLoop("results_email_send", { program: state.mailProgram, batch: state.mailBatch, approved:approved, sendFailedRows: failPickedRows(), confirm: true, kind: state.mailKind }, "mailSend", false, function (r) {
         return {
           text: r.sent + " e-mail(s) sent" + (r.failed ? ", " + r.failed + " failed" : "") + (r.blocked ? ", " + r.blocked + " could not be sent" : "") + ".",
           error: r.failed > 0
@@ -4633,13 +4658,14 @@ var ACTIBlogger = (function (global) {
       });
     },
     "email-template-save": function (el) {
-      var result = el.getAttribute("data-result") || "PASSED";
-      var draft = emailDraft(result);
-      if (!ask("Save the " + result + " template? Every program will use it.")) return null;
-      return call({ action: "email_template_save", result: result, subject: draft.subject, body: draft.body },
-        { toast: "The " + result + " template was saved." }).then(function (res) {
+      var key = el.getAttribute("data-result") || "PASSED";
+      var target = EMAIL_TEMPLATE_SAVES[key] || { result: key, kind: el.getAttribute("data-kind") || "instruction", label: key };
+      var draft = emailDraft(key);
+      if (!ask("Save the " + target.label + " template? Every program will use it.")) return null;
+      return call({ action: "email_template_save", result: target.result, kind: target.kind, subject: draft.subject, body: draft.body },
+        { toast: "The " + target.label + " template was saved." }).then(function (res) {
         if (!res) return null;
-        state.emailDraft[result] = null;
+        state.emailDraft[key] = null;
         return emailsLoad(true);
       });
     },
@@ -4849,6 +4875,12 @@ var ACTIBlogger = (function (global) {
       if (state.mail) state.mail = null;
     },
     "mail-resend": function (el) { state.mailResend = !!el.checked; },
+    /* The kind picks which PASSED template is planned (D5). A new kind is a
+       new message: the preview and its fingerprints no longer apply. */
+    "mail-kind": function (el) {
+      state.mailKind = el.value === "link" ? "link" : "instruction";
+      state.mail = null; state.mailSingle = null; state.mailStep = 0;
+    },
     /* A different program or batch is a different set of e-mails and a
        different bank: the preview is dropped, and so are the answers. */
     "mail-program": function (el) {
