@@ -6,6 +6,10 @@
 const store = require("./_store");
 
 const SUPER_ADMINS = ["actinst.admin@gmail.com", "dcchamie25@gmail.com"];
+
+// Student-facing portal hosts (spec §1.1: examapp.acti.ph / membership.acti.ph).
+// A sign-in started on a portal must return to that same portal.
+const PORTAL_HOSTS = new Set(["examapp.acti.ph", "membership.acti.ph"]);
 const SUPER_ADMIN_NAMES = {
   "actinst.admin@gmail.com": "ACTI Admin",
   "dcchamie25@gmail.com": "Chamie D."
@@ -127,6 +131,22 @@ async function requireModule(req, moduleKey) {
   return check;
 }
 
+/* Portal APIs: an active STUDENT session only. Office sessions (admin/staff)
+   are rejected here so office accounts cannot masquerade inside the student
+   portals, and students never pass canAccessModule for office modules. */
+async function requireStudent(req) {
+  try {
+    const check = await requireSession(req);
+    if (!check.ok) return check;
+    if (check.user.role !== "student") {
+      return { ok: false, status: 403, error: "Student access required" };
+    }
+    return check;
+  } catch (e) {
+    return { ok: false, status: 503, error: "Storage unavailable", detail: String(e && e.message || e) };
+  }
+}
+
 async function requireAdmin(req, moduleKey) {
   const check = await requireSession(req);
   if (!check.ok) return check;
@@ -158,6 +178,7 @@ async function logAudit(user, action, target, meta) {
 module.exports = {
   SUPER_ADMINS,
   SUPER_ADMIN_NAMES,
+  PORTAL_HOSTS,
   json,
   preflight,
   uid,
@@ -166,6 +187,7 @@ module.exports = {
   getSessionUser,
   requireSession,
   requireModule,
+  requireStudent,
   requireAdmin,
   canAccessModule,
   logAudit

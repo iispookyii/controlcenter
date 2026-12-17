@@ -17,7 +17,8 @@ const {
   json,
   preflight,
   getSessionId,
-  getSessionUser
+  getSessionUser,
+  PORTAL_HOSTS
 } = require("./_lib");
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -29,8 +30,15 @@ function cookieSecure(req) {
 }
 
 function safeNext(value) {
-  const path = String(value || "");
-  return /^\/dashboard\.html(?:#\/[a-z0-9_-]+)?$/i.test(path) ? path : "/dashboard.html";
+  const raw = String(value || "");
+  if (/^\/dashboard\.html(?:#\/[a-z0-9_-]+)?$/i.test(raw)) return raw;
+  // Portals pass their own absolute URL so the student lands back on the
+  // portal they signed in from (spec: examapp.acti.ph / membership.acti.ph).
+  try {
+    const target = new URL(raw);
+    if (target.protocol === "https:" && PORTAL_HOSTS.has(target.hostname)) return target.toString();
+  } catch (_) { /* not an absolute URL */ }
+  return "/dashboard.html";
 }
 
 function signState(payload, key) {
@@ -40,6 +48,12 @@ function signState(payload, key) {
 }
 
 function googleCallbackUri(req) {
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+  /* Portal hosts always sign in through their own registered callback so the
+     session cookie is written for the portal the student actually opened
+     (cc_sid is host-scoped; a controlcenter callback would not log the
+     portal in). */
+  if (PORTAL_HOSTS.has(host)) return `https://${host}/api/google/callback`;
   const fixed = String(process.env.GOOGLE_OAUTH_REDIRECT_URI || "").trim();
   if (fixed) {
     try {
@@ -50,7 +64,6 @@ function googleCallbackUri(req) {
       return parsed.pathname.replace(/\/+$/, "") === "/api/google/callback" ? fixed : "";
     } catch (_) { return ""; }
   }
-  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
   const allowed = new Set([
     "controlcenter.acti.ph",
     "controlcenter-iispookyii.vercel.app",
