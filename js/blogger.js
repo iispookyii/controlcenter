@@ -2755,36 +2755,16 @@ var ACTIBlogger = (function (global) {
     return slide("p3-poster-links", "Poster links from a file", summary, posterCard(), "", false);
   }
 
+  /* Phase 2 has no subtabs any more: every result flows through Phase 1
+     (the list, the pages, the QR), so the independent "Existing students"
+     pane is gone and this phase always shows the Phase-1 results work. */
   function phaseTwo() {
-    var nav = '<div class="bl-subtabs">' + [["phase1", "With Phase 1"], ["existing", "Existing students"]].map(function (item) {
-      return '<button class="bl-subtab' + (state.phaseTwoPane === item[0] ? ' active' : '') + '" data-act="phase2-pane" data-pane="' + item[0] + '">' + item[1] + '</button>';
-    }).join('') + '</div>';
-    if (state.phaseTwoPane !== 'existing') {
-      var startTwo = !state.results && !state.resultsView
-        ? startHere("Paste the results link under <strong>Exam results — file or link</strong> and press <strong>Check the link</strong>.",
-            "Check shows the PASSED and the FAILED and writes nothing; <strong>Save result</strong> is the press that writes them to the batch.")
-        : "";
-      return nav + startTwo + resultsCard() + mailCard();
-    }
-    var p = state.existingPreview;
-    var savedEmails = (state.existingSaved && state.existingSaved.students || []).map(function (s) { return String(s.email || '').toLowerCase(); });
-    var newlyReady = p && state.existingSaved ? (p.students || []).filter(function (s) { return s.status === 'ready' && savedEmails.indexOf(String(s.email || '').toLowerCase()) < 0; }).length : 0;
-    return nav + '<div class="card"><div class="card-header"><h3>Existing students · Results preview</h3></div><div class="card-body">' +
-      '<p class="hint">Independent results: no FOR POSTER, page or QR is created. Each email must be previewed and confirmed individually.</p>' +
-      '<label class="bl-field bl-field-wide"><span>Results link</span><input class="bl-input" data-input="existing-link" value="' + esc(state.existingLink) + '"></label>' +
-      '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" data-input="existing-program" value="' + esc(state.existingProgram) + '"></label>' +
-      '<label class="bl-field"><span>Batch</span><input class="bl-input" data-input="existing-batch" value="' + esc(state.existingBatch) + '"></label></div>' +
-      '<button class="btn-sm teal" data-act="existing-preview"' + disabled() + '>Preview existing students</button> ' +
-      '<button class="btn-sm" data-act="existing-view"' + disabled() + '>View saved batch</button> ' +
-      (p && p.ready && !state.existingSaved ? '<button class="btn-sm" data-act="existing-save"' + disabled() + '>Confirm and save ready results</button>' : '') +
-      (newlyReady ? '<button class="btn-sm" data-act="existing-add-ready"' + disabled() + '>Add ' + newlyReady + ' newly ready student(s)</button>' : '') +
-      (state.existingSaved ? '<p>Saved independently: ' + esc((state.existingSaved.students || []).length) + ' student(s); ' + esc((state.existingSaved.held || []).length) + ' held. Fix source or registration, then preview again to add newly ready students. Saved results cannot be overwritten.</p><button class="btn-sm" data-act="existing-email-preview"' + disabled() + '>Preview result emails</button> <button class="btn-sm" data-act="existing-phase3-review"' + disabled() + '>Check Phase 3 compatibility</button>' : '') +
-      (state.existingSaved && (state.existingSaved.held || []).length ? '<details><summary>Held students · review and fix source/registration (' + esc(state.existingSaved.held.length) + ')</summary>' + state.existingSaved.held.map(function (s) { return '<p>' + esc(s.fullName || 'Unnamed') + ' · ' + esc(s.email) + ' · ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') + '</details>' : '') +
-      (state.existingPhase3Review ? '<h4>Phase 3 compatibility · read-only</h4><p class="hint">This checks roster alignment only. It does not verify pages or posters, and cannot yet update independent students without a Phase 1 row.</p>' + (state.existingPhase3Review.students || []).map(function (s) { return '<p>' + esc(s.fullName) + ' · ' + esc(s.state) + ' ' + esc((s.reasons || []).join('; ')) + '</p>'; }).join('') : '') +
-      (state.existingMail ? '<h4>Email review · individual send</h4><p class="hint">Confirm each student separately. Uncertain attempts stay held unless staff attest to positive non-delivery evidence. Corrections require an identity check; retries can still duplicate an email if the evidence is wrong.</p><div style="max-height:400px;overflow:auto">' + (state.existingMail.students || []).map(function (s) { return '<details><summary>' + esc(s.fullName) + ' · ' + esc(s.email) + ' · ' + esc(s.result) + ' · ' + esc(s.state) + '</summary><p>' + esc((s.reasons || []).join('; ')) + '</p>' + ((s.correctionHistory || []).length ? '<p>Address history: ' + (s.correctionHistory || []).map(function (h) { return esc(h.from) + ' → ' + esc(h.to) + ' (' + esc(h.at) + ' · ' + esc(h.by) + ' · ' + esc(h.reason) + ')'; }).join('<br>') + '</p>' : '') + (s.delivery ? '<p>Attempt: ' + esc(s.delivery.status) + ' · ' + esc(s.delivery.startedAt || '') + ' · ' + esc(s.delivery.error || '') + (s.delivery.review ? '<br>Staff-attested review: ' + esc(s.delivery.review.evidence) + ' · ' + esc(s.delivery.review.by) : '') + ((s.delivery.attempts || []).length ? '<br>Earlier attempts: ' + s.delivery.attempts.map(function (a) { return esc(a.status) + ' · ' + esc(a.email) + ' · ' + esc(a.startedAt) + (a.review ? ' · ' + esc(a.review.evidence) : ''); }).join('<br>') : '') + '</p>' : '') + (s.state === 'uncertain' && s.delivery && s.delivery.id ? '<label class="bl-field"><span>Evidence found in sender mailbox (20+ characters)</span><input class="bl-input" data-input="existing-review-evidence" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-review-sent" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Record reviewed as sent</button> <button class="btn-sm" data-act="existing-review-nondelivery" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Record positive non-delivery evidence</button><p class="hint">Staff attestation only; Control Center does not verify Gmail. Absence from Sent alone is not proof. Retry can duplicate a message if the evidence is wrong.</p>' : '') + '<strong>' + esc(s.subject) + '</strong><pre style="white-space:pre-wrap">' + esc(s.body) + '</pre>' + (['ready','blocked','retry_ready','retry_blocked'].indexOf(s.state) >= 0 ? '<label class="bl-field"><span>Corrected address</span><input class="bl-input" data-input="existing-correct-address" data-email="' + esc(s.originalEmail) + '"></label><label class="bl-field"><span>Reason / identity check</span><input class="bl-input" data-input="existing-correct-reason" data-email="' + esc(s.originalEmail) + '"></label><button class="btn-sm" data-act="existing-email-correct" data-email="' + esc(s.originalEmail) + '"' + disabled() + '>Confirm corrected address</button>' : '') + (['ready','retry_ready'].indexOf(s.state) >= 0 ? '<button class="btn-sm" data-act="existing-email-send" data-email="' + esc(s.email) + '"' + disabled() + '>Confirm and send this email</button>' : '') + '</details>'; }).join('') + '</div>' : '') +
-      (p ? '<p>' + esc(p.ready) + ' ready · ' + esc(p.held) + ' held. Nothing saved.</p><div style="max-height:400px;overflow:auto"><table><thead><tr><th>Student</th><th>Email</th><th>Result</th><th>Grade</th><th>Status / reasons</th></tr></thead><tbody>' +
-        (p.students || []).map(function (s) { return '<tr><td>' + esc(s.fullName) + '</td><td>' + esc(s.email) + '</td><td>' + esc(s.result) + '</td><td>' + esc(s.grade) + '</td><td>' + esc(s.status) + ' ' + esc((s.reasons || []).join('; ')) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') +
-      '</div></div>';
+    var startTwo = !state.results && !state.resultsView
+      ? startHere("Paste the results link under <strong>Exam results — file or link</strong> and press <strong>Check the link</strong>.",
+          "Check shows the PASSED and the FAILED and writes nothing; <strong>Save result</strong> is the press that writes them to the batch.")
+      : "";
+    return startTwo + resultsCard() + mailCard();
+
   }
 
   /* Phase 3 is a short guided sequence: review the batch pages, handle any

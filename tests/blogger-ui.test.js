@@ -1238,6 +1238,11 @@ test("the batch: the four phases, and moving between them sends nothing", async 
   assert.doesNotMatch(t.root.innerHTML, /type="file"/, "phase 2 has nothing to upload");
   assert.doesNotMatch(t.root.innerHTML, /Upload the list of students/);
   assert.doesNotMatch(t.root.innerHTML, /class="bl-phase-foot"/, "Phase 2 uses the phase bar, not footer Back/Next controls");
+  /* Phase 2 has no subtabs any more: every result flows through Phase 1,
+     so the independent "Existing students" pane is gone (owner, 2026-12-18). */
+  assert.doesNotMatch(t.root.innerHTML, /data-act="phase2-pane"/);
+  assert.doesNotMatch(t.root.innerHTML, /Existing students/);
+  assert.doesNotMatch(t.root.innerHTML, /With Phase 1/);
 
   await phase(t, 3);
   t.state.viewProgram = "NCB"; t.state.viewBatch = "153";
