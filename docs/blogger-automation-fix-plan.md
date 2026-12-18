@@ -61,7 +61,7 @@
 | B5 | Gmail non-delivery verification (today: staff attestation only, duplicate risk remains) | safe-workflow | M | open (accept risk or build) |
 | B6 | Phase 1 individual/legacy e-mail review path completion | safe-workflow | S–M | open |
 | B7 | **Live verification**: first real `Prepare` (batch of **3**), first production e-mail, first production `blogger_run`, first restore | workboard *"what is not true"* | — | gated (Section D) |
-| B8 | `testOnePage()` hardcoded page ID — inspect before any production use | source PDF §4.3 | S | caution noted |
+| B8 | `testOnePage()` hardcoded page ID — inspect before any production use | source PDF §4.3 | S | **VOID** — the function does not exist in this codebase (docs-only mention; repo-wide search 2026-12-18) |
 | B9 | Password rule (Del123) — accepted design; migrate only on owner order | F4 / privacy review | — | **parked (D4 earlier)** |
 
 ---

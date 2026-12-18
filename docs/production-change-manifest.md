@@ -137,7 +137,7 @@ part reverts with the commit.
 | B4 | **First production `page_restore`** | overwrites one live page (its previous state is auto-copied first) | restore the `before-restore` copy |
 | B5 | **Google writes staff already have** (QR pictures, `intake_save`, `results_save`, dates, photos) | workbook/Drive writes as before | the workbook keeps its own history (cells overwritten only per the existing rules); no change from this session |
 | B6 | ~~Optional: Blogger cron~~ — **DECIDED 2026-12-11: HUWAG MUNA (deferred)** | would add a route + a `vercel.json` cron entry = deployment change — **will not be implemented unless re-requested** | n/a (not being done) |
-| B7 | **Create the `concerns_locks` table** in production Supabase (one SQL statement, Dashboard → SQL Editor or approved connector call; exact text in `supabase/schema.sql` / `docs/deploy-first-ops.md` step M1) | the lease table `api/_lock.js` needs; also un-breaks the pre-existing concerns-cron lease. Zero data written; no other object touched | `drop table public.concerns_locks;` — only transient lock rows are lost |
+| B7 | **Create the `concerns_locks` table** in production Supabase (one SQL statement, Dashboard → SQL Editor or approved connector call; exact text in `supabase/schema.sql` / `docs/deploy-first-ops.md` step M1) — **✅ DONE 2026-12-18** under the owner's "FIX ALL": executed via the Supabase connector on project `bzfsbublxwoicnfcbdzy`; verified `to_regclass('public.concerns_locks')` returns the table, 0 rows | the lease table `api/_lock.js` needs; also un-breaks the pre-existing concerns-cron lease. Zero data written; no other object touched | `drop table public.concerns_locks;` — only transient lock rows are lost |
 
 Not requested and not needed: staff passwords, Blogger author invitations,
 student enrollment/login, new blog, permission changes (beyond B7), env-var
@@ -300,7 +300,7 @@ Recovery plan: revert the commit; no data was written by these additions.
 | # | Change | Exact effect | Recovery |
 |---|---|---|---|
 | F1 | **Deploy this branch** (Vercel — merge to `main` or an approved deployment), covering E1–E6; one manifest, this one (fix-plan step [3]) — **✅ DONE 2026-12-18**: owner said "deploy"; production deployment `dpl_27QdbJiUnKqLeaRCR24EEcmgz79m` from `c3d4643` = READY · PROMOTED (8.4 s) | new Control Center + Blogger code live on `controlcenter.acti.ph`; the `examapp.acti.ph` / `membership.acti.ph` host routes serve the portal pages wherever DNS resolves | redeploy the previous Vercel deployment (`dpl_EXNncgodFStyo12HDtvSKgi4vcax`); no schema or data change to undo |
-| F2 | **Phase 1 portals live** (fix-plan step [6] precondition): attach `examapp.acti.ph` + `membership.acti.ph` to the deployment, and register the Google Console redirect URIs for both (owner step). DNS: membership CNAME propagated ✅; examapp CNAME pending ⟳ | the two portals start serving and Google sign-in works for list-gated students | detach the domains / remove the redirect URIs; the pages are static |
+| F2 | **Phase 1 portals live** (fix-plan step [6] precondition): attach `examapp.acti.ph` + `membership.acti.ph` to the deployment — **already attached** (both aliases ride every production deployment) — and register the Google Console redirect URIs for both (**owner step — the only part left**). DNS: **all three domains resolve to `331a83454b8b7b5d.vercel-dns-017.com` ✅** (membership earlier; examapp confirmed propagated 2026-12-18) | the two portals serve wherever DNS resolves; Google sign-in starts working the moment the redirect URIs are registered | detach the domains / remove the redirect URIs; the pages are static |
 | F3 | **First production e-mail with kind = With Link** (extends old B2; fix-plan step [6]) — only after F2, because the e-mail carries `https://membership.acti.ph/` | students receive the link kind; one `PASSED\|link` store row appears on first save of that template | unsending is impossible — stays behind preview + explicit confirm; until F2 use With Instruction (the default) |
 | F4 | **Live pilot: batch of 3** — first real `Prepare`/publish and first production `blogger_run` (the approved context for old B3; fix-plan step [4]) | real page writes on the blog for three students | restore any page from its auto-copy (A2); redeploy previous build |
 
@@ -324,12 +324,25 @@ Done:
 - **One full `tests/*.test.js` run: 729/729 green** (owner-approved, one
   time, at `6639e25`). Later commits were certified through the blogger
   suite instead; **any new full run needs fresh owner approval**.
-- Every commit pushed to `origin/arena/2cdf461b-controlcenter`; three
+- Every commit pushed to `origin/arena/2cdf461b-controlcenter`; **four**
   workspace re-provisions were recovered by reset-to-origin + cherry-pick,
   each re-certified with tests before the next push.
+- **F1 deploy (2026-12-18, owner "deploy"):** production deployment
+  `dpl_27QdbJiUnKqLeaRCR24EEcmgz79m` from `c3d4643` = READY · PROMOTED
+  (8.4 s); the final tip of this record is carried by a follow-up production
+  deployment of the same branch. Domains `controlcenter` / `examapp` /
+  `membership.acti.ph` all resolve to Vercel (examapp's propagation
+  confirmed 2026-12-18).
+- **B7 (2026-12-18, owner "FIX ALL"):** `concerns_locks` created in
+  production Supabase (`bzfsbublxwoicnfcbdzy`) via the Supabase connector —
+  verified present, 0 rows. Recovery: `drop table public.concerns_locks;`.
+- **B8:** void — `testOnePage()` does not exist in this codebase (the
+  caution lived only in the docs; verified by repo-wide search 2026-12-18).
 
-Not done (per standing order): no deployment; no write to Google, Blogger,
-Gmail, Supabase or Vercel from this session (tests are fully mocked); no
-e-mail sent; no page written; no env var added; no schema migration; no
-permission change. Owner gates F1–F4 are untouched — they wait for explicit
-approval.
+Not done (per standing order): no write to Google, Blogger or Gmail (tests
+are fully mocked); no e-mail sent; no page written; no env var added; no
+permission change. The production writes that DID happen on explicit
+approval: the F1/F1b Vercel deployments and the B7 table creation — each
+recorded above. **F3** (first With-Link e-mail) and **F4** (pilot batch of 3)
+remain untouched; the Google Console redirect URIs remain the owner's step
+(the only part of F2 left).
