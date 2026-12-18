@@ -513,11 +513,29 @@ function displayName(student) {
      on the poster of the batch ("KHATRISSE JOY U. ABO"): carrying the whole
      middle name as well printed a second initial ("U. U.") on 19 pages of one
      batch, and in the address of the page itself. */
+  /* The middle's own first letter, saved before the rule below may clear the
+     box: it tells a middle initial typed into the first name ("Aldrich A."
+     with "Agrisola") apart from the surname's initial written there
+     ("Jenny Rose G." for Gunday). */
+  const middleHead = middle ? middle.charAt(0).toUpperCase() : "";
   const firstInitial = /(?:^|\s)(\p{L})\.?$/u.exec(first);
   if (firstInitial && middle && firstInitial[1].toUpperCase() === middle.charAt(0).toUpperCase()) middle = "";
   /* The surname typed into the first name too ("MA. SANTINA ABRAHAM" with
      "Abraham" beside it) is printed once. */
   if (last) first = dropTail(first, last);
+  /* The surname's initial at the end of the first-name box ("Jenny Rose G."
+     for Gunday) is the surname shown twice — two initials on one name
+     ("JENNY ROSE G. B. GUNDAY"). The system reads it out, so only the one
+     initial the name should carry is left ("JENNY ROSE B. GUNDAY"). An
+     initial that stands for the middle name ("Aldrich A." with "Agrisola",
+     "Marie Vincy B." with "BORABO") is that initial and stays — it is
+     already the single initial the name reads with. */
+  if (last && middleHead) {
+    const tailInitial = /(?:^|\s)(\p{L})\.?$/u.exec(first);
+    const tailLetter = tailInitial ? tailInitial[1].toUpperCase() : "";
+    const withoutTail = tailInitial ? first.replace(/(?:^|\s)(\p{L})\.?$/u, "").replace(/\s+/g, " ").trim() : "";
+    if (tailLetter && tailLetter === last.charAt(0).toUpperCase() && tailLetter !== middleHead && withoutTail) first = withoutTail;
+  }
   const initial = middle ? middle.charAt(0).toUpperCase() + "." : "";
   return [first, initial, last].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().toUpperCase();
 }
