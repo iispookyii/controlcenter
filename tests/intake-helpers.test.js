@@ -190,12 +190,12 @@ test("a student who cannot get a poster is blocked and says why", () => {
   const merged = intake.mergeList(list.rows, index);
   const codes = merged.students.map(s => s.warnings.filter(w => w.blocking).map(w => w.code));
   assert.deepEqual(codes, [
-    ["not_found", "no_photo"],
+    ["not_found", "no_photo", "no_course", "no_school", "no_address"],
     ["no_consent"],
     [],
-    ["no_email", "no_photo"],
-    ["bad_email", "no_photo"],
-    ["no_photo", "dont_post"],
+    ["no_email", "no_photo", "no_course", "no_school", "no_address"],
+    ["bad_email", "no_photo", "no_course", "no_school", "no_address"],
+    ["no_photo", "no_course", "no_school", "no_address", "dont_post"],
     []
   ]);
   assert.deepEqual(merged.students.map(s => s.blocked), [true, true, false, true, true, true, false]);
@@ -413,7 +413,7 @@ test("the FOR POSTER (THIS WEEK) tab is read back by its headers", () => {
   assert.equal(nobody.posterStatus, "DONE");
   assert.equal(nobody.result, "PASSED");
   assert.equal(nobody.emailStatus, "SENT");
-  assert.deepEqual(nobody.warnings.map(w => w.code), ["no_photo"]);
+  assert.deepEqual(nobody.warnings.map(w => w.code), ["no_photo", "no_course", "no_school", "no_address"]);
   assert.equal(nobody.blocked, true);
 });
 

@@ -131,7 +131,16 @@ const NOT_APPLICABLE = /^(n\/?a|none|non|-+|)$/i;
 const noMiddle = (value) => NOT_APPLICABLE.test(value) || !/[\p{L}\p{N}]/u.test(value);
 const YES = /^(yes|y|true|1|oo|yes po|oo po)$/i;
 const NO_POST = /don'?t\s*post|do not post|huwag\s*i?\s*post/i;
-const BLOCKING = new Set(["no_email", "bad_email", "not_found", "no_name", "no_photo", "no_consent", "dont_post"]);
+/* blocked = no poster can be made (owner spec 2026-12-18: required before the
+   poster — First, Middle, Last, Eligibility, Course, School, School Address,
+   2x2, Consent, Signature, Program). Middle is not here on purpose: a middle
+   name that does not apply ("N/A", a dash) is a real answer and prints as no
+   middle name. Signature is not here because no column of the list or of the
+   registration sheet carries it — there is nothing to check. Eligibility is
+   not here either: "None" and "N/A" are answers the student gave, and the
+   save writes them to the tab as a blank, so a blank cannot be told apart
+   from a box that was left out — it would hold every "None" row. */
+const BLOCKING = new Set(["no_email", "bad_email", "not_found", "no_name", "no_photo", "no_consent", "no_program", "no_course", "no_school", "no_address", "dont_post"]);
 
 const text = (value) => String(value === null || value === undefined ? "" : value).trim();
 const norm = (value) => text(value).normalize("NFC").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -910,6 +919,9 @@ function describe(row, reg, duplicates, options) {
   if (!s.consentYes) warn("no_consent", "No consent to post");
   if (!s.program) warn("no_program", "No program");
   if (!s.batch) warn("no_batch", "No batch");
+  if (!s.course) warn("no_course", "No course");
+  if (!s.school) warn("no_school", "No school");
+  if (!s.address) warn("no_address", "No school address");
   if (NO_POST.test(s.remarks)) warn("dont_post", "The remarks say not to post");
   s.warnings = warnings;
   s.blocked = warnings.some(w => BLOCKING.has(w.code));

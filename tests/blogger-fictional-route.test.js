@@ -412,8 +412,8 @@ test("one fictional student: page created, QR picture made for its address, resu
 
   /* 1 — the list of the fictional student is saved to the tab */
   const list = upload([
-    "SOURCE EMAIL,PROGRAM,BATCH",
-    `${STUDENT.email},NCB,153`
+    "SOURCE EMAIL,PROGRAM,BATCH,COURSE,SCHOOL,ADDRESS",
+    `${STUDENT.email},NCB,153,B.S. IN BOOKKEEPING,Fictional State College,"Fiction City, Fiction Province"`
   ].join("\r\n"));
   const saved = await post(m, { action: "intake_save", file: list });
   assert.equal(saved.status, 200);

@@ -684,7 +684,7 @@ test("checking a list looks every student up in the registration sheet and write
   assert.equal(abo.eligibility, "NATIONAL CERTIFIED BOOKKEEPER", "in capitals (owner rule 2026-12-18)");
   assert.equal(abo.photoFileId, "1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy", "the picture link of the list is the picture");
   assert.deepEqual(abo.warnings, []);
-  assert.deepEqual(nobody.warnings.filter(w => w.blocking).map(w => w.code), ["not_found", "no_photo"]);
+  assert.deepEqual(nobody.warnings.filter(w => w.blocking).map(w => w.code), ["not_found", "no_photo", "no_course", "no_school", "no_address"]);
   assert.equal(nobody.blocked, true);
 
   assert.equal(sheet[TAB], undefined, "a check writes nothing to the workbook");
@@ -756,7 +756,7 @@ test("saving a list creates the FOR POSTER (THIS WEEK) tab, writes the rows, and
   assert.deepEqual(view.json.batches.map(b => [b.program, b.batch, b.total, b.withPage, b.withoutPage]), [
     ["NCB", "153", 2, 0, 2], ["CBLP", "01", 1, 0, 1]
   ]);
-  assert.deepEqual(view.json.rows[0].warnings.filter(w => w.blocking).map(w => w.code), ["no_photo"]);
+  assert.deepEqual(view.json.rows[0].warnings.filter(w => w.blocking).map(w => w.code), ["no_photo", "no_course", "no_school", "no_address"]);
 });
 
 test("admin-edited poster preview fields are what the workbook saves", async () => {
