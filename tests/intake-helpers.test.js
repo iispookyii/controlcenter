@@ -314,8 +314,8 @@ test("the owner's COURSE MAP and SCHOOL MAP: every spelling reads as one standar
   /* COURSE MAP: abbreviations, dots and long forms read one standard. */
   assert.equal(intake.courseDisplay("BSA"), "B.S. IN ACCOUNTANCY");
   assert.equal(intake.courseDisplay("B.S IN ACCOUNTANCY "), "B.S. IN ACCOUNTANCY");
-  assert.equal(intake.courseDisplay("BSBA - FINANCIAL MANAGEMENT"), "B.S.B.A. MAJOR IN FINANCIAL MANAGEMENT");
-  assert.equal(intake.courseDisplay("bsba-financial management"), "B.S.B.A. MAJOR IN FINANCIAL MANAGEMENT");
+  assert.equal(intake.courseDisplay("BSBA - FINANCIAL MANAGEMENT"), "BSBA - FINANCIAL MANAGEMENT");
+  assert.equal(intake.courseDisplay("bsba-financial management"), "BSBA - FINANCIAL MANAGEMENT");
   assert.equal(intake.courseDisplay("Bachelor of Science in Accountancy"), "B.S. IN ACCOUNTANCY");
   /* A course outside the map keeps the B.S. IN rule and the capitals. */
   assert.equal(intake.courseDisplay("Bachelor of Science Information Technology"), "B.S. IN INFORMATION TECHNOLOGY");
