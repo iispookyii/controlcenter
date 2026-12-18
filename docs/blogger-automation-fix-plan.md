@@ -54,8 +54,8 @@
 
 | # | Item | Source | Size | Status |
 |---|---|---|---|---|
-| B1 | Paste-an-approved-result-link validation (format + recipient + status + permission spot-check) | PDF §3.2 gap | S | planned (with A) |
-| B2 | Send-key granularity = student + batch + result + **kind** | PDF §3.2 gap | S | folds into A.5 |
+| B1 | Paste-an-approved-result-link validation (format + recipient + status + permission spot-check) | PDF §3.2 gap | S | **DONE** `0fbcd12` — UI format gate (3 presses), `permission` + `missingEmail` in the answer, RESULT-column words in the view (476/476) |
+| B2 | Send-key granularity = student + batch + result + **kind** | PDF §3.2 gap | S | **DONE via D5** — kind is in the fingerprint, dedup/send keys unchanged (`6639e25`) |
 | B3 | **Upload URLs → Phase 3**: independent batches without a Phase 1 row actually publish | safe-workflow *"still incomplete"*, tab says *"in progress / mocked only"* | **L** | open — needs live tests |
 | B4 | Phase 2.5 Review & Fix: legacy sends + editing already-saved results | safe-workflow | M | open |
 | B5 | Gmail non-delivery verification (today: staff attestation only, duplicate risk remains) | safe-workflow | M | open (accept risk or build) |
@@ -76,6 +76,9 @@
 | **#4** | **Help panel** in Setup: plain-language safe-workflow rules (what needs preview, what never auto-retries, how to recover a REVIEW row) | — |
 | **#5** | **First-run checklist** card for new staff (Overview numbers → what to do first) | #2 |
 
+**Status 2026-12-18: #1–#5 all DONE** — `9f73b2c` · `2376bee` · `cb48317` ·
+`160a35e` · `3570084`; blogger suite **476/476** green on tip `0fbcd12`.
+
 Rule for every batch: **edit → `node --test` blogger suite → commit** (467 baseline must stay green; UI tests assert exact structure).
 
 ---
@@ -84,9 +87,9 @@ Rule for every batch: **edit → `node --test` blogger suite → commit** (467 b
 
 ```
 [1] tests (blogger: ✅ DONE green; other suites need approval — Q4)
-[2] build A + B1 + polish #2–#5  → 467+ green
+[2] build A + B1 + polish #2–#5  → ✅ DONE (476/476 green, tip 0fbcd12)
 [3] ONE deploy manifest (production-change-manifest.md convention)
-      → owner approval → push → Vercel deploy
+      → ✅ WRITTEN 2026-12-18 (sections E–G) → owner approval → push → Vercel deploy
 [4] live pilot: batch of 3 (not 300) — Phase 1 prepare on the real blog
 [5] first production e-mail: WITH INSTRUCTION kind only (membership portal not live yet)
 [6] membership.acti.ph live (Phase 1 portal gates: Google URIs + DNS) → enable WITH LINK kind

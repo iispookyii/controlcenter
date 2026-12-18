@@ -10,6 +10,12 @@ Every change that touches production, listed with its **exact effect** and its
 Branch: `arena/440821e7-controlcenter` · base `06de494…` (= `origin/main`) ·
 updated 2026-12-11.
 
+**Second session: 2026-12-17 → 18** · branch `arena/2cdf461b-controlcenter`
+· base `8d639e1` — sections **E–G** below. Status of that work: committed and
+tested (blogger suite **476/476 green**; one owner-approved full run
+**729/729 green**) · **NOT deployed · NOT approved**. Sections A–D record the
+2026-12-11 session and are left as written.
+
 ---
 
 ## A. Code changes in this session (committed on the branch — NOT in production yet)
@@ -164,3 +170,164 @@ redacted; production runs base `06de494` (this code is not live); Gmail
 profile = `management@actinst.com`; workbook `ACTI BLOGGER WORKBOOK`
 readable (no `EMAIL LOG` tab yet); production Supabase has `cc_records`
 with live data but **no `concerns_locks`** (→ B7).
+
+---
+
+## E. Session 2026-12-17 → 18 — code committed on `arena/2cdf461b-controlcenter` (NOT in production)
+
+Eleven commits, `5d0dc8c` → `0fbcd12`, all pushed. Every change is additive:
+no endpoint, response key, cell, tab or label that a test depends on was
+removed or renamed. Order of the deploy path for this work is the fix plan
+(`docs/blogger-automation-fix-plan.md`, steps [3]–[7]).
+
+### E1. Phase 1 portal foundation + Google refusal fix (`5d0dc8c`, `4a7618b`)
+
+Exact change:
+
+- `api/google.js`: student **list gate** for portal flows (`requireStudent`,
+  `PORTAL_HOSTS` — Google sign-in only, unmatched students rejected), and the
+  refusal status corrected **`430` → `403`** (body text unchanged).
+- `api/auth.js`, `api/_lib.js`: portal host/origin support (same gates).
+- `vercel.json`: **+4 host routes only** — `examapp.acti.ph` serves
+  `/examapp/*`, `membership.acti.ph` serves `/membership/*`. Every existing
+  route, function duration and the cron are byte-identical (diff = 4 added
+  lines).
+- `examapp/index.html`, `membership/index.html`: the two static portal pages
+  (D1–D3: built here, LMS untouched; Google-only sign-in; no student login
+  requirement on Control Center itself).
+- Docs: `docs/phase0-acti-spec-memo.md` (D1–D4 + owner setup),
+  `docs/change-manifest-phase1.md`.
+
+Production effect: once this deploys **and** the two domains point at the
+deployment, those hosts serve the new portal pages; the main Control Center
+routes are untouched (host routes match only those hosts). Google OAuth for
+the portals additionally needs redirect URIs registered in Google Console —
+an owner step, not code. The `403` fix only changes the status code of an
+existing refusal path.
+
+Recovery plan: revert the two commits / redeploy the previous build. While
+the domains are not attached to the deployment the host routes are inert. No
+data is written by any of these files at rest.
+
+### E2. D4 honeypot helper (`9ed81bd`)
+
+- `api/_honeypot.js`: shared honeypot + time-trap validator for
+  student-facing forms. **No caller yet** in this batch — inert until a form
+  wires it in.
+
+Production effect: none until used. Recovery: delete the file (or revert the
+commit).
+
+### E3. D5 — two kinds of result e-mail: With Instruction and With Link (`6639e25`)
+
+Exact change:
+
+- `api/_email.js`: `KINDS = instruction | link`; built-in
+  `PASSED_LINK` template = today's PASSED wording plus one paragraph
+  containing `https://membership.acti.ph/` (**the only template containing
+  that URL**); `HEADERS.template` and the sheet's 3 seeded template rows
+  unchanged (frozen by tests).
+- `api/blogger.js`: templates keyed `PASSED` / `FAILED` / **`PASSED|link`**
+  (link kind is PASSED-only; `invalid_kind` 400 otherwise); preview, mail
+  plan and single-send carry the chosen kind; the send fingerprint includes
+  `student.kind` (**dedup/send keys unchanged**); EMAIL LOG `DETAIL` says
+  `kind:link` only for link rows; `emailView` returns `template.passedLink`.
+- `js/blogger.js`: three editable template blocks + three preview boxes, a
+  Phase 2 kind selector with a portal-live warning; switching kind drops a
+  stale preview; PASSED/FAILED confirm and toast strings byte-identical.
+
+Production effect: the first time the owner saves the With-Link template,
+**one new row** (`blogger_email_template`, id `PASSED|link`) is written to the
+Control Center store (Supabase `cc_records` via `api/_store.js`). No sheet or
+tab change. Sending behaviour with no kind chosen = today's behaviour
+(instruction).
+
+Recovery plan: delete that one store row (the built-in default takes over
+again); code reverts with the commit; the workbook template tab was never
+touched.
+
+### E4. Reconciled workflow + fix plan docs (`4d6b0a9`)
+
+- `docs/blogger-three-phase-workflow.md` (Stage A/B/C, F1–F6),
+  `docs/blogger-automation-fix-plan.md` (D5 spec + B1–B9 + polish plan).
+
+Production effect: none (documentation). Recovery: revert.
+
+### E5. UX polish batches 1–5 (`9f73b2c`, `2376bee`, `cb48317`, `160a35e`, `3570084`)
+
+Exact change (screens only — no API, storage, or e-mail behaviour):
+
+1. Phase bar shows ✓ only for real data; the step guide says honestly what is
+   done/current (`is-done`/`is-current`, `aria-current`); a journey line shows
+   which phase is open.
+2. **Start here** callouts on a phase that holds nothing yet (intake, Phase 2,
+   Phase 3 step 1, Phase 4) — gone as soon as the phase has data.
+3. Phase 2 headings renamed (`Exam results — file or link`, `Result e-mails`;
+   the word "Step" now belongs to the Do-in-order guide alone) + a
+   **plain-words glossary** card under every phase.
+4. **Safe work — the rules of this page** card in Setup (the eight rules of
+   `docs/blogger-safe-workflow.md`, plain language).
+5. **Your first run, in order** checklist at the top of Overview — open on an
+   empty board, folds itself once work starts.
+- `css/blogger.css`: `.bl-phase-check`, `.bl-phase-flow`, `.bl-start-here*`.
+
+Production effect: none beyond what staff see. Recovery: revert.
+
+### E6. B1 — validation of a pasted result link, PDF §3.2 (`0fbcd12`)
+
+Exact change:
+
+- UI `looksLikeResultsLink()` gates **Check the link**, **Save result** and
+  **Save result + add missing students**: a string that is not a Sheets/Drive
+  link is refused in the server's own plain words **before any Google call
+  and before any confirm** (the server already refused it with `bad_link`).
+- `results_link_check` answer gains **`permission: "readable"`** and
+  **`missingEmail`** (rows without an e-mail, by name); the link view says
+  the link is readable, names the rows without an e-mail, and shows what the
+  RESULT column literally says (`PENDING`, `FOR EVALUATION`).
+
+Production effect: earlier, clearer refusals and three additive response
+fields. No write path changed.
+
+Recovery plan: revert the commit; no data was written by these additions.
+
+---
+
+## F. Session 2026-12-17 → 18 — approvals still needed (nothing below has been done)
+
+| # | Change | Exact effect | Recovery |
+|---|---|---|---|
+| F1 | **Deploy this branch** (Vercel — merge to `main` or an approved deployment), covering E1–E6; one manifest, this one (fix-plan step [3]) | new Control Center + Blogger code live; the 4 host routes exist but stay inert until F2's domains are attached | redeploy the previous Vercel deployment; no schema or data change to undo |
+| F2 | **Phase 1 portals live** (fix-plan step [6] precondition): attach `examapp.acti.ph` + `membership.acti.ph` to the deployment, and register the Google Console redirect URIs for both (owner step). DNS: membership CNAME propagated ✅; examapp CNAME pending ⟳ | the two portals start serving and Google sign-in works for list-gated students | detach the domains / remove the redirect URIs; the pages are static |
+| F3 | **First production e-mail with kind = With Link** (extends old B2; fix-plan step [6]) — only after F2, because the e-mail carries `https://membership.acti.ph/` | students receive the link kind; one `PASSED\|link` store row appears on first save of that template | unsending is impossible — stays behind preview + explicit confirm; until F2 use With Instruction (the default) |
+| F4 | **Live pilot: batch of 3** — first real `Prepare`/publish and first production `blogger_run` (the approved context for old B3; fix-plan step [4]) | real page writes on the blog for three students | restore any page from its auto-copy (A2); redeploy previous build |
+
+Old rows B1–B7 still stand (B7 `concerns_locks` remains the database step;
+B6 stays deferred by decision). Not requested and not needed: staff passwords,
+Blogger author invitations, student enrollment on Control Center, new blog,
+env-var changes.
+
+---
+
+## G. Session 2026-12-17 → 18 — verification done (and what was not)
+
+Done:
+
+- `node --check` on every touched file (`api/*.js`, `js/blogger.js`).
+- **Blogger suite (10 files): 476/476 green** on the final pushed tree
+  (`0fbcd12`) — blogger-route 258, blogger-ui 116, helpers, history,
+  fictional-route, qr, intake-helpers, email-helpers 14, existing-pages,
+  existing-results. These runs were covered by the owner's standing blogger
+  scope approval.
+- **One full `tests/*.test.js` run: 729/729 green** (owner-approved, one
+  time, at `6639e25`). Later commits were certified through the blogger
+  suite instead; **any new full run needs fresh owner approval**.
+- Every commit pushed to `origin/arena/2cdf461b-controlcenter`; three
+  workspace re-provisions were recovered by reset-to-origin + cherry-pick,
+  each re-certified with tests before the next push.
+
+Not done (per standing order): no deployment; no write to Google, Blogger,
+Gmail, Supabase or Vercel from this session (tests are fully mocked); no
+e-mail sent; no page written; no env var added; no schema migration; no
+permission change. Owner gates F1–F4 are untouched — they wait for explicit
+approval.
