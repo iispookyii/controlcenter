@@ -3388,7 +3388,9 @@ async function mailPlan(body) {
       const rendered = email.render(template, {
         result,
         student: {
-          name: row.fullName || row.displayName,
+          /* A letter greets in proper case even though the list keeps the
+             full name in capitals (owner rule, 2026-12-18). */
+          name: intake.properCase(row.fullName || row.displayName),
           firstName: intake.firstNameOf(row),
           grade: lib.formatGrade(row.grade) || row.grade,
           examDate: row.examDate

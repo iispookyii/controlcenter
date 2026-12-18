@@ -651,7 +651,7 @@ test("deleted rows in the poster-list preview are not saved to For Poster", asyn
   assert.equal(sheet[TAB].length, 3);
   assert.equal(sheet[TAB].some(row => row[0] === "abo.khatrisse@gmail.com"), false,
     "the deleted student is not written to the poster-list worksheet");
-  assert.equal(cell(TAB, "E2"), "Mabelle Princess Castro");
+  assert.equal(cell(TAB, "E2"), "MABELLE PRINCESS CASTRO", "the full name in capitals from the name parts (owner rule 2026-12-18)");
 
   const rejected = await post(await signedIn(), { action: "intake_save", file: upload(LIST), omitLines: [99] });
   assert.equal(rejected.status, 400, "a stale or invented line cannot silently delete a different student");
@@ -671,7 +671,7 @@ test("checking a list looks every student up in the registration sheet and write
 
   const [castro, abo, nobody] = res.json.students;
   assert.equal(castro.sourceEmail, "castro.mpe@gmail.com");
-  assert.equal(castro.fullName, "Mabelle Princess Castro");
+  assert.equal(castro.fullName, "MABELLE PRINCESS CASTRO", "built from the names: FIRST M. LAST, in capitals (owner rule 2026-12-18)");
   assert.equal(castro.displayName, "MABELLE PRINCESS CASTRO");
   assert.equal(castro.course, "B.S. IN ACCOUNTANCY");
   assert.equal(castro.school, "Divine Word College of San Jose");
@@ -717,7 +717,7 @@ test("saving a list creates the FOR POSTER (THIS WEEK) tab, writes the rows, and
   assert.equal(cell(TAB, "B2"), "Mabelle Princess");
   assert.equal(cell(TAB, "C2"), "N/A");
   assert.equal(cell(TAB, "D2"), "Castro");
-  assert.equal(cell(TAB, "E2"), "Mabelle Princess Castro");
+  assert.equal(cell(TAB, "E2"), "MABELLE PRINCESS CASTRO", "the full name in capitals from the name parts (owner rule 2026-12-18)");
   assert.equal(cell(TAB, "G2"), "B.S. IN ACCOUNTANCY");
   assert.equal(cell(TAB, "H2"), "Divine Word College of San Jose");
   assert.equal(cell(TAB, "J2"), "https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
@@ -769,7 +769,7 @@ test("admin-edited poster preview fields are what the workbook saves", async () 
   assert.equal(cell(TAB, "B2"), "Ada");
   assert.equal(cell(TAB, "C2"), "M");
   assert.equal(cell(TAB, "D2"), "Luna");
-  assert.equal(cell(TAB, "E2"), "Ada M Luna", "the full name follows edited name parts when it was not separately edited");
+  assert.equal(cell(TAB, "E2"), "ADA M. LUNA", "the full name follows edited name parts when it was not separately edited");
   assert.equal(cell(TAB, "I2"), "", "an intentional blank does not get refilled from registration");
   assert.equal(cell(TAB, "J2"), "https://drive.google.com/file/d/1EditedPictureFile123456/view");
   assert.equal(res.json.students[0].displayName, "ADA M. LUNA");

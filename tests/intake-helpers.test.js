@@ -156,7 +156,7 @@ test("the list wins over the registration sheet; what it leaves blank is taken f
   assert.equal(merged.blocked.length, 0);
 
   const [castro, abo] = merged.students;
-  assert.equal(castro.fullName, "Mabelle Princess Castro", "built from the registration sheet");
+  assert.equal(castro.fullName, "MABELLE PRINCESS CASTRO", "built from the names: FIRST M. LAST, in capitals (owner rule 2026-12-18)");
   assert.equal(castro.displayName, "MABELLE PRINCESS CASTRO");
   assert.equal(castro.eligibility, "", "\"None\" is not a title");
   assert.equal(castro.course, "B.S. IN ACCOUNTANCY", "the leading space of the sheet is gone");
@@ -277,6 +277,31 @@ test("the name of a poster: a middle-name box holding a dash or a dot has no mid
   assert.equal(intake.displayName({ firstName: "Erika Kaye", middleName: "-.", lastName: "Bardinas" }), "ERIKA KAYE BARDINAS");
   assert.equal(intake.displayName({ firstName: "Naithan Jozef", middleName: "..", lastName: "Mascarina" }), "NAITHAN JOZEF MASCARINA");
   assert.equal(intake.fullNameOf({ firstName: "Katrina", middleName: ".", lastName: "Saludares" }), "Katrina Saludares");
+});
+
+test("Phase 1 formatting: the name from its parts, the address down to city and province, B.S. IN, no program code in the eligibility", () => {
+  const row = (extra) => intake.describe(
+    Object.assign({ sourceEmail: "student@acti.ph", firstName: "Maxene Flor", middleName: "Ortecio", lastName: "Abobo" }, extra),
+    null, [], { looked: false });
+  /* FULL NAME is FIRST M. LAST in capitals — the full middle name is never
+     repeated beside its own initial (owner rule, 2026-12-18). */
+  assert.equal(row({}).fullName, "MAXENE FLOR O. ABOBO");
+  /* SCHOOL ADDRESS keeps the city and the province, proper-cased, one comma. */
+  assert.equal(row({ address: "Purok 5, Brgy. Centro, CAUAYAN CITY, ISABELA" }).address, "Cauayan City, Isabela");
+  assert.equal(row({ address: "San Jose, Occidental Mindoro" }).address, "San Jose, Occidental Mindoro", "already city, province");
+  assert.equal(row({ address: "Tuguegarao" }).address, "Tuguegarao", "an address with no comma is left alone");
+  /* COURSE: every Bachelor of Science reads "B.S. IN ..." (the screen uppercases it). */
+  assert.equal(row({ course: "Bachelor of Science in Accountancy" }).course, "B.S. IN Accountancy");
+  assert.equal(row({ course: "Bachelor of Science Information Technology" }).course, "B.S. IN Information Technology");
+  assert.equal(row({ course: "B.S. IN ACCOUNTANCY" }).course, "B.S. IN ACCOUNTANCY", "already in shape");
+  assert.equal(row({ course: "National Certified Bookkeeper" }).course, "National Certified Bookkeeper", "not a Bachelor of Science: left alone");
+  /* ELIGIBILITY never repeats the program the row is already under. */
+  assert.equal(row({ program: "CSA", eligibility: "Certified Accounting System Auditor (CSA)" }).eligibility, "Certified Accounting System Auditor");
+  assert.equal(row({ program: "CIAS", eligibility: "Certified Internal Audit Specialist (CIAS)" }).eligibility, "Certified Internal Audit Specialist");
+  assert.equal(row({ program: "CSA", eligibility: "CSA" }).eligibility, "", "a title that is only the code is not a title");
+  assert.equal(row({ program: "CBLP", eligibility: "National Certified Bookkeeper" }).eligibility, "National Certified Bookkeeper", "a title without the code is left alone");
+  /* No program, or a program written in full: the title is untouched. */
+  assert.equal(row({ eligibility: "Certified Accounting System Auditor (CSA)" }).eligibility, "Certified Accounting System Auditor (CSA)");
 });
 
 test("a Drive link or a Sheets link gives its id", () => {

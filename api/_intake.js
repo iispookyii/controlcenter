@@ -521,6 +521,46 @@ function displayName(student) {
   return [first, initial, last].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().toUpperCase();
 }
 
+/* ---------- Phase 1 formatting rules (owner, 2026-12-18)
+
+   The list the school sends is read the way the school means it:
+   - FULL NAME is built from the parts — FIRST M. LAST in capitals — so a
+     full middle name is never repeated beside its own initial
+     ("Maxene Flor" + "Ortecio" + "Abobo" -> "MAXENE FLOR O. ABOBO").
+   - SCHOOL ADDRESS keeps only the city and the province, proper-cased,
+     one comma between them ("Purok 5, Brgy. Centro, Cauayan City, Isabela"
+     -> "Cauayan City, Isabela").
+   - COURSE says "B.S. IN ..." for every Bachelor of Science.
+   - ELIGIBILITY never repeats the program the row is already under:
+     program CSA with "Certified Accounting System Auditor (CSA)" reads
+     "Certified Accounting System Auditor". */
+
+function addressDisplay(value) {
+  const raw = text(value);
+  if (!raw) return "";
+  const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return raw;
+  return parts.slice(-2).map(properCase).join(", ");
+}
+
+function courseDisplay(value) {
+  const raw = text(value);
+  if (!raw) return "";
+  const match = /^bachelor of science\s*(?:in\s+)?(.+)$/i.exec(raw.trim());
+  if (!match) return raw;
+  return ("B.S. IN " + match[1].trim()).replace(/\s+/g, " ");
+}
+
+function eligibilityWithoutProgram(eligibility, program) {
+  const title = text(eligibility);
+  const code = text(program).trim().toUpperCase();
+  if (!title || !/^[A-Z]{2,6}$/.test(code)) return title;
+  const withoutParen = title.replace(new RegExp("\\(\\s*" + code + "\\s*\\)", "gi"), "");
+  const withoutCode = withoutParen.replace(
+    new RegExp("(^|[^A-Za-z0-9])" + code + "(?![A-Za-z0-9])", "gi"), "$1");
+  return withoutCode.replace(/\s{2,}/g, " ").replace(/\s+([,.;])/g, "$1").trim();
+}
+
 /* One student: the row of the list, what the registration sheet knows about
    the same e-mail, and what is still missing. blocked = no poster can be made. */
 function describe(row, reg, duplicates, options) {
@@ -549,7 +589,15 @@ function describe(row, reg, duplicates, options) {
   s.batch = text(row.batch);
   s.remarks = text(row.remarks);
   if (NOT_APPLICABLE.test(s.eligibility)) s.eligibility = "";
-  if (!s.fullName) s.fullName = fullNameOf(s);
+  /* The Phase 1 formatting rules (owner, 2026-12-18) — see the note above
+     addressDisplay: the name from its parts, the address down to city and
+     province, "B.S. IN" for a Bachelor of Science, and no program code
+     repeated inside the eligibility. */
+  s.eligibility = eligibilityWithoutProgram(s.eligibility, s.program);
+  s.course = courseDisplay(s.course);
+  s.address = addressDisplay(s.address);
+  if (text(s.firstName) && text(s.lastName)) s.fullName = displayName(s);
+  else if (!s.fullName) s.fullName = fullNameOf(s);
   s.displayName = displayName(s);
   const id = driveFileId(s.photo);
   s.photoFileId = id;
@@ -1061,6 +1109,9 @@ module.exports = {
   sheetIdFrom,
   fullNameOf,
   displayName,
+  addressDisplay,
+  courseDisplay,
+  eligibilityWithoutProgram,
   describe,
   mergeList,
   intakeRow,
