@@ -5092,6 +5092,35 @@ var ACTIBlogger = (function (global) {
       esc(value) + "</span></td></tr>";
   }
 
+  /* Batch 5 — the first-run checklist. "Where the work is" below maps the
+     phases; this one gives a NEW person the order to do the work in, with
+     the place of every step named. It is open while the board is empty (the
+     moment it matters) and folds as soon as work has started, so the daily
+     view stays clean — a click brings it back. */
+  function firstRunCard() {
+    var started = !!(state.results || (state.intakeList && state.intakeList.total));
+    var items = [
+      "Connect Google, set the sheet and the sending address — <strong>Setup · Connecting Google</strong> (one time)",
+      "Load the student list — <strong>Phase 1 · Students</strong> (paste the CSV from Sheets)",
+      "Set the exam dates, the titles and the pages — <strong>Phase 1 · Dates &amp; titles</strong>",
+      "Take the QR code — <strong>Phase 1 · QR</strong> (automatic)",
+      "Preview every page, then save the pages — <strong>Phase 1</strong>",
+      "Save the results — <strong>Phase 2 · Exam results — file or link</strong>",
+      "See who passed and failed, write the e-mails, preview, then send — <strong>Phase 2 · Result e-mails</strong> (sending asks twice)",
+      "Make the pages (Prepare), then publish when the owner is ready — <strong>Phase 3</strong>",
+      "Look at every page again — <strong>Phase 3.5 · History and preview</strong>",
+      "Check the run, then download the certificates and the ID list — <strong>Phase 4</strong>"
+    ];
+    var lis = items.map(function (x) { return "<li>" + x + "</li>"; }).join("");
+    return '<div class="card" data-test="first-run"><div class="card-body"><details' + (started ? "" : " open") + ">" +
+      "<summary><strong>Your first run, in order</strong> — " +
+      (started ? "the ten steps (folded now that work has started; click to open)"
+               : "new board: do these ten, in this order") +
+      "</summary>" +
+      '<ol class="bl-steps">' + lis + "</ol>" +
+      "</details></div></div>";
+  }
+
   function overviewTab() {
     var d = state.data || {};
     var c = d.counts || {};
@@ -5110,7 +5139,7 @@ var ACTIBlogger = (function (global) {
       "<li><strong>Phase 3 · Update Blogger</strong> — the pages filled in, the posters from Drive, the drafts and the publish.</li>" +
       "<li><strong>Phase 4 · Cert and ID list</strong> — the two lists downloaded from the saved results.</li>" +
       "</ol></div></div>";
-    return go + '<div class="kpi-row">' +
+    return firstRunCard() + go + '<div class="kpi-row">' +
       '<div class="kpi"><div class="kpi-label">Pages in the sheet</div><div class="kpi-value">' + (c.pages || 0) + '</div><div class="kpi-delta neu">' + (c.students || 0) + " students in PROGRAM</div></div>" +
       '<div class="kpi"><div class="kpi-label">Rows to update</div><div class="kpi-value">' + (c.pending || 0) + '</div><div class="kpi-delta neu">' + (c.updated || 0) + " already updated</div></div>" +
       '<div class="kpi"><div class="kpi-label">Rows with errors</div><div class="kpi-value">' + (c.errors || 0) + '</div><div class="kpi-delta neu">' + (c.noPageId || 0) + " without a Page ID</div></div>" +

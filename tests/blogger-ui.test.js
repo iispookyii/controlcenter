@@ -3874,3 +3874,36 @@ test('existing page preview accepts a shared Sheets link instead of upload', asy
   assert.equal(t.calls.filter(c => c.action === 'existing_page_list_preview').length, 1);
   assert.match(t.root.innerHTML, /Choose either a shared Sheets link or a page-list file/);
 });
+
+test('Overview: the first-run checklist gives a new person the order to work in', async () => {
+  const t = load({});
+  await t.api.mount(t.root, t.deps);
+  await settle();
+  t.click({ 'data-act': 'tab', 'data-tab': 'overview' });
+  await settle();
+  const html = t.root.innerHTML;
+  /* It sits at the top of Overview, before the map of the phases. */
+  const at = html.indexOf('data-test="first-run"');
+  assert.ok(at > -1, 'the first-run checklist is on Overview');
+  assert.ok(at < html.indexOf('Where the work is'), 'the checklist comes before the map');
+  /* On an empty board it is OPEN — a new person should not have to click. */
+  const block = html.match(/data-test="first-run"[\s\S]*?<\/details>/);
+  assert.ok(block, 'the checklist renders as one block');
+  assert.match(block[0], /<details[^>]*open/, 'open while the board is empty');
+  assert.match(block[0], /Your first run, in order/);
+  /* Every step, in order, each naming where it lives — with the renamed headings. */
+  assert.match(block[0], /Setup · Connecting Google/);
+  assert.match(block[0], /Exam results — file or link/);
+  assert.match(block[0], /Result e-mails/);
+  assert.match(block[0], /sending asks twice/);
+  assert.match(block[0], /Phase 3.5 · History and preview/);
+  assert.match(block[0], /download the certificates and the ID list/);
+  assert.equal((block[0].match(/<li>/g) || []).length, 10, 'the whole first run is ten steps');
+  /* Once work has started, it folds itself away (still one click open). */
+  t.state.results = { ok: true };
+  t.click({ 'data-act': 'tab', 'data-tab': 'setup' }); await settle();
+  t.click({ 'data-act': 'tab', 'data-tab': 'overview' }); await settle();
+  const folded = t.root.innerHTML.match(/data-test="first-run"[\s\S]*?<\/details>/);
+  assert.ok(folded, 'the checklist is still there after the run starts');
+  assert.ok(!/<details[^>]*open/.test(folded[0]), 'folded once the results are in');
+});
