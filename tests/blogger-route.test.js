@@ -681,7 +681,7 @@ test("checking a list looks every student up in the registration sheet and write
   assert.deepEqual(castro.warnings.map(w => w.code), ["photo_from_registration"]);
   assert.equal(castro.warnings[0].blocking, false);
   assert.equal(abo.displayName, "KHATRISSE JOY U. ABO");
-  assert.equal(abo.eligibility, "National Certified Bookkeeper");
+  assert.equal(abo.eligibility, "NATIONAL CERTIFIED BOOKKEEPER", "in capitals (owner rule 2026-12-18)");
   assert.equal(abo.photoFileId, "1PAl7i1k-PWZ_AFGAvOac2JAM2u5ol_Jy", "the picture link of the list is the picture");
   assert.deepEqual(abo.warnings, []);
   assert.deepEqual(nobody.warnings.filter(w => w.blocking).map(w => w.code), ["not_found", "no_photo"]);
@@ -973,14 +973,14 @@ test("the preview is the e-mail of one program: the placeholders are filled from
   assert.deepEqual(ncb.json.passed.unknown, []);
   const body = ncb.json.passed.body;
   assert.match(body, /^Dear Juan Dela Cruz,/);
-  assert.match(body, /passed the National Bookkeeping Examination with an overall rate including your quizzes and final examination of 88% conducted last November 29, 2026\./);
-  assert.match(body, /NCB Designation awarded by the National Certified Bookkeepers Institute/);
+  assert.match(body, /SUCCESSFULLY PASSED the National Bookkeeping Examination, conducted on November 29, 2026, with an overall rating of 88%\./);
+  assert.match(body, /NCB Designation, a professional designation conferred by the National Certified Bookkeepers Institute/);
   assert.match(body, /Account Number: 2000 5657 3398/);
-  assert.match(body, /ncbi\.membership@acti\.ph with the subject line NCBI MEMBERSHIP APPLICATION/);
+  assert.match(body, /ncbi\.membership@acti\.ph using the following email subject line: NCBI MEMBERSHIP APPLICATION/);
   assert.doesNotMatch(body, /\[/);
   assert.doesNotMatch(body, /FB Group/, "NCB has no Facebook group, so that line is left out");
   assert.match(ncb.json.failed.body, /did not pass the National Bookkeeping Examination held on November 29, 2026/);
-  assert.match(ncb.json.failed.body, /overall grade of 88% was below the required passing grade of 75%/);
+  assert.match(ncb.json.failed.body, /overall rating of 88%\. This grade reflects the combined results of your quizzes and final examination, which was below the required passing grade of 75%/);
   assert.match(ncb.json.failed.body, /Account Number: 1231 0014 64/);
 
   const ctp = await post(m, { action: "email_preview", program: "CTP", name: "Ana", grade: "90", examDate: "Dec 1, 2026" });
@@ -1142,7 +1142,7 @@ test("a program is saved in its row; an institute that is not listed is refused"
   assert.equal(sheet[EP].length, 13);
 
   const preview = await post(m, { action: "email_preview", program: "NCB", name: "Ana", grade: "80", examDate: "Dec 1, 2026" });
-  assert.match(preview.json.passed.body, /membership@ncbi\.ph with the subject line NCBI MEMBERSHIP APPLICATION/);
+  assert.match(preview.json.passed.body, /membership@ncbi\.ph using the following email subject line: NCBI MEMBERSHIP APPLICATION/);
   assert.deepEqual(preview.json.passed.missing, ["Forms Link"]);
 });
 
@@ -2368,7 +2368,7 @@ test("phase 2: the result e-mails are previewed, sent once, and only to the stud
   assert.equal(castro.state, "ready");
   assert.equal(castro.subject, "Exam Result — NCB (PASSED)");
   assert.match(castro.body, /^Dear Mabelle Princess Castro,/);
-  assert.match(castro.body, /final examination of 88\.00% conducted last November 29, 2026\./);
+  assert.match(castro.body, /conducted on November 29, 2026, with an overall rating of 88\.00%\./);
   assert.match(castro.body, /National Certified Bookkeepers Institute/);
   assert.equal(abo.state, "ready");
   assert.equal(nobody.state, "blocked");
@@ -2711,6 +2711,30 @@ test("phase 4: the membership list has four columns, in capitals, with the middl
        initial already, so that is what the ID carries too. */
     ["KHATRISSE JOY", "U.", "ABO", "26CP10D00301"]
   ]);
+});
+
+test("phase 1: the poster list downloads as an Excel file with the formatted rows", async () => {
+  const m = await signedIn();
+  const check = await post(m, { action: "intake_check", file: upload(LIST) });
+  assert.equal(check.status, 200);
+  const res = await post(m, { action: "intake_export", rows: check.json.students, program: "NCB", batch: "153" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.mimeType, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  assert.equal(res.json.fileName, "poster-list_NCB_153.xlsx");
+  const book = sheetOf(res.json.base64);
+  assert.equal(book.sheetName, "FOR POSTER (THIS WEEK)");
+  assert.deepEqual(book.rows[0], ["SOURCE EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "FULL NAME", "ELIGIBILITY",
+    "COURSE", "SCHOOL", "School Address", "2X2", "CONSENT", "REMARKS", "PROGRAM", "BATCH"]);
+  const castro = book.rows.find(r => r[0] === "castro.mpe@gmail.com");
+  assert.ok(castro, "the student of the list is in the workbook");
+  assert.equal(castro[4], "MABELLE PRINCESS CASTRO", "the full name in capitals");
+  assert.equal(castro[5], "", "an eligibility that said None is not a title");
+  assert.equal(castro[6], "B.S. IN ACCOUNTANCY", "the course in capitals");
+  assert.equal(castro[7], "DIVINE WORD COLLEGE OF SAN JOSE", "the school in capitals");
+  assert.equal(castro[8], "San Jose, Occidental Mindoro", "the address is city and province");
+  assert.match(castro[9], /^https:\/\//, "the 2X2 column carries the Drive link");
+  const empty = await post(m, { action: "intake_export", rows: [] });
+  assert.equal(empty.status, 400, "an empty list has nothing to download");
 });
 
 test("phase 4: a middle initial typed in FIRST NAME prints once on the certificate and not in the ID first-name column", async () => {

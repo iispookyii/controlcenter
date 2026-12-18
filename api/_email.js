@@ -72,42 +72,65 @@ const HEADERS = {
    have a shorter one). */
 const NOTICE = "CONFIDENTIALITY AND PRIVACY NOTICE: This email message, including the attachments, if any, contains confidential information which may be privileged or otherwise protected from disclosure and intended solely for the use of the individual or entity to whom it is addressed, and others authorized to receive it. If you have received this email by mistake, please notify the sender immediately via return email and delete the document and any copies thereof. This message is protected under R.A. No. 4200 (The Anti-Wire Tapping Law), R.A. No. 8792 (The E-Commerce Law), A.M. No. 01-7-01-SC (Rules on Electronic Evidence), and Republic Act No. 10173 (The Data Privacy Act of 2012).";
 
+/* The three letters, exactly as the owner's "GENERAL TEMPLATE FOR EXAM
+   RESULTS 2" PDF gives them (2026-12-18): TEMPLATE 1 Button 1 = PASSED
+   without the link, TEMPLATE 1 Button 2 = PASSED with the membership link,
+   TEMPLATE 2 = FAILED. The brackets are the system's own placeholders
+   ([Name], [Grade], …); the PDF's [Student Name], [Overall Grade] and the
+   like are written with those. Payment amounts, the retaker account, the
+   enrollment and survey links stay the fixed values the board approved —
+   they have no placeholder. The FB Group block stays because the program
+   table carries a group for the programs that have one. */
 const DEFAULT_TEMPLATE = {
   PASSED: {
     subject: "Exam Result — [Program] (PASSED)",
     body: [
       "Dear [Name],",
       "",
-      "We are delighted to inform you that you have passed the [Exam Name] with an overall rate including your quizzes and final examination of [Grade] conducted last [Exam Date].",
+      "Warm greetings from the Accounting Certification & Training Institute (ACTI)!",
       "",
-      "Congratulations! You are now eligible to apply for the [Designation] awarded by the [Institute Name].",
+      "Congratulations! We are pleased to inform you that you have SUCCESSFULLY PASSED the [Exam Name], conducted on [Exam Date], with an overall rating of [Grade].",
+      "Your successful completion of the examination makes you eligible to apply for the [Designation], a professional designation conferred by the [Institute Name] in recognition of your demonstrated knowledge and competency.",
       "",
-      "To apply for the Membership ID and Certification, please submit the following:",
+      "A. Membership & Certification Application Process",
       "",
-      "a) Membership ID Application Form",
-      "b) Membership Application Form",
-      "Note: Download forms here: [Forms Link]",
-      "c) Screenshot of accomplished testimonial survey",
-      "Testimonial survey link: https://forms.gle/djoiVLtnKMLYEQWb8",
-      "d) Proof of Payment of P350 – for Membership ID, Certificate, and shipping fees.",
+      "To facilitate the processing of your Membership ID and Certificate, kindly prepare and submit the following requirements within two (2) days upon receipt of this email.",
       "",
-      "Bank Details:",
-      "Bank Name: [Bank Name]",
-      "Account Name: [Account Name]",
-      "Account Number: [Account Number]",
+      "Please be reminded that failure to submit the complete requirements within the prescribed period may result in delays in the processing and release of your Membership ID and Certificate.",
+      "",
+      "1. Membership ID Application Form and Membership Application Form",
+      "     • Please download the forms here: [Forms Link]",
+      "2. Screenshot of Accomplished Testimonial Survey",
+      "     • Please complete the survey here: https://forms.gle/djoiVLtnKMLYEQWb8",
+      "3. Proof of Payment for the Membership ID, Certificate, and shipping fees.",
+      "     • Please refer to the payment details below:",
+      "",
+      "Payment Details",
+      "• Amount: P350",
+      "• Bank Name: [Bank Name]",
+      "• Account Name: [Account Name]",
+      "• Account Number: [Account Number]",
       "",
       "Don't forget to join our [Program] FB Group for more updates. FB Group link: [FB Group]",
       "Note: Please answer all the questions provided before you click \"Join request\". Failure to do so will result in the rejection of your request.",
       "",
-      "Please submit the above requirements to [Membership Email] with the subject line [Application Subject].",
+      "How to Submit:",
+      "Please send all completed requirements and supporting documents to [Membership Email] using the following email subject line: [Application Subject].",
       "",
-      "Kindly complete your membership requirements and submit them within two (2) days from this notification.",
+      "Kindly ensure that all required documents are attached before sending your email to avoid delays in the verification and processing of your application.",
       "",
-      "Upon receiving your Membership Certificate and ID, you will find a QR code embedded on them. This code provides convenient access to your membership details. To log in after scanning, please use the following password format: the first three letters of your last name followed by the last three digits of your Membership Number.",
+      "B. Accessing Your Digital Membership Details (QR Code)",
       "",
-      "Example: If your name is Juan Dela Cruz with the Membership Number ABC123, your password would be Del123.",
+      "Upon receiving your Membership Certificate and ID, you will find a QR code embedded on your credentials, which you can scan for convenient access to your membership record.",
       "",
-      "Best Regards,",
+      "To log in, please use the following password format:",
+      "• Format: First three (3) letters of your last name (capitalizing the first letter) + last three (3) digits of your Membership Number.",
+      "• Example: If your name is Juan Dela Cruz and your Membership Number is ABC123, your password is Del123.",
+      "",
+      "Congratulations once again on this achievement! We commend your dedication and wish you continued growth and success in your professional journey.",
+      "",
+      "Best regards,",
+      "",
       "BOARD OF EXAMINATION",
       "Accounting Certification & Training Institute",
       "examresults@acti.ph",
@@ -120,27 +143,32 @@ const DEFAULT_TEMPLATE = {
     body: [
       "Dear [Name],",
       "",
-      "The Board extends its appreciation to you for applying to our [Program Name] Program.",
+      "Thank you for your participation and dedication in the [Program Name].",
       "",
-      "However, we regret to inform you that you did not pass the [Exam Name] held on [Exam Date], as your overall grade of [Grade] was below the required passing grade of 75%. This grade reflects the combined results of your quizzes and exams.",
+      "We regret to inform you that you did not pass the [Exam Name] held on [Exam Date].",
+      "Your overall rating of [Grade]. This grade reflects the combined results of your quizzes and final examination, which was below the required passing grade of 75%.",
       "",
-      "We understand you may be disappointed with the results. The course of study for which you applied is very competitive. Nevertheless, do not be discouraged; you can apply again and be part of the next batch of our [Program] Program.",
+      "We encourage you to continue pursuing your goal of becoming a [Designation]. You are welcome to reapply and join our next batch of the [Program], where you will have another opportunity to strengthen your knowledge, enhance your skills, and work toward achieving your certification.",
       "",
-      "To apply, please register again using this enrollment link:",
-      "https://forms.gle/WYc3MCG3iCB78foM9",
+      "A. How to Retake the Program",
       "",
-      "The retaker rate for the program is P1,000.00. Please note that retakers follow the same process as new students, including retaking all quizzes and the final exam.",
+      "Retakers follow the same process as new students, including completing all quizzes and the final examination. To re-enroll:",
       "",
-      "Please deposit your payment to the following account:",
-      "Bank: Bank of the Philippine Islands (BPI / BPI VYBE)",
-      "Account Name: Accounting Certification & Training Institute, Inc. (ACTI, INC.)",
-      "Account Number: 1231 0014 64",
+      "1. Register for the next batch using this enrollment link: https://forms.gle/WYc3MCG3iCB78foM9",
+      "2. Settle the retaker fee using the payment details below:",
       "",
-      "You'll use your existing login for the LMS. If quizzes haven't been reset, please ask the admins to do so.",
+      "Payment Details",
+      "• Retaker Rate: P1,000.00",
+      "• Bank Name: Bank of the Philippine Islands (BPI / BPI VYBE)",
+      "• Account Name: Accounting Certification & Training Institute, Inc. (ACTI, INC.)",
+      "• Account Number: 1231 0014 64",
       "",
-      "The Board aims to help you Achieve Competence Through Innovations.",
+      "3. Re-enrollment Confirmation: Please send a message to our official Facebook page to inform us of your re-enrollment so our team can assist you with the next steps.",
       "",
-      "Thanking you for your hard work,",
+      "The Board remains committed to helping you Achieve Competence Through Innovations.",
+      "We sincerely appreciate your time, effort, and dedication throughout the program. We look forward to welcoming you back in the next batch and supporting you as you continue your journey toward becoming a [Designation].",
+      "",
+      "Sincerely,",
       "",
       "BOARD OF EXAMINATION",
       "Accounting Certification & Training Institute",
@@ -151,17 +179,50 @@ const DEFAULT_TEMPLATE = {
   }
 };
 
-/* PASSED · With Link — the same PASSED words with the way to apply online
-   (owner D5: this is the ONE template that carries the membership link).
-   The URL is plain, visible, editable text in the body — not a hidden
-   setting — so "all templates editable" stays literally true. */
+/* PASSED · With Link — TEMPLATE 1 Button 2 of the owner's PDF: section A
+   is the click instead of the requirements list, and the membership portal
+   carries the application (owner D5: this is the ONE kind that carries the
+   link). The URL is plain, visible, editable text in the body — not a
+   hidden setting — so "all templates editable" stays literally true. */
 DEFAULT_TEMPLATE.PASSED_LINK = {
   subject: DEFAULT_TEMPLATE.PASSED.subject,
-  body: DEFAULT_TEMPLATE.PASSED.body.replace(
-    "Congratulations! You are now eligible to apply for the [Designation] awarded by the [Institute Name].",
-    "Congratulations! You are now eligible to apply for the [Designation] awarded by the [Institute Name].\n\n" +
-      "Apply for your Membership ID and Certification online through the ACTI Membership Portal: https://membership.acti.ph/"
-  )
+  body: [
+    "Dear [Name],",
+    "",
+    "Warm greetings from the Accounting Certification & Training Institute (ACTI)!",
+    "",
+    "Congratulations! We are pleased to inform you that you have SUCCESSFULLY PASSED the [Exam Name], conducted on [Exam Date], with an overall rating of [Grade].",
+    "Your successful completion of the examination makes you eligible to apply for the [Designation], a professional designation conferred by the [Institute Name] in recognition of your demonstrated knowledge and competency.",
+    "",
+    "A. Membership & Certification Application Process",
+    "",
+    "To facilitate the processing of your Membership ID and Certificate, kindly click the link below and fill out the required information within two (2) days upon receipt of this email.",
+    "",
+    "Membership Application Link: https://membership.acti.ph/",
+    "",
+    "Please be reminded that failure to submit the complete requirements within the prescribed period may result in delays in the processing and release of your Membership ID and Certificate.",
+    "",
+    "Don't forget to join our [Program] FB Group for more updates. FB Group link: [FB Group]",
+    "Note: Please answer all the questions provided before you click \"Join request\". Failure to do so will result in the rejection of your request.",
+    "",
+    "B. Accessing Your Digital Membership Details (QR Code)",
+    "",
+    "Upon receiving your Membership Certificate and ID, you will find a QR code embedded on your credentials, which you can scan for convenient access to your membership record.",
+    "",
+    "To log in, please use the following password format:",
+    "• Format: First three (3) letters of your last name (capitalizing the first letter) + last three (3) digits of your Membership Number.",
+    "• Example: If your name is Juan Dela Cruz and your Membership Number is ABC123, your password is Del123.",
+    "",
+    "Congratulations once again on this achievement! We commend your dedication and wish you continued growth and success in your professional journey.",
+    "",
+    "Best regards,",
+    "",
+    "BOARD OF EXAMINATION",
+    "Accounting Certification & Training Institute",
+    "examresults@acti.ph",
+    "",
+    NOTICE
+  ].join("\n")
 };
 
 /* The institutes, their bank account, and what the document says about them. */

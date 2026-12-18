@@ -547,18 +547,47 @@ function courseDisplay(value) {
   const raw = text(value);
   if (!raw) return "";
   const match = /^bachelor of science\s*(?:in\s+)?(.+)$/i.exec(raw.trim());
-  if (!match) return raw;
-  return ("B.S. IN " + match[1].trim()).replace(/\s+/g, " ");
+  const course = match ? "B.S. IN " + match[1].trim() : raw.trim();
+  return course.replace(/\s+/g, " ").toUpperCase();
 }
 
-function eligibilityWithoutProgram(eligibility, program) {
-  const title = text(eligibility);
+/* What every shortcut in the eligibility column means — the owner's own
+   program list plus the two licensures the staff write (2026-12-18). */
+const ELIGIBILITY_NAMES = {
+  NCB: "NATIONAL CERTIFIED BOOKKEEPER",
+  CFAS: "CERTIFIED FUNDAMENTAL ACCOUNTING SPECIALIST",
+  CBLP: "CERTIFIED BUSINESS LAW PARALEGAL",
+  CIAS: "CERTIFIED INTERNAL AUDIT SPECIALIST",
+  CSA: "CERTIFIED ACCOUNTING SYSTEM AUDITOR",
+  CFRS: "CERTIFIED FINANCIAL REPORTING SPECIALIST",
+  CTP: "CHARTERED TAX PROFESSIONAL",
+  CFMA: "CHARTERED FINANCIAL MANAGEMENT ANALYST",
+  CAS: "COST ACCOUNTING SPECIALIST",
+  CPS: "CERTIFIED PAYROLL SPECIALIST",
+  CJB: "CERTIFIED JUNIOR BOOKKEEPER",
+  LPT: "LICENSED PROFESSIONAL TEACHER",
+  CPA: "CERTIFIED PUBLIC ACCOUNTANT"
+};
+
+/* A shortcut is never left in the eligibility column: it is expanded to
+   its meaning, a code that only repeats what the title already says is
+   dropped, and the title ends up in capitals (owner rules, 2026-12-18). */
+function eligibilityDisplay(value, program) {
+  let title = text(value).toUpperCase();
+  if (!title) return "";
+  const bare = title.replace(/^\((.+)\)$/, "$1").trim();
+  if (ELIGIBILITY_NAMES[bare]) title = ELIGIBILITY_NAMES[bare];
+  /* "CERTIFIED ACCOUNTING SYSTEM AUDITOR (CSA)" says it twice. */
+  const paren = /^(.*?)\s*\(([A-Z]{2,6})\)$/.exec(title);
+  if (paren && ELIGIBILITY_NAMES[paren[2]] === paren[1].trim()) title = paren[1].trim();
+  /* The program column already carries the code: the title need not. */
   const code = text(program).trim().toUpperCase();
-  if (!title || !/^[A-Z]{2,6}$/.test(code)) return title;
-  const withoutParen = title.replace(new RegExp("\\(\\s*" + code + "\\s*\\)", "gi"), "");
-  const withoutCode = withoutParen.replace(
-    new RegExp("(^|[^A-Za-z0-9])" + code + "(?![A-Za-z0-9])", "gi"), "$1");
-  return withoutCode.replace(/\s{2,}/g, " ").replace(/\s+([,.;])/g, "$1").trim();
+  if (/^[A-Z]{2,6}$/.test(code)) {
+    title = title.replace(
+      new RegExp("(^|[^A-Za-z0-9])" + code + "(?![A-Za-z0-9])", "gi"), "$1");
+  }
+  return title.replace(/\s{2,}/g, " ")
+    .replace(/^[\s\-–—:,.;]+/, "").replace(/\s+([,.;])/g, "$1").trim();
 }
 
 /* One student: the row of the list, what the registration sheet knows about
@@ -593,7 +622,7 @@ function describe(row, reg, duplicates, options) {
      addressDisplay: the name from its parts, the address down to city and
      province, "B.S. IN" for a Bachelor of Science, and no program code
      repeated inside the eligibility. */
-  s.eligibility = eligibilityWithoutProgram(s.eligibility, s.program);
+  s.eligibility = eligibilityDisplay(s.eligibility, s.program);
   s.course = courseDisplay(s.course);
   s.address = addressDisplay(s.address);
   if (text(s.firstName) && text(s.lastName)) s.fullName = displayName(s);
@@ -1111,7 +1140,7 @@ module.exports = {
   displayName,
   addressDisplay,
   courseDisplay,
-  eligibilityWithoutProgram,
+  eligibilityDisplay,
   describe,
   mergeList,
   intakeRow,

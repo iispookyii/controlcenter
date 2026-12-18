@@ -812,7 +812,7 @@ var ACTIBlogger = (function (global) {
     if (!rows.length) return "";
     return '<div class="card bl-confirm"><div class="card-header"><h3>Preview the download · ' + rows.length + " saved row(s)</h3>" +
       '<div class="card-actions"><button class="btn-sm" data-act="intake-download-cancel">Close</button>' +
-      '<button class="btn-sm teal" data-act="intake-download">Download CSV</button></div></div>' +
+      '<button class="btn-sm teal" data-act="intake-download">Download Excel</button></div></div>' +
       '<div class="card-body"><p class="hint">Review the exact rows before downloading. The 2X2 column contains the Drive link and CONSENT is included.</p>' +
       intakeStudentsTable(rows, "read") + "</div></div>";
   }
@@ -840,7 +840,7 @@ var ACTIBlogger = (function (global) {
     var open = !!state.folds["p1-saved-history"];
     var view = '<div class="card-actions">' +
       (list && list.exists && visibleRows.length
-        ? '<button class="btn-sm" data-act="intake-download-saved">Download CSV</button>' +
+        ? '<button class="btn-sm" data-act="intake-download-saved">Download Excel</button>' +
           '<button class="btn-sm" data-act="intake-clear-saved">Clear all saved rows</button>' : "") +
       '<button class="btn-sm" data-act="fold" data-key="p1-saved-history">' + (open ? "Hide list" : "View list") + "</button></div>";
     return view + slide("p1-saved-history", "FOR POSTER list", list ? `${list.total || 0} saved` : "in the workbook", body +
@@ -945,38 +945,18 @@ var ACTIBlogger = (function (global) {
       (state.prepareIntakeRun ? bloggerView(state.prepareIntakeRun) : "") + "</div></div>";
   }
 
-  function csvValue(value) {
-    var raw = String(value == null ? "" : value);
-    return /[",\r\n]/.test(raw) ? '"' + raw.replace(/"/g, '""') + '"' : raw;
-  }
-
+  /* The list leaves the page as the same .xlsx the Phase 4 downloads use:
+     the rows the staff are looking at are sent once and the workbook comes
+     back ready to save (owner, 2026-12-18). */
   function downloadIntakeList(savedRows) {
-    var rows = savedRows ? savedRows.slice() : intakeResultRows(state.intake || {});
+    var rows = savedRows && savedRows.length ? savedRows.slice() : intakeResultRows(state.intake || {});
     if (!rows.length) return null;
-    var headers = ["SOURCE EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "FULL NAME", "ELIGIBILITY", "COURSE", "SCHOOL", "School Address", "2X2", "CONSENT", "REMARKS", "PROGRAM", "BATCH"];
-    var uppercaseFields = { fullName: true, eligibility: true, course: true, school: true };
-    var body = rows.map(function (s) {
-      return [s.sourceEmail, s.firstName, s.middleName, s.lastName,
-        uppercaseFields.fullName ? String(s.fullName || "").toUpperCase() : s.fullName,
-        uppercaseFields.eligibility ? String(s.eligibility || "").toUpperCase() : s.eligibility,
-        uppercaseFields.course ? String(s.course || "").toUpperCase() : s.course,
-        uppercaseFields.school ? String(s.school || "").toUpperCase() : s.school,
-        s.address, s.photo, s.consent, s.remarks, s.program, s.batch]
-        .map(csvValue).join(",");
-    });
-    var csv = "\uFEFF" + [headers.join(",")].concat(body).join("\r\n");
     var scope = intakeBatchScope();
-    var filePart = function (value) { return String(value || "all").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase() || "ALL"; };
-    var blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement("a");
-    a.href = url;
-    a.download = "poster-list_" + filePart(scope.program) + "_" + filePart(scope.batch) + ".csv";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    return a.download;
+    return call({ action: "intake_export", rows: rows, program: scope.program, batch: scope.batch },
+      { quiet: true }).then(function (res) {
+        if (res && res.base64) saveWorkbook(res);
+        return res;
+      });
   }
 
   /* ---------- New Batch: the three steps ---------- */

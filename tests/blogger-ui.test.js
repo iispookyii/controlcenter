@@ -110,6 +110,12 @@ function load(options) {
           if (reply instanceof Error) throw reply;
           return reply;
         }
+        if (payload.action === "intake_export") {
+          const part = (v) => String(v || "all").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase() || "ALL";
+          return { ok: true, fileName: "poster-list_" + part(payload.program) + "_" + part(payload.batch) + ".xlsx",
+            mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            base64: Buffer.from("PK\x03\x04fake-xlsx").toString("base64"), rows: (payload.rows || []).length };
+        }
         return { ok: true, ...(payload.action === "update_details" ? { processed: 1, remaining: 0, nextCursor: 2, results: [] } : {}) };
       },
       bloggerPages: async (q) => ({ total: 8, found: 1, pages: [{ title: "HANNY JOY R. AGUILA, CBLP", program: "CBLP", pageStatus: "Published", email: "hannyaguila07@gmail.com", url: "https://www.acti-passers.com/p/hanny-joy-r-aguila-cblp.html" }] }),
@@ -431,12 +437,10 @@ test("New Batch: the FOR POSTER (THIS WEEK) tab is listed, with the number of st
   assert.match(expanded, /data-act="intake-row-delete" data-row="2"/);
   assert.match(html, /data-act="intake-clear-saved"/);
   t.click({ "data-act": "intake-download-saved" });
-  assert.match(t.saved[0].name, /poster-list/);
-  const savedCsv = t.blobs[0].parts.join("");
-  assert.match(savedCsv, /School Address/);
-  assert.match(savedCsv, /2X2/);
-  assert.match(savedCsv, /https:\/\/drive\.google\.com\/file\/d\/1SavedPoster000000000000\/view/,
-    "the downloaded 2X2 cell contains the Drive URL, not a display label");
+  await settle();
+  assert.equal(t.calls[t.calls.length - 1].action, "intake_export", "the workbook comes from the server");
+  assert.equal(t.calls[t.calls.length - 1].rows.length, 2, "the rows on screen are the rows downloaded");
+  assert.match(t.saved[0].name, /^poster-list_.*\.xlsx$/, "the poster list downloads as an Excel file");
   t.click({ "data-act": "intake-row-delete", "data-row": "2" });
   assert.match(t.confirms[t.confirms.length - 1], /Delete Mabelle Princess Castro from the saved For Poster list/);
   assert.deepEqual(t.calls.find(call => call.action === "intake_delete"), { action: "intake_delete", rows: [2] });
@@ -1347,6 +1351,9 @@ test("Phase 1: edit and save the poster list, preview its download, confirm date
   const oneBatch = { ...CHECK, total: 1, ready: 1, blocked: 0, students: [student] };
   const savedBatch = { ...oneBatch, dryRun: false, saved: 1, skipped: [], students: [{ ...student, savedRow: 2 }] };
   const t = await openIntake({ reply: (p) => {
+    if (p.action === "intake_export") return { ok: true, fileName: "poster-list_CBLP_CBLP_BATCH.xlsx",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      base64: Buffer.from("PK\x03\x04fake-xlsx").toString("base64"), rows: (p.rows || []).length };
     if (p.action === "intake_save") return savedBatch;
     if (p.action === "intake_check") return oneBatch;
     if (p.action === "intake_update") return { ok: true, exists: true, total: 1, rows: [{ ...student, row: 2 }] };
@@ -1386,10 +1393,9 @@ test("Phase 1: edit and save the poster list, preview its download, confirm date
   t.click({ "data-act": "intake-download-preview" });
   assert.match(t.root.innerHTML, /Preview the download/);
   t.click({ "data-act": "intake-download" });
-  assert.equal(t.saved[0].name, "poster-list_CBLP_CBLP_BATCH.csv");
-  const csv = t.blobs[0].parts.join("");
-  assert.match(csv, /2X2,CONSENT,REMARKS,PROGRAM,BATCH/);
-  assert.match(csv, /https:\/\/drive\.google\.com\/file\/d\/1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP\/view,YES/);
+  await settle();
+  assert.equal(t.calls[t.calls.length - 1].action, "intake_export");
+  assert.equal(t.saved[0].name, "poster-list_CBLP_CBLP_BATCH.xlsx");
 
   t.state.intakeList = {
     ok: true, exists: true, total: 1,

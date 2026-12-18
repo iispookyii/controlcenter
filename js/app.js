@@ -517,7 +517,7 @@ function hasModuleAccess(key) {
     if (key === "leave") return adminRec.permissions.includes("leave") || adminRec.permissions.includes("staff");
     return adminRec.permissions.includes(key);
   }
-  return ["dashboard", "leave", "overtime", "tasks", "invoice"].includes(key);
+  return ["dashboard", "leave", "overtime", "tasks", "invoice", "examapp", "membership"].includes(key);
 }
 
 function currentUserName() { return currentUser ? currentUser.name : "User"; }
@@ -569,6 +569,8 @@ const MODULES = [
   { key: "cashflow", label: "Cash Flow + SOA", hash: "#/cashflow", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 6v12M17 10h-7a2.5 2.5 0 000 5h5a2.5 2.5 0 010 5H7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "payroll", label: "Auto Payroll", hash: "#/autopayroll", svg: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="2" y1="10" x2="22" y2="10" stroke="currentColor" stroke-width="2.2"/><circle cx="7" cy="15" r="1" fill="currentColor"/></svg>' },
   { key: "blogger", label: "Blogger Automation", hash: "#/blogger", svg: '<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+  { key: "examapp", label: "Exam Application", external: "https://examapp.acti.ph", svg: '<svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+  { key: "membership", label: "Membership", external: "https://membership.acti.ph", svg: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="8" cy="10" r="2.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M14 9h5M14 13h5M4.5 17c.8-2 2.2-3 3.5-3s2.7 1 3.5 3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "leave", label: "File Leave", hash: "#/onlineleavefiling", svg: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="2" x2="16" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="8" y1="2" x2="8" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "overtime", label: "Overtime", hash: "#/overtime", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><polyline points="12 6 12 12 16 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "invoice", label: "Student Invoices & Refunds", hash: "#/invoice", svg: '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="13" x2="8" y2="13" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="17" x2="8" y2="17" stroke="currentColor" stroke-width="2.2"/><polyline points="10 9 9 9 8 9" stroke="currentColor" stroke-width="2.2"/></svg>' },
@@ -591,9 +593,18 @@ function renderSidebar() {
     const link = document.createElement("a");
     link.className = "nav-link" + (currentModule === m.key ? " active" : "");
     link.setAttribute("data-module", m.key);
-    link.href = m.hash;
+    /* The two portals are separate sites: the menu links straight to them
+       and the browser opens the link in its own tab. */
+    if (m.external) {
+      link.href = m.external;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    } else {
+      link.href = m.hash;
+    }
     link.innerHTML = m.svg + "<span>" + m.label + "</span>";
     link.addEventListener("click", (e) => {
+      if (m.external) return;
       e.preventDefault();
       appNavigate(m.key);
     });

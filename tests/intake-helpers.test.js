@@ -166,7 +166,7 @@ test("the list wins over the registration sheet; what it leaves blank is taken f
 
   assert.equal(abo.sourceEmail, "abo.khatrisse@gmail.com", "e-mail addresses are compared in lower case");
   assert.equal(abo.displayName, "KHATRISSE JOY U. ABO");
-  assert.equal(abo.eligibility, "National Certified Bookkeeper");
+  assert.equal(abo.eligibility, "NATIONAL CERTIFIED BOOKKEEPER", "in capitals (owner rule 2026-12-18)");
   assert.equal(abo.school, "UP");
   assert.equal(abo.photoFileId, "1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm");
   assert.deepEqual(abo.warnings.map(w => w.code), ["photo_from_registration"]);
@@ -290,18 +290,21 @@ test("Phase 1 formatting: the name from its parts, the address down to city and 
   assert.equal(row({ address: "Purok 5, Brgy. Centro, CAUAYAN CITY, ISABELA" }).address, "Cauayan City, Isabela");
   assert.equal(row({ address: "San Jose, Occidental Mindoro" }).address, "San Jose, Occidental Mindoro", "already city, province");
   assert.equal(row({ address: "Tuguegarao" }).address, "Tuguegarao", "an address with no comma is left alone");
-  /* COURSE: every Bachelor of Science reads "B.S. IN ..." (the screen uppercases it). */
-  assert.equal(row({ course: "Bachelor of Science in Accountancy" }).course, "B.S. IN Accountancy");
-  assert.equal(row({ course: "Bachelor of Science Information Technology" }).course, "B.S. IN Information Technology");
+  /* COURSE: every Bachelor of Science reads "B.S. IN ...", in capitals. */
+  assert.equal(row({ course: "Bachelor of Science in Accountancy" }).course, "B.S. IN ACCOUNTANCY");
+  assert.equal(row({ course: "Bachelor of Science Information Technology" }).course, "B.S. IN INFORMATION TECHNOLOGY");
   assert.equal(row({ course: "B.S. IN ACCOUNTANCY" }).course, "B.S. IN ACCOUNTANCY", "already in shape");
-  assert.equal(row({ course: "National Certified Bookkeeper" }).course, "National Certified Bookkeeper", "not a Bachelor of Science: left alone");
-  /* ELIGIBILITY never repeats the program the row is already under. */
-  assert.equal(row({ program: "CSA", eligibility: "Certified Accounting System Auditor (CSA)" }).eligibility, "Certified Accounting System Auditor");
-  assert.equal(row({ program: "CIAS", eligibility: "Certified Internal Audit Specialist (CIAS)" }).eligibility, "Certified Internal Audit Specialist");
-  assert.equal(row({ program: "CSA", eligibility: "CSA" }).eligibility, "", "a title that is only the code is not a title");
-  assert.equal(row({ program: "CBLP", eligibility: "National Certified Bookkeeper" }).eligibility, "National Certified Bookkeeper", "a title without the code is left alone");
-  /* No program, or a program written in full: the title is untouched. */
-  assert.equal(row({ eligibility: "Certified Accounting System Auditor (CSA)" }).eligibility, "Certified Accounting System Auditor (CSA)");
+  assert.equal(row({ course: "National Certified Bookkeeper" }).course, "NATIONAL CERTIFIED BOOKKEEPER", "not a Bachelor of Science: only the capitals change");
+  /* ELIGIBILITY: a shortcut gets its meaning, the program's own code is
+     never repeated beside it, and the title is in capitals. */
+  assert.equal(row({ program: "CSA", eligibility: "Certified Accounting System Auditor (CSA)" }).eligibility, "CERTIFIED ACCOUNTING SYSTEM AUDITOR");
+  assert.equal(row({ program: "CIAS", eligibility: "Certified Internal Audit Specialist (CIAS)" }).eligibility, "CERTIFIED INTERNAL AUDIT SPECIALIST");
+  assert.equal(row({ program: "CSA", eligibility: "CSA" }).eligibility, "CERTIFIED ACCOUNTING SYSTEM AUDITOR", "a shortcut is expanded to its meaning");
+  assert.equal(row({ eligibility: "LPT" }).eligibility, "LICENSED PROFESSIONAL TEACHER", "a licensure shortcut too");
+  assert.equal(row({ eligibility: "CPA" }).eligibility, "CERTIFIED PUBLIC ACCOUNTANT");
+  assert.equal(row({ program: "NCB", eligibility: "CFAS" }).eligibility, "CERTIFIED FUNDAMENTAL ACCOUNTING SPECIALIST", "any program code in the owner's list");
+  assert.equal(row({ program: "CBLP", eligibility: "National Certified Bookkeeper" }).eligibility, "NATIONAL CERTIFIED BOOKKEEPER", "a title without the code only changes its case");
+  assert.equal(row({ eligibility: "(CSA)" }).eligibility, "CERTIFIED ACCOUNTING SYSTEM AUDITOR", "the code in brackets is a shortcut too");
 });
 
 test("a Drive link or a Sheets link gives its id", () => {

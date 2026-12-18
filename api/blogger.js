@@ -6220,6 +6220,41 @@ async function certificatesExport(body, user) {
   };
 }
 
+/* The poster list as the workbook the staff asked for: the rows the screen
+   is showing, in the same .xlsx shape as the Phase 4 downloads (owner,
+   2026-12-18 — after saving the poster it must download as an Excel file).
+   The rows travel once and come back ready to save; nothing is written to
+   the sheet. */
+async function intakeExport(body, user) {
+  const rows = Array.isArray(body.rows) ? body.rows : [];
+  if (!rows.length) throw lib.fail("nothing_to_export", "There is no poster-list row to download.", 400);
+  const headers = ["SOURCE EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "FULL NAME", "ELIGIBILITY",
+    "COURSE", "SCHOOL", "School Address", "2X2", "CONSENT", "REMARKS", "PROGRAM", "BATCH"];
+  const upper = new Set(["fullName", "eligibility", "course", "school"]);
+  const cellOf = (row, key) => {
+    const value = lib.text(row[key]);
+    return upper.has(key) ? value.toUpperCase() : value;
+  };
+  const values = rows.map((row) => [
+    cellOf(row, "sourceEmail"), cellOf(row, "firstName"), cellOf(row, "middleName"), cellOf(row, "lastName"),
+    cellOf(row, "fullName"), cellOf(row, "eligibility"), cellOf(row, "course"), cellOf(row, "school"),
+    cellOf(row, "address"), cellOf(row, "photo"), cellOf(row, "consent"), cellOf(row, "remarks"),
+    cellOf(row, "program"), cellOf(row, "batch")
+  ]);
+  const buffer = xlsx.writeXlsx([{
+    title: "FOR POSTER (THIS WEEK)",
+    widths: [30, 20, 18, 18, 30, 44, 34, 34, 28, 44, 10, 26, 12, 12],
+    rows: [headers, ...values]
+  }]);
+  const filePart = (value) => lib.text(value).normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase() || "ALL";
+  const fileName = `poster-list_${filePart(body.program)}_${filePart(body.batch)}.xlsx`;
+  await appendLog(user, "POSTER LIST", `${rows.length} row(s) exported`);
+  return { fileName, mimeType: XLSX_MIME, base64: buffer.toString("base64"), rows: rows.length,
+    summary: `${rows.length} poster-list row(s)` };
+}
+
 /* The program and batch combinations that have students in the tab. The screen
    offers them as two lists, so nobody has to type "153" and wonder later
    whether it was "153 " or "0153". */
@@ -7272,6 +7307,7 @@ const ACTIONS = {
   intake_delete: intakeDelete,
   batch_reset_preview: batchResetPreview,
   intake_clear: intakeClearSaved,
+  intake_export: intakeExport,
   batch_generate: batchGenerate,
   batch_posters: batchPosters,
   posters_scan: postersScan,
