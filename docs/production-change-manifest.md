@@ -346,3 +346,41 @@ approval: the F1/F1b Vercel deployments and the B7 table creation — each
 recorded above. **F3** (first With-Link e-mail) and **F4** (pilot batch of 3)
 remain untouched; the Google Console redirect URIs remain the owner's step
 (the only part of F2 left).
+
+---
+
+## H. Session 2026-12-18 (later stretch) — three production deployments after G
+
+Each commit was pushed to `origin/arena/2cdf461b-controlcenter` before its
+deployment; each deployment verified READY · PROMOTED with the aliases
+`controlcenter.acti.ph`, `examapp.acti.ph`, `membership.acti.ph` (plus the
+vercel.app names) assigned.
+
+| # | Commit | What went live | Deployment |
+|---|---|---|---|
+| 1 | `c06979b` | Portal sign-in redesign — examapp + membership pages carry the Control Center auth-3d design (owner screenshot); `vercel.json` gains two `has`-host asset routes before the portal page routes | `dpl_5Vc8frbhxs9a89Zhed44k4iSeosT` READY · PROMOTED (8.5 s) |
+| 2 | `a17f507` | Phase 1 formatting rules in `describe()` — FULL NAME = `FIRST M. LAST` in capitals, SCHOOL ADDRESS = city + province with one comma, COURSE = `B.S. IN …`, ELIGIBILITY never repeats the program code; result e-mails keep proper-case greetings | `dpl_HBwSQwaAVuLeTN6Eg9xCPFRyMQUp` READY · PROMOTED (7.9 s) |
+| 3 | `bbfcb0c` | Owner batch — the three e-mail templates replaced with `GENERAL TEMPLATE FOR EXAM RESULTS 2` (PASSED no-link, PASSED with-link, FAILED); COURSE + ELIGIBILITY stored in capitals with shortcuts expanded (owner's 11-program list + LPT/CPA); Control Center menu gains Exam Application + Membership portal links; the poster list downloads as `.xlsx` (new `intake_export` action) | `dpl_eGLuVuvbvPSTua9pHCUsboTEaWhw` READY · PROMOTED (8.1 s) |
+
+Verification on these trees (standing blogger-scope approval):
+
+- intake-helpers 33, email-helpers 14, blogger route+ui **375** (includes
+  the `intake_export` content test), admin/oauth/history/admins/staff 72,
+  helpers/fictional/existing/lock/qr 55 — **549 green** at `bbfcb0c`.
+- The one full `tests/*.test.js` run (729/729 at `6639e25`) stays consumed;
+  any new full run needs fresh owner approval.
+- Re-provision #6 struck during the portal-redesign push; recovered with
+  fetch → reset --hard origin → cherry-pick → `c06979b`, re-certified with
+  tests before push (the standing lesson: never leave work unpushed).
+
+Unchanged standing gates — nothing below was done:
+
+- **F3** (first With-Link production e-mail) and **F4** (pilot batch of 3)
+  await the owner's explicit go; the PDF templates are in the Email
+  Templates tab for the owner's preview first.
+- Google Console redirect URIs for the examapp/membership OAuth clients —
+  the only remaining part of F2; the owner's console step.
+- B3–B6 stay open feature builds needing their own manifests (fix plan
+  [7]); B8 VOID; B9 parked.
+- No e-mail sent, no Blogger page written, no Google/Sheets write, no env
+  var, no permission change in this stretch.
