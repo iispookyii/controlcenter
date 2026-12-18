@@ -1569,6 +1569,15 @@ var ACTIBlogger = (function (global) {
     return says("PASSED", passers, "success") + says("FAILED", failures, "error");
   }
 
+  /* B1 — a pasted result link is checked for its shape before anything is
+     asked of Google: the same shapes the server accepts (a Sheets or Drive
+     link, or a bare file id), and the server's own words when it is neither. */
+  function looksLikeResultsLink(given) {
+    var s = String(given || "").trim();
+    if (/^(https?:\/\/)?(docs|drive|sheets)\.google\.com\//i.test(s)) return true;
+    return /^[A-Za-z0-9_-]{10,}$/.test(s);
+  }
+
   /* What the link holds, said in names and not only in numbers. Nothing has
      been written yet at this point, and the line says so. */
   function linkCheckView(r) {
@@ -1593,6 +1602,7 @@ var ACTIBlogger = (function (global) {
       ((r.source && r.source.sheets && r.source.sheets.length > 1)
         ? " of " + r.source.sheets.map(function (n) { return "<code>" + esc(n) + "</code>"; }).join(", ")
         : "") +
+      " — the Control Center can read this link (permission checked)" +
       (r.ofLink
         ? ". Nothing has been written yet: this is the list of the link, read as it will be saved."
         : ". Nothing has been written yet.") +
@@ -1600,7 +1610,13 @@ var ACTIBlogger = (function (global) {
       resultTables(r) +
       (r.ofLink ? "" : sayList(activePreviewRows(r.unmatched || []), "Not in the tab yet (missing students in this cohort are added when you save the link)")) +
       sayList(activePreviewRows(r.ambiguous || []), "More than one student matches") +
-      sayList(activePreviewRows(r.noResult || []), "In the link, but without a result or a grade");
+      sayList(activePreviewRows(r.noResult || []), "In the link, but without a result or a grade") +
+      sayList(activePreviewRows(r.missingEmail || []), "In the link, but without an e-mail address — the result e-mail cannot reach them") +
+      ((r.unreadableResults || []).length
+        ? '<p class="hint" style="color:#92400e;">These rows say neither a result nor a grade, so nothing is written for them. The RESULT column of the link says: ' +
+          r.unreadableResults.map(function (x) { return "<code>" + esc(x) + "</code>"; }).join(" · ") +
+          ". Fix that column (PASSED or FAILED), or add their grades, then check the link again.</p>"
+        : "");
   }
 
   /* The program and the batch of the saved results, and the link that made
@@ -4130,6 +4146,11 @@ var ACTIBlogger = (function (global) {
         paint();
         return null;
       }
+      if (!looksLikeResultsLink(state.resultsLink)) {
+        state.notice = { text: "That does not look like a Google Sheets or Google Drive link. Open the file, press Share, copy the link, and paste it here.", error: true };
+        paint();
+        return null;
+      }
       return call({ action: "results_link_check", link: state.resultsLink }, { into: "linkCheck", quiet: true }).then(function (r) {
         /* The batch of the link is put in the two boxes, with the reason: the
            program of the link, or the one the workbook knows, and the batch
@@ -4153,6 +4174,11 @@ var ACTIBlogger = (function (global) {
     "results-link-save-students": function () {
       if (!state.resultsLink) {
         state.notice = { text: "Paste the Google Sheets or Drive link of the results first.", error: true };
+        paint();
+        return null;
+      }
+      if (!looksLikeResultsLink(state.resultsLink)) {
+        state.notice = { text: "That does not look like a Google Sheets or Google Drive link. Open the file, press Share, copy the link, and paste it here.", error: true };
         paint();
         return null;
       }
@@ -4182,6 +4208,11 @@ var ACTIBlogger = (function (global) {
     "results-link-save": function () {
       if (!state.resultsLink) {
         state.notice = { text: "Paste the Google Sheets or Drive link of the results first.", error: true };
+        paint();
+        return null;
+      }
+      if (!looksLikeResultsLink(state.resultsLink)) {
+        state.notice = { text: "That does not look like a Google Sheets or Google Drive link. Open the file, press Share, copy the link, and paste it here.", error: true };
         paint();
         return null;
       }

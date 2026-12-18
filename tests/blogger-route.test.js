@@ -2878,6 +2878,30 @@ test("phase 4: a link that is not a sheet or a file is refused with what to do",
   assert.match(res.json.error, /Share/);
 });
 
+test("B1: a checked link answers permission, recipients and status (format is refused before this)", async () => {
+  const m = await withTab();
+  const link = "https://docs.google.com/spreadsheets/d/" + LINK_ID + "/edit?usp=sharing";
+  linkedBook["EXAM RESULTS"] = [["CERT. NO.", "EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "RESULT"],
+    ["26CP10D00300", "castro.mpe@gmail.com", "Mabelle Princess", "", "Castro", "PASSED"],
+    ["26CP10D00301", "", "Khatrisse Joy", "U.", "Abo", "PENDING"]];
+  const res = await post(m, { action: "results_link_check", link });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  /* Permission: the read itself is the spot-check, and the answer says so. */
+  assert.equal(res.json.permission, "readable");
+  /* Recipient: the row without an e-mail is listed by name, not counted silently. */
+  assert.ok(Array.isArray(res.json.missingEmail));
+  assert.equal(res.json.missingEmail.length, 1);
+  assert.match(res.json.missingEmail[0].fullName, /Khatrisse/i);
+  /* Status: PENDING travels in unreadableResults, and the row is in noResult. */
+  assert.ok(res.json.unreadableResults.some(s => /PENDING/i.test(s)));
+  assert.equal(res.json.noResult.length, 1);
+  /* Format: a string that is not a link never reaches the sheet. */
+  const bad = await post(m, { action: "results_link_check", link: "results please" });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.code, "bad_link");
+  assert.match(bad.json.error, /Share/);
+});
+
 test("phase 4: the program and batch combinations come from the tab, with how many passed", async () => {
   const m = await withTab();
   await post(m, { action: "results_save", file: upload(CERT_RESULTS), mode: "passers" });

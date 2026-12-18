@@ -3907,3 +3907,48 @@ test('Overview: the first-run checklist gives a new person the order to work in'
   assert.ok(folded, 'the checklist is still there after the run starts');
   assert.ok(!/<details[^>]*open/.test(folded[0]), 'folded once the results are in');
 });
+
+test('B1: something that is not a link is refused in plain words, before anything is asked of Google', async () => {
+  const t = await openIntake();
+  await phase(t, 2);
+  t.state.resultsLink = 'the results please, thanks';
+  t.click({ 'data-act': 'results-link-check' }); await settle();
+  assert.match(t.root.innerHTML, /does not look like a Google Sheets or Google Drive link/);
+  assert.match(t.root.innerHTML, /press Share, copy the link/);
+  assert.equal(t.calls.some(c => c.action === 'results_link_check'), false, 'no call for a string that is not a link');
+  /* The save presses are gated the same way — no call, not even a confirm. */
+  t.state.resultsProgram = 'CBLP'; t.state.resultsBatch = '10';
+  t.click({ 'data-act': 'results-link-save' }); await settle();
+  assert.equal(t.calls.some(c => c.action === 'results_link_save'), false, 'no save either');
+  assert.equal(t.confirms.length, 0, 'no confirm is asked for a string that is not a link');
+  assert.match(t.root.innerHTML, /does not look like a Google Sheets or Google Drive link/);
+});
+
+test('B1: the check answer says the link is readable, who has no e-mail, and what the result column says', async () => {
+  const t = await openIntake({
+    reply: (p) => (p.action === 'results_link_check'
+      ? { ok: true, source: { kind: 'google-sheet', name: 'EXAM RESULTS', sheet: 'PASSED + FAILED' },
+          total: 3, passed: 1, failed: 1, withNumber: 1, permission: 'readable',
+          passers: [], failures: [],
+          missingEmail: [{ line: 4, fullName: 'NO EMAIL STUDENT', email: '' }],
+          unreadableResults: ['FOR EVALUATION'],
+          noResult: [{ line: 4, fullName: 'NO EMAIL STUDENT' }],
+          unmatched: [], ambiguous: [], detected: { program: 'CBLP', batch: '10', from: 'the file name' } }
+      : { ok: true })
+  });
+  await phase(t, 2);
+  t.state.resultsLink = 'https://docs.google.com/spreadsheets/d/abc/edit';
+  t.click({ 'data-act': 'results-link-check' }); await settle();
+  const html = t.root.innerHTML;
+  /* Permission, said where the link is read. */
+  assert.match(html, /the Control Center can read this link \(permission checked\)/);
+  assert.match(html, /Nothing has been written yet/);
+  /* Recipient: the row without an e-mail is named. */
+  assert.match(html, /without an e-mail address/);
+  assert.match(html, /NO EMAIL STUDENT/);
+  /* Status: what the RESULT column literally says, in the link's own words. */
+  assert.match(html, /The RESULT column of the link says/);
+  assert.match(html, /FOR EVALUATION/);
+  /* A check is a read: one call, no write. */
+  assert.deepEqual(t.calls.map(c => c.action), ['results_link_check']);
+});

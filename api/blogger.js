@@ -6501,6 +6501,13 @@ async function resultsLinkCheck(body) {
        comparison with the tab travels beside it: the same answer a check of an
        uploaded file gives, so "not in the tab" is known before any save. */
     withNumber: source.rows.filter(r => r.certNumber).length,
+    /* B1 — the checks of a pasted result link (PDF §3.2): the format was
+       refused before this answer exists, the permission is proved by the read
+       itself, and the result status travels in noResult / unreadableResults.
+       The rows without an e-mail are named so nobody wonders later why the
+       official result never reached a student. */
+    permission: "readable",
+    missingEmail: source.rows.filter(r => !r.sourceEmail).map(rowOf),
     rows: markedRows
   };
 }
