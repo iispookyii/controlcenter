@@ -89,7 +89,10 @@ Rule for every batch: **edit → `node --test` blogger suite → commit** (467 b
 [1] tests (blogger: ✅ DONE green; other suites need approval — Q4)
 [2] build A + B1 + polish #2–#5  → ✅ DONE (476/476 green, tip 0fbcd12)
 [3] ONE deploy manifest (production-change-manifest.md convention)
-      → ✅ WRITTEN 2026-12-18 (sections E–G) → owner approval → push → Vercel deploy
+      → ✅ WRITTEN 2026-12-18 (sections E–G) → owner approval → push
+      → ✅ DEPLOYED 2026-12-18 (dpl_27QdbJiUnKqLeaRCR24EEcmgz79m = c3d4643,
+         READY · PROMOTED; domains examapp/membership/controlcenter.acti.ph
+         already attached — Google Console redirect URIs still the owner step)
 [4] live pilot: batch of 3 (not 300) — Phase 1 prepare on the real blog
 [5] first production e-mail: WITH INSTRUCTION kind only (membership portal not live yet)
 [6] membership.acti.ph live (Phase 1 portal gates: Google URIs + DNS) → enable WITH LINK kind

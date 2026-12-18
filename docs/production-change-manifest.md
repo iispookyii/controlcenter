@@ -13,8 +13,10 @@ updated 2026-12-11.
 **Second session: 2026-12-17 → 18** · branch `arena/2cdf461b-controlcenter`
 · base `8d639e1` — sections **E–G** below. Status of that work: committed and
 tested (blogger suite **476/476 green**; one owner-approved full run
-**729/729 green**) · **NOT deployed · NOT approved**. Sections A–D record the
-2026-12-11 session and are left as written.
+**729/729 green**) · **DEPLOYED 2026-12-18** — owner approved F1 ("deploy");
+production deployment `dpl_27QdbJiUnKqLeaRCR24EEcmgz79m` built from
+`c3d4643`, READY · PROMOTED in 8.4 s. **F2–F4 still need their approvals.**
+Sections A–D record the 2026-12-11 session and are left as written.
 
 ---
 
@@ -173,7 +175,7 @@ with live data but **no `concerns_locks`** (→ B7).
 
 ---
 
-## E. Session 2026-12-17 → 18 — code committed on `arena/2cdf461b-controlcenter` (NOT in production)
+## E. Session 2026-12-17 → 18 — code committed on `arena/2cdf461b-controlcenter` (deployed 2026-12-18 — see F1)
 
 Eleven commits, `5d0dc8c` → `0fbcd12`, all pushed. Every change is additive:
 no endpoint, response key, cell, tab or label that a test depends on was
@@ -297,7 +299,7 @@ Recovery plan: revert the commit; no data was written by these additions.
 
 | # | Change | Exact effect | Recovery |
 |---|---|---|---|
-| F1 | **Deploy this branch** (Vercel — merge to `main` or an approved deployment), covering E1–E6; one manifest, this one (fix-plan step [3]) | new Control Center + Blogger code live; the 4 host routes exist but stay inert until F2's domains are attached | redeploy the previous Vercel deployment; no schema or data change to undo |
+| F1 | **Deploy this branch** (Vercel — merge to `main` or an approved deployment), covering E1–E6; one manifest, this one (fix-plan step [3]) — **✅ DONE 2026-12-18**: owner said "deploy"; production deployment `dpl_27QdbJiUnKqLeaRCR24EEcmgz79m` from `c3d4643` = READY · PROMOTED (8.4 s) | new Control Center + Blogger code live on `controlcenter.acti.ph`; the `examapp.acti.ph` / `membership.acti.ph` host routes serve the portal pages wherever DNS resolves | redeploy the previous Vercel deployment (`dpl_EXNncgodFStyo12HDtvSKgi4vcax`); no schema or data change to undo |
 | F2 | **Phase 1 portals live** (fix-plan step [6] precondition): attach `examapp.acti.ph` + `membership.acti.ph` to the deployment, and register the Google Console redirect URIs for both (owner step). DNS: membership CNAME propagated ✅; examapp CNAME pending ⟳ | the two portals start serving and Google sign-in works for list-gated students | detach the domains / remove the redirect URIs; the pages are static |
 | F3 | **First production e-mail with kind = With Link** (extends old B2; fix-plan step [6]) — only after F2, because the e-mail carries `https://membership.acti.ph/` | students receive the link kind; one `PASSED\|link` store row appears on first save of that template | unsending is impossible — stays behind preview + explicit confirm; until F2 use With Instruction (the default) |
 | F4 | **Live pilot: batch of 3** — first real `Prepare`/publish and first production `blogger_run` (the approved context for old B3; fix-plan step [4]) | real page writes on the blog for three students | restore any page from its auto-copy (A2); redeploy previous build |
