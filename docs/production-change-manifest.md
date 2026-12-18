@@ -433,20 +433,21 @@ SYSTEMS` — confirmed by the owner).
 | # | Commit | What went live | Deployment |
 |---|---|---|---|
 | 1 | `7bd543d` | `api/_maps.js` COURSE_MAP values only (SCHOOL_MAP byte-identical): 34 keys `B.S.B.A. MAJOR IN X` → `BSBA - X`, plus the split of key `BSBAMANAGEMENTACCOUNTING` → `BSBA - MANAGEMENT ACCOUNTING` (the 2 BSBA raws) while the 17 genuine B.S. raws of `B.S. IN MANAGEMENT ACCOUNTING` are untouched; tests: the two BSBA pins in `tests/intake-helpers.test.js` follow the new format | `dpl_5Bh156NwBWNRaiDgP213uYTHUmQh` READY · PROMOTED (8.2 s), aliases examapp/membership/controlcenter.acti.ph |
+| 2 | `ea36550` | Owner: "wag nang kopyahin ang mali sa Course Map" — 8 COURSE_MAP values de-typoed: `BSBA - MARKINGT` → `BSBA - MARKETING MANAGEMENT` (keys `BSBAMARKINGT`, `BSBAMAJORINMARKINGT`); `B.S IN ACCOTANCY`, `B.S. IN ACCOUNTNACY`, `B.S. IN ACOUNTANCY` → `B.S. IN ACCOUNTANCY` (3 keys); `B.S. IN MANAGEMENT ACOUNTING` → `B.S. IN MANAGEMENT ACCOUNTING`; `B.S. IN MARKERTING MANAGEMENT` → `B.S. IN MARKETING MANAGEMENT`. Also confirmed: BSBS raws (`BSBS - Financial Management`, `BSBS MAJOR IN MARKETING`) land on the BSBA form — BSBS is a typo, not a degree (owner: "iba kasi ang BSBA sa BSBS") | `dpl_9FHU4cC3BfYrYuJ4MqNQU5o6JeVN` READY · PROMOTED (8.3 s), aliases examapp/membership/controlcenter.acti.ph |
 
 Verification (standing blogger-scope approval): blogger route 259 + ui 116,
 intake-helpers 34, email-helpers 14, blogger-helpers 39,
 fictional/existing/history/oauth/admins/staff/lock/qr 77 — **539/539 green**
-at `7bd543d`, plus a 178/178 sweep of every raw in the owner's `COURSE.csv`
-against the transformed standards. (Section I's "550" grouped subtotals
-differently; both runs were all-green, 0 fail.) The one full 729-run stays
-consumed.
+at `ea36550`, plus a 178/178 sweep of every raw in the owner's `COURSE.csv`
+against the transformed standards (the 6 typo standards now deviate from
+the CSV on purpose). (Section I's "550" grouped subtotals differently; all
+runs were green, 0 fail.) The one full 729-run stays consumed.
 
-Still verbatim from the owner's file, flagged: `BSBA - MARKINGT` (raw
-`BSBA-Markingt` — likely MARKETING), `B.S IN ACCOTANCY`, `B.S. IN
-ACCOUNTNACY`, `B.S. IN ACOUNTANCY`, `B.S. IN MANAGEMENT ACOUNTING`,
-`B.S. IN MARKERTING MANAGEMENT`. The workbook's COURSE MAP tab still holds
-the old `B.S.B.A. MAJOR IN …` values — the system no longer follows them
-for BSBA majors; re-ingest reads the workbook, so update the tab (or tell
-me to write it) before any regeneration. Reads this stretch were of a local
-CSV only; no Google write, no e-mail, no Sheet write.
+Unusual mappings left as the owner wrote them (not typos): `Bookkeeping
+NCIII → B.S. IN ACCOUNTANCY`, `Master in Business Administration → B.S. IN
+BUSINESS ADMINISTRATION`, `SHS ABM → B.S. IN ACCOUNTANCY`, `DIPLOMA IN
+CIVIL ENGINEERING TECHNOLOGY → B.S. IN CIVIL ENGINEERING`. The workbook's
+COURSE MAP tab still holds the old `B.S.B.A. MAJOR IN …` and typo values —
+the system no longer follows them; re-ingest reads the workbook, so update
+the tab (or tell me to write it) before any regeneration. Reads this stretch
+were of a local CSV only; no Google write, no e-mail, no Sheet write.
