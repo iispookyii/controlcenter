@@ -1661,7 +1661,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function resultsCard() {
-    return '<div class="card"><div class="card-header"><h3>Step 1 · Exam results</h3>' +
+    return '<div class="card"><div class="card-header"><h3>Exam results — file or link</h3>' +
       '<div class="card-actions">' +
       '<button class="btn-sm" data-act="results-clear"' + disabled() + ">Clear the results</button>" +
       "</div></div>" +
@@ -1944,7 +1944,7 @@ var ACTIBlogger = (function (global) {
   }
 
   function mailCard() {
-    return '<div class="card"><div class="card-header"><h3>Step 2 · Result e-mails</h3>' +
+    return '<div class="card"><div class="card-header"><h3>Result e-mails</h3>' +
       '<div class="card-actions">' +
       '<button class="btn-sm" data-act="mail-scopes"' + disabled() + ">Load the programs and batches</button>" +
       '<button class="btn-sm teal" data-act="mail-preview"' + disabled() + ">Preview the e-mails</button>" +
@@ -2765,7 +2765,7 @@ var ACTIBlogger = (function (global) {
     }).join('') + '</div>';
     if (state.phaseTwoPane !== 'existing') {
       var startTwo = !state.results && !state.resultsView
-        ? startHere("Paste the results link under <strong>Step 1 · Exam results</strong> and press <strong>Check the link</strong>.",
+        ? startHere("Paste the results link under <strong>Exam results — file or link</strong> and press <strong>Check the link</strong>.",
             "Check shows the PASSED and the FAILED and writes nothing; <strong>Save result</strong> is the press that writes them to the batch.")
         : "";
       return nav + startTwo + resultsCard() + mailCard();
@@ -3084,6 +3084,21 @@ var ACTIBlogger = (function (global) {
       (rows ? '<div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page title</th><th>Action</th><th>Review notes</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p>No matching rows in the latest preview.</p>') + '</div></div>';
   }
 
+  /* The jargon of this page, in plain words, always at the bottom of the
+     phases (terminology pass, polish batch #3). One place to look, so no
+     screen has to explain itself twice. */
+  function glossaryCard() {
+    return helpMore("Plain words — what the jargon on this page means", [
+      "<strong>FOR POSTER (THIS WEEK)</strong> — the workbook tab where the saved list of the batch lives; every phase reads the same list from there.",
+      "<strong>program / batch</strong> — the program is the exam (NCB, CBLP…); the batch is one sitting of that exam (for example 153). Every preview, save and send needs both.",
+      "<strong>REVIEW</strong> — a row whose last write could not be confirmed, so it waits for a person to check it. Nothing in REVIEW is retried by itself.",
+      "<strong>lease</strong> — the shared lock that lets only one e-mail or page run at a time. A lost lease stops the run and leaves the markers for review.",
+      "<strong>No poster</strong> — a passer whose poster or 2×2 picture is missing. The page waits; a saved link alone does not close the wait.",
+      "<strong>SENDING / SENT / ERROR</strong> — the delivery states of the EMAIL LOG. SENDING or ERROR means the outcome is unknown: check the sender's Sent folder before any retry.",
+      "<strong>draft / published</strong> — Prepare makes the pages drafts; only Publish makes them public."
+    ]);
+  }
+
   function intakeTab() {
     var phasePage = state.phase === 1 ? phaseOne()
       : state.phase === 2 ? phaseTwo()
@@ -3093,7 +3108,7 @@ var ACTIBlogger = (function (global) {
     var motion = state.phaseTransition ? " bl-page-enter-" + state.phaseTransition : "";
     return '<div class="bl-batch-work">' + phaseBar() +
       '<div class="bl-phase-page' + motion + '" data-phase="' + state.phase + '">' + phaseStepGuide() + phasePage + '</div>' +
-      phaseFoot() + '</div>';
+      phaseFoot() + glossaryCard() + '</div>';
   }
 
   /* ---------- Email Templates ---------- */

@@ -1318,6 +1318,26 @@ test("Start here: every empty phase names its first press, and the callout leave
   assert.doesNotMatch(t.root.innerHTML, /class="bl-start-here"/, "a phase with data does not keep the callout");
 });
 
+test("Terminology: the cards say the work, not two kinds of Step, and the plain-words glossary is in one place", async () => {
+  const t = await openIntake();
+  /* The numbered "Step N ·" card headings are gone — the numbers live only
+     in the Do in order guide, so a "Step 1" means one thing on the page. */
+  assert.doesNotMatch(t.root.innerHTML, /Step 1 · Exam results/);
+  assert.doesNotMatch(t.root.innerHTML, /Step 2 · Result e-mails/);
+  await phase(t, 2);
+  assert.match(t.root.innerHTML, /<h3>Exam results — file or link<\/h3>/);
+  assert.match(t.root.innerHTML, /<h3>Result e-mails<\/h3>/);
+  assert.doesNotMatch(t.root.innerHTML, /Step [12] ·/);
+
+  /* The glossary sits at the bottom of every phase, in one place. */
+  assert.match(t.root.innerHTML, /Plain words — what the jargon on this page means/);
+  assert.match(t.root.innerHTML, /FOR POSTER \(THIS WEEK\)/);
+  assert.match(t.root.innerHTML, /<strong>lease<\/strong>/);
+  assert.match(t.root.innerHTML, /<strong>No poster<\/strong>/);
+  await phase(t, 1);
+  assert.match(t.root.innerHTML, /Plain words — what the jargon on this page means/, "the glossary follows every phase");
+});
+
 test("Phase 1: edit and save the poster list, preview its download, confirm dates, then make pages and QR", async () => {
   const student = {
     ...CHECK.students[0], line: 2, program: "CBLP", batch: "CBLP BATCH", firstName: "Mabelle",
