@@ -14,6 +14,8 @@
     { "src": "/api/concerns", "dest": "/api/concerns.js" },
     { "src": "/api/billing", "dest": "/api/billing.js" },
     { "src": "/api/blogger", "dest": "/api/blogger.js" },
+    { "src": "/(.*\\.(css|js|html|png|jpg|jpeg|svg|ico))", "has": [{ "type": "host", "value": "examapp.acti.ph" }], "dest": "/$1" },
+    { "src": "/(.*\\.(css|js|html|png|jpg|jpeg|svg|ico))", "has": [{ "type": "host", "value": "membership.acti.ph" }], "dest": "/$1" },
     { "src": "/", "has": [{ "type": "host", "value": "examapp.acti.ph" }], "dest": "/examapp/index.html" },
     { "src": "/(.*)", "has": [{ "type": "host", "value": "examapp.acti.ph" }], "dest": "/examapp/$1" },
     { "src": "/", "has": [{ "type": "host", "value": "membership.acti.ph" }], "dest": "/membership/index.html" },
