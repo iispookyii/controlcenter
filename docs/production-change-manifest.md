@@ -421,3 +421,32 @@ with fetch → `git reset origin/…` (mixed — worktree kept the session files
 and the new edits) → two commits → push. Reads of Drive/Sheets this stretch
 were **read-only**; no Google write, no e-mail, no Sheet write, no env var,
 no permission change.
+
+## J. Session 2026-12-18 — course standard format fix (owner's check)
+
+The owner checked the standards and corrected the format: BSBA majors must
+print **`BSBA - <MAJOR>`** (e.g. `BSBA - FINANCIAL MANAGEMENT`,
+`BSBA - MANAGEMENT ACCOUNTING`), not `B.S.B.A. MAJOR IN …`; B.S. degrees
+keep **`B.S. IN <DEGREE>`** (`B.S. IN ACCOUNTANCY`, `B.S. IN INFORMATION
+SYSTEMS` — confirmed by the owner).
+
+| # | Commit | What went live | Deployment |
+|---|---|---|---|
+| 1 | `7bd543d` | `api/_maps.js` COURSE_MAP values only (SCHOOL_MAP byte-identical): 34 keys `B.S.B.A. MAJOR IN X` → `BSBA - X`, plus the split of key `BSBAMANAGEMENTACCOUNTING` → `BSBA - MANAGEMENT ACCOUNTING` (the 2 BSBA raws) while the 17 genuine B.S. raws of `B.S. IN MANAGEMENT ACCOUNTING` are untouched; tests: the two BSBA pins in `tests/intake-helpers.test.js` follow the new format | `dpl_5Bh156NwBWNRaiDgP213uYTHUmQh` READY · PROMOTED (8.2 s), aliases examapp/membership/controlcenter.acti.ph |
+
+Verification (standing blogger-scope approval): blogger route 259 + ui 116,
+intake-helpers 34, email-helpers 14, blogger-helpers 39,
+fictional/existing/history/oauth/admins/staff/lock/qr 77 — **539/539 green**
+at `7bd543d`, plus a 178/178 sweep of every raw in the owner's `COURSE.csv`
+against the transformed standards. (Section I's "550" grouped subtotals
+differently; both runs were all-green, 0 fail.) The one full 729-run stays
+consumed.
+
+Still verbatim from the owner's file, flagged: `BSBA - MARKINGT` (raw
+`BSBA-Markingt` — likely MARKETING), `B.S IN ACCOTANCY`, `B.S. IN
+ACCOUNTNACY`, `B.S. IN ACOUNTANCY`, `B.S. IN MANAGEMENT ACOUNTING`,
+`B.S. IN MARKERTING MANAGEMENT`. The workbook's COURSE MAP tab still holds
+the old `B.S.B.A. MAJOR IN …` values — the system no longer follows them
+for BSBA majors; re-ingest reads the workbook, so update the tab (or tell
+me to write it) before any regeneration. Reads this stretch were of a local
+CSV only; no Google write, no e-mail, no Sheet write.
