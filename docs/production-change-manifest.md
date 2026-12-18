@@ -384,3 +384,40 @@ Unchanged standing gates — nothing below was done:
   [7]); B8 VOID; B9 parked.
 - No e-mail sent, no Blogger page written, no Google/Sheets write, no env
   var, no permission change in this stretch.
+
+## I. Session 2026-12-18 (final stretch) — Phase 2 tab removal + standardization batch
+
+Two owner instructions in one stretch: (1) Phase 2 of Blogger Automation loses
+its **With Phase 1 / Existing students** subtabs — every result flows through
+Phase 1 now, so the independent pane is gone (`phaseTwo()` returns the
+Phase-1 results + e-mail cards only; the dormant `phase2-pane` handler stays);
+(2) the standardization spec answered **1–8 = OK lahat**, so the maps were
+ingested and the display rules wired in.
+
+| # | Commit | What went live | Deployment |
+|---|---|---|---|
+| 1 | `e6ccfae` | Phase 2 subtabs removed (`js/blogger.js`), with UI assertions that Phase 2 renders no `phase2-pane`, no `Existing students`, no `With Phase 1` | included below |
+| 2 | `a1cc638` | Standardization — new `api/_maps.js` (COURSE MAP **178** RAW→STANDARD pairs + SCHOOL MAP **553** RAW→[STANDARD, CITY] rows, from the owner's workbook `ACTI INTAKE PHASE 1`); `courseDisplay`/`schoolDisplay` look the maps up by punctuation/case-collapsed key; `addressDisplay(value, school)` prints the map's city as `City, Province` (proper case, one comma, `Metro Manila` for NCR places, province-by-name otherwise); `eligibilityDisplay` expands **CSE Professional → CIVIL SERVICE PROFESSIONAL PASSER**, **CSE Sub-Professional → CIVIL SERVICE SUB-PROFESSIONAL PASSER**, `CS PROFESSIONAL PASSER`, token-level combos (`CFMS, NCB` → `CFMS, NATIONAL CERTIFIED BOOKKEEPER`) and 9 form typos (`Bookkepper`, `Spealist`, `Passser`…); `NOT_APPLICABLE` also accepts `NON` | `dpl_7KSqfSwj7XdmPqYhexTRQNasdz9z` READY · PROMOTED (8.6 s), aliases examapp/membership/controlcenter.acti.ph |
+
+Verification (standing blogger-scope approval): blogger route+ui 376,
+intake-helpers 34 (new map test), email-helpers 14, blogger-helpers 39,
+fictional/existing/history/oauth/admins/staff/lock/qr 127 — **550/550 green**
+at `a1cc638`. The one full 729-run stays consumed.
+
+Data kept **verbatim** from the owner's maps (sheet = source of truth), flagged
+for review: standards with typos (`B.S IN ACCOTANCY`, `B.S. IN ACCOUNTNACY`,
+`B.S. IN ACOUNTANCY`, `B.S. IN MANAGEMENT ACOUNTING`, `B.S. IN MARKERTING
+MANAGEMENT`, `B.S.B.A. MAJOR IN MARKINGT`), and unusual mappings
+(`Bookkeeping NCIII → B.S. IN ACCOUNTANCY`, `Master in Business Administration
+→ B.S. IN BUSINESS ADMINISTRATION`, `SHS ABM → B.S. IN ACCOUNTANCY`,
+`DIPLOMA IN CIVIL ENGINEERING TECHNOLOGY → B.S. IN CIVIL ENGINEERING`).
+25 schools still have no city in the SCHOOL MAP (the CSV's REVIEW rows) —
+the student's own address is used until the owner fills the CSV; General
+Santos City keeps no province (uncertain). Re-ingest = regenerate
+`api/_maps.js` from the workbook.
+
+Re-provision #7 struck mid-stretch (HEAD back at base `8d639e1`); recovered
+with fetch → `git reset origin/…` (mixed — worktree kept the session files
+and the new edits) → two commits → push. Reads of Drive/Sheets this stretch
+were **read-only**; no Google write, no e-mail, no Sheet write, no env var,
+no permission change.
