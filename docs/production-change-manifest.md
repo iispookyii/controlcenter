@@ -452,3 +452,9 @@ COURSE MAP tab still holds the old `B.S.B.A. MAJOR IN …` and typo values —
 the system no longer follows them; re-ingest reads the workbook, so update
 the tab (or tell me to write it) before any regeneration. Reads this stretch
 were of a local CSV only; no Google write, no e-mail, no Sheet write.
+
+## K. School raws — owner confirmations (system only)
+
+| Row | Change | File(s) | Tests | Status |
+| --- | --- | --- | --- | --- |
+| 1 | 6 raw keys added to SCHOOL_MAP: `HCDC` -> HOLY CROSS OF DAVAO COLLEGE / Davao City (owner: YES); `COLLEGE OF MARY IMMACULATE` + `...OF PANDI, BULACAN, INC.` -> COLLEGE OF MARY IMMACULATE / Pandi, Bulacan (owner confirmed); `RAMON MAGSAYSAY MEMORIAL` bare + `...COLLEGE` + `Colleges-Marbel Incorporated` -> RAMON MAGSAYSAY MEMORIAL COLLEGE- MARBEL . / Koronadal City — the students' own entries are all Marbel/Koronadal (Form 1: 3 rows), so per owner "sundin ang nilagay ng mga student" and the purok/zip fallback disappears (owner's stray "General Santos City" overridden by his own follow-the-students clause; flip on request) | `api/_maps.js` (SCHOOL_MAP 586 -> 592 keys; workbook NOT written, per "wag sa ACTI INTAKE PHASE workbook") | blogger scope 539/539; probes 8/8 (HCDC, 2x Mary Immaculate, 4x RMM -> city only, no purok) | committed `e5d5196`; pushed; **LIVE `dpl_GPHCM88iuugS3VDhPAh5WdRxodcG` READY · PROMOTED (8.1 s)** |
