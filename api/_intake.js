@@ -23,6 +23,7 @@
    ========================================================================== */
 
 const { readXlsx, readSheets } = require("./_xlsx");
+const { normKey, COURSE_MAP, SCHOOL_MAP } = require("./_maps");
 
 const DEFAULT_REGISTRATION_SHEET_ID = "1Yzru0_T4mpLmhktmgN4D1sWKXUB6HJXdlygYGdtvMVk";
 const INTAKE_TAB = "FOR POSTER (THIS WEEK)";
@@ -123,7 +124,7 @@ const REGISTRATION_TESTS = {
 const REG_KEYS = ["firstName", "middleName", "lastName", "eligibility", "course", "school", "address", "photo", "consent", "program"];
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const NOT_APPLICABLE = /^(n\/?a|none|-+|)$/i;
+const NOT_APPLICABLE = /^(n\/?a|none|non|-+|)$/i;
 /* A middle-name box filled with a dash or a dot ("-", ".", "-.", "..") says the
    same thing as an empty one: there is no middle name. Printed as it stood, it
    put "KATRINA .. SALUDARES" and "ERIKA KAYE -. BARDINAS" on live pages. */
@@ -535,7 +536,175 @@ function displayName(student) {
      program CSA with "Certified Accounting System Auditor (CSA)" reads
      "Certified Accounting System Auditor". */
 
-function addressDisplay(value) {
+/* The poster's places, owner rules 2026-12-18: the SCHOOL MAP carries the
+   city of the school, and the printed address is "City, Province",
+   proper-cased, one comma. A place in Metro Manila takes "Metro Manila" as
+   its province; a city that is also a province of the same name ("Batangas")
+   is only recognized as the city when the whole value says so, so
+   "Balayan Batangas" still reads the province. Longest name first, so
+   "South Cotabato" is never read as "Cotabato". */
+const METRO_MANILA = ["las piñas city", "las piñas", "muntinlupa city", "muntinlupa", "quezon city", "northern caloocan", "valenzuela city", "valenzuela", "marikina city", "marikina", "malabon city", "malabon", "parañaque", "pasig city", "pasig", "makati", "taguig", "mandaluyong", "caloocan", "pasay city", "pasay", "san juan city", "san juan", "navotas", "pateros", "alabang", "intramuros", "sampaloc", "cubao", "manila"];
+/* A city the map names without its province: suffix match unless the key is
+   itself a province (see the note above). */
+const CITY_PROVINCE = [
+  ["olongapo city sports complex", "Zambales"], ["iloilo city proper", "Iloilo"],
+  ["maraouy lipa city batangad", "Batangas"], ["maraouy lipa city", "Batangas"],
+  ["marawoy lipa city", "Batangas"], ["cagayan de oro city", "Misamis Oriental"],
+  ["cagayan de oro", "Misamis Oriental"], ["general santos city", ""], ["puerto princesa city", "Palawan"],
+  ["cabanatuan city", "Nueva Ecija"], ["tacurong city", "Sultan Kudarat"], ["koronadal city", "South Cotabato"],
+  ["kidapawan city", "North Cotabato"], ["zamboanga city", "Zamboanga del Sur"], ["pagadian city", "Zamboanga del Sur"],
+  ["dumaguete city", "Negros Oriental"], ["bantayan dumaguete city", "Negros Oriental"],
+  ["kabankalan city", "Negros Occidental"], ["bacolod city", "Negros Occidental"], ["binalbagan", "Negros Occidental"],
+  ["bacolod", "Negros Occidental"], ["ormoc city", "Leyte"], ["iriga city", "Camarines Sur"],
+  ["naga city", "Camarines Sur"], ["daet", "Camarines Norte"], ["legazpi city", "Albay"],
+  ["tabaco city", "Albay"], ["masbate city", "Masbate"], ["sorsogon city", "Sorsogon"],
+  ["roxas city", "Capiz"], ["sibalom", "Antique"], ["catarman", "Northern Samar"],
+  ["guiuan", "Eastern Samar"], ["marawi city", "Lanao del Sur"], ["tuguegarao city", "Cagayan"],
+  ["cauayan city", "Isabela"], ["santiago city", "Isabela"], ["lagawe", "Ifugao"],
+  ["bangued", "Abra"], ["laoag city", "Ilocos Norte"], ["batac city", "Ilocos Norte"],
+  ["baguio city", "Benguet"], ["olongapo city", "Zambales"], ["dagupan city", "Pangasinan"],
+  ["urdaneta city", "Pangasinan"], ["angeles city", "Pampanga"], ["lucena city", "Quezon"],
+  ["batangas city", "Batangas"], ["balayan", "Batangas"], ["dasmariñas city", "Cavite"],
+  ["dasmariñas", "Cavite"], ["dasma", "Cavite"], ["calamba city", "Laguna"],
+  ["calamba", "Laguna"], ["cabuyao city", "Laguna"], ["mamatid cabuyao", "Laguna"],
+  ["cabuyao", "Laguna"], ["lipa city", "Batangas"], ["sm city lipa", "Batangas"], ["lipa", "Batangas"],
+  ["tanauan city", "Batangas"], ["marawi", "Lanao del Sur"], ["cebu city", "Cebu"],
+  ["mandaue city", "Cebu"], ["danao city", "Cebu"], ["bogo city", "Cebu"],
+  ["iloilo city", "Iloilo"], ["iligan city", "Misamis Oriental"], ["bututuan city", "Agusan del Norte"],
+  ["butuan city", "Agusan del Norte"], ["cabadbaran city", "Agusan del Norte"], ["davao city", "Davao del Sur"],
+  ["surigao city", "Surigao del Norte"], ["puerto princesa", "Palawan"], ["valencia city", "Bukidnon"],
+  ["batangas", "Batangas"]
+];
+/* Provinces under their own names — a value that is only the province keeps
+   itself; a value that ends with one gains ", Province". */
+const PROVINCES = {
+  "maguindanao delnorte": "Maguindanao del Norte",
+  "maguindanao del norte": "Maguindanao del Norte",
+  "negros occidental": "Negros Occidental",
+  "negros oriental": "Negros Oriental",
+  "northern samar": "Northern Samar",
+  "southern leyte": "Southern Leyte",
+  "western samar": "Samar",
+  "davao occidental": "Davao Occidental",
+  "davao oriental": "Davao Oriental",
+  "davao del norte": "Davao del Norte",
+  "davao del sur": "Davao del Sur",
+  "davao de oro": "Davao de Oro",
+  "dinagat islands": "Dinagat Islands",
+  "south cotabato": "South Cotabato",
+  "sultan kudarat": "Sultan Kudarat",
+  "surigao del norte": "Surigao del Norte",
+  "surigao del sur": "Surigao del Sur",
+  "zamboanga del norte": "Zamboanga del Norte",
+  "zamboanga del sur": "Zamboanga del Sur",
+  "zamboanga sibugay": "Zamboanga Sibugay",
+  "occidental mindoro": "Occidental Mindoro",
+  "oriental mindoro": "Oriental Mindoro",
+  "camarines norte": "Camarines Norte",
+  "camarines sur": "Camarines Sur",
+  "mountain province": "Mountain Province",
+  "nueva vizcaya": "Nueva Vizcaya",
+  "nueva ecija": "Nueva Ecija",
+  "la union": "La Union",
+  "samar": "Samar",
+  "leyte": "Leyte",
+  "sulu": "Sulu",
+  "tawi-tawi": "Tawi-Tawi",
+  "quezon": "Quezon",
+  "rizal": "Rizal",
+  "romblon": "Romblon",
+  "antique": "Antique",
+  "aurora": "Aurora",
+  "apayao": "Apayao",
+  "batanes": "Batanes",
+  "bohol": "Bohol",
+  "bulacan": "Bulacan",
+  "cagayan": "Cagayan",
+  "camiguin": "Camiguin",
+  "catanduanes": "Catanduanes",
+  "cavite": "Cavite",
+  "cebu": "Cebu",
+  "bukidnon": "Bukidnon",
+  "biliran": "Biliran",
+  "benguet": "Benguet",
+  "batangas": "Batangas",
+  "basilan": "Basilan",
+  "marinduque": "Marinduque",
+  "masbate": "Masbate",
+  "pampanga": "Pampanga",
+  "pangasinan": "Pangasinan",
+  "siquijor": "Siquijor",
+  "sorsogon": "Sorsogon",
+  "tarlac": "Tarlac",
+  "aklan": "Aklan",
+  "albay": "Albay",
+  "abra": "Abra",
+  "agusan del norte": "Agusan del Norte",
+  "agusan del sur": "Agusan del Sur",
+  "cotabato": "Cotabato",
+  "north cotabato": "North Cotabato",
+  "eastern samar": "Eastern Samar",
+  "guimaras": "Guimaras",
+  "ifugao": "Ifugao",
+  "ilocos norte": "Ilocos Norte",
+  "ilocos sur": "Ilocos Sur",
+  "iloilo": "Iloilo",
+  "isabela": "Isabela",
+  "kalinga": "Kalinga",
+  "laguna": "Laguna",
+  "lanao del norte": "Lanao del Norte",
+  "lanao del sur": "Lanao del Sur",
+  "maguindanao": "Maguindanao",
+  "misamis occidental": "Misamis Occidental",
+  "misamis oriental": "Misamis Oriental",
+  "quirino": "Quirino",
+  "sarangani": "Sarangani"
+};
+const PROVINCE_SET = new Set(Object.keys(PROVINCES));
+const PROVINCE_BY_LENGTH = Object.keys(PROVINCES).sort((a, b) => b.length - a.length);
+const CITY_BY_LENGTH = CITY_PROVINCE.slice().sort((a, b) => b[0].length - a[0].length);
+const METRO_BY_LENGTH = METRO_MANILA.slice().sort((a, b) => b.length - a.length);
+
+/* One city of the map, printed "City, Province": a value that already has a
+   comma is only proper-cased; otherwise the province is found by name. */
+function formatCity(value) {
+  let v = String(value == null ? "" : value).replace(/\s+/g, " ").trim()
+    .replace(/\s+philippines$/i, " ").replace(/\b\d{4,6}\b/g, " ")
+    .replace(/\s+/g, " ").trim();
+  if (!v) return "";
+  if (v.includes(",")) {
+    return v.split(",").map((p) => p.trim()).filter(Boolean).map(properCase).join(", ");
+  }
+  const low = v.toLowerCase();
+  if (low.endsWith("metro manila")) return properCase(v);
+  /* "Batangas" on its own is the city; "Balayan Batangas" ends with the
+     province, and only the province loop may read it that way. */
+  for (const [city, province] of CITY_BY_LENGTH) {
+    if (low === city) return province ? properCase(v) + ", " + province : properCase(v);
+  }
+  for (const province of PROVINCE_BY_LENGTH) {
+    if (low === province) return properCase(v);
+    if (low.endsWith(" " + province)) {
+      return properCase(v.slice(0, v.length - province.length).trim()) + ", " + PROVINCES[province];
+    }
+  }
+  for (const [city, province] of CITY_BY_LENGTH) {
+    if (!PROVINCE_SET.has(city) && low.endsWith(" " + city)) {
+      return province ? properCase(v) + ", " + province : properCase(v);
+    }
+  }
+  for (const place of METRO_BY_LENGTH) {
+    if (low === place || low.endsWith(" " + place)) return properCase(v) + ", Metro Manila";
+  }
+  return properCase(v);
+}
+
+/* The SCHOOL ADDRESS the poster prints: the city the SCHOOL MAP carries for
+   this school, converted above; a school the map has no city for (or does not
+   know) keeps the address of the row, down to city and province. */
+function addressDisplay(value, school) {
+  const mapped = text(school) ? SCHOOL_MAP[normKey(school)] : null;
+  if (mapped && mapped[1]) return formatCity(mapped[1]);
   const raw = text(value);
   if (!raw) return "";
   const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
@@ -543,13 +712,29 @@ function addressDisplay(value) {
   return parts.slice(-2).map(properCase).join(", ");
 }
 
+/* The school as the SCHOOL MAP writes it (owner rule, 2026-12-18); a school
+   the map does not know keeps the spelling it came with. */
+function schoolDisplay(value) {
+  const raw = text(value);
+  if (!raw) return "";
+  const hit = SCHOOL_MAP[normKey(raw)];
+  return hit ? hit[0] : raw;
+}
+
+/* The course as the COURSE MAP writes it — every spelling the form has seen
+   ("BSA", "B.S IN ACCOUNTANCY", "Bachelor of Science in Accountancy") reads
+   as one standard. A course outside the map keeps the B.S. IN rule and the
+   capitals. */
 function courseDisplay(value) {
   const raw = text(value);
   if (!raw) return "";
+  const hit = COURSE_MAP[normKey(raw)];
+  if (hit) return hit;
   const match = /^bachelor of science\s*(?:in\s+)?(.+)$/i.exec(raw.trim());
   const course = match ? "B.S. IN " + match[1].trim() : raw.trim();
   return course.replace(/\s+/g, " ").toUpperCase();
 }
+
 
 /* What every shortcut in the eligibility column means — the owner's own
    program list plus the two licensures the staff write (2026-12-18). */
@@ -569,14 +754,71 @@ const ELIGIBILITY_NAMES = {
   CPA: "CERTIFIED PUBLIC ACCOUNTANT"
 };
 
+/* The Civil Service shortcuts the form still sends, beside the full titles
+   the owner standardized on (owner spec, 2026-12-18). */
+const CIVIL_SERVICE = {
+  "CSE PROFESSIONAL": "CIVIL SERVICE PROFESSIONAL PASSER",
+  "CSE PROFESSIONAL PASSER": "CIVIL SERVICE PROFESSIONAL PASSER",
+  "CS PROFESSIONAL": "CIVIL SERVICE PROFESSIONAL PASSER",
+  "CS PROFESSIONAL PASSER": "CIVIL SERVICE PROFESSIONAL PASSER",
+  "CIVIL SERVICE PROFESSIONAL": "CIVIL SERVICE PROFESSIONAL PASSER",
+  "CSE SUB-PROFESSIONAL": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "CSE SUBPROFESSIONAL": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "CSE SUB PROFESSIONAL": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "CS SUB-PROFESSIONAL": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "CS SUBPROFESSIONAL": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "CS SUB-PROFESSIONAL PASSER": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "CS SUBPROFESSIONAL PASSER": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "SUB-PROFESSIONAL PASSER": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "SUBPROFESSIONAL PASSER": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "CIVIL SERVICE SUBPROFESSIONAL": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "CIVIL SERVICE SUBPROFESSIONAL PASSER": "CIVIL SERVICE SUB-PROFESSIONAL PASSER",
+  "CIVIL SERVICE SUB-PROFESSIONAL": "CIVIL SERVICE SUB-PROFESSIONAL PASSER"
+};
+
+/* Spellings the form has actually sent, corrected to the title the owner
+   keeps (data review of Form 1, 2026-12-18). */
+const TYPO_TITLES = {
+  "CERTIFIED BOOKKEPPER": "CERTIFIED BOOKKEEPER",
+  "CERTIFIED JUNIOR BOOKKPPEER": "CERTIFIED JUNIOR BOOKKEEPER",
+  "NATIONAL CERTIFIED BOKKEEPER": "NATIONAL CERTIFIED BOOKKEEPER",
+  "NOTIONAL CERTIFIED BOOKKEEPER": "NATIONAL CERTIFIED BOOKKEEPER",
+  "NATIONA CERTIFIED BOOKKEEPER": "NATIONAL CERTIFIED BOOKKEEPER",
+  "CERTIFIED PAYROLL SPEALIST": "CERTIFIED PAYROLL SPECIALIST",
+  "CIVIL SERVICE PROFESSIONAL PASSSER": "CIVIL SERVICE PROFESSIONAL PASSER",
+  "CERTIFIED TAX PROFESIONAL": "CERTIFIED TAX PROFESSIONAL",
+  "CERTIFIED PUBLIC ACCOUNT": "CERTIFIED PUBLIC ACCOUNTANT"
+};
+
+function expandTitleToken(part) {
+  const key = part.trim().replace(/\s+/g, " ");
+  return ELIGIBILITY_NAMES[key] || CIVIL_SERVICE[key] || TYPO_TITLES[key] || null;
+}
+
 /* A shortcut is never left in the eligibility column: it is expanded to
    its meaning, a code that only repeats what the title already says is
-   dropped, and the title ends up in capitals (owner rules, 2026-12-18). */
+   dropped, and the title ends up in capitals (owner rules, 2026-12-18).
+   One cell often holds several titles ("CFMS,NCB", "LPT, CS PROFESSIONAL"):
+   every part is expanded on its own and the parts are joined with the
+   poster's comma. Nothing changes when no part is a shortcut. */
 function eligibilityDisplay(value, program) {
   let title = text(value).toUpperCase();
   if (!title) return "";
   const bare = title.replace(/^\((.+)\)$/, "$1").trim();
   if (ELIGIBILITY_NAMES[bare]) title = ELIGIBILITY_NAMES[bare];
+  else {
+    const parts = title.split(/\s+and\s+|[,;/&]/);
+    let changed = false;
+    const grown = parts.map((part) => {
+      const found = expandTitleToken(part);
+      if (found && found !== part.trim().replace(/\s+/g, " ")) {
+        changed = true;
+        return found;
+      }
+      return part;
+    });
+    if (changed) title = grown.join(", ");
+  }
   /* "CERTIFIED ACCOUNTING SYSTEM AUDITOR (CSA)" says it twice. */
   const paren = /^(.*?)\s*\(([A-Z]{2,6})\)$/.exec(title);
   if (paren && ELIGIBILITY_NAMES[paren[2]] === paren[1].trim()) title = paren[1].trim();
@@ -624,7 +866,8 @@ function describe(row, reg, duplicates, options) {
      repeated inside the eligibility. */
   s.eligibility = eligibilityDisplay(s.eligibility, s.program);
   s.course = courseDisplay(s.course);
-  s.address = addressDisplay(s.address);
+  s.address = addressDisplay(s.address, s.school);
+  s.school = schoolDisplay(s.school);
   if (text(s.firstName) && text(s.lastName)) s.fullName = displayName(s);
   else if (!s.fullName) s.fullName = fullNameOf(s);
   s.displayName = displayName(s);
@@ -1140,6 +1383,8 @@ module.exports = {
   displayName,
   addressDisplay,
   courseDisplay,
+  schoolDisplay,
+  formatCity,
   eligibilityDisplay,
   describe,
   mergeList,

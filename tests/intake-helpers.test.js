@@ -307,6 +307,46 @@ test("Phase 1 formatting: the name from its parts, the address down to city and 
   assert.equal(row({ eligibility: "(CSA)" }).eligibility, "CERTIFIED ACCOUNTING SYSTEM AUDITOR", "the code in brackets is a shortcut too");
 });
 
+test("the owner's COURSE MAP and SCHOOL MAP: every spelling reads as one standard (2026-12-18)", () => {
+  const row = (extra) => intake.describe(
+    Object.assign({ sourceEmail: "student@acti.ph", firstName: "Maxene", middleName: "Ortecio", lastName: "Abobo" }, extra),
+    null, [], { looked: false });
+  /* COURSE MAP: abbreviations, dots and long forms read one standard. */
+  assert.equal(intake.courseDisplay("BSA"), "B.S. IN ACCOUNTANCY");
+  assert.equal(intake.courseDisplay("B.S IN ACCOUNTANCY "), "B.S. IN ACCOUNTANCY");
+  assert.equal(intake.courseDisplay("BSBA - FINANCIAL MANAGEMENT"), "B.S.B.A. MAJOR IN FINANCIAL MANAGEMENT");
+  assert.equal(intake.courseDisplay("bsba-financial management"), "B.S.B.A. MAJOR IN FINANCIAL MANAGEMENT");
+  assert.equal(intake.courseDisplay("Bachelor of Science in Accountancy"), "B.S. IN ACCOUNTANCY");
+  /* A course outside the map keeps the B.S. IN rule and the capitals. */
+  assert.equal(intake.courseDisplay("Bachelor of Science Information Technology"), "B.S. IN INFORMATION TECHNOLOGY");
+  assert.equal(intake.courseDisplay("National Certified Bookkeeper"), "NATIONAL CERTIFIED BOOKKEEPER");
+  /* SCHOOL MAP: the school as the map writes it; an unknown school is kept. */
+  assert.equal(intake.schoolDisplay("De LaSalle Lipa"), "DE LA SALLE LIPA");
+  assert.equal(intake.schoolDisplay("Unknown College"), "Unknown College");
+  assert.equal(intake.addressDisplay("Any Street", "De LaSalle Lipa"), "Lipa City, Batangas");
+  assert.equal(intake.addressDisplay("Purok 5, Brgy. Centro, CAUAYAN CITY, ISABELA", "Unknown College"), "Cauayan City, Isabela");
+  /* The city of the map, printed "City, Province": one comma, proper case,
+     Metro Manila for the places without a province, and no city invented. */
+  assert.equal(intake.formatCity("Asingan Pangasinan"), "Asingan, Pangasinan");
+  assert.equal(intake.formatCity("Quezon City"), "Quezon City, Metro Manila");
+  assert.equal(intake.formatCity("Bacolod City, Negros Occidental"), "Bacolod City, Negros Occidental");
+  assert.equal(intake.formatCity("Marawi City Lanao del Sur"), "Marawi City, Lanao del Sur");
+  assert.equal(intake.formatCity("Cor. San Nicolas & Rizal Streets"), "Cor. San Nicolas & Rizal Streets");
+  /* ELIGIBILITY: the Civil Service shortcuts, combos, and the typos of the form. */
+  assert.equal(row({ eligibility: "CSE Professional" }).eligibility, "CIVIL SERVICE PROFESSIONAL PASSER");
+  assert.equal(row({ eligibility: "CSE Sub-Professional" }).eligibility, "CIVIL SERVICE SUB-PROFESSIONAL PASSER");
+  assert.equal(row({ eligibility: "CS PROFESSIONAL PASSER" }).eligibility, "CIVIL SERVICE PROFESSIONAL PASSER");
+  assert.equal(row({ eligibility: "CFMS, NCB" }).eligibility, "CFMS, NATIONAL CERTIFIED BOOKKEEPER");
+  assert.equal(row({ eligibility: "Certified Bookkepper" }).eligibility, "CERTIFIED BOOKKEEPER");
+  assert.equal(row({ eligibility: "None" }).eligibility, "", "\"None\" is not a title");
+  /* The row that reaches the poster is standardized end to end. */
+  const s = row({ school: "De LaSalle Lipa", address: "Purok 1, Lipa", course: "BSA", eligibility: "CSE Professional" });
+  assert.equal(s.school, "DE LA SALLE LIPA");
+  assert.equal(s.address, "Lipa City, Batangas");
+  assert.equal(s.course, "B.S. IN ACCOUNTANCY");
+  assert.equal(s.eligibility, "CIVIL SERVICE PROFESSIONAL PASSER");
+});
+
 test("a Drive link or a Sheets link gives its id", () => {
   assert.equal(intake.driveFileId("https://drive.google.com/open?id=1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP"), "1ihw1zc8R5Yn4VC6SSywJm7A6sTKESlAP");
   assert.equal(intake.driveFileId("https://drive.google.com/file/d/1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm/view?usp=sharing"), "1Vgtf2PQmmaZg1dNQgGPixmK9LTEtzxrm");
