@@ -2196,6 +2196,22 @@ test("the batch is the page, and Overview is a tool under Setup", async () => {
   assert.match(t.root.innerHTML, /The screens that used to be tabs of their own/);
 });
 
+test("Setup: the safe-work rules are one card, in plain words", async () => {
+  const t = await openIntake();
+  t.click({ "data-act": "tab", "data-tab": "setup" });
+  await settle();
+  const html = t.root.innerHTML;
+  assert.match(html, /Safe work — the rules of this page/);
+  assert.match(html, /Nothing writes without a preview first/);
+  assert.match(html, /bulk resend is off/);
+  assert.match(html, /A FAILED result never goes with the batch/);
+  assert.match(html, /REVIEW waits for a person/);
+  assert.match(html, /check the sender's Sent folder/);
+  assert.match(html, /One run at a time/);
+  assert.match(html, /Prepare only makes drafts/);
+  assert.match(html, /only a confirmed update with a read-back does/);
+});
+
 test("a failure is ticked one student at a time, and only that student is sent", async () => {
   const t = await openIntake();
   await phase(t, 2);

@@ -5514,6 +5514,25 @@ var ACTIBlogger = (function (global) {
       "</div></div>";
   }
 
+  /* Batch #4 (polish): the safe-work rules in plain words, one card in
+     Setup — the heart of docs/blogger-safe-workflow.md without the
+     legalese, so the rules are where the settings are. */
+  function safeWorkCard() {
+    return '<div class="card"><div class="card-header"><h3>Safe work — the rules of this page</h3></div><div class="card-body">' +
+      '<ol class="bl-steps">' +
+      "<li><strong>Nothing writes without a preview first.</strong> Every page update and every e-mail is previewed and confirmed before it happens. A screen without a preview is a screen to stop and ask about.</li>" +
+      "<li><strong>Sending asks twice, and bulk resend is off.</strong> The e-mails confirm the batch, then the bank. A duplicate e-mail cannot be undone, so a repeat goes through the delivery history, one student at a time.</li>" +
+      "<li><strong>A FAILED result never goes with the batch.</strong> It waits for its own tick — one student, one decision.</li>" +
+      "<li><strong>Uncertain is not failure and not success.</strong> SENDING or ERROR means nobody knows yet: check the sender's Sent folder. A retry is only allowed after staff records what they found, because a wrong claim can duplicate a message.</li>" +
+      "<li><strong>REVIEW waits for a person; nothing retries itself.</strong> For an interrupted page update, open the row in Review &amp; Fix, inspect the live page through its URL, and only then confirm clearing REVIEW — the app re-checks the page and the identity first.</li>" +
+      "<li><strong>One run at a time.</strong> The lease lets one e-mail or page run go at a time. Do not edit the same pages or send mail outside the app while a run is going; a lost lease stops the run and leaves the markers for review.</li>" +
+      "<li><strong>Pages are copied before they are written, and drafts stay drafts.</strong> Prepare only makes drafts; Publish is its own deliberate press, after review.</li>" +
+      "<li><strong>A missing poster waits.</strong> A saved link alone does not close “No poster” — only a confirmed update with a read-back does.</li>" +
+      "</ol>" +
+      '<p class="hint">The long version lives in <code>docs/blogger-safe-workflow.md</code>; this card is the version to remember.</p>' +
+      "</div></div>";
+  }
+
   function setupTab() {
     var d = state.data || {};
     var g = d.google || {};
@@ -5540,7 +5559,7 @@ var ACTIBlogger = (function (global) {
       "<li>Google shows “This app isn't verified”: choose Advanced → Go to ACTI Control Center → Continue. The app asks for four scopes: gmail.send, blogger, drive and spreadsheets.</li>" +
       "<li>Copy the refresh token into Vercel → Settings → Environment Variables as <code>GOOGLE_OAUTH_REFRESH_TOKEN</code> (Production, Preview, Development), then redeploy.</li>" +
       "<li>The workbook and the picture folder must be shared with the account that is used: the connected account, or the service account when the connected token has no Sheets or Drive scope.</li>" +
-      "</ol></div></div>" + toolsCard();
+      "</ol></div></div>" + safeWorkCard() + toolsCard();
   }
 
   /* ---------- mounting ---------- */
