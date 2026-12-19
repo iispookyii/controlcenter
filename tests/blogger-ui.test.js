@@ -3609,6 +3609,7 @@ test("Phase 3.5 review is read-only, scoped to a fresh preview, and lists skippe
   await phase(t, 3.5);
   assert.match(t.root.innerHTML, /Batch dashboard/);
   assert.match(t.root.innerHTML, /Saved run history/);
+  assert.match(t.root.innerHTML, /data-act="run-history-clear"/);
   t.click({ "data-act": "review-pane", "data-pane": "skipped" });
   assert.match(t.root.innerHTML, /Choose a program and batch in Phase 3 and press Preview/);
   t.state.blogger = { dryRun: true, items: [

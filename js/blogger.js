@@ -2970,7 +2970,7 @@ var ACTIBlogger = (function (global) {
             '<td>' + (g.resulted || 0) + ' with result · ' + (g.passed || 0) + ' passed · ' + (g.failed || 0) + ' failed<div class="bl-sub">' + (g.emailSent || 0) + ' email marked sent · ' + (g.emailReview || 0) + ' error / sending</div></td>' +
             '<td>' + (g.phase3Updated || 0) + ' recorded updated<div class="bl-sub">' + (g.missingPoster || 0) + ' passed without poster link</div></td></tr>';
         }).join('') + '</tbody></table></div>';
-    return '<div class="card"><div class="card-header"><h3>Batch dashboard</h3><div class="card-actions"><button class="btn-sm" data-act="intake-refresh"' + disabled() + '>Refresh</button></div></div>' +
+    return '<div class="card"><div class="card-header"><h3>Batch dashboard</h3><div class="card-actions"><button class="btn-sm" data-act="run-history-clear"' + disabled() + '>Clear history</button><button class="btn-sm" data-act="intake-refresh"' + disabled() + '>Refresh</button></div></div>' +
       '<div class="card-body"><p class="hint">Saved workbook status by program and batch. Counts are a snapshot of current records, not a send/update approval or historical run summary. Preview each phase for ready, skipped, held and inaccessible posters.</p>' + content + '<h4>Consolidated Phase 3 runs</h4><p class="hint">Summaries are reconstructed from saved requests; incomplete or uncertain requests require review. Skips are the first request’s snapshot, not added repeatedly.</p>' + batchRunSummaries(list) + '<h4>Saved run history</h4><p class="hint">Each row is one server request, not necessarily the whole batch. An interrupted request requires review before retrying.</p>' + runHistory(list) + '</div></div>';
   }
 
@@ -4082,6 +4082,11 @@ var ACTIBlogger = (function (global) {
     },
     /* Clearing takes back the batch that was just saved or shown. The scope is
        never typed here: it is the one the save came back with. */
+    "run-history-clear": function () {
+      if (!ask("Clear the saved run history in Review & Fix? The batch dashboard counts and the workbook stay as they are.")) return null;
+      return call({ action: "run_history_clear", confirm: true }, { toast: "The run history was cleared." })
+        .then(function (res) { return afterIntake(res); });
+    },
     "results-clear": function () {
       var saved = (state.results && state.results.scope) || {};
       var shown = state.resultsView || {};

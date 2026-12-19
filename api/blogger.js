@@ -27,6 +27,7 @@
         { action: "results_link_save",  link, mode?, program?, batch?, passing? }   writes, and keeps the link in RESULT LINKS
         { action: "results_view", program?, batch? }   the list of a batch, read-only, for steps 3 and 4
         { action: "results_clear", rows?, program?, batch?, confirm: true }
+        { action: "run_history_clear", confirm: true }   Review & Fix: clear the saved run history
         { action: "results_email_preview", rows?, program?, batch?, resend? }
         { action: "results_email_send", rows?, program?, batch?, resend?, limit?, confirm: true }
         { action: "blogger_preview", rows?, program?, batch?, deleteFailed?, publish? }
@@ -3254,6 +3255,18 @@ async function resultsClear(body, user) {
     await appendLog(user, "RESULTS", `${raw.length} result(s) cleared`);
   }
   return { cleared: withResult.length, rows: withResult.map(studentBase) };
+}
+
+/* The admin may clear the saved run history shown in Review & Fix. This
+   deletes only the history records; workbook rows, results, pages and the
+   LOG tab are left untouched. */
+async function runHistoryClear(user) {
+  if (process.env.VERCEL && !supa.enabled()) throw lib.fail("storage_unavailable", "Shared storage unavailable; nothing was cleared.", 503);
+  const all = await store.list(RUN_HISTORY);
+  const ids = (all || []).map(r => lib.text(r.id)).filter(Boolean);
+  for (const id of ids) await store.remove(RUN_HISTORY, id);
+  if (ids.length) await appendLog(user, "HISTORY", `${ids.length} run history record(s) cleared`);
+  return { cleared: ids.length };
 }
 
 /* ---------- phase 2: the result e-mails ---------- */
@@ -7336,6 +7349,7 @@ const ACTIONS = {
   results_link_save: resultsLinkSave,
   results_view: resultsView,
   results_clear: resultsClear,
+  run_history_clear: runHistoryClear,
   results_email_preview: resultsEmailPreview,
   results_email_send: resultsEmailSend,
   results_email_single_preview: singlePhaseOneMailPreview,
