@@ -470,3 +470,9 @@ were of a local CSV only; no Google write, no e-mail, no Sheet write.
 | Row | Change | File(s) | Tests | Status |
 | --- | --- | --- | --- | --- |
 | 1 | `no_program` joins BLOCKING; new blocking warns `no_course`, `no_school`, `no_address` checked on the printed values (school-map city still fills an empty address box; only "no address anywhere" is held). NOT blocking on purpose: Middle ("N/A" is a real answer), Eligibility ("None" is saved as a blank — a blank cannot be told from an unfilled box, so blocking would hold every None row; keeping the stored answer = separate change if wanted), Signature (no column carries it) | `api/_intake.js` (BLOCKING + describe warns); fixtures/pins in `tests/intake-helpers.test.js`, `tests/blogger-route.test.js`, `tests/blogger-fictional-route.test.js` (fictional list now carries COURSE/SCHOOL/ADDRESS like a real list) | blogger scope 539/539; probes 7/7 (complete row ready; each missing piece held with its own reason; map-supplied address passes; None eligibility passes) | committed `b18328d`; pushed; **deploying** |
+
+## N. Phase 1 — 2X2 Drive link clickable (owner request)
+
+| Row | Change | File(s) | Tests | Status |
+| --- | --- | --- | --- | --- |
+| 1 | The `2X2 · Drive link` cell opens the picture: check-preview renders the same "View 2x2 in Drive" anchor the saved list uses (was an input box); download preview (read mode) clickable too (was plain text); an empty cell stays a box (nothing to click — that is where a link is pasted); editing a saved row keeps the input (where a wrong link is corrected) | `js/blogger.js` (`intakeStudentsTable` — editableCell + read-mode cell) | blogger scope 539/539 | committed `1eb2d36`; pushed; **deploying** |
