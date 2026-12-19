@@ -476,3 +476,10 @@ were of a local CSV only; no Google write, no e-mail, no Sheet write.
 | Row | Change | File(s) | Tests | Status |
 | --- | --- | --- | --- | --- |
 | 1 | The `2X2 · Drive link` cell opens the picture: check-preview renders the same "View 2x2 in Drive" anchor the saved list uses (was an input box); download preview (read mode) clickable too (was plain text); an empty cell stays a box (nothing to click — that is where a link is pasted); editing a saved row keeps the input (where a wrong link is corrected) | `js/blogger.js` (`intakeStudentsTable` — editableCell + read-mode cell) | blogger scope 539/539 | committed `1eb2d36`; pushed; **deploying** |
+
+## O. Simpler Phase 2 and Phase 3 (owner request,2026-12-19)
+
+| Row | Change | File(s) | Tests | Status |
+| --- | --- | --- | --- | --- |
+| 1 | **Phase 2 buttons 6 → 4** (Clear · Check the link · Save result · View saved results): dropped "Save result + add missing students" (the Import-missing checkbox + Save is the same call; the contextual zero-save press stays), dropped "Load batches" — `scopesReady` reads the programs/batches with Check and with View, so the two boxes are live on the same press; disabled placeholder now says "not loaded yet" | `js/blogger.js` (resultsCard, resultsScopeSelect, results-link-check, results-view, scopesReady) | 2 exact-call pins extended with the scopes read; blogger scope 539/539 | committed `bd62a99`; pushed; **deploying** |
+| 2 | **Phase 3 tabs gone** ("With Phase 1 / Without Phase 1 · Upload URLs") — one flow, mirroring the Phase 2 tab removal. The read-only existing-page-list check moved behind one optional press in step 1 ("Existing Blogger page list (optional)"), card renamed without "Without Phase 1"; guide/foot no longer branch on the pane; `phase3-path` handler removed | `js/blogger.js` (phaseThree, pageListCard, pageListTool, phaseStepGuide, phaseFoot, ACTIONS); tests open the optional press | blogger scope 539/539 | committed `bd62a99`; pushed; **deploying** |
