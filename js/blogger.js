@@ -1016,7 +1016,6 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseStepGuide() {
-    if (state.phase === 3 && state.phaseThreePane === "upload-pages") return '<p class="hint">Choose the independently saved program and batch, upload the existing Blogger page list, and review. This upload path is read-only for now.</p>';
     var steps = PHASE_STEPS[state.phase] || [];
     var currentStep = state.phase === 3 ? Number(state.phaseThreeStep) || 1 : 0;
     var ariaLabel = state.phase === 3 ? "Update Blogger steps" : "Steps to follow in this phase";
@@ -1088,7 +1087,7 @@ var ACTIBlogger = (function (global) {
   function phaseFoot() {
     /* Keep the guided footer controls with the sequential Update Blogger flow.
        Other phases remain reachable from the top phase bar. */
-    return state.phase === 3 && state.phaseThreePane !== "upload-pages" ? phaseThreeFoot() : "";
+    return state.phase === 3 ? phaseThreeFoot() : "";
   }
 
   /* Moving from one step to the next sends nothing and writes nothing. */
@@ -1675,7 +1674,6 @@ var ACTIBlogger = (function (global) {
       '<div class="bl-inline" style="margin-top:8px;">' +
       '<button class="btn-sm teal" data-act="results-link-check"' + disabled() + ">Check the link</button>" +
       '<button class="btn-sm teal" data-act="results-link-save"' + disabled() + ">Save result</button>" +
-      '<button class="btn-sm" data-act="results-link-save-students"' + disabled() + '>Save result + add missing students</button>' +
       "</div>" +
       '<p class="bl-muted" style="margin:6px 0 0;">No press here writes a file. <strong>Check the link</strong> shows the PASSED and the FAILED with their names and writes nothing; ' +
       "<strong>Save result</strong> writes them into the batch and keeps the link for Phase 3 and Phase 4.</p>" +
@@ -1697,7 +1695,6 @@ var ACTIBlogger = (function (global) {
       resultsScopeSelect("results-program", state.resultsProgram, "program") + "</label>" +
       '<label class="bl-field"><span>Batch</span>' +
       resultsScopeSelect("results-batch", state.resultsBatch, "batch") + "</label>" +
-      '<button class="btn-sm" data-act="results-scopes"' + disabled() + ">Load batches</button>" +
       '<button class="btn-sm teal" data-act="results-view"' + (state.busy || state.viewLoading ? " disabled" : "") + ">View saved results</button>" +
       "</div>" +
       '<p class="hint" style="margin:4px 0 0;">Check the link may fill these in. Before saving, choose one exact Program and Batch—not “all”. If the file name says an institute such as <strong>NCBI</strong>, choose the exam program itself (for example, NCB or CJB).</p>' +
@@ -1917,8 +1914,12 @@ var ACTIBlogger = (function (global) {
     var scopes = state.resultsScopes || null;
     var values = scopes ? ((kind === "program" ? scopes.programs : scopes.batches) || []) : [];
     if (!scopes) {
+      /* The lists come from a press that reads the tab — Check the link or
+         View the results in Phase 2, Load in Phases 3 and 4 — so until one of
+         them happens the box says so instead of naming a press that is not on
+         the screen. */
       return '<select class="bl-input" data-change="' + change + '" disabled>' +
-        "<option>" + (kind === "program" ? "Program" : "Batch") + " — press Load</option></select>";
+        "<option>" + (kind === "program" ? "Program" : "Batch") + " — not loaded yet</option></select>";
     }
     if (chosen && values.indexOf(chosen) < 0) values = values.concat([chosen]);
     if (!values.length) {
@@ -2858,7 +2859,7 @@ var ACTIBlogger = (function (global) {
       content = (d ? "" : startHere("Choose the program and batch under <strong>The results of this batch</strong>, then press <strong>View the results</strong>.",
           "This step only reads: the page list appears once the batch is loaded — nothing is written.")) +
         slide("p3-pages", "Load batch results and review the page list", summary,
-        phaseThreeReviewCard() + noPagesCard(), "", true);
+        phaseThreeReviewCard() + noPagesCard() + pageListTool(), "", true);
     } else if (step === 2) {
       content = posterBlanksView() +
         '<div class="bl-phase3-options"><button class="btn-sm" data-act="phase3-options">' +
@@ -2877,12 +2878,16 @@ var ACTIBlogger = (function (global) {
   }
 
   function phaseThree() {
-    var nav = '<div class="bl-subtabs">' + [["with-phase1", "With Phase 1"], ["upload-pages", "Without Phase 1 · Upload URLs"]].map(function (item) {
-      return '<button class="bl-subtab' + (state.phaseThreePane === item[0] ? ' active' : '') + '" data-act="phase3-path" data-path="' + item[0] + '">' + item[1] + '</button>';
-    }).join('') + '</div>';
-    if (state.phaseThreePane !== 'upload-pages') return nav + phaseThreeStepContent();
+    return phaseThreeStepContent();
+  }
+
+  /* The pages that already exist: a read-only check of an uploaded Blogger
+     page list, for batches that did not come through Phase 1. It sits behind
+     one optional press inside step 1 — the tabs that split Phase 3 in two are
+     gone (owner simplification, 2026-12-19). */
+  function pageListCard() {
     var p = state.pageListPreview;
-    return nav + '<div class="card"><div class="card-header"><h3>Without Phase 1 · Existing Blogger page list</h3></div><div class="card-body">' +
+    return '<div class="card"><div class="card-header"><h3>Existing Blogger page list</h3></div><div class="card-body">' +
       '<p class="hint">Use a saved independent results batch. This is a read-only check of pages and posters; updates are not yet available here. No page or QR will be created.</p>' +
       '<p class="hint">Required columns: TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT. Export PAGE ID as text. Batch is selected below, not in the file.</p>' +
       '<div class="bl-row"><label class="bl-field"><span>Program</span><input class="bl-input" data-input="page-list-program" value="' + esc(state.pageListProgram) + '"></label>' +
@@ -2894,6 +2899,12 @@ var ACTIBlogger = (function (global) {
       (p ? '<p class="hint">' + esc(p.note) + '</p><div class="bl-wrap"><table class="bl-table"><thead><tr><th>Student</th><th>Page ID / URL</th><th>Check / issues</th></tr></thead><tbody>' +
         (p.rows || []).map(function (r) { var poster = r.poster || {}; return '<tr><td>' + esc(r.fullName) + '<br>' + esc(r.email) + '</td><td>' + esc(r.pageId) + '<br>' + esc(r.url) + '</td><td>' + esc(r.state) + '<br>' + esc((r.reasons || []).join('; ')) + (poster.state ? '<br>Poster: ' + esc(poster.state) + ' ' + esc(poster.fileName || '') : '') + (poster.thumb ? '<br><img src="' + esc(poster.thumb) + '" alt="Poster preview" style="max-width:120px;max-height:120px">' : '') + ((poster.files || []).map(function (f) { return '<br>' + esc(f.fileName) + (f.thumb ? '<br><img src="' + esc(f.thumb) + '" alt="Possible poster" style="max-width:120px;max-height:120px">' : ''); }).join('')) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
         ((p.missing || []).length ? '<p>Not in uploaded list: ' + (p.missing || []).map(function (s) { return esc(s.fullName || s.email) + (s.poster ? ' (poster: ' + esc(s.poster.state) + ')' : ''); }).join(', ') + '</p>' : '') : '') + '</div></div>';
+  }
+
+  function pageListTool() {
+    return '<div class="bl-phase3-options" style="margin-top:10px;"><button class="btn-sm" data-act="phase3-options">' +
+      (state.phaseThreeOptionsOpen ? "Hide the existing page list" : "Existing Blogger page list (optional)") + "</button>" +
+      (state.phaseThreeOptionsOpen ? '<div class="bl-phase3-options-body">' + pageListCard() + "</div>" : "") + "</div>";
   }
 
   function phaseFour() {
@@ -3319,6 +3330,25 @@ var ACTIBlogger = (function (global) {
 
   /* ---------- what the buttons do ---------- */
 
+  /* The programs and batches of the tab, read once and kept: the two boxes
+     are lists from the workbook, never typed. Check the link and View saved
+     results read them with their own work, so Phase 2 needs no separate Load
+     press (owner simplification, 2026-12-19). */
+  function scopesReady() {
+    if (state.resultsScopes) return Promise.resolve(null);
+    return call({ action: "certificates_scopes" }, { quiet: true }).then(function (r) {
+      state.resultsScopes = { programs: (r && r.programs) || [], batches: (r && r.batches) || [] };
+      /* One thing to choose means it is chosen — the rule the Load press had. */
+      if (!state.resultsProgram && state.resultsScopes.programs.length === 1) {
+        state.resultsProgram = state.resultsScopes.programs[0];
+      }
+      if (!state.resultsBatch && state.resultsScopes.batches.length === 1) {
+        state.resultsBatch = state.resultsScopes.batches[0];
+      }
+      return r;
+    });
+  }
+
   var ACTIONS = {
     tab: function (el) {
       state.tab = el.getAttribute("data-tab") || "overview";
@@ -3489,7 +3519,6 @@ var ACTIBlogger = (function (global) {
       return moved;
     },
 
-    "phase3-path": function (el) { state.phaseThreePane = el.getAttribute('data-path') === 'upload-pages' ? 'upload-pages' : 'with-phase1'; paint(); },
     "existing-page-preview": function () {
       var link = state.pageListLink.trim();
       if ((!state.pageListFile && !link) || (state.pageListFile && link) || !state.pageListProgram || !state.pageListBatch) { state.notice = {text:'Choose either a shared Sheets link or a page-list file, plus program and batch.', error:true}; paint(); return null; }
@@ -4100,11 +4129,15 @@ var ACTIBlogger = (function (global) {
       state.viewBatch = state.resultsBatch || state.viewBatch;
       state.viewLoading = true;
       paint();
-      return call({ action: "results_view", program: state.viewProgram, batch: state.viewBatch },
-        { into: "resultsView", quiet: true }).then(function (r) {
-        state.viewLoading = false;
-        paint();
-        return r;
+      /* The list is read right after the programs and batches are, so this one
+         press wakes the two boxes and reads the chosen batch together. */
+      return scopesReady().then(function () {
+        return call({ action: "results_view", program: state.viewProgram, batch: state.viewBatch },
+          { into: "resultsView", quiet: true }).then(function (r) {
+          state.viewLoading = false;
+          paint();
+          return r;
+        });
       });
     },
     "results-link-check": function () {
@@ -4131,7 +4164,14 @@ var ACTIBlogger = (function (global) {
           if (pair) toast("Read from " + d.from + ": " + pair + ".", "success");
         }
         paint();
-        return r;
+        /* The programs and batches of the tab are read with the check, so the
+           two boxes it just filled are real choices on the screen — one press
+           instead of Check, then Load, then Save (owner simplification,
+           2026-12-19). */
+        return scopesReady().then(function () {
+          paint();
+          return r;
+        });
       });
     },
     /* The zero save the owner hit: the tab has nobody in that program and

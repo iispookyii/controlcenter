@@ -1746,8 +1746,9 @@ test("New Batch step 2: a checked link shows the names of the PASSED and the FAI
   assert.equal(t.state.resultsProgram, "CBLP");
   assert.equal(t.state.resultsBatch, "10");
   assert.match(html, /PASSED \+ FAILED/);
-  /* A check is a read: one call, and no write is asked of the tab. */
-  assert.deepEqual(t.calls.map(c => c.action), ["results_link_check"]);
+  /* A check is a read: the link, then the programs and batches of the tab it
+     fills the two boxes from — no write is asked of the tab. */
+  assert.deepEqual(t.calls.map(c => c.action), ["results_link_check", "certificates_scopes"]);
 });
 
 test("New Batch step 2: after Save result the batch is shown as the tab holds it", async () => {
@@ -3823,10 +3824,11 @@ test('interrupted review resolution requires eligible inspection and explicit co
 
 test('Phase 3 has a separate read-only eight-column existing page upload path', async () => {
   const t = await openIntake(); await phase(t, 3);
-  assert.match(t.root.innerHTML, /With Phase 1/);
+  assert.doesNotMatch(t.root.innerHTML, /Without Phase 1/,
+    "the tabs that split Phase 3 in two are gone (owner simplification, 2026-12-19)");
   const before = t.calls.length;
-  t.click({ 'data-act':'phase3-path', 'data-path':'upload-pages' });
-  assert.match(t.root.innerHTML, /Without Phase 1 · Existing Blogger page list/);
+  t.click({ 'data-act':'phase3-options' });
+  assert.match(t.root.innerHTML, /Existing Blogger page list/);
   assert.match(t.root.innerHTML, /TITLE NAME, FULL NAME, PAGE STATUS, PAGE ID, LIVE URL, EMAIL, PROGRAM, RESULT/);
   assert.match(t.root.innerHTML, /read-only check/);
   assert.doesNotMatch(t.root.innerHTML, /data-act="blogger-run"/);
@@ -3873,7 +3875,7 @@ test('fresh-start inventory is scoped and does not perform a reset', async () =>
 
 test('existing page preview accepts a shared Sheets link instead of upload', async () => {
   const t = await openIntake(); await phase(t, 3);
-  t.click({'data-act':'phase3-path','data-path':'upload-pages'});
+  t.click({'data-act':'phase3-options'});
   t.state.pageListProgram = 'CBLP'; t.state.pageListBatch = '10';
   t.state.pageListLink = 'https://docs.google.com/spreadsheets/d/1ExampleSheet0000000000/edit';
   t.click({'data-act':'existing-page-preview'}); await settle();
@@ -3960,6 +3962,7 @@ test('B1: the check answer says the link is readable, who has no e-mail, and wha
   /* Status: what the RESULT column literally says, in the link's own words. */
   assert.match(html, /The RESULT column of the link says/);
   assert.match(html, /FOR EVALUATION/);
-  /* A check is a read: one call, no write. */
-  assert.deepEqual(t.calls.map(c => c.action), ['results_link_check']);
+  /* A check is a read: the link, then the programs and batches of the tab —
+     no write. */
+  assert.deepEqual(t.calls.map(c => c.action), ['results_link_check', 'certificates_scopes']);
 });
