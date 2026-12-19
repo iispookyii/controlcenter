@@ -680,6 +680,11 @@ var ACTIBlogger = (function (global) {
       var edits = source === "preview" ? (state.intakeEdits[id] || {}) : (state.intakeEditValues[id] || {});
       var initial = field === "fullName" ? (student.fullName || student.displayName || "") : (student[field] || "");
       var value = displayValue(field, Object.prototype.hasOwnProperty.call(edits, field) ? edits[field] : initial);
+      /* The 2X2 is a Drive link: in the review it opens the picture instead of
+         sitting in a box (owner 2026-12-18). It becomes a box only where a
+         link can be pasted or corrected — an empty cell, or a saved row the
+         admin is editing. */
+      if (field === "photo" && value && source === "preview") return link(value, "View 2x2 in Drive");
       if ((source === "preview") || state.intakeEditRow === id) {
         return '<input class="bl-input bl-intake-cell" data-input="intake-row" data-source="' + source + '" data-id="' + esc(id) +
           '" data-field="' + field + '" value="' + esc(value) + '" aria-label="' + esc(fields.find(function (f) { return f[0] === field; })[1]) + '">';
@@ -717,7 +722,9 @@ var ACTIBlogger = (function (global) {
               '<button class="btn-sm" data-act="intake-row-delete" data-row="' + esc(id) + '" title="Delete this saved row from For Poster">Delete</button>';
         }
         return '<tr><td class="bl-nowrap">' + esc(s.line || s.row || "—") + "</td>" + fields.map(function (f) {
-          return '<td class="bl-nowrap">' + (editable ? editableCell(s, f[0], id, source) : esc(displayValue(f[0], s[f[0]] || "—"))) + "</td>";
+          return '<td class="bl-nowrap">' + (editable
+            ? editableCell(s, f[0], id, source)
+            : (f[0] === "photo" && s.photo ? link(s.photo, "View 2x2 in Drive") : esc(displayValue(f[0], s[f[0]] || "—")))) + "</td>";
         }).join("") +
           '<td class="bl-nowrap">' + (s.consentYes ? '<span class="badge badge-success">YES</span>' : '<span class="badge badge-info">' + esc(s.consent || "NO") + "</span>") +
           '<div class="bl-sub">' + status + "</div>" +
