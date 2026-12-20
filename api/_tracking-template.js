@@ -27,6 +27,8 @@ const PLACEHOLDERS = [
   { key: "tracking", about: "the tracking number" },
   { key: "courier", about: "the courier (J&T, LBC …)" },
   { key: "link", about: "the courier's track-and-trace page" },
+  { key: "courierHelp", about: "one sentence naming where the member follows the parcel up (the courier, not the office)" },
+  { key: "courierPhone", about: "the courier's hotline, when it is known" },
   { key: "institute", about: "the institute that awarded the designation" },
   { key: "designation", about: "the designation awarded" },
   { key: "program", about: "the program" },
@@ -35,6 +37,26 @@ const PLACEHOLDERS = [
   { key: "membershipNumber", about: "the membership number, when there is one" },
   { key: "certificateNumber", about: "the certificate number, when there is one" }
 ];
+
+/* Who answers a question about a parcel: the courier, not the office. Each entry
+   is what the member can actually use, and the sentence in {{courierHelp}} is
+   built from it so the office is never the one chasing the parcel. */
+const COURIER_CONTACTS = {
+  /* Only the numbers that are published by the courier itself are printed; every
+     other courier gets its own tracking page and no guesswork. */
+  jt: { label: "J&T Express", phone: "(02) 8911-1888", site: "https://www.jtexpress.ph/trajectoryQuery" },
+  lbc: { label: "LBC Express", phone: "", site: "https://www.lbcexpress.com/track" },
+  "2go": { label: "2GO", phone: "", site: "https://www.2go.com.ph" },
+  dhl: { label: "DHL", phone: "", site: "https://www.dhl.com/ph-en/home/tracking.html" }
+};
+
+function courierContact(record) {
+  const courier = String(((record && record.shipping) || {}).courier || "").trim().toLowerCase();
+  const key = courier.replace(/[^a-z0-9]/g, "");
+  if (!key) return null;
+  if (key === "jt" || key === "jandt" || key === "jtexpress") return COURIER_CONTACTS.jt;
+  return COURIER_CONTACTS[key] || null;
+}
 
 const DEFAULT_SUBJECT = "Your ACTI certificate and membership ID are on their way · {{courier}} {{tracking}}";
 
@@ -46,7 +68,7 @@ Tracking number: {{tracking}}
 
 You may track this package here: {{link}}
 
-Keep this tracking number. If the parcel has not arrived after a few days, reply to this message and the office will follow it up with the courier.
+{{courierHelp}}
 
 ACTI · Accounting Certification & Training Institute`;
 
@@ -72,12 +94,31 @@ const day = (value) => {
 function trackLink(record) {
   const ship = (record && record.shipping) || {};
   const tracking = String(ship.trackingNumber || "").trim();
-  const courier = String(ship.courier || "").trim().toLowerCase();
-  if (!tracking || (courier && courier !== "j&t" && courier !== "jt")) return "";
-  const base = String(process.env.JNT_TRACK_URL || "https://www.jtexpress.ph/trajectoryQuery?orderNum={{tracking}}").trim();
-  return base.includes("{{tracking}}")
-    ? base.replace(/\{\{tracking\}\}/g, encodeURIComponent(tracking))
-    : base;
+  if (!tracking) return "";
+  const contact = courierContact(record);
+  /* J&T opens the parcel itself; a courier without a known page gets no link
+     rather than a guessed one. */
+  if (contact && contact.label === "J&T Express") {
+    const base = String(process.env.JNT_TRACK_URL || "https://www.jtexpress.ph/trajectoryQuery?orderNum={{tracking}}").trim();
+    return base.includes("{{tracking}}")
+      ? base.replace(/\{\{tracking\}\}/g, encodeURIComponent(tracking))
+      : base;
+  }
+  return contact ? contact.site : "";
+}
+
+function courierHelpFor(record) {
+  const contact = courierContact(record);
+  const ship = (record && record.shipping) || {};
+  const named = String(ship.courier || "").trim();
+  if (contact) {
+    const parts = [];
+    if (trackLink(record)) parts.push("track it at the link above");
+    else parts.push("ask them where it is");
+    if (contact.phone) parts.push(`call their hotline ${contact.phone}`);
+    return `${contact.label} can tell you where the parcel is${parts.length ? `: ${parts.join(", or ")}` : ""}. Keep this tracking number for them.`;
+  }
+  return `If the parcel has not moved after a few days, ask ${named || "the courier"} directly — the courier can see every scan, and the tracking number is all they need.`;
 }
 
 function valuesFor(record) {
@@ -91,6 +132,10 @@ function valuesFor(record) {
     /* The sentence has to read even when the courier was not recorded */
     courier: String(ship.courier || "the courier"),
     link: trackLink(record),
+    courierPhone: (courierContact(record) || {}).phone || "",
+    /* One ready sentence, always complete: the member asks the courier, and the
+       office is not the one chasing the parcel. */
+    courierHelp: courierHelpFor(record),
     institute: awarding.instituteName || awarding.institute || "",
     designation: awarding.designation || "",
     program: [record && record.program, awarding.programName].filter(Boolean).join(" · "),
@@ -111,6 +156,7 @@ function fill(template, values) {
       used.push(values[name]);
       return values[name];
     });
+    if (!text.trim() && line.trim()) return null;
     if (used.length && used.every(value => !String(value || "").trim()) && /[:—·-]\s*$/.test(text.trim())) return null;
     return text;
   }).filter(line => line !== null);
@@ -150,6 +196,6 @@ function compose(record, template) {
 }
 
 module.exports = {
-  COLLECTION, ID, PLACEHOLDERS, DEFAULT_SUBJECT, DEFAULT_BODY, MAX_SUBJECT, MAX_BODY,
+  COLLECTION, COURIER_CONTACTS, courierContact, courierHelpFor, ID, PLACEHOLDERS, DEFAULT_SUBJECT, DEFAULT_BODY, MAX_SUBJECT, MAX_BODY,
   defaults, sanitize, validate, compose, fill, valuesFor, trackLink, fullName, esc
 };

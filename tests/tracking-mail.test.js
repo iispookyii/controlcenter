@@ -33,7 +33,12 @@ test("the tracking notice says who, which courier, which number, and where it is
   assert.doesNotMatch(text, /Awarded by/, "the institute is not printed either");
   assert.doesNotMatch(text, /National Certified Bookkeepers Institute/, "the awarding institute is asked to stay out of the notice");
   assert.match(text, /Certificate no\.: CJB-7/);
-  assert.match(text, /reply to this message/, "the member is told what to do if nothing arrives");
+  /* the office is never the one chasing the parcel */
+  assert.doesNotMatch(text, /reply to this message/);
+  assert.doesNotMatch(text, /the office will follow it up/);
+  assert.match(text, /J&T Express can tell you where the parcel is/);
+  assert.match(text, /hotline \(02\) 8911-1888/);
+  assert.match(text, /Keep this tracking number for them/);
 
   const html = tracking.html(RECORD);
   assert.match(html, /assets\/acti-logo\.png/);
@@ -50,6 +55,7 @@ test("a notice never invents a line it was not given", () => {
   assert.equal(bare.address, "");
   const text = tracking.text({ email: "x@example.invalid", firstName: "Ben", lastName: "Reyes" });
   assert.match(text, /sent via the courier/);
+  assert.match(text, /ask the courier directly/, "an unknown courier still gets a sentence that ends");
   assert.doesNotMatch(text, /undefined|null/);
   assert.doesNotMatch(text, /Awarded by/);
 
@@ -58,4 +64,21 @@ test("a notice never invents a line it was not given", () => {
   assert.match(html, /&lt;b&gt;Ana&lt;\/b&gt;/);
   assert.match(html, /JT&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>/);
+});
+
+test("the follow-up goes to the courier, with its own page and hotline", () => {
+  const base = { email: "ana@example.invalid", firstName: "Ana", lastName: "Cruz" };
+  const jt = tracking.text({ ...base, shipping: { courier: "J&T", trackingNumber: "JT0020033361680" } });
+  assert.match(jt, /You may track this package here: https:\/\/www\.jtexpress\.ph\/trajectoryQuery\?orderNum=JT0020033361680/);
+  assert.match(jt, /J&T Express can tell you where the parcel is: track it at the link above, or call their hotline \(02\) 8911-1888/);
+
+  const lbc = tracking.text({ ...base, shipping: { courier: "LBC", trackingNumber: "LB123" } });
+  assert.match(lbc, /lbcexpress\.com\/track/);
+  assert.match(lbc, /LBC Express can tell you where the parcel is/);
+
+  /* a courier nobody has a page for: no link, no invented number, still a sentence */
+  const other = tracking.text({ ...base, shipping: { courier: "Other", trackingNumber: "X1" } });
+  assert.doesNotMatch(other, /You may track this package here/);
+  assert.match(other, /ask Other directly/);
+  assert.doesNotMatch(other, /hotline/);
 });
