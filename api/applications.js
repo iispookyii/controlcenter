@@ -29,10 +29,30 @@ const { json, preflight, uid, readJson, requireAdmin, logAudit } = require("./_l
    folder is the fallback. Unset everywhere means files are not stored at all:
    the route says so instead of writing anywhere. */
 const env = name => String(process.env[name] || "").trim();
+/* Made once in Drive, kept here by id. A signature or a 2x2 photo lands in the
+   exam folder; a membership document lands in the membership folder. */
+const SUBFOLDERS = {
+  signatures: "1e6Vdr0e2mr7OeUJIyqkkxWG3hCF7FCAY",
+  photos: "1EVAJ__St5bz58Ixlru61JP7rq9rYs_A2",
+  payments: "16JrjqZKfnn3oYTDqQ2REDbJN3UaAvHza"
+};
 const PDF_FOLDERS = () => ({
   exam: env("APPLICATIONS_EXAM_FOLDER_ID") || env("APPLICATIONS_DRIVE_FOLDER_ID"),
   membership: env("APPLICATIONS_MEMBERSHIP_FOLDER_ID") || env("APPLICATIONS_DRIVE_FOLDER_ID")
 });
+/* Where a kind of document belongs, and which top-level folder holds it. An
+   env var wins when one is set, so the office can move a folder without a code
+   change; otherwise the folder made for this prototype is used. */
+const SUBFOLDER_FOR = {
+  signature: { key: "signatures", variable: "APPLICATIONS_SIGNATURE_FOLDER_ID" },
+  photo: { key: "photos", variable: "APPLICATIONS_PHOTO_FOLDER_ID" },
+  payment: { key: "payments", variable: "APPLICATIONS_PAYMENT_FOLDER_ID" }
+};
+function targetFolder(type, kind) {
+  const spec = SUBFOLDER_FOR[kind];
+  if (!spec) return "";
+  return env(spec.variable) || SUBFOLDERS[spec.key] || pdfFolderFor(type);
+}
 /* true when at least one folder is configured, whichever module it belongs to */
 const anyPdfFolder = () => Boolean(PDF_FOLDERS().exam || PDF_FOLDERS().membership);
 const pdfFolderFor = type => PDF_FOLDERS()[type] || "";
@@ -195,6 +215,25 @@ async function show(req, res, id) {
   return json(res, 200, { ok: true, application: publicRecord(record) });
 }
 
+/* The saved Phase 2 batches (api/blogger.js → blogger_existing_results) are the
+   official results. A membership record takes its result and certificate number
+   from there, never from the request body. */
+async function phaseTwoResult(email, program, batch) {
+  const lc = value => String(value || "").trim().toLowerCase();
+  let batches;
+  try { batches = await store.list("blogger_existing_results"); }
+  catch (e) { return { unavailable: true, error: String(e && e.message || e) }; }
+  for (const entry of Array.isArray(batches) ? batches : []) {
+    for (const student of (entry && entry.students) || []) {
+      if (lc(student.email) !== lc(email)) continue;
+      if (program && lc(student.program) !== lc(program)) continue;
+      if (batch && lc(student.batch) !== lc(batch)) continue;
+      return { batch: entry.id, student };
+    }
+  }
+  return { student: null };
+}
+
 async function create(req, res) {
   let body;
   try { body = await readJson(req); }
@@ -217,6 +256,31 @@ async function create(req, res) {
     String(row.batch || "").toLowerCase() === record.batch.toLowerCase()
   );
   if (clash) return json(res, 409, { ok: false, error: "An application for this student, program and batch already exists" });
+
+  /* ---- a membership record only exists for a confirmed passer ---- */
+  if (record.type === "membership") {
+    const proof = await phaseTwoResult(record.email, record.program, record.batch);
+    if (proof.student) {
+      if (proof.student.result !== "PASSED") {
+        return json(res, 409, {
+          ok: false,
+          error: "That student is not a PASSED result in Phase 2",
+          detail: `Phase 2 row ${proof.student.line}: ${proof.student.result || "no result"}`
+        });
+      }
+      record.result = "PASSED";
+      if (proof.student.certNumber) record.certificateNumber = proof.student.certNumber;
+      record.resultSource = { source: "phase2", batch: proof.batch, line: proof.student.line, verifiedAt: new Date().toISOString() };
+    } else {
+      record.resultSource = {
+        source: proof.unavailable ? "unavailable" : "unverified",
+        note: proof.unavailable
+          ? "The saved Phase 2 results could not be read"
+          : "No saved Phase 2 batch covers this program and batch yet",
+        at: new Date().toISOString()
+      };
+    }
+  }
 
   /* A claim code is made only when student sign-in is configured. While it is
      not, no code exists and nobody can pretend to sign in. */
@@ -271,8 +335,39 @@ async function patch(req, res, id) {
   const asked = readCorrection(body);
   const decision = text(body.decideCorrection, 20).toLowerCase();
 
-  if (!next && !asked && !decision && !body.reissueClaimCode) {
-    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection, a decideCorrection or reissueClaimCode" });
+  if (!next && !asked && !decision && !body.reissueClaimCode && body.reuseProfile !== true) {
+    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection, a decideCorrection, reissueClaimCode or reuseProfile" });
+  }
+
+  /* ---- reuse the profile the student already filled in for the exam ----
+     Field by field: an empty membership field takes the exam value, a field
+     that already has one is left alone. Nothing is guessed and nothing is
+     overwritten silently. */
+  if (body.reuseProfile === true) {
+    const rows = await store.list("applications");
+    const exam = rows.find(row => row && row.type === "exam"
+      && String(row.email || "").toLowerCase() === String(record.email || "").toLowerCase());
+    if (!exam) return json(res, 404, { ok: false, error: "No exam record for this student yet" });
+
+    const copied = {};
+    const kept = [];
+    for (const field of STUDENT_EDITABLE) {
+      const value = text(exam[field], 300);
+      if (!value) continue;
+      if (text(record[field], 300)) { kept.push(field); continue; }
+      copied[field] = value;
+    }
+    if (!Object.keys(copied).length) {
+      return json(res, 409, {
+        ok: false,
+        error: kept.length ? "This membership record already has every profile field" : "The exam record has no profile details to reuse",
+        kept
+      });
+    }
+    history.push({ at, from: record.status, to: record.status, note: `profile reused from the exam record: ${Object.keys(copied).join(", ")}`, by });
+    const saved = await store.update("applications", record.id, { ...copied, updatedAt: at, history });
+    await logAudit(req.user, "application_profile_reused", record.email, `membership · ${Object.keys(copied).join(", ")}`);
+    return json(res, 200, { ok: true, application: publicRecord(saved), copied: Object.keys(copied), kept });
   }
 
   /* ---- a status change ---- */
@@ -428,7 +523,18 @@ async function signIn(req, res) {
 
 async function mine(req, res, session) {
   const rows = (await store.list("applications")).filter(row => row && row.email === session.email);
-  return json(res, 200, { ok: true, email: session.email, expiresAt: session.expiresAt, count: rows.length, applications: rows.map(publicRecord) });
+  /* The page draws its form from these three values, so the sentence the
+     student ticks is always the one the server stores. */
+  return json(res, 200, {
+    ok: true,
+    email: session.email,
+    expiresAt: session.expiresAt,
+    count: rows.length,
+    applications: rows.map(publicRecord),
+    consentText: CONSENT_TEXT,
+    studentFields: STUDENT_EDITABLE,
+    waitsForStudent: STUDENT_WAITS
+  });
 }
 
 /* body.submission = { details: { ... }, consent: true } */
@@ -492,6 +598,69 @@ async function studentSubmission(res, record, body, session) {
   return json(res, 200, { ok: true, application: publicRecord(saved) });
 }
 
+/* The signature, the 2x2 photo and the proof of payment are the student's own
+   documents, so a signed-in student may send them. Each one goes to its own
+   Drive subfolder, and only the file record comes back to the browser. */
+async function studentDocuments(res, record, body, session) {
+  const asked = body && body.documents;
+  if (!asked || typeof asked !== "object" || Array.isArray(asked)) {
+    return json(res, 400, { ok: false, error: "documents is required" });
+  }
+  const allowed = FILE_KIND_FOR[record.type] || [];
+  const kinds = Object.keys(asked).filter(kind => typeof asked[kind] === "string" && asked[kind].trim());
+  if (!kinds.length) return json(res, 400, { ok: false, error: `Send a ${allowed.join(" or ")} (base64)` });
+  const wrong = kinds.filter(kind => !allowed.includes(kind));
+  if (wrong.length) {
+    return json(res, 403, {
+      ok: false,
+      error: `A ${record.type} application takes ${allowed.join(" or ")}`,
+      detail: `Not a document of this application: ${wrong.join(", ")}`
+    });
+  }
+
+  const at = new Date().toISOString();
+  const files = { ...(record.files || {}) };
+  const stored = {};
+  const history = Array.isArray(record.history) ? record.history.slice(-19) : [];
+
+  for (const kind of kinds) {
+    const folderId = targetFolder(record.type, kind);
+    if (!folderId) {
+      return json(res, 503, {
+        ok: false,
+        error: "File storage is not configured for application records",
+        detail: `Set ${folderVariableFor(record.type)} (or APPLICATIONS_DRIVE_FOLDER_ID) to a Drive folder. Nothing was stored.`
+      });
+    }
+    const read = readFileBody({ file: asked[kind] });
+    if (read.error) return json(res, 400, { ok: false, error: `${kind}: ${read.error}` });
+
+    const type = String(record.type || "application").toUpperCase();
+    const name = `ACTI-${type}-${kind.toUpperCase()}-${record.id}.${read.ext}`;
+    let uploaded;
+    try {
+      uploaded = await google.driveUpload({ folderId, name, mimeType: read.mimeType, content: read.bytes });
+    } catch (error) {
+      return json(res, 502, { ok: false, error: `The ${kind} could not be stored`, detail: String((error && error.message) || error) });
+    }
+    files[kind] = {
+      id: uploaded.id,
+      name: uploaded.name || name,
+      url: uploaded.url,
+      mimeType: read.mimeType,
+      size: read.bytes.length,
+      uploadedAt: at,
+      uploadedBy: session.email
+    };
+    stored[kind] = files[kind];
+    history.push({ at, from: record.status, to: record.status, note: `${kind} sent by the student: ${files[kind].name}`, by: session.email });
+  }
+
+  const saved = await store.update("applications", record.id, { files, updatedAt: at, history });
+  await logAudit({ email: session.email }, "application_documents", record.email, kinds.join(", "));
+  return json(res, 200, { ok: true, kinds, files: stored, application: publicRecord(saved) });
+}
+
 async function studentPatch(req, res, id, session) {
   const record = await store.get("applications", id);
   /* the same answer for "not yours" and "not there": nothing to learn by id */
@@ -502,18 +671,22 @@ async function studentPatch(req, res, id, session) {
   catch (e) { return json(res, e.status || 400, { ok: false, error: e.message }); }
 
   const keys = Object.keys(body || {});
-  const extra = keys.filter(key => key !== "nameCorrection" && key !== "submission");
+  const STUDENT_KEYS = ["nameCorrection", "submission", "documents"];
+  const extra = keys.filter(key => !STUDENT_KEYS.includes(key));
   if (extra.length) {
     return json(res, 403, {
       ok: false,
-      error: "A student can only ask for a name correction or submit their own details",
+      error: "A student can only ask for a name correction, submit their own details or send their documents",
       detail: `Not allowed from a student session: ${extra.join(", ")}`
     });
   }
-  if (keys.includes("submission") && keys.includes("nameCorrection")) {
-    return json(res, 400, { ok: false, error: "Send either a name correction or a submission, not both" });
+  for (const pair of [["submission", "nameCorrection"], ["submission", "documents"], ["documents", "nameCorrection"]]) {
+    if (keys.includes(pair[0]) && keys.includes(pair[1])) {
+      return json(res, 400, { ok: false, error: "Send one thing at a time: a name correction, a submission or documents" });
+    }
   }
   if (keys.includes("submission")) return studentSubmission(res, record, body, session);
+  if (keys.includes("documents")) return studentDocuments(res, record, body, session);
   const asked = readCorrection(body);
   if (!asked) return json(res, 400, { ok: false, error: "nameCorrection is required" });
   if (asked.error) return json(res, 400, { ok: false, error: asked.error });
@@ -537,66 +710,112 @@ async function studentPatch(req, res, id, session) {
   return json(res, 200, { ok: true, application: publicRecord(saved) });
 }
 
-/* The browser sends the PDF it just made, base64-encoded, because a serverless
-   body is JSON here. Only a real PDF of a sane size is accepted. */
-function readPdfBody(body) {
-  const encoded = String((body && body.pdf) || "").replace(/^data:application\/pdf;base64,/, "");
-  if (!encoded) return { error: "pdf is required (base64)" };
+/* The browser sends the file it just made, base64-encoded, because a serverless
+   body is JSON here. A PDF, a JPEG or a PNG of a sane size — nothing else. */
+const FILE_KINDS = { "%PDF-": { mimeType: "application/pdf", ext: "pdf" }, "\xff\xd8\xff": { mimeType: "image/jpeg", ext: "jpg" }, "\x89PNG": { mimeType: "image/png", ext: "png" } };
+function sniffBytes(bytes) {
+  for (const [magic, spec] of Object.entries(FILE_KINDS)) {
+    const probe = Buffer.from(magic, "latin1");
+    if (bytes.length >= probe.length && bytes.slice(0, probe.length).equals(probe)) return spec;
+  }
+  return null;
+}
+
+function readFileBody(body) {
+  const raw = String((body && (body.file || body.pdf)) || "");
+  const encoded = raw.replace(/^data:[a-z/+.\-]+;base64,/i, "");
+  if (!encoded) return { error: "file is required (base64)" };
   let bytes;
   try { bytes = Buffer.from(encoded, "base64"); }
-  catch (_) { return { error: "pdf is not valid base64" }; }
-  if (!bytes.length) return { error: "pdf is empty" };
-  if (bytes.length > PDF_MAX_BYTES) return { error: `The PDF is larger than ${Math.round(PDF_MAX_BYTES / 1024)} KB` };
-  if (bytes.slice(0, 5).toString("latin1") !== "%PDF-") return { error: "That is not a PDF file" };
-  return { bytes };
+  catch (_) { return { error: "file is not valid base64" }; }
+  if (!bytes.length) return { error: "The file is empty" };
+  if (bytes.length > PDF_MAX_BYTES) return { error: `The file is larger than ${Math.round(PDF_MAX_BYTES / 1024)} KB` };
+  const sniffed = sniffBytes(bytes);
+  if (!sniffed) return { error: "That is not a PDF, JPEG or PNG file" };
+  return { bytes, ...sniffed };
 }
+
+function readPdfBody(body) {
+  const read = readFileBody(body);
+  if (read.error) return read;
+  if (read.mimeType !== "application/pdf") return { error: "That is not a PDF file" };
+  return read;
+}
+
+/* A signature or a 2x2 photo belongs to an exam application; a proof of payment
+   belongs to a membership one. Each kind has its own Drive subfolder. */
+const FILE_KIND_FOR = { exam: ["signature", "photo"], membership: ["payment"] };
 
 async function uploadPdf(req, res, id) {
   const record = await store.get("applications", id);
   if (!record) return json(res, 404, { ok: false, error: "Application not found" });
 
-  const folderId = pdfFolderFor(record.type);
+  let body;
+  try { body = await readJson(req); }
+  catch (e) { return json(res, e.status || 400, { ok: false, error: e.message }); }
+
+  const kind = text(body.kind, 20).toLowerCase();
+  const allowed = FILE_KIND_FOR[record.type] || [];
+  if (kind && !allowed.includes(kind)) {
+    return json(res, 400, {
+      ok: false,
+      error: `A ${record.type} application takes ${allowed.join(" or ")}`,
+      detail: "Signature and 2x2 photo are exam documents; proof of payment is a membership one."
+    });
+  }
+
+  const folderId = (kind ? targetFolder(record.type, kind) : "") || pdfFolderFor(record.type);
   if (!folderId) {
     return json(res, 503, {
       ok: false,
       error: "File storage is not configured for application records",
-      detail: `Set ${folderVariableFor(record.type)} (or APPLICATIONS_DRIVE_FOLDER_ID) to a Drive folder to keep the PDF of a record. Nothing was stored.`
+      detail: `Set ${folderVariableFor(record.type)} (or APPLICATIONS_DRIVE_FOLDER_ID) to a Drive folder to keep the files of a record. Nothing was stored.`
     });
   }
 
-  let body;
-  try { body = await readJson(req); }
-  catch (e) { return json(res, e.status || 400, { ok: false, error: e.message }); }
-  const read = readPdfBody(body);
+  const read = kind ? readFileBody(body) : readPdfBody(body);
   if (read.error) return json(res, 400, { ok: false, error: read.error });
 
   const type = String(record.type || "application").toUpperCase();
-  const name = text(body.filename, 120) || `ACTI-${type}-${record.id}.pdf`;
+  const base = `ACTI-${type}-${kind ? `${kind.toUpperCase()}-` : ""}${record.id}`;
+  const name = text(body.filename, 120) || `${base}.${read.ext}`;
   let uploaded;
   try {
     uploaded = await google.driveUpload({
       folderId,
       name,
-      mimeType: "application/pdf",
+      mimeType: read.mimeType,
       content: read.bytes
     });
   } catch (error) {
-    return json(res, 502, { ok: false, error: "The PDF could not be stored", detail: String((error && error.message) || error) });
+    return json(res, 502, { ok: false, error: "The file could not be stored", detail: String((error && error.message) || error) });
   }
 
   const at = new Date().toISOString();
+  const by = req.user ? req.user.email : "unknown";
+  const stored = { id: uploaded.id, name: uploaded.name || name, url: uploaded.url, mimeType: read.mimeType, size: read.bytes.length, uploadedAt: at, uploadedBy: by };
+  const history = Array.isArray(record.history) ? record.history.slice(-19) : [];
+
+  if (kind) {
+    const files = { ...(record.files || {}), [kind]: stored };
+    history.push({ at, from: record.status, to: record.status, note: `${kind} stored: ${stored.name} (${stored.size} bytes)`, by });
+    const saved = await store.update("applications", id, { files, updatedAt: at, history });
+    await logAudit(req.user, `application_${kind}`, record.email, stored.name);
+    return json(res, 200, { ok: true, kind, file: stored, application: publicRecord(saved) });
+  }
+
   const previous = Array.isArray(record.pdfHistory) ? record.pdfHistory.slice(0, 4) : [];
+  const pdf = { id: stored.id, name: stored.name, url: stored.url, size: stored.size, uploadedAt: at, uploadedBy: by };
   const updates = {
-    pdf: { id: uploaded.id, name: uploaded.name || name, url: uploaded.url, size: read.bytes.length, uploadedAt: at, uploadedBy: req.user ? req.user.email : "unknown" },
+    pdf,
     pdfHistory: record.pdf ? [record.pdf, ...previous].slice(0, 5) : previous,
     updatedAt: at
   };
-  const history = Array.isArray(record.history) ? record.history.slice(-19) : [];
-  history.push({ at, from: record.status, to: record.status, note: `PDF stored: ${updates.pdf.name} (${read.bytes.length} bytes)`, by: req.user ? req.user.email : "unknown" });
+  history.push({ at, from: record.status, to: record.status, note: `PDF stored: ${pdf.name} (${pdf.size} bytes)`, by });
   updates.history = history;
 
   const saved = await store.update("applications", id, updates);
-  await logAudit(req.user, "application_pdf", record.email, updates.pdf.name);
+  await logAudit(req.user, "application_pdf", record.email, pdf.name);
   return json(res, 200, { ok: true, pdf: saved.pdf, application: publicRecord(saved) });
 }
 
@@ -721,5 +940,9 @@ module.exports.TRANSITIONS = TRANSITIONS;
 module.exports.enabled = enabled;
 module.exports.publicRecord = publicRecord;
 module.exports.student = student;
+module.exports.CONSENT_TEXT = CONSENT_TEXT;
+module.exports.STUDENT_EDITABLE = STUDENT_EDITABLE;
+module.exports.SUBFOLDERS = SUBFOLDERS;
+module.exports.targetFolder = targetFolder;
 module.exports.PDF_FOLDERS = PDF_FOLDERS;
 module.exports.anyPdfFolder = anyPdfFolder;

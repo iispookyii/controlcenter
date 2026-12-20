@@ -104,16 +104,16 @@ What the screens still do not do: create a record as a student, attach a PDF, or
 
 | Missing | Exam | Membership | Needs |
 | --- | --- | --- | --- |
-| The student submits the application themselves | **the route is done** (`PATCH … { submission }`) but the student page still only offers the name correction; the form that calls it is the next step | same | nothing — the field list is settled |
-| Signature is captured | demo only — the file never leaves the browser, the PDF prints a placeholder | n/a | where signatures are stored (Drive) and whether a picture is acceptable |
-| 2×2 photo | mentioned in the form, not implemented | n/a | a decision on upload + storage |
+| The student submits the application themselves | **done** — `/student` shows the ten fields, the consent tick and the submit button; they call `PATCH … { submission: { consent, details } }` | same | nothing — the field list is settled |
+| Signature is captured | **done** — the student sends it from `/student` as PDF/JPG/PNG up to 1 MB; it lands in the **SIGNATURES** Drive subfolder and only the file record is kept on the application | n/a | nothing — a picture or a scan both work |
+| 2×2 photo | **done** — same upload, into the **2X2 PHOTOS** subfolder | n/a | nothing |
 | Consent / declaration is recorded | **done** — the sentence shown in the form is stored verbatim with the record, plus `consent.at` and `consent.by`, and a submission without the tick is refused | same wording | confirm the sentence is the official one |
-| Fees, OR number, payment proof | n/a | **not invented** — no field exists | the actual fee and the payment rule |
+| Fees, OR number, payment proof | n/a | the student may send a **proof of payment** into the **PROOF OF PAYMENT** subfolder; the ₱350 is stated as covering the certificate/ID and the courier. No amount is calculated or collected | whether the office confirms each payment |
 | Official Membership form wording and final field list | n/a | still the sample wording | your copy of the official form |
 | Invite is sent | n/a | `invite_ready` is only a status — no e-mail, no link | the deferred e-mail decision, or a printable slip |
-| Profile reuse from the Exam record | n/a | proposed, not implemented | confirm which fields may be copied |
-| Certificate number | n/a | free text; no format, no uniqueness check | the real format |
-| Result comes from Phase 2 | roster import only | `result` is set to `PASSED` on create | whether to verify against the Phase 2 sheet |
+| Profile reuse from the Exam record | n/a | **done** — “Reuse exam profile” on a membership record copies the ten student fields (`PATCH … { reuseProfile: true }`); an empty field is filled, a filled one is left alone and reported back | nothing — approved |
+| Certificate number | n/a | **read from the Phase 2 results batch** when one covers that program and batch; the body value is used only when no batch exists, and `resultSource` says which | the real certificate format, if it is not `CFMA-2026-0007` |
+| Result comes from Phase 2 | roster import only | **done** — a membership record is created only when the saved `blogger_existing_results` batch has that student as `PASSED`; anything else is refused with 409, and a missing batch is recorded as `unverified` | nothing — approved |
 | Bulk actions on the lists | search and status filter exist; no multi-select, no bulk approve or export | same | whether the volume needs it |
 
 ## The student portal (`/student`)
@@ -123,13 +123,14 @@ A student opens **`/student`** (Vercel rewrites it to `student.html`) and sees o
 - **Sign in** with the e-mail on the application and the claim code from the office; the token lives in `sessionStorage`, so closing the tab ends it.
 - **Their application**: program and batch, the status in words, the verified result or exam date marked `LOCKED`, the certificate number for Membership, and **Download my application (PDF)** — the same writer and the same layout the staff side uses.
 - **Name correction**: a form while it is still allowed, "waiting for the office" while a request is pending, and a plain "this application is closed" once approved or rejected. The server enforces all three; the page only reflects them.
+- **Your details**: the ten fields the student owns (`homeAddress, dateOfBirth, gender, civilStatus, school, schoolAddress, course, yearGraduated, contact, shippingAddress`), filled in from what the office already has, then the **documents** — a signature and a 2×2 photo for an exam, the proof of payment for a membership — and finally the **consent box with the exact sentence that is stored**. One button sends it; the status becomes `submitted` because the student acted, and the office still decides. The page draws the sentence and the field list from the API answer (`consentText`, `studentFields`), so the words on screen and the words on the record can never drift apart.
 - **What happened so far**: the last five history entries, newest first.
 
 Open it with **`?sample=1`** to review the layout without the records API: the same page renders two fictional records behind a “Sample data” banner, with the forms and the download turned off.
 
 Three things it deliberately does not do: it never shows another student's record (the API answers `404`), it has no control that could move a status or a result (`403`), and it says at the bottom that it is a prototype, not production enrollment. It is one static page, so it adds **no Serverless Function** — the project is at the Hobby limit of 12.
 
-The file that renders it is `js/studentDashboard.js`; every part is a function that returns a string (`page`, `recordCard`, `correctionForm`, `historyList`), which is how `tests/student-dashboard.test.js` reads the screen without a browser.
+The file that renders it is `js/studentDashboard.js`; every part is a function that returns a string (`page`, `recordCard`, `detailsForm`, `documentState`, `correctionForm`, `historyList`), which is how `tests/student-dashboard.test.js` reads the screen without a browser. `DETAIL_FIELDS` is checked against the server's `STUDENT_EDITABLE` in that test, so a field cannot be added to one side only.
 
 ## Student sign-in, without a password
 
@@ -137,7 +138,7 @@ The student side does not invent a login and does not need an e-mail to be sent:
 
 1. When staff save a record, the server makes a **claim code** (`ABCD-EFGH`, no letters or digits that are easy to misread) and shows it **once**, in the answer that created the record. The record keeps only a salted hash, and no response ever contains it again.
 2. The student opens the Student view, types the e-mail on the application and the code, and gets a signed token that ends after 8 hours. The panel says `PROTOTYPE AUTH` until that moment, then `SIGNED IN`.
-3. With the token the student reaches **only their own records** (`GET /api/applications/me`) and can **only ask for a name correction** (`PATCH` with `nameCorrection`). A status change, a decision, a PDF or another student's record answers `403`, and another student's record answers `404` so nothing can be learned by guessing an id.
+3. With the token the student reaches **only their own records** (`GET /api/applications/me`) and can do exactly three things: **submit their own details with consent** (`PATCH { submission }`), **ask for a name correction** (`PATCH { nameCorrection }`) and **send their own documents** (`PATCH { documents }`). One key per request; a status change, a decision, a PDF or a field the office owns answers `403`, and another student's record answers `404` so nothing can be learned by guessing an id.
 4. Guesses are counted per e-mail: 8 wrong codes close sign-in for an hour (`429`), and the counter lives outside the record so a wrong e-mail cannot lock a real student out.
 5. Staff can issue a fresh code with `PATCH { reissueClaimCode: true }`; the old slip stops working at that moment and the history records the reissue.
 
@@ -154,6 +155,8 @@ It stays off until `STUDENT_SESSION_SECRET` (16+ characters) is set: no code is 
 - `buildApplicationPdf(record)` and `downloadApplicationPdf(record)` are the two entry points, and the tests read the produced bytes (header, names, dates, history) rather than trusting the screen.
 - Both pages load `js/pdf.js` before `js/applications.js` (dashboard layout and `preview/exam-membership.html`), because the writer is a plain script there and a `require` in the tests.
 - Folders used by the ACTI Drive (children of `CONTROL CENTER`): `EXAM APPLICATION FILES` → `APPLICATIONS_EXAM_FOLDER_ID`, `MEMBERSHIP APPLICATION FILES` → `APPLICATIONS_MEMBERSHIP_FOLDER_ID`, `APPLICATIONS DRIVE FOLDER` → `APPLICATIONS_DRIVE_FOLDER_ID` (the fallback for both). Paste the **id only**, never the whole URL, and give the service account access to the parent folder so the children inherit it.
+- **The three document subfolders** already exist in Drive, made for this module: `EXAM APPLICATION FILES / SIGNATURES` (`1e6Vdr0e2mr7OeUJIyqkkxWG3hCF7FCAY`), `EXAM APPLICATION FILES / 2X2 PHOTOS` (`1EVAJ__St5bz58Ixlru61JP7rq9rYs_A2`) and `MEMBERSHIP APPLICATION FILES / PROOF OF PAYMENT` (`16JrjqZKfnn3oYTDqQ2REDbJN3UaAvHza`). They are kept in `SUBFOLDERS` in `api/applications.js`; an env var (`APPLICATIONS_SIGNATURE_FOLDER_ID`, `APPLICATIONS_PHOTO_FOLDER_ID`, `APPLICATIONS_PAYMENT_FOLDER_ID`) moves one without a code change.
+- **Documents, not PDFs.** `POST /api/applications/:id/pdf` with `{ kind: "signature" | "photo" | "payment", file: <base64> }` stores the file itself; a signed-in student may send their own with `PATCH /api/applications/:id { documents: { signature: <base64> } }`. A PDF, a JPEG or a PNG up to 1 MB is accepted (the first bytes are checked, not the name), an unknown kind is refused, and the record keeps `files.signature / files.photo / files.payment` with the file id, link, size and who sent it. The record PDF stays separate in `pdf`, so a signature never replaces the application's own file.
 
 ## Canva
 

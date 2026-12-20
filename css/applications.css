@@ -961,3 +961,20 @@ body.appx-standalone #applicationPrototype {
   border-radius: 8px; font: inherit; font-size: 12px;
 }
 .appx-ask-cell input[data-student-reason] { min-width: 160px; }
+
+/* Which documents a record still owes: a small tag under the status, so the
+   office sees a missing signature or photo without opening the record. */
+.appx-docs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.appx-doc {
+  font-size: 10.5px;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #dbe6ea;
+  background: #f6fbfc;
+  color: #526c77;
+  white-space: nowrap;
+}
+.appx-doc.sent { background: #eefaf3; border-color: #c9ecdc; color: #14603c; }
+.appx-doc.missing { background: #fdf6ea; border-color: #f4e2c0; color: #7a5416; }

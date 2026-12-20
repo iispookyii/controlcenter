@@ -241,6 +241,15 @@ export class ApiClient {
     });
   }
 
+  /* the membership record takes the profile the student already gave for the
+     exam, field by field: an empty field is filled, a filled one is left alone */
+  async reuseApplicationProfile(id) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ reuseProfile: true })
+    });
+  }
+
   async decideApplicationCorrection(id, decision, note) {
     return apiFetch("/api/applications/" + encodeURIComponent(id), {
       method: "PATCH",

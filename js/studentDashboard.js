@@ -8,7 +8,8 @@
    It talks to the same three endpoints the prototype already has:
      POST /api/applications/session      e-mail + code -> token
      GET  /api/applications/me           own records (Bearer token)
-     PATCH /api/applications/:id         nameCorrection only (Bearer token)
+     PATCH /api/applications/:id         nameCorrection, or the student's own
+                                         details + the consent they ticked
 
    Nothing here can move a status, change a result, or read another student's
    record: the server refuses all of that (403 / 404), and this page has no
@@ -168,6 +169,115 @@
     </section>`;
   }
 
+  /* The ten fields a student fills in themselves. The server keeps this list
+     (STUDENT_EDITABLE) and refuses anything else, so the page never asks for a
+     field the office has locked. */
+  const DETAIL_FIELDS = [
+    { name: "homeAddress", label: "Home address", wide: true, placeholder: "House, street, barangay, city" },
+    { name: "dateOfBirth", label: "Date of birth", type: "date" },
+    { name: "gender", label: "Sex", select: ["Female", "Male"] },
+    { name: "civilStatus", label: "Civil status", select: ["Single", "Married", "Widowed", "Separated"] },
+    { name: "contact", label: "Mobile number", placeholder: "09XX XXX XXXX" },
+    { name: "school", label: "School or university" },
+    { name: "schoolAddress", label: "Address of the school" },
+    { name: "course", label: "Course taken" },
+    { name: "yearGraduated", label: "Year graduated", placeholder: "e.g. 2019" },
+    { name: "shippingAddress", label: "Where to send the ID and certificate", wide: true, placeholder: "Complete delivery address" }
+  ];
+
+  const DETAIL_NAMES = DETAIL_FIELDS.map(field => field.name);
+
+  /* The documents the student sends with the details. An exam application takes
+     a signature and a 2x2 photo; a membership one takes the proof of payment for
+     the PHP 350 that covers the certificate/ID and the courier. */
+  const DOCUMENTS = {
+    exam: [
+      { kind: "signature", label: "Your signature (photo or scan)", hint: "PDF, JPG or PNG, up to 1 MB" },
+      { kind: "photo", label: "Your 2x2 photo", hint: "JPG or PNG, up to 1 MB" }
+    ],
+    membership: [
+      { kind: "payment", label: "Proof of payment — ₱350 for the certificate/ID and the courier", hint: "PDF, JPG or PNG, up to 1 MB" }
+    ]
+  };
+  const MAX_FILE_BYTES = 1024 * 1024;
+
+  function documentSpecs(record) {
+    return DOCUMENTS[record && record.type === "membership" ? "membership" : "exam"] || [];
+  }
+
+  function documentState(record) {
+    const files = (record && record.files) || {};
+    const specs = documentSpecs(record);
+    if (!specs.length) return "";
+    return `<div class="student-docs-state">${specs
+      .map(spec => `<span class="student-doc ${files[spec.kind] ? "sent" : "missing"}">${escapeHtml(spec.label.split(" —")[0])}: <b>${files[spec.kind] ? `sent ${escapeHtml(formatMoment(files[spec.kind].uploadedAt))}` : "not sent yet"}</b></span>`)
+      .join("")}</div>`;
+  }
+
+  /* A browser File becomes base64: that is what the API takes, because the body
+     of a serverless function is JSON. */
+  function readFileBase64(file) {
+    return new Promise((resolve, reject) => {
+      if (typeof FileReader === "undefined" || !file) {
+        reject(new Error("That file could not be read in this browser."));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || "").replace(/^data:[^;]+;base64,/, ""));
+      reader.onerror = () => reject(new Error("That file could not be read."));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function fieldInput(field, record) {
+    const value = record && record[field.name] != null ? String(record[field.name]) : "";
+    if (field.select) {
+      const options = [`<option value="">Choose…</option>`].concat(
+        field.select.map(option => `<option value="${escapeHtml(option)}"${value.toLowerCase() === option.toLowerCase() ? " selected" : ""}>${escapeHtml(option)}</option>`)
+      );
+      return `<select name="${field.name}" required>${options.join("")}</select>`;
+    }
+    if (field.type === "date") {
+      return `<input type="date" name="${field.name}" value="${escapeHtml(value.slice(0, 10))}" required>`;
+    }
+    return `<input type="text" name="${field.name}" value="${escapeHtml(value)}"${field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : ""} maxlength="300" required>`;
+  }
+
+  /* The form that turns "invite ready" or a reopened record into "submitted".
+     The consent sentence comes from the server, so the words the student ticks
+     are exactly the words that are stored on the record. */
+  function detailsForm(record, options) {
+    const opts = options || {};
+    const consentText = opts.consentText || "";
+    const status = String(record.status || "");
+    if (["approved", "rejected"].includes(status)) {
+      return `<div class="student-alert info">This application is closed, so its details can no longer be changed here. Please contact the office.</div>`;
+    }
+    if (status === "needs_correction") {
+      return `<div class="student-alert warning">The office asked for a correction on this application. The form opens again once they reopen it.</div>`;
+    }
+    const submitted = record.consent && record.consent.at;
+    return `${submitted ? `<div class="student-alert success">Your details were submitted on ${escapeHtml(formatMoment(record.consent.at))}. You can send them again if something changed.</div>` : ""}
+      <form class="student-form student-details" data-form="submission" data-id="${escapeHtml(record.id)}">
+        ${DETAIL_FIELDS.map(field => `<label${field.wide ? ' class="student-wide"' : ""}>${escapeHtml(field.label)}${fieldInput(field, record)}</label>`).join("")}
+        ${documentSpecs(record).map(spec => `<label class="student-wide student-file">${escapeHtml(spec.label)}<input type="file" name="file-${spec.kind}" accept="application/pdf,image/jpeg,image/png"><small>${escapeHtml(spec.hint)}</small></label>`).join("")}
+        ${documentState(record)}
+        <label class="student-wide student-consent"><input type="checkbox" name="consent" required> <span class="student-consent-text">${escapeHtml(consentText)}</span></label>
+        <button class="appx-btn primary" type="submit">Submit my details</button>
+      </form>
+      <p class="student-hint">Your e-mail, program, batch, exam date, result and certificate number are set by the office and cannot be changed here. A name is corrected through the name correction form below.</p>`;
+  }
+
+  /* What the office already has, so a student can see it without the form. */
+  function detailsSummary(record) {
+    const rows = DETAIL_FIELDS
+      .map(field => ({ label: field.label, value: field.type === "date" ? formatDate(record[field.name]) : record[field.name] }))
+      .filter(row => row.value);
+    if (!rows.length) return "";
+    return `<h3 class="student-subhead">Details the office has</h3>
+      <div class="student-facts student-detail-facts">${rows.map(row => `<div><span>${escapeHtml(row.label)}</span><b>${escapeHtml(row.value)}</b></div>`).join("")}</div>`;
+  }
+
   function correctionForm(record) {
     const pending = record.nameCorrection && record.nameCorrection.status === "pending";
     if (pending) {
@@ -218,6 +328,10 @@
         : `<div class="student-actions">
         <button class="appx-btn secondary" data-action="download-pdf" data-id="${escapeHtml(record.id)}">Download my application (PDF)</button>
       </div>`}
+      ${sample
+        ? `<h3 class="student-subhead">Your details</h3>
+      <div class="student-alert info">Your details form appears here: the ten fields the office still needs, and the consent sentence you tick before sending them.</div>`
+        : `<h3 class="student-subhead">Your details</h3>${detailsSummary(record)}${detailsForm(record, { consentText: options && options.consentText })}`}
       <h3 class="student-subhead">Name correction</h3>
       ${sample
         ? (record.nameCorrection && record.nameCorrection.status === "pending"
@@ -255,7 +369,7 @@
         <a class="appx-text-btn" href="dashboard.html">Staff sign-in</a>
       </header>
       ${sample ? `<div class="student-alert warning"><b>Sample data.</b> This page is showing fictional records so the layout can be reviewed; sign-in and the real records are switched off here.</div>` : ""}
-      ${session ? signedInPanel(session, message, options) : signInPanel(message && message.text)}
+      ${session ? signedInPanel(session, message, { ...(options || {}), consentText: session.consentText }) : signInPanel(message && message.text)}
       <footer class="student-foot">Prototype only. This page reads the ACTI application records API; it is not connected to production enrollment, payments or Google services.</footer>
     </div>`;
   }
@@ -302,7 +416,7 @@
     let message = null;
 
     const draw = () => {
-      el.innerHTML = page(state, message);
+      el.innerHTML = page(state, message, state ? { consentText: state.consentText } : null);
       bind();
     };
 
@@ -311,7 +425,13 @@
     async function refresh() {
       if (!state || !state.token) return;
       const res = await request_("/api/applications/me", { headers: { Authorization: `Bearer ${state.token}` } });
-      setSession({ ...state, email: res.email || state.email, expiresAt: res.expiresAt || state.expiresAt, applications: res.applications || [] });
+      setSession({
+        ...state,
+        email: res.email || state.email,
+        expiresAt: res.expiresAt || state.expiresAt,
+        applications: res.applications || [],
+        consentText: res.consentText || state.consentText
+      });
     }
 
     function bind() {
@@ -325,7 +445,7 @@
               method: "POST",
               body: JSON.stringify({ email: String(data.get("email") || "").trim(), code: String(data.get("code") || "").trim() })
             });
-            setSession({ token: res.token, email: res.email, expiresAt: res.expiresAt, applications: res.applications || [] });
+            setSession({ token: res.token, email: res.email, expiresAt: res.expiresAt, applications: res.applications || [], consentText: res.consentText || "" });
             message = { ok: true, text: `Signed in as ${res.email}. Only your own records are shown.` };
             draw();
           } catch (error) {
@@ -364,6 +484,69 @@
         });
       });
 
+      Array.prototype.forEach.call(el.querySelectorAll('[data-form="submission"]') || [], form => {
+        form.addEventListener("submit", async event => {
+          if (event && event.preventDefault) event.preventDefault();
+          const id = form.getAttribute("data-id");
+          const data = new FormData(form);
+          const consent = form.querySelector('input[name="consent"]');
+          if (!consent || !consent.checked) {
+            message = { ok: false, text: "Tick the consent box before sending your details." };
+            draw();
+            return;
+          }
+          const details = {};
+          DETAIL_NAMES.forEach(name => {
+            const value = String(data.get(name) || "").trim();
+            if (value) details[name] = value;
+          });
+
+          const chosen = [];
+          const record = (state.applications || []).find(row => row.id === id);
+          for (const spec of documentSpecs(record)) {
+            const file = data.get(`file-${spec.kind}`);
+            if (!file || typeof file === "string") continue;
+            if (file.size > MAX_FILE_BYTES) {
+              message = { ok: false, text: `${spec.label}: that file is larger than 1 MB. Please send a smaller one.` };
+              draw();
+              return;
+            }
+            try {
+              chosen.push({ kind: spec.kind, encoded: await readFileBase64(file) });
+            } catch (error) {
+              message = { ok: false, text: failureText(error) };
+              draw();
+              return;
+            }
+          }
+
+          try {
+            /* one document per request, so a failure names the file it belongs to */
+            for (const doc of chosen) {
+              await request_(`/api/applications/${encodeURIComponent(id)}`, {
+                method: "PATCH",
+                headers: { Authorization: `Bearer ${state.token}` },
+                body: JSON.stringify({ documents: { [doc.kind]: doc.encoded } })
+              });
+            }
+            await request_(`/api/applications/${encodeURIComponent(id)}`, {
+              method: "PATCH",
+              headers: { Authorization: `Bearer ${state.token}` },
+              body: JSON.stringify({ submission: { consent: true, details } })
+            });
+            await refresh();
+            message = {
+              ok: true,
+              text: `Your details${chosen.length ? ` and ${chosen.length === 1 ? "your document" : "your documents"}` : ""} were sent to the office. They still check the application; your status changes only when they do.`
+            };
+            draw();
+          } catch (error) {
+            message = { ok: false, text: failureText(error) };
+            draw();
+          }
+        });
+      });
+
       Array.prototype.forEach.call(el.querySelectorAll("[data-action]") || [], button => {
         button.addEventListener("click", async () => {
           const action = button.getAttribute("data-action");
@@ -394,7 +577,9 @@
   }
 
   const exported = {
-    page, recordCard, signInPanel, signedInPanel, correctionForm, historyList,
+    page, recordCard, signInPanel, signedInPanel, correctionForm, detailsForm, detailsSummary,
+    DETAIL_FIELDS, DETAIL_NAMES, DOCUMENTS, documentSpecs, documentState, readFileBase64,
+    MAX_FILE_BYTES, historyList,
     statusLabel, statusClass, formatDate, formatMoment, fullName, escapeHtml,
     failureText, request, readSession, writeSession, buildPdf, downloadPdf, mount,
     SAMPLE, isSample, STORE_KEY

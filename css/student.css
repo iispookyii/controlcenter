@@ -146,3 +146,60 @@
   .student-history li { grid-template-columns: 1fr; gap: 4px; }
   .student-head h1 { font-size: 24px; }
 }
+
+/* The details form: a textarea-less grid of ten fields, a consent box and the
+   sentence that goes with it. The sentence is read far more than typed, so it
+   sits on its own line in full. */
+.student-form select {
+  padding: 10px 12px;
+  border: 1px solid #d5e3e8;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  background: #fff;
+  color: #123039;
+}
+.student-form select:focus { outline: 2px solid #0e8fa2; outline-offset: 1px; border-color: #0e8fa2; }
+
+.student-consent {
+  flex-direction: row !important;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #dbe6ea;
+  border-radius: 10px;
+  background: #f6fbfc;
+  line-height: 1.55;
+}
+.student-consent input[type="checkbox"] { width: 18px; height: 18px; margin: 1px 0 0; flex: none; }
+.student-consent-text { flex: 1; }
+.student-consent input[type="checkbox"]:focus { outline: 2px solid #0e8fa2; outline-offset: 2px; }
+
+.student-detail-facts { margin-bottom: 4px; }
+.student-details { margin-bottom: 4px; }
+
+/* The documents that travel with the details: a file input each, then a line
+   that says which ones the office already has. */
+.student-form label.student-file small { font-size: 12px; color: #647d88; }
+.student-form input[type="file"] {
+  padding: 8px 10px;
+  background: #fbfdfe;
+  font-size: 13px;
+  cursor: pointer;
+}
+.student-docs-state {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.student-doc {
+  font-size: 12.5px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid #dbe6ea;
+  background: #f6fbfc;
+  color: #35545f;
+}
+.student-doc.sent { background: #eefaf3; border-color: #c9ecdc; color: #14603c; }
+.student-doc.missing { background: #fdf6ea; border-color: #f4e2c0; color: #7a5416; }

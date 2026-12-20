@@ -637,3 +637,209 @@ test("a student submits their own details, with the consent they ticked", async 
     delete process.env.STUDENT_SESSION_SECRET;
   }
 });
+
+test("a membership record comes from a saved Phase 2 batch, and reuses the exam profile", async () => {
+  const m = await setup();
+
+  /* a Phase 2 batch: one passer with a certificate number, one failed row */
+  await m.store.create("blogger_existing_results", {
+    id: "batch-cfma-42",
+    scope: { program: "CFMA", batch: "CFMA BATCH 42" },
+    students: [
+      { line: 4, email: "maria@example.invalid", fullName: "Maria Santos", program: "CFMA", batch: "CFMA BATCH 42", result: "PASSED", grade: "91.00%", certNumber: "CFMA-2026-0007", status: "ready" },
+      { line: 5, email: "failed@example.invalid", fullName: "Failed Student", program: "CFMA", batch: "CFMA BATCH 42", result: "FAILED", grade: "62.00%", certNumber: "", status: "ready" }
+    ]
+  });
+
+  /* a FAILED row cannot become a membership record at all */
+  const refused = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "failed@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+    firstName: "Failed", lastName: "Student", certificateNumber: "MADE-UP-001"
+  });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /not a PASSED result/);
+
+  /* the passer's certificate number comes from Phase 2, not from the body */
+  const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "maria@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+    firstName: "Maria", lastName: "Santos", certificateNumber: "SOMETHING-ELSE"
+  });
+  assert.equal(created.status, 201);
+  const record = created.body.application;
+  assert.equal(record.result, "PASSED");
+  assert.equal(record.certificateNumber, "CFMA-2026-0007", "Phase 2 wins over the request body");
+  assert.equal(record.resultSource.source, "phase2");
+  assert.equal(record.resultSource.batch, "batch-cfma-42");
+  assert.equal(record.resultSource.line, 4);
+
+  /* the exam record the student filled in is the source of the profile */
+  const exam = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "exam", email: "maria@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+    firstName: "Maria", lastName: "Santos", contact: "09171234567", homeAddress: "12 Sample Street",
+    school: "Sample College", eligibility: "Certified Management Accountant"
+  });
+  assert.equal(exam.status, 201);
+
+  const reused = await call(m.handler, "PATCH", `/api/applications/${record.id}`, OWNER, { reuseProfile: true });
+  assert.equal(reused.status, 200);
+  assert.deepEqual(reused.body.copied.sort(), ["contact", "homeAddress", "school"]);
+  assert.equal(reused.body.application.contact, "09171234567");
+  assert.equal(reused.body.application.school, "Sample College");
+  assert.equal(reused.body.application.eligibility, undefined, "the verified eligibility is not copied over");
+  assert.match((await m.store.get("applications", record.id)).history.at(-1).note, /profile reused from the exam record/);
+
+  /* nothing left to copy: the second call says so instead of writing again */
+  const again = await call(m.handler, "PATCH", `/api/applications/${record.id}`, OWNER, { reuseProfile: true });
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /already has every profile field/);
+
+  /* a program and batch with no saved Phase 2 batch is recorded as unverified,
+     so the staff screen can say so instead of pretending the result is checked */
+  const loose = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "elsewhere@example.invalid", program: "CPS", batch: "CPS BATCH 21",
+    firstName: "E", lastName: "Lsewhere"
+  });
+  assert.equal(loose.status, 201);
+  assert.equal(loose.body.application.resultSource.source, "unverified");
+
+  /* and an exam record never carries a Phase 2 claim */
+  assert.equal(exam.body.application.resultSource, undefined);
+});
+
+test("a signature, a 2x2 photo and a proof of payment each land in their own subfolder", async () => {
+  const m = await setup();
+  const api = require(path.join(ROOT, "api/applications.js"));
+  const google = require(path.join(ROOT, "api/_google.js"));
+  const uploads = [];
+  const saved = google.driveUpload;
+  google.driveUpload = async ({ folderId, name, mimeType }) => {
+    uploads.push({ folderId, name, mimeType });
+    return { id: "drive_" + uploads.length, name, url: "https://drive.google.com/file/d/drive_" + uploads.length + "/view" };
+  };
+
+  const png = Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.from("photo bytes")]).toString("base64");
+  const jpeg = Buffer.concat([Buffer.from("\xff\xd8\xff", "latin1"), Buffer.from("jpeg bytes")]).toString("base64");
+  const pdf = Buffer.from("%PDF-1.4\\n% test\\n", "latin1").toString("base64");
+
+  try {
+    process.env.APPLICATIONS_EXAM_FOLDER_ID = "folder_exam";
+    process.env.APPLICATIONS_MEMBERSHIP_FOLDER_ID = "folder_membership";
+
+    const exam = (await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "exam", email: "sig@example.invalid", program: "NCB", batch: "NCB BATCH 99", firstName: "Sig", lastName: "Nature"
+    })).body.application;
+    const membership = (await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "membership", email: "pay@example.invalid", program: "CFMA", batch: "CFMA BATCH 42", firstName: "Pay", lastName: "Ment"
+    })).body.application;
+
+    /* the signature, sent as a PDF */
+    const signature = await call(m.handler, "POST", `/api/applications/${exam.id}/pdf`, OWNER, { kind: "signature", file: pdf });
+    assert.equal(signature.status, 200);
+    assert.equal(signature.body.kind, "signature");
+    /* the 2x2 photo, sent as a PNG */
+    const photo = await call(m.handler, "POST", `/api/applications/${exam.id}/pdf`, OWNER, { kind: "photo", file: png });
+    assert.equal(photo.status, 200);
+    /* and a JPEG is fine too, into the same photo folder */
+    assert.equal((await call(m.handler, "POST", `/api/applications/${exam.id}/pdf`, OWNER, { kind: "photo", file: jpeg })).status, 200);
+
+    assert.deepEqual(uploads.map(row => row.folderId), [
+      api.SUBFOLDERS.signatures, api.SUBFOLDERS.photos, api.SUBFOLDERS.photos
+    ]);
+    assert.equal(uploads[0].mimeType, "application/pdf");
+    assert.equal(uploads[1].mimeType, "image/png");
+    assert.equal(uploads[2].mimeType, "image/jpeg");
+    assert.match(uploads[0].name, /^ACTI-EXAM-SIGNATURE-.*\.pdf$/);
+    assert.match(uploads[1].name, /^ACTI-EXAM-PHOTO-.*\.png$/);
+
+    const kept = (await call(m.handler, "GET", `/api/applications/${exam.id}`, OWNER)).body.application;
+    assert.equal(kept.files.signature.id, "drive_1");
+    assert.equal(kept.files.photo.id, "drive_3", "the second photo replaces the first");
+    assert.equal(kept.pdf, undefined, "a signature is not the record PDF");
+    assert.match(kept.history.at(-1).note, /photo stored/);
+
+    /* proof of payment belongs to membership only */
+    assert.equal((await call(m.handler, "POST", `/api/applications/${exam.id}/pdf`, OWNER, { kind: "payment", file: png })).status, 400);
+    assert.equal((await call(m.handler, "POST", `/api/applications/${membership.id}/pdf`, OWNER, { kind: "signature", file: pdf })).status, 400);
+    const paid = await call(m.handler, "POST", `/api/applications/${membership.id}/pdf`, OWNER, { kind: "payment", file: jpeg });
+    assert.equal(paid.status, 200);
+    assert.equal(uploads.at(-1).folderId, api.SUBFOLDERS.payments);
+
+    /* a file that is not a PDF, a JPEG or a PNG is refused */
+    const junk = Buffer.from("this is not an image").toString("base64");
+    assert.equal((await call(m.handler, "POST", `/api/applications/${exam.id}/pdf`, OWNER, { kind: "photo", file: junk })).status, 400);
+    /* and so is one over the size limit */
+    const big = Buffer.concat([Buffer.from("\x89PNG", "latin1"), Buffer.alloc(1024 * 1024 + 8)]).toString("base64");
+    const tooBig = await call(m.handler, "POST", `/api/applications/${exam.id}/pdf`, OWNER, { kind: "photo", file: big });
+    assert.equal(tooBig.status, 400);
+    assert.match(tooBig.body.error, /larger than 1024 KB/);
+    /* an unknown kind is refused rather than guessed */
+    assert.equal((await call(m.handler, "POST", `/api/applications/${exam.id}/pdf`, OWNER, { kind: "selfie", file: png })).status, 400);
+  } finally {
+    delete process.env.APPLICATIONS_EXAM_FOLDER_ID;
+    delete process.env.APPLICATIONS_MEMBERSHIP_FOLDER_ID;
+    google.driveUpload = saved;
+  }
+});
+
+test("a signed-in student sends their own signature and 2x2 photo, and nothing else", async () => {
+  const m = await setup();
+  const api = require(path.join(ROOT, "api/applications.js"));
+  const google = require(path.join(ROOT, "api/_google.js"));
+  const uploads = [];
+  const savedUpload = google.driveUpload;
+  google.driveUpload = async ({ folderId, name, mimeType }) => {
+    uploads.push({ folderId, name, mimeType });
+    return { id: "drive_" + uploads.length, name, url: "https://drive.google.com/file/d/drive_" + uploads.length + "/view" };
+  };
+  process.env.STUDENT_SESSION_SECRET = "test-secret-that-is-long-enough";
+  process.env.APPLICATIONS_EXAM_FOLDER_ID = "folder_exam";
+
+  const png = Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.from("photo")]).toString("base64");
+
+  try {
+    const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "exam", email: "sig@example.invalid", program: "NCB", batch: "NCB BATCH 99", firstName: "Sig", lastName: "Nature"
+    });
+    const record = created.body.application;
+    const token = (await call(m.handler, "POST", "/api/applications/session", null, {
+      email: "sig@example.invalid", code: created.body.claimCode
+    })).body.token;
+
+    /* an env var moves a subfolder without a code change */
+    process.env.APPLICATIONS_PHOTO_FOLDER_ID = "folder_photo_override";
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, { documents: { photo: png } })).status, 200);
+    assert.equal(uploads.at(-1).folderId, "folder_photo_override");
+    delete process.env.APPLICATIONS_PHOTO_FOLDER_ID;
+    uploads.length = 0;
+
+    const sent = await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, {
+      documents: { signature: png, photo: png }
+    });
+    assert.equal(sent.status, 200);
+    assert.deepEqual(sent.body.kinds.sort(), ["photo", "signature"]);
+    assert.deepEqual(uploads.map(row => row.folderId), [api.SUBFOLDERS.signatures, api.SUBFOLDERS.photos]);
+    assert.equal(uploads[0].mimeType, "image/png");
+
+    const stored = await m.store.get("applications", record.id);
+    assert.equal(stored.files.signature.id, "drive_1");
+    assert.equal(stored.files.photo.id, "drive_2");
+    assert.equal(stored.files.signature.uploadedBy, "sig@example.invalid");
+    assert.match(stored.history.at(-1).note, /photo sent by the student/);
+    assert.equal(stored.status, "submitted", "sending a document is not a status change");
+
+    /* the office owns the record; a student's document session cannot pretend otherwise */
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, { documents: { payment: png } })).status, 403);
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, { documents: { signature: "not a file" } })).status, 400);
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, { documents: {} })).status, 400);
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, {
+      documents: { photo: png }, submission: { consent: true, details: { contact: "09170000000" } }
+    })).status, 400, "one thing at a time");
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, {
+      documents: { photo: png }, status: "approved"
+    })).status, 403);
+  } finally {
+    delete process.env.STUDENT_SESSION_SECRET;
+    delete process.env.APPLICATIONS_EXAM_FOLDER_ID;
+    google.driveUpload = savedUpload;
+  }
+});

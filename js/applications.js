@@ -343,7 +343,7 @@
     return membershipPassers.find(row => String(row.email || "").toLowerCase() === wanted) || null;
   }
 
-  const RECORD_METHODS = ["applications", "application", "createApplication", "setApplicationStatus", "askApplicationCorrection", "decideApplicationCorrection", "uploadApplicationPdf", "studentSignIn", "studentApplications", "studentAskCorrection"];
+  const RECORD_METHODS = ["applications", "application", "createApplication", "setApplicationStatus", "askApplicationCorrection", "decideApplicationCorrection", "reuseApplicationProfile", "uploadApplicationPdf", "studentSignIn", "studentApplications", "studentAskCorrection"];
   function setRecordApi(client) {
     recordApi = client && RECORD_METHODS.some(name => typeof client[name] === "function") ? client : null;
   }
@@ -439,6 +439,19 @@
     }
   }
 
+  async function reuseProfileRecord(id) {
+    if (!recordApi || typeof recordApi.reuseApplicationProfile !== "function") {
+      return { ok: false, error: "The records API is switched off in this deployment (EXAM_MEMBERSHIP_API)." };
+    }
+    try {
+      const res = await recordApi.reuseApplicationProfile(id);
+      const copied = (res && res.copied) || [];
+      return { ok: true, application: (res && res.application) || null, copied };
+    } catch (error) {
+      return { ok: false, error: recordFailure(error), status: error && error.status };
+    }
+  }
+
   /* the roster row, in the shape the API accepts */
   function applicationPayload(type, row) {
     if (!row) return null;
@@ -465,10 +478,20 @@
     rejected: []
   };
 
+  /* Which documents a record has, and which the student still owes. */
+  function documentChips(row) {
+    const files = (row && row.files) || {};
+    const wanted = row && row.type === "membership" ? ["payment"] : ["signature", "photo"];
+    return `<span class="appx-docs">${wanted.map(kind => `<span class="appx-doc ${files[kind] ? "sent" : "missing"}">${esc(kind)}: ${files[kind] ? "sent" : "missing"}</span>`).join("")}</span>`;
+  }
+
   function savedActionButtons(row) {
     const steps = NEXT_STEPS[row.status] || [];
-    if (!steps.length) return `<span class="appx-muted">final</span>`;
-    return `<div class="appx-actions">${steps.map(([next, label]) => `<button class="appx-btn secondary" data-action="saved-status" data-id="${esc(row.id)}" data-next="${esc(next)}">${esc(label)}</button>`).join("")}<button class="appx-text-btn" data-action="saved-pdf" data-id="${esc(row.id)}">PDF</button>${row.pdf && row.pdf.url ? `<a class="appx-text-btn" href="${esc(row.pdf.url)}" target="_blank" rel="noopener">Saved PDF</a>` : `<button class="appx-text-btn" data-action="saved-pdf-store" data-id="${esc(row.id)}">Store PDF</button>`}<button class="appx-text-btn" data-action="saved-history" data-id="${esc(row.id)}">History</button></div>`;
+    const reuse = row && row.type === "membership"
+      ? `<button class="appx-text-btn" data-action="saved-reuse" data-id="${esc(row.id)}">Reuse exam profile</button>`
+      : "";
+    if (!steps.length) return `<span class="appx-muted">final</span>${reuse}`;
+    return `<div class="appx-actions">${steps.map(([next, label]) => `<button class="appx-btn secondary" data-action="saved-status" data-id="${esc(row.id)}" data-next="${esc(next)}">${esc(label)}</button>`).join("")}<button class="appx-text-btn" data-action="saved-pdf" data-id="${esc(row.id)}">PDF</button>${row.pdf && row.pdf.url ? `<a class="appx-text-btn" href="${esc(row.pdf.url)}" target="_blank" rel="noopener">Saved PDF</a>` : `<button class="appx-text-btn" data-action="saved-pdf-store" data-id="${esc(row.id)}">Store PDF</button>`}<button class="appx-text-btn" data-action="saved-history" data-id="${esc(row.id)}">History</button>${reuse}</div>`;
   }
 
   /* one record, as the paper-like sheet the staff reads */
@@ -518,7 +541,7 @@
     }
     return `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Record</th><th>Status</th><th>Name correction</th><th>Ask for a correction</th></tr></thead><tbody>${rows.map(row => `<tr>
       <td><strong>${esc(row.program || "—")}</strong><small>${esc(row.batch || "—")}</small><small>${esc(row.id)}</small></td>
-      <td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span></td>
+      <td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span>${documentChips(row)}</td>
       <td>${esc(studentCorrectionText(row))}</td>
       <td class="appx-ask-cell"><input data-student-first="${esc(row.id)}" value="${esc(row.firstName || "")}" aria-label="First name"><input data-student-middle="${esc(row.id)}" value="${esc(row.middleName || "")}" aria-label="Middle name"><input data-student-last="${esc(row.id)}" value="${esc(row.lastName || "")}" aria-label="Last name"><input data-student-reason="${esc(row.id)}" placeholder="Why is the name wrong?" aria-label="Reason"><button class="appx-text-btn" data-action="student-ask" data-id="${esc(row.id)}">Send request</button></td>
     </tr>`).join("")}</tbody></table></div>`;
@@ -826,7 +849,7 @@
       }
       return `<span class="appx-status ${correction.status === "approved" ? "success" : ""}">${esc(String(correction.status).toUpperCase())}</span><small>${name}</small>`;
     };
-    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small></td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span></td><td>${correctionCell(row)}</td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
+    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small></td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span>${documentChips(row)}</td><td>${correctionCell(row)}</td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
     return `<div class="appx-saved"><div class="appx-panel-head"><div><h2>Saved ${label.toLowerCase()} records</h2><p>Read from <code>/api/applications</code> — the server copy, not the demo rows. A note typed beside a record travels with the change.</p></div><span class="appx-pill">${rows.length} SAVED</span></div><div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Status</th><th>Name correction</th><th>Move</th><th>Updated</th></tr></thead><tbody>${rows.map(line).join("")}</tbody></table></div><div id="savedRecordsMessage" aria-live="polite"></div></div>`;
   }
 
@@ -1151,6 +1174,14 @@
         const result = await changeApplicationStatus(id, next, noteInput ? String(noteInput.value || "").trim() : "");
         await mountWithRecords("membership", el, recordApi);
         showSavedMessage(el, result, `Moved ${id} to ${String(next).replace(/_/g, " ")}.`);
+      }
+      if (action === "saved-reuse") {
+        const id = button.getAttribute("data-id");
+        const result = await reuseProfileRecord(id);
+        await mountWithRecords("membership", el, recordApi);
+        showSavedMessage(el, result, result.ok
+          ? `Reused ${result.copied.length} field(s) from the exam record on ${id}: ${result.copied.join(", ") || "none"}.`
+          : "");
       }
       if (action === "saved-correction") {
         const id = button.getAttribute("data-id");

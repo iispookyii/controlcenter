@@ -254,3 +254,68 @@ test("mount renders the sample when the page is opened with ?sample=1", () => {
     else globalThis.location = real;
   }
 });
+
+test("a student fills in their own details, with the consent sentence the server stores", () => {
+  const api = require(path.join(ROOT, "api/applications.js"));
+
+  /* the page's ten fields are exactly the ten the server accepts */
+  assert.deepEqual([...student.DETAIL_NAMES].sort(), [...api.STUDENT_EDITABLE].sort());
+
+  const invite = {
+    id: "app_m1", type: "membership", email: "ana@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+    firstName: "Ana", lastName: "Cruz", status: "invite_ready", result: "PASSED", certificateNumber: "CFMA-2026-0001",
+    homeAddress: "12 Sample Street", school: "Sample College", history: []
+  };
+
+  const form = student.detailsForm(invite, { consentText: api.CONSENT_TEXT });
+  assert.match(form, /data-form="submission"/);
+  for (const name of api.STUDENT_EDITABLE) assert.match(form, new RegExp(`name="${name}"`), name);
+  assert.match(form, /type="checkbox" name="consent" required/);
+  assert.match(form, new RegExp(api.CONSENT_TEXT.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(form, /12 Sample Street/, "what the office already has is filled in");
+  assert.match(form, /Submit my details/);
+  /* nothing the office keeps is asked for here */
+  for (const locked of ["result", "certificateNumber", "program", "batch", "email"]) {
+    assert.doesNotMatch(form, new RegExp(`name="${locked}"`));
+  }
+
+  /* the sentence is escaped, whichever way it is worded */
+  const risky = student.detailsForm(invite, { consentText: "I agree <script>alert(1)</script>" });
+  assert.doesNotMatch(risky, /<script>/);
+  assert.match(risky, /&lt;script&gt;/);
+
+  /* a submitted record says when, and still offers the form again */
+  const sent = student.detailsForm({ ...invite, status: "submitted", consent: { at: "2026-12-20T10:00:00.000Z", text: api.CONSENT_TEXT } }, { consentText: api.CONSENT_TEXT });
+  assert.match(sent, /details were submitted on 2026-12-20 10:00/);
+  assert.match(sent, /data-form="submission"/);
+
+  /* closed and waiting states say so instead of showing a form that would 409 */
+  for (const status of ["approved", "rejected"]) {
+    const closed = student.detailsForm({ ...invite, status }, { consentText: api.CONSENT_TEXT });
+    assert.doesNotMatch(closed, /data-form="submission"/);
+    assert.match(closed, /closed/);
+  }
+  const waiting = student.detailsForm({ ...invite, status: "needs_correction" }, { consentText: api.CONSENT_TEXT });
+  assert.doesNotMatch(waiting, /data-form="submission"/);
+  assert.match(waiting, /reopen/);
+
+  /* the documents: a signature and a 2x2 photo for an exam, the payment proof
+     for a membership, and a line that says which one is still missing */
+  const examForm = student.detailsForm({ ...invite, type: "exam", status: "submitted", files: { signature: { uploadedAt: "2026-12-20T10:00:00.000Z" } } }, { consentText: api.CONSENT_TEXT });
+  assert.match(examForm, /name="file-signature"/);
+  assert.match(examForm, /name="file-photo"/);
+  assert.doesNotMatch(examForm, /name="file-payment"/);
+  assert.match(examForm, /Your signature \(photo or scan\): <b>sent 2026-12-20 10:00/);
+  assert.match(examForm, /Your 2x2 photo: <b>not sent yet/);
+  assert.match(student.detailsForm(invite, {}) , /name="file-payment"/);
+  assert.match(student.detailsForm(invite, {}), /₱350/);
+  assert.doesNotMatch(student.detailsForm(invite, {}), /name="file-signature"/);
+  /* a document is never drawn as a link to Drive: the page cannot read it back */
+  assert.doesNotMatch(examForm, /drive\.google\.com/);
+
+  /* the whole page carries the sentence the API sent with the session */
+  const html = student.page({ ...SESSION, applications: [invite], consentText: api.CONSENT_TEXT });
+  assert.match(html, /Submit my details/);
+  assert.ok(html.includes(api.CONSENT_TEXT));
+  assert.doesNotMatch(html, /is connected to production/);
+});
