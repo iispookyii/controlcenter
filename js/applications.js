@@ -553,6 +553,21 @@
     return known ? ` · ${known.label}` : "";
   }
 
+  /* The institute that awards this program's designation. The record carries it
+     from the API (the same table the result e-mails use), so the seal on the page
+     can never name a different institute than the letter. */
+  function awardingSeal(record) {
+    const award = record && record.awarding;
+    if (!award || !award.seal) return "";
+    return `<img class="appx-institute-seal" src="${esc(award.seal)}" alt="${esc(award.institute || "")} seal" width="20" height="20" loading="lazy">`;
+  }
+
+  function awardingLine(record) {
+    const award = record && record.awarding;
+    if (!award) return "";
+    return `<span class="appx-institute">${awardingSeal(record)}<span>${esc(award.instituteName || award.institute || "")}</span></span>`;
+  }
+
   function savedActionButtons(row) {
     const steps = NEXT_STEPS[row.status] || [];
     const reuse = row && row.type === "membership"
@@ -624,6 +639,7 @@
         ["School address", record.schoolAddress],
         ["Year graduated", record.yearGraduated]
       ])}
+      ${membership ? `<div class="appx-sheet-award">${awardingSeal(record)}<span><small>Awarding institute</small><b>${esc((record.awarding && (record.awarding.instituteName || record.awarding.institute)) || "—")}</b></span></div>` : ""}
       ${sheetSection(membership ? "Membership" : "Examination", membership ? [
         ["Program", record.program],
         ["Batch", record.batch],
@@ -1036,7 +1052,7 @@
       }
       return `<span class="appx-status ${correction.status === "approved" ? "success" : ""}">${esc(String(correction.status).toUpperCase())}</span><small>${name}</small>`;
     };
-    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small></td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span>${documentChips(row)}${resultChip(row)}</td><td>${correctionCell(row)}</td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
+    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small>${awardingLine(row)}</td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span>${documentChips(row)}${resultChip(row)}</td><td>${correctionCell(row)}</td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
     return `<div class="appx-saved"><div class="appx-panel-head"><div><h2>Saved ${label.toLowerCase()} records</h2><p>Read from <code>/api/applications</code> — the server copy, not the demo rows. A note typed beside a record travels with the change.</p></div><span class="appx-pill">${rows.length} SAVED${total > rows.length ? ` OF ${total}` : ""}</span></div><div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Status</th><th>Name correction</th><th>Move</th><th>Updated</th></tr></thead><tbody>${rows.map(line).join("")}</tbody></table></div>${total > rows.length ? `<div class="appx-note"><b>Showing ${rows.length} of ${total}.</b> One list answer carries up to 500 records; narrow this list with the search box to reach the rest.</div>` : ""}<div id="savedRecordsMessage" aria-live="polite"></div></div>`;
   }
 

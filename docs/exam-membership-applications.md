@@ -115,7 +115,28 @@ What the screens still do not do: create a record as a student, attach a PDF, or
 | Certificate number | n/a | **read from the Phase 2 results batch** when one covers that program and batch; the body value is used only when no batch exists, and `resultSource` says which | the real certificate format, if it is not `CFMA-2026-0007` |
 | Result comes from Phase 2 | roster import only | **done** — a membership record is created only when the saved `blogger_existing_results` batch has that student as `PASSED`; anything else is refused with 409, and a missing batch is recorded as `unverified`; the staff list carries a **result unverified** chip on such a record (the printed sheet says it too) | nothing — approved |
 | Bulk actions on the lists | search and status filter exist, and **Save all** saves a whole imported batch; no multi-select, no bulk approve or export | same | whether bulk approve is needed |
+| The membership form opens only on a released result | n/a | **done** — the form appears and the submission is accepted only when the record's result came from a saved Phase 2 batch (`resultSource.source === "phase2"`). A record the office never confirmed with a batch stays closed, and the page says so; a passing running grade alone opens nothing | nothing — approved |
+| The receipt is stored before the application is filed | n/a | **done** — the page sends the proof of payment first (one document per request, into the **PROOF OF PAYMENT** folder); it then files the application, and the API refuses a submission with no `payment` file on the record, so a Drive failure stops the application instead of losing the receipt | whether the office confirms the payment itself (still a staff decision) |
 | Student sign-in | **Google sign-in is the default** (`/api/google/student`, identity scopes only, same registered callback); the claim code stays as the fallback. No application, no sign-in | same | nothing |
+
+## The awarding institute
+
+Every record names the institute that awards its program's designation, and the
+page draws that institute's seal beside the program. The table is not written
+twice: `api/_awarding.js` reads `DEFAULT_PROGRAMS` / `DEFAULT_INSTITUTES` from
+`api/_email.js` — the same rows the result e-mail uses — so the seal on screen
+and the institute in the letter cannot disagree. The seals are the office's own
+files in `assets/institutes/`: `ncbi.png`, `iat.png`, `acias.png`, `caip.png`,
+`ibptp.png`. A program with no institute in that table gets no seal, and nothing
+is invented.
+
+| Program | Institute |
+| --- | --- |
+| NCB, CJB | NCBI — National Certified Bookkeepers Institute, Inc. |
+| CFMA, CFRS, CPS, CFAS | IAT — Institute of Accounting Technologists, Inc. |
+| CTP, CBLP | IBPTP — Institute of Business Paralegals & Tax Professionals, Inc. |
+| CSA, CIAS | ACIAS — Association of Certified Internal Audit Specialists, Inc. |
+| CAS | CAIP — Cost Accounting Institute of the Philippines, Inc. |
 
 ## The student portal (`/student`)
 

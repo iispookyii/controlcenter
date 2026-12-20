@@ -285,6 +285,12 @@
     if (["approved", "rejected"].includes(status)) {
       return `<div class="student-alert info">This application is closed, so its details can no longer be changed here. Please contact the office.</div>`;
     }
+    /* A membership form opens only when the office has released the result. The
+       page says the same thing the API enforces, so nobody fills a form that
+       cannot be sent. */
+    if (record.type === "membership" && (record.resultSource && record.resultSource.source) !== "phase2") {
+      return `<div class="student-alert info">Your exam result has not been released yet, so this form is still closed. A passing grade on its own does not open it — once the office sends the result letter, the form appears here.</div>`;
+    }
     if (status === "needs_correction") {
       return `<div class="student-alert warning">The office asked for a correction on this application. The form opens again once they reopen it.</div>`;
     }
@@ -354,6 +360,7 @@
         <div><span>${membership ? "Verified result" : "Exam date"}</span><b>${escapeHtml(locked)} <em class="student-lock">LOCKED</em></b></div>
         <div><span>Submitted</span><b>${escapeHtml(formatMoment(record.createdAt || record.updatedAt))}</b></div>
         ${record.certificateNumber ? `<div><span>Certificate number</span><b>${escapeHtml(record.certificateNumber)}</b></div>` : ""}
+        ${record.awarding ? `<div class="student-award"><span>Awarded by</span><b>${record.awarding.seal ? `<img class="appx-institute-seal" src="${escapeHtml(record.awarding.seal)}" alt="" width="18" height="18" loading="lazy">` : ""}${escapeHtml(record.awarding.instituteName || record.awarding.institute || "")}</b></div>` : ""}
       </div>
       ${sample
         ? `<div class="student-alert info">Sample layout — this is not your record and the buttons are turned off here.</div>`

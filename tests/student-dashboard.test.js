@@ -264,6 +264,7 @@ test("a student fills in their own details, with the consent sentence the server
   const invite = {
     id: "app_m1", type: "membership", email: "ana@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
     firstName: "Ana", lastName: "Cruz", status: "invite_ready", result: "PASSED", certificateNumber: "CFMA-2026-0001",
+    resultSource: { source: "phase2", batch: "batch-cfma-42", line: 4 },
     homeAddress: "12 Sample Street", school: "Sample College", history: []
   };
 
@@ -372,4 +373,37 @@ test("the new sheet and upload pieces are styled", () => {
   for (const rule of [".student-file-control", ".student-file-btn", ".student-file-name"]) {
     assert.ok(studentCss.includes(rule), `${rule} needs a rule`);
   }
+});
+
+test("a membership form stays closed until the result is released", () => {
+  const closed = student.page({
+    ...SESSION,
+    applications: [{ ...RECORD, type: "membership", status: "invite_ready", result: "PASSED", resultSource: { source: "unverified" } }],
+    consentText: "I agree that the signature I submit may be used on my Membership ID if I pass the exam."
+  });
+  assert.match(closed, /has not been released yet/);
+  assert.doesNotMatch(closed, /data-form="submission"/, "no form to fill in");
+
+  const open = student.page({
+    ...SESSION,
+    applications: [{ ...RECORD, type: "membership", status: "invite_ready", result: "PASSED", resultSource: { source: "phase2", batch: "b1", line: 4 } }],
+    consentText: "I agree that the signature I submit may be used on my Membership ID if I pass the exam."
+  });
+  assert.match(open, /data-form="submission"/);
+  assert.doesNotMatch(open, /has not been released yet/);
+});
+
+test("a membership record names the institute that awards it", () => {
+  const html = student.page({
+    ...SESSION,
+    applications: [{
+      ...RECORD, type: "membership", status: "invite_ready", program: "CJB", result: "PASSED",
+      resultSource: { source: "phase2", batch: "b1", line: 4 },
+      awarding: { institute: "NCBI", instituteName: "National Certified Bookkeepers Institute, Inc. (NCBI)", seal: "assets/institutes/ncbi.png" }
+    }],
+    consentText: "consent"
+  });
+  assert.match(html, /Awarded by/);
+  assert.match(html, /National Certified Bookkeepers Institute, Inc\./);
+  assert.match(html, /assets\/institutes\/ncbi\.png/);
 });
