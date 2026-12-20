@@ -14,7 +14,9 @@ async function apiFetch(path, opts = {}) {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       const detail = err.detail ? " — " + err.detail : "";
-      throw new Error((err.error || "Request failed") + detail);
+      const failure = new Error((err.error || "Request failed") + detail);
+      failure.status = res.status;
+      throw failure;
     }
     return await res.json();
   } catch (e) {
@@ -215,6 +217,93 @@ export class ApiClient {
   /* Blogger Automation: update pages, passwords, dates, pictures */
   async bloggerAction(payload) {
     return apiFetch("/api/blogger", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  /* ---------- Exam & Membership application records ----------
+     The route answers 501 while EXAM_MEMBERSHIP_API is unset; the screens show
+     that as "switched off" and keep working on demo data. */
+  /* limit is the page size the server allows (200 by default, 500 at most) */
+  async applications(type, limit) {
+    const size = Number(limit) > 0 ? "&limit=" + encodeURIComponent(String(Math.floor(Number(limit)))) : "";
+    return apiFetch("/api/applications?type=" + encodeURIComponent(type) + size);
+  }
+
+  /* which sign-in the student page may offer, and whether bulk saving would
+     leave students without a way in */
+  async applicationSignIn() {
+    return apiFetch("/api/applications/session");
+  }
+
+  async application(id) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id));
+  }
+
+  async createApplication(payload) {
+    return apiFetch("/api/applications", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  async askApplicationCorrection(id, values) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ nameCorrection: values })
+    });
+  }
+
+  /* the membership record takes the profile the student already gave for the
+     exam, field by field: an empty field is filled, a filled one is left alone */
+  async reuseApplicationProfile(id) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ reuseProfile: true })
+    });
+  }
+
+  async decideApplicationCorrection(id, decision, note) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ decideCorrection: decision, note: note || "" })
+    });
+  }
+
+  /* ---------- the student side ----------
+     A student types the e-mail and the claim code from the office and gets a
+     token that only reaches their own records. Nothing is remembered on the
+     server beyond the token's end. */
+  async studentSignIn(email, code) {
+    return apiFetch("/api/applications/session", {
+      method: "POST",
+      body: JSON.stringify({ email, code })
+    });
+  }
+
+  async studentApplications(token) {
+    return apiFetch("/api/applications/me", { headers: { Authorization: `Bearer ${token}` } });
+  }
+
+  async studentAskCorrection(token, id, nameCorrection) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id), {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ nameCorrection })
+    });
+  }
+
+  async applicationPdf(id) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id) + "/pdf");
+  }
+
+  async uploadApplicationPdf(id, pdf, filename) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id) + "/pdf", {
+      method: "POST",
+      body: JSON.stringify({ pdf, filename })
+    });
+  }
+
+  async setApplicationStatus(id, status, options = {}) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ status, ...options })
+    });
   }
 
   /* Student Concerns: the text of the automatic e-mails */

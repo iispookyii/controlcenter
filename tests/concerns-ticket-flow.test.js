@@ -25,7 +25,7 @@ process.chdir(WORK_DIR);
 
 const FILES = [
   "api/_supabase.js", "api/_store.js", "api/_lock.js", "api/_lib.js", "api/_google.js",
-  "api/_mailer.js", "api/_concerns.js", "api/concerns.js", "api/concerns-cron.js"
+  "api/_mailer.js", "api/_concerns.js", "api/concerns.js", "api/_concerns-cron.js"
 ].map(p => path.join(ROOT, p));
 const ENV_KEYS = [
   "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE",
@@ -383,7 +383,7 @@ function load(env) {
     lib: require(path.join(ROOT, "api/_concerns.js")),
     store: require(path.join(ROOT, "api/_store.js")),
     concerns: require(path.join(ROOT, "api/concerns.js")),
-    cron: require(path.join(ROOT, "api/concerns-cron.js"))
+    cron: require(path.join(ROOT, "api/_concerns-cron.js"))
   };
 }
 

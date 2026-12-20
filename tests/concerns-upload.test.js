@@ -3,7 +3,7 @@
 
    The staff asks for more proof, the student opens the signed link, sends a
    file or a link, and the ticket goes back to the staff. This file covers the
-   student half: api/concerns-upload.js. The staff half (the e-mail that
+   student half: api/_concerns-upload.js. The staff half (the e-mail that
    carries the link) is in concerns-ticket-flow.test.js. */
 
 const { test, before, after, beforeEach } = require("node:test");
@@ -23,7 +23,7 @@ process.chdir(WORK_DIR);
 
 const FILES = [
   "api/_supabase.js", "api/_store.js", "api/_lock.js", "api/_lib.js", "api/_google.js",
-  "api/_mailer.js", "api/_concerns.js", "api/concerns.js", "api/concerns-upload.js"
+  "api/_mailer.js", "api/_concerns.js", "api/concerns.js", "api/_concerns-upload.js"
 ].map(p => path.join(ROOT, p));
 const ENV_KEYS = [
   "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE",
@@ -276,7 +276,7 @@ function load() {
   return {
     lib: require(path.join(ROOT, "api/_concerns.js")),
     store: require(path.join(ROOT, "api/_store.js")),
-    upload: require(path.join(ROOT, "api/concerns-upload.js"))
+    upload: require(path.join(ROOT, "api/_concerns-upload.js"))
   };
 }
 

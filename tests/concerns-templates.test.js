@@ -21,7 +21,7 @@ process.chdir(WORK_DIR);
 
 const FILES = [
   "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/_google.js",
-  "api/_mailer.js", "api/_concerns.js", "api/concerns.js", "api/concerns-templates.js"
+  "api/_mailer.js", "api/_concerns.js", "api/concerns.js", "api/_concerns-templates.js"
 ].map(p => path.join(ROOT, p));
 
 const TICKET = {
@@ -43,7 +43,7 @@ function load() {
     mailer: require(path.join(ROOT, "api/_mailer.js")),
     lib: require(path.join(ROOT, "api/_concerns.js")),
     store: require(path.join(ROOT, "api/_store.js")),
-    route: require(path.join(ROOT, "api/concerns-templates.js"))
+    route: require(path.join(ROOT, "api/_concerns-templates.js"))
   };
 }
 

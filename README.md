@@ -7,7 +7,7 @@ Office management system with **backend API + database** (Vercel serverless func
 2. Google verifies the identity server-side. Access is granted to an existing active account in **Admins & Permissions**, or to a current active employee on the **Staff List**. Staff get Dashboard, Leave, Overtime, Tasks, and Invoices; manager/supervisor workflows follow the roster role. Admin accounts follow their saved module permissions. Typing an e-mail address is not a login method.
 3. Dashboard opens with all modules in the teal sidebar.
 
-Google sign-in requires `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `CRON_SECRET` (or `CONCERNS_CRON_SECRET`) in the deployment environment. Register the exact callback `https://controlcenter.acti.ph/api/google/callback` in the OAuth web client and set `GOOGLE_OAUTH_REDIRECT_URI` to the same URI. Keep Vercel Deployment Protection enabled until the deployed OAuth flow has been confirmed end-to-end; then disable Vercel SSO separately.
+Google sign-in requires `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `CRON_SECRET` (or `CONCERNS_CRON_SECRET`) in the deployment environment. Register the exact callback `https://controlcenter.acti.ph/api/google/callback` in the OAuth web client and set `GOOGLE_OAUTH_REDIRECT_URI` to the same URI. A Preview branch host needs its own callback registered on the same client — see [docs/oauth-preview-callback.md](docs/oauth-preview-callback.md). Keep Vercel Deployment Protection enabled until the deployed OAuth flow has been confirmed end-to-end; then disable Vercel SSO separately.
 
 ## Main Admin
 - The two allowlisted owners are `actinst.admin@gmail.com` and `dcchamie25@gmail.com` (the latter cannot be blocked or deleted).
@@ -20,14 +20,13 @@ Google sign-in requires `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, 
 | `api/_supabase.js` | Zero-dependency Supabase (PostgREST) client |
 | `api/auth.js` | Google OAuth start, verified sessions, logout, active-staff checks |
 | `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
-| `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, leaves, overtime, tasks, audit |
+| `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, leaves, overtime, tasks, audit — and `/api/bootstrap`, one request for the signed-in user, the admins and every collection. Both live in this file so the project stays at 12 Serverless Functions, the Hobby-plan limit |
 | `api/billing.js` | Reads and writes the REFUND AND INVOICE REQUEST sheet (Student Invoices & Refunds) |
-| `api/bootstrap.js` | One request for the signed-in user, the admins and every collection (what a page load needs) |
 | `api/sync.js` | Saves the browser's changes to the database; reports storage status |
-| `api/concerns.js` | Student Concerns: dashboard data, KPI, and the staff actions (On-Process, Needs More Proof/Details, Resolve, Resend) |
-| `api/concerns-upload.js` | Public endpoint behind the "send more proof" link in the e-mail (no sign-in, signed link) |
-| `api/concerns-cron.js` | Scheduled check that turns new form answers into tickets (Vercel Cron) |
-| `api/concerns-templates.js` | Student Concerns: lists, saves, resets and previews the e-mail templates (`/api/concerns/templates`) |
+| `api/concerns.js` | Student Concerns: dashboard data, KPI, and the staff actions (On-Process, Needs More Proof/Details, Resolve, Resend). One file serves four paths (`/api/concerns`, `/api/concerns/upload`, `/api/concerns/cron`, `/api/concerns/templates*`) to stay inside the 12-function limit |
+| `api/_concerns-upload.js` | Public endpoint behind the "send more proof" link in the e-mail (no sign-in, signed link); loaded by `api/concerns.js` for `/api/concerns/upload` |
+| `api/_concerns-cron.js` | Scheduled check that turns new form answers into tickets (Vercel Cron → `/api/concerns/cron`); loaded by `api/concerns.js` |
+| `api/_concerns-templates.js` | Student Concerns: lists, saves, resets and previews the e-mail templates (`/api/concerns/templates`); loaded by `api/concerns.js` |
 | `api/_concerns.js` | Shared helpers for the three endpoints: dates, ticket numbers, the category table (processing time, assigned staff), upload tokens |
 | `api/_google.js` | Google client (no dependencies): Sheets and Drive with the service account, Gmail with the OAuth refresh token (legacy: service account) |
 | `api/google.js` | OAuth callback for verified login plus the one-time Gmail/Blogger connect flow |
@@ -41,6 +40,7 @@ Google sign-in requires `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, 
 | `api/_qr.js` | Blogger Automation, New Batch: the QR picture of a page address as a PNG, with the name and program under the code (no dependency) |
 | `api/_email.js` | Blogger Automation, Email Templates: the one PASSED and one FAILED template, the programs, the institutes, and the e-mail a student would get (no network) |
 | `js/concernsReport.js` | Student Concerns **Report** tab: KPI per staff (complexity + urgency points), the lists for a date range, and the PDF |
+| `student.html`, `css/student.css`, `js/studentDashboard.js` | The student portal at `/student`: claim-code sign-in, the student's own application, the last five history entries, a name-correction request and the PDF download. Static, so it adds no Serverless Function |
 | `js/pdf.js` | Minimal PDF writer with no dependencies: headings, paragraphs, summary cards and tables that break across pages |
 | `vercel.json` | Routes `/api/*` to serverless functions |
 
@@ -78,8 +78,14 @@ Local runs can use a `.env` file (see `.env.example`).
 | **Student Invoices & Refunds** | Two tabs, **INVOICE** and **REFUND**, read live from the Google Sheet **REFUND AND INVOICE REQUEST**: the requests of the forms and the tracking tabs of the staff. A request can be given a status, encoded into the tracking tab (the REFUND tab computes 5%, convenience fee and refund amount) and edited; every change is written back to the sheet |
 | **Tasks** | Staff daily task monitoring — **click each task to cycle Pending → In Progress → Done** |
 | **Student Concerns** | In-system dashboard of the student concern tickets: open and resolved concerns (each with Program / Batch, Concern Category and Attachment filters), summary counts, weekly / monthly / yearly / all-time KPI per staff, a **Report** tab (KPI per staff for a chosen date range, downloadable as PDF), and the student form. Staff can mark a ticket On-Process, ask for more proof (the student gets an e-mail with an upload link) or resolve it (the student gets an e-mail, optionally with a picture); each of these e-mails the student. Data is read live from the Google Sheet. |
+| **Exam Applications** · prototype | Separate student portal for the exam form. Staff import an exam roster (per program and batch, `.xlsx` or `.csv`, read in the browser only), see the applications and the exam application PDF sample, and switch the same page to a **Student view** without a student login. Eligibility, e-mail, program and batch are locked; only names are editable. Preview only — see [Docs](docs/exam-membership-applications.md) |
+| **Membership Applications** · prototype | Separate module for the passers of Blogger Phase 2: only `PASSED` rows are eligible, the result is locked, and the Membership application PDF is a fictional sample for review. Preview only — no fee, payment or bank detail is shown |
+| **Make Canva Poster** · Future | Placeholder for the poster workflow (reviewed student data → draft → staff approval → export). No Canva account, design or API is connected |
 | **Audit Logs** | Every action recorded |
 | **Admins** | Add / edit / block-unblock / delete admin accounts; menu permissions (including Student Concerns). The Add Admin and Edit Permissions windows have a **Select all** / **Deselect all** button above the menu checkboxes. The table shows one row per e-mail address, with Block, Edit Perms and Delete on one line; Delete and Block reach every record of that e-mail |
+
+### Exam and Membership Applications (prototype)
+The three menus above are marked **prototype** in the Admin & Permissions matrix. They hold no production data: no student sign-in, no Drive/Sheets/Gmail, no payment, no Canva. Look at them without signing in by opening `/preview/exam-membership.html` on any deployment, or run `python3 preview/server.py` from the repository root and open `http://localhost:8000` (add `?demo=someone@example.invalid` to seed another demo address). The full scope and the open decisions are in [docs/exam-membership-applications.md](docs/exam-membership-applications.md); the review notes are in [docs/exam-membership-review.md](docs/exam-membership-review.md).
 
 ### Student Concerns
 The dashboard is part of this system and reads the Google Sheet live. Reading needs no Google account: the sheet is read through Google's public visualization endpoint, so the dashboard works while the sheet is shared as "Anyone with the link can view".

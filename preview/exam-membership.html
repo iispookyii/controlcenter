@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ACTI Exam & Membership — Prototype</title>
+  <link rel="stylesheet" href="../css/applications.css">
+</head>
+<body class="appx-standalone">
+  <nav class="appx-standalone-nav" aria-label="Application prototype pages">
+    <button class="active" data-page="exam">Exam Applications</button>
+    <button data-page="membership">Membership Applications</button>
+    <button data-page="canva">Make Canva Poster · Future</button>
+  </nav>
+  <main id="applicationPrototype"></main>
+  <script src="../js/pdf.js"></script>
+  <script src="../js/applications.js"></script>
+  <script>
+    /* ?demo=someone@example.invalid seeds the Student view with that address.
+       Everything stays in this browser; nothing is sent or saved. */
+    const seeded = new URLSearchParams(location.search).get('demo');
+    if (seeded) window.ACTIApplications.setDemoEmail(seeded);
+
+    const root = document.getElementById('applicationPrototype');
+    function show(page) {
+      window.ACTIApplications.mountStandalone(root, page);
+      document.querySelectorAll('[data-page]').forEach(button => button.classList.toggle('active', button.dataset.page === page));
+    }
+    document.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => show(button.dataset.page)));
+    show('exam');
+  </script>
+</body>
+</html>

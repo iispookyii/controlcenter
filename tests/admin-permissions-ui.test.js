@@ -321,3 +321,16 @@ test("Admin Controls: Delete takes every record of the e-mail out of the page", 
   assert.deepEqual(plain(app.getState().users), []);
   assert.equal(node("adminList").innerHTML.includes("actimonica.ph@gmail.com"), false);
 });
+
+test("Add Admin: the prototype menus are marked as prototype in the permission matrix", () => {
+  const dom = loadApp();
+  dom.app.appOpenAdminModal();
+  const html = dom.modal.innerHTML;
+
+  const prototypeKeys = plain(dom.app.MODULES.filter(m => m.prototype).map(m => m.key));
+  assert.deepEqual(prototypeKeys, ["examapplications", "membershipapplications", "makecanvaposter"]);
+  assert.equal(html.match(/class="perm-prototype-tag"/g).length, prototypeKeys.length);
+
+  /* a real module stays unmarked */
+  assert.doesNotMatch(html, />Student Concerns <em class="perm-prototype-tag"/);
+});
