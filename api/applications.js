@@ -191,10 +191,25 @@ function withClaim(record, code) {
   return body;
 }
 
+/* How many records one list answer carries. 500 is the whole of a full batch,
+   and it is also the ceiling: a bigger answer would be a slow response, so a
+   caller above 500 is narrowed rather than served. */
+const LIST_MAX = 500;
 function limitOf(url) {
   const asked = Number(url.searchParams.get("limit"));
-  if (!Number.isFinite(asked) || asked <= 0) return 200;
-  return Math.min(Math.floor(asked), 500);
+  if (!Number.isFinite(asked) || asked <= 0) return LIST_MAX;
+  return Math.min(Math.floor(asked), LIST_MAX);
+}
+
+/* A list row carries what the table draws and nothing else: the history of one
+   record can be twenty entries, and 500 of those would be a needlessly large
+   answer. GET /api/applications/:id still returns the whole record. */
+function listRecord(row) {
+  const copy = publicRecord(row);
+  if (!copy || typeof copy !== "object") return copy;
+  copy.historyCount = Array.isArray(row.history) ? row.history.length : 0;
+  delete copy.history;
+  return copy;
 }
 
 async function list(req, res, url) {
@@ -205,7 +220,7 @@ async function list(req, res, url) {
   const limit = limitOf(url);
   const rows = await store.list("applications");
   const mine = rows.filter(row => row && row.type === type);
-  const records = mine.slice(0, limit).map(publicRecord);
+  const records = mine.slice(0, limit).map(listRecord);
   /* total is everything saved; count is what this answer carries. A caller that
      sees count < total knows to narrow the filter (or ask for a bigger limit). */
   return json(res, 200, { ok: true, type, count: records.length, total: mine.length, limit, applications: records });

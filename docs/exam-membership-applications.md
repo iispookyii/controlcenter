@@ -166,7 +166,7 @@ The code path stays off until `STUDENT_SESSION_SECRET` (16+ characters) is set: 
 
 - **Save record** saves one row; **Save all N rows** saves the whole imported batch in one click and reports `saved / skipped / failed` per row. A row that already has a record comes back `409` and is counted as skipped, so a second click cannot duplicate anything, and a row the import flagged (`rowError`) is never sent.
 - Bulk save is refused unless `GET /api/applications/session` says student Google sign-in is on: a bulk save never prints claim codes (they are shown one at a time), so the fallback path would leave students with no way in.
-- `GET /api/applications?type=…` returns **200 records per answer by default** (`?limit=` up to 500) together with `count` (how many this answer carries) and `total` (how many are saved). Nothing is capped on save — the cap is only how many the list carries. The saved-records panel says `200 SAVED OF 312` and "showing 200 of 312" when that happens, so a full list is never mistaken for the whole table.
+- `GET /api/applications?type=…` returns **500 records per answer** (the default and the ceiling; `?limit=` asks for fewer) together with `count` (how many this answer carries) and `total` (how many are saved). Nothing is capped on save — the cap is only how many the list carries. The saved-records panel says `500 SAVED OF 812` and "showing 500 of 812" when that happens, so a full list is never mistaken for the whole table. A list row also **leaves out `history`** (keeping `historyCount`) so 500 rows stay a small answer; `GET /api/applications/:id` still returns the whole record, which is what the History sheet reads.
 
 ## The PDF of a saved record
 

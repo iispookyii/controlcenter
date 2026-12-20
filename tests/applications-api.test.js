@@ -884,3 +884,40 @@ test("the student page asks the server which sign-in it may offer", async () => 
   delete process.env.CRON_SECRET;
   delete process.env.STUDENT_SESSION_SECRET;
 });
+
+test("one list answer carries a full batch, and leaves the per-record history out", async () => {
+  const m = await setup();
+  /* 250 saved records: more than the old 200 cap, still one answer */
+  for (let i = 0; i < 250; i++) {
+    await m.store.create("applications", {
+      id: "app_bulk_" + i, type: "exam", email: `bulk${i}@example.invalid`,
+      program: "CFMA", batch: "CFMA BATCH 42", firstName: "Bulk", lastName: String(i),
+      status: "submitted", history: [{ at: "2026-12-20T09:00:00.000Z", from: "", to: "submitted", note: "saved" }]
+    });
+  }
+
+  const all = await call(m.handler, "GET", "/api/applications?type=exam", OWNER);
+  assert.equal(all.status, 200);
+  assert.equal(all.body.total, 250);
+  assert.equal(all.body.count, 250, "the default answer is a whole batch");
+  assert.equal(all.body.limit, 500);
+  assert.equal(all.body.applications[0].history, undefined, "a list row does not carry the history");
+  assert.equal(all.body.applications[0].historyCount, 1);
+  assert.equal(all.body.applications[0].claimCodeHash, undefined, "nor the claim hash");
+
+  /* the record itself still has everything */
+  const one = await call(m.handler, "GET", "/api/applications/app_bulk_0", OWNER);
+  assert.equal(one.body.application.history.length, 1);
+
+  /* a caller may ask for fewer, and never for more than the ceiling */
+  const few = await call(m.handler, "GET", "/api/applications?type=exam&limit=5", OWNER);
+  assert.equal(few.body.count, 5);
+  assert.equal(few.body.total, 250);
+  const greedy = await call(m.handler, "GET", "/api/applications?type=exam&limit=99999", OWNER);
+  assert.equal(greedy.body.limit, 500);
+  assert.equal(greedy.body.count, 250);
+
+  /* membership keeps its own list */
+  const membership = await call(m.handler, "GET", "/api/applications?type=membership", OWNER);
+  assert.equal(membership.body.total, 0);
+});
