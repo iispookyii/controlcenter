@@ -218,3 +218,36 @@ The code path stays off until `STUDENT_SESSION_SECRET` (16+ characters) is set: 
 
 - Direct Canva editing is not connected. A future workflow should generate a draft from approved application data, show a preview, and require staff approval before export/publication.
 - Any Canva API/account access and the distinction between a generated image and an editable Canva design must be confirmed before implementation.
+
+## The last mile: courier, tracking, "already given"
+
+An approved membership is not finished — the card still has to reach the member.
+`approved` now leads to `shipped`, and nothing else: a shipped record is final,
+and only a membership travels (an exam application has no card to post).
+
+**Recording it.** Open a saved membership record. Once it is approved the sheet
+carries a postage block: courier (J&T, LBC, Lalamove, 2GO, DHL, Philpost, Pickup,
+Other), the tracking number, and a tick for *tracking already given to the
+student*. The button reads **Mark shipped** the first time and **Save courier
+details** afterwards, so a wrong number is corrected instead of duplicated. The
+courier, the number and both dates are kept on the record and repeated in its
+history.
+
+**The J&T export.** Membership queue → *Courier export* → **Upload** takes the
+`.xlsx`/`.csv` the courier portal hands out, with its own headings: `Barcode`,
+`Tracking No`, `Sender`, `Recipient Name`, `Recipient Phone`, `Recipient
+Address`. Each row is matched to an approved or shipped membership by the
+recipient's **whole name** — every token, in any order, so `CRUZ, ANA MARIA`
+finds `Ana Maria Cruz` — and the recipient address is shown beside the match so a
+wrong parcel is visible before anything is written.
+
+Nothing is written on upload. The page shows *read · matched · left alone*, lists
+the rows that matched nobody (or matched more than one record) with the reason,
+and only the **Write N tracking number(s)** button writes them, as courier `J&T`
+with each tracking number, moving those records to `shipped`. A row that matches
+two memberships is refused rather than guessed.
+
+**No e-mail.** This module never sends the tracking; the tick records that the
+office gave it out. The counters above the saved table now read *invite ready ·
+submitted · needs correction · approved, print & ship · shipped · tracking
+emailed · rejected · all saved*.

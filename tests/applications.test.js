@@ -1134,7 +1134,75 @@ test("the saved records are counted by status above the table", async () => {
   assert.match(root.innerHTML, /appx-status-cards/);
   assert.match(root.innerHTML, /<span>Invite ready<\/span><b>1<\/b>/);
   assert.match(root.innerHTML, /<span>Submitted<\/span><b>1<\/b>/);
-  assert.match(root.innerHTML, /<span>Approved<\/span><b>1<\/b>/);
+  assert.match(root.innerHTML, /<span>Approved · print &amp; ship<\/span><b>1<\/b>/);
+  assert.match(root.innerHTML, /<span>Shipped<\/span><b>0<\/b>/);
+  assert.match(root.innerHTML, /<span>Tracking emailed<\/span><b>0<\/b>/);
   assert.match(root.innerHTML, /<span>All saved<\/span><b>3<\/b>/);
   applications.setRecordApi(null);
+});
+
+test("the J&T export is read by its own headings, and a parcel finds its member by name", () => {
+  const rows = [
+    ["Barcode", "Tracking No", "Sender", "Recipient Name", "Recipient Phone", "Recipient Address"],
+    ["JT-0001", "JT0012345678", "ACTI", "CRUZ, ANA MARIA", "09170000000", "Dagupan City, Pangasinan"],
+    ["JT-0002", "JT0099999999", "ACTI", "REYES, BEN", "09171111111", "San Carlos City"]
+  ];
+  const parsed = applications.mapCourierRows(rows);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].trackingNumber, "JT0012345678");
+  assert.equal(parsed[0].recipientName, "CRUZ, ANA MARIA");
+  assert.equal(parsed[0].recipientPhone, "09170000000");
+  assert.match(parsed[0].recipientAddress, /Dagupan/);
+  assert.equal(parsed[0].barcode, "JT-0001");
+
+  /* the same export without the tracking column is refused, not half-read */
+  assert.throws(() => applications.mapCourierRows([["Sender", "Recipient Name"], ["ACTI", "CRUZ, ANA"]]), /Tracking No/);
+  assert.throws(() => applications.mapCourierRows([["Barcode", "Sender"], ["X", "ACTI"]]), /Recipient Name/);
+  /* a barcode column alone is enough: J&T prints the number there too */
+  const barcodeOnly = applications.mapCourierRows([["Barcode", "Recipient Name"], ["JT77", "CRUZ, ANA"]]);
+  assert.equal(barcodeOnly[0].trackingNumber, "JT77");
+
+  /* "CRUZ, ANA MARIA" is "Ana Maria Cruz" in the records, and nobody else */
+  assert.equal(applications.nameTokens("CRUZ, ANA MARIA").sort().join(" "), applications.nameTokens("Ana Maria Cruz").sort().join(" "));
+  assert.notEqual(applications.nameTokens("CRUZ, ANA").sort().join(" "), applications.nameTokens("Ana Maria Cruz").sort().join(" "));
+});
+
+test("the record sheet carries the postage form once the card is approved", () => {
+  const base = {
+    id: "app_ship", type: "membership", email: "ana@example.invalid", status: "approved",
+    firstName: "Ana", middleName: "Maria", lastName: "Cruz", program: "CJB", batch: "CJB BATCH 7",
+    certificateNumber: "CJB-7", history: []
+  };
+  const pending = applications.shippingBlock({ ...base, status: "submitted" });
+  assert.equal(pending, "", "a card that is not approved has nothing to post");
+
+  const approved = applications.shippingBlock(base);
+  assert.match(approved, /Hand the card to a courier/);
+  assert.match(approved, /data-sheet-ship/);
+  for (const courier of ["J&amp;T", "LBC", "Philpost"]) assert.match(approved, new RegExp(`<option value="${courier}"`));
+
+  const shipped = applications.shippingBlock({
+    ...base, status: "shipped",
+    shipping: { courier: "J&T", trackingNumber: "JT0012345678", shippedAt: "2026-12-21T02:00:00.000Z", emailedAt: "2026-12-21T03:00:00.000Z", emailedBy: "staff@acti.ph" }
+  });
+  assert.match(shipped, /Postage/);
+  assert.match(shipped, /JT0012345678/);
+  assert.match(shipped, /2026-12-21/);
+  assert.match(shipped, /Save courier details/);
+  assert.match(shipped, /checked/, "the tracking-sent tick reflects the record");
+});
+
+test("the saved-record sheet shows the postage form for a membership and never for an exam", async () => {
+  const history = [{ at: "2026-12-20T01:00:00.000Z", from: "submitted", to: "approved", note: "ok", by: "staff@acti.ph" }];
+  const membership = applications.historySheet({
+    id: "app_1", type: "membership", email: "ana@example.invalid", status: "approved",
+    firstName: "Ana", lastName: "Cruz", program: "CJB", batch: "B7", history, consentText: "I agree."
+  });
+  assert.match(membership, /data-sheet-ship/);
+  const exam = applications.historySheet({
+    id: "app_2", type: "exam", email: "ana@example.invalid", status: "approved",
+    firstName: "Ana", lastName: "Cruz", program: "CJB", batch: "B7", history, consentText: "I agree."
+  });
+  assert.doesNotMatch(exam, /data-sheet-ship/);
+  assert.match(exam, /cannot move again/);
 });

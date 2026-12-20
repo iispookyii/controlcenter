@@ -1040,3 +1040,68 @@ test("a membership form stays closed until the result is released and the receip
     delete process.env.STUDENT_SESSION_SECRET;
   }
 });
+
+test("an approved card is shipped with its courier and tracking number, and cannot move again", async () => {
+  const m = await setup();
+  const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "shipme@example.invalid", program: "CJB", batch: "CJB BATCH 7",
+    firstName: "Ana", lastName: "Cruz", certificateNumber: "CJB-7"
+  });
+  assert.equal(created.status, 201);
+  const types = require(path.join(__dirname, "..", "api/applications.js")).TYPES;
+  assert.ok(types.membership.statuses.includes("shipped"));
+  const id = created.body.application.id;
+  await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { status: "submitted" });
+  await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { status: "approved" });
+
+  /* nothing leaves the office without a courier or a tracking number */
+  const bare = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { status: "shipped" });
+  assert.equal(bare.status, 400);
+  assert.match(bare.body.error, /courier or the tracking number/);
+
+  const wrongCourier = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { shipping: { courier: "Pigeon Post", trackingNumber: "X1" } });
+  assert.equal(wrongCourier.status, 400);
+  assert.match(wrongCourier.body.error, /Unknown courier/);
+
+  const shipped = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { status: "shipped", shipping: { courier: "J&T", trackingNumber: "JT0012345678" } });
+  assert.equal(shipped.status, 200);
+  assert.equal(shipped.body.application.status, "shipped");
+  assert.equal(shipped.body.application.shipping.courier, "J&T");
+  assert.equal(shipped.body.application.shipping.trackingNumber, "JT0012345678");
+  assert.ok(shipped.body.application.shipping.shippedAt);
+  assert.equal(shipped.body.application.history.at(-1).to, "shipped");
+
+  /* the tracking went out: a note on the record, never an e-mail from here */
+  const sent = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { shipping: { courier: "J&T", trackingNumber: "JT0012345678", trackingEmailed: true } });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.application.status, "shipped");
+  assert.ok(sent.body.application.shipping.emailedAt);
+  assert.match(sent.body.application.history.at(-1).note, /tracking sent/);
+
+  /* shipped is the end of the line */
+  const back = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { status: "approved" });
+  assert.equal(back.status, 400);
+  assert.deepEqual(back.body.allowed, []);
+
+  /* an exam application has no card, so it can never be shipped */
+  const exam = await call(m.handler, "POST", "/api/applications", OWNER, { ...EXAM, email: "examonly@example.invalid" });
+  const examId = exam.body.application.id;
+  await call(m.handler, "PATCH", `/api/applications/${examId}`, OWNER, { status: "approved" });
+  const examShip = await call(m.handler, "PATCH", `/api/applications/${examId}`, OWNER, { status: "shipped", shipping: { courier: "J&T", trackingNumber: "X" } });
+  assert.equal(examShip.status, 400);
+  assert.match(examShip.body.error, /Only a membership card is shipped/);
+  assert.deepEqual((await call(m.handler, "PATCH", `/api/applications/${examId}`, OWNER, { status: "submitted" })).body.allowed, [],
+    "an approved exam shows no way forward");
+});
+
+test("a card that is not approved yet cannot be shipped", async () => {
+  const m = await setup();
+  const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "early@example.invalid", program: "CJB", batch: "CJB BATCH 7",
+    firstName: "Ben", lastName: "Reyes", certificateNumber: "CJB-8"
+  });
+  const id = created.body.application.id;
+  const res = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { shipping: { courier: "J&T", trackingNumber: "JT9" } });
+  assert.equal(res.status, 409);
+  assert.match(res.body.error, /not approved yet/);
+});
