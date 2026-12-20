@@ -138,6 +138,12 @@ is invented.
 | CSA, CIAS | ACIAS — Association of Certified Internal Audit Specialists, Inc. |
 | CAS | CAIP — Cost Accounting Institute of the Philippines, Inc. |
 
+The Membership page opens with the ACTI seal and a quiet strip of those five
+seals, and above the saved table a row of counters — invite ready, submitted,
+needs correction, approved, rejected, all saved — read from the records the list
+already carries, so nothing is counted twice or guessed. The Exam page wears the
+same hero. A program whose institute is not in the table simply has no seal.
+
 ## The student portal (`/student`)
 
 A student opens **`/student`** (Vercel rewrites it to `student.html`) and sees one screen, not the staff dashboard:

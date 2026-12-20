@@ -1099,3 +1099,42 @@ test("a final record cannot be decided again from the sheet", () => {
   assert.doesNotMatch(approved, /data-sheet-next/);
   assert.match(approved, /cannot move again/);
 });
+
+test("the institute strip on Membership is the server's own table", () => {
+  const path = require("node:path");
+  const fs = require("node:fs");
+  const awarding = require(path.join(__dirname, "..", "api/_awarding.js"));
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+  const root = stubRoot();
+  applications.renderMembership(root);
+  const server = awarding.list();
+  assert.equal((root.innerHTML.match(/class="appx-institutes-item"/g) || []).length, server.length, "one entry per institute");
+  for (const inst of server) {
+    assert.ok(root.innerHTML.includes(`src="${inst.seal}"`), `${inst.seal} is drawn`);
+    assert.ok(root.innerHTML.includes(`<b>${inst.key}</b>`), `${inst.key} is named`);
+    assert.ok(fs.existsSync(path.join(__dirname, "..", inst.seal)), `${inst.seal} exists`);
+  }
+  assert.match(root.innerHTML, /Awarding institutes/);
+  assert.match(root.innerHTML, /assets\/acti-logo\.png/, "the hero carries the ACTI seal");
+});
+
+test("the saved records are counted by status above the table", async () => {
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+  const rows = [
+    { id: "m1", type: "membership", email: "a@example.invalid", program: "CJB", batch: "B1", firstName: "A", lastName: "A", status: "invite_ready" },
+    { id: "m2", type: "membership", email: "b@example.invalid", program: "CJB", batch: "B1", firstName: "B", lastName: "B", status: "submitted" },
+    { id: "m3", type: "membership", email: "c@example.invalid", program: "CJB", batch: "B1", firstName: "C", lastName: "C", status: "approved" }
+  ];
+  const root = stubRoot();
+  await applications.mountWithRecords("membership", root, { applications: () => Promise.resolve({ ok: true, type: "membership", applications: rows }) });
+  assert.match(root.innerHTML, /appx-status-cards/);
+  assert.match(root.innerHTML, /<span>Invite ready<\/span><b>1<\/b>/);
+  assert.match(root.innerHTML, /<span>Submitted<\/span><b>1<\/b>/);
+  assert.match(root.innerHTML, /<span>Approved<\/span><b>1<\/b>/);
+  assert.match(root.innerHTML, /<span>All saved<\/span><b>3<\/b>/);
+  applications.setRecordApi(null);
+});

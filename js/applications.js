@@ -1094,11 +1094,15 @@
     el.innerHTML = `
       <div class="appx-page">
         <div class="appx-prototype-banner"><strong>TEST PROTOTYPE</strong><span>Demo data only. Uploads are read in this browser and are not saved to ACTI Drive, Sheets, database, Canva or email.</span></div>
-        <div class="appx-heading"><div><div class="appx-eyebrow">Separate student portal · exam workflow</div><h1>Exam Applications</h1><p>Exam roster is imported per program and batch. Eligibility is locked; only name corrections are editable in the student form.</p></div><span class="appx-pill">${isStudentView ? "STUDENT PREVIEW" : "EXAM ADMIN"}</span></div>
+        <section class="appx-hero">
+          <div class="appx-hero-id"><img src="assets/acti-logo.png" alt="ACTI seal" width="54" height="54" class="appx-hero-seal"><div><div class="appx-eyebrow">Separate student portal · exam workflow</div><h1>Exam Applications</h1><p>Exam roster is imported per program and batch. Eligibility is locked; only name corrections are editable in the student form.</p></div></div>
+          <span class="appx-pill">${isStudentView ? "STUDENT PREVIEW" : "EXAM ADMIN"}</span>
+        </section>
         <div class="appx-view-switch" role="tablist" aria-label="Exam app preview mode"><button data-view="admin" class="${isStudentView ? "" : "active"}">Admin dashboard</button><button data-view="student" class="${isStudentView ? "active" : ""}">Student view</button></div>
         ${isStudentView ? examStudentPortal(record) : `<div class="appx-stats"><div><span>Roster entries</span><b>${rows.length}</b></div><div><span>No application</span><b>${rows.filter(r => (r.status || "No application") === "No application").length}</b></div><div><span>Pending review</span><b>${applicants.filter(r => r.status === "Pending review").length}</b></div><div><span>Needs correction</span><b>${applicants.filter(r => r.status === "Needs correction").length}</b></div></div>
         <div class="appx-tabs" role="tablist"><button data-tab="roster" class="${currentTab === "roster" ? "active" : ""}">Exam roster</button><button data-tab="applications" class="${currentTab === "applications" ? "active" : ""}">Applications & PDF</button></div>
         <section class="appx-panel">${currentTab === "roster" ? rosterPanel(rows) : applicationsPanel(applicants)}</section>`}
+        ${isStudentView ? "" : savedStatusCards("exam")}
         ${isStudentView ? "" : savedRecordsPanel("exam")}
         <div class="appx-note"><b>Preview only:</b> Student View is a staff-side look at the student portal, signed in as the demo email shown below. It does not create a separate student login or save a real enrollment.</div>
       </div>`;
@@ -1144,19 +1148,56 @@
       <div id="studentPreviewMessage" aria-live="polite"></div></div><aside class="appx-form-aside"><div class="appx-mini-doc">ACTI<br><b>EXAM APPLICATION</b><hr><span>Signature is separate from 2×2 photo.</span><span>One submission PDF per application.</span><button class="appx-text-btn" data-action="pdf-preview">View sample PDF layout</button></div></aside></div>`;
   }
 
+  /* The five awarding institutes, for the strip at the top of Membership. The
+     names and seals are the ones api/_awarding.js hands out with every record;
+     a test compares this list with that one, so the strip cannot drift. */
+  const INSTITUTE_STRIP = [
+    { key: "NCBI", name: "National Certified Bookkeepers Institute, Inc. (NCBI)", seal: "assets/institutes/ncbi.png" },
+    { key: "IAT", name: "Institute of Accounting Technologists, Inc. (IAT)", seal: "assets/institutes/iat.png" },
+    { key: "IBPTP", name: "Institute of Business Paralegals & Tax Professionals, Inc. (IBPTP)", seal: "assets/institutes/ibptp.png" },
+    { key: "ACIAS", name: "Association of Certified Internal Audit Specialists, Inc. (ACIAS, Inc.)", seal: "assets/institutes/acias.png" },
+    { key: "CAIP", name: "Cost Accounting Institute of the Philippines, Inc. (CAIP)", seal: "assets/institutes/caip.png" }
+  ];
+
+  function instituteStrip() {
+    return `<div class="appx-institutes"><span class="appx-institutes-label">Awarding institutes</span><div class="appx-institutes-row">${INSTITUTE_STRIP.map(inst => `<span class="appx-institutes-item" title="${esc(inst.name)}"><img src="${esc(inst.seal)}" alt="" width="26" height="26" loading="lazy"><b>${esc(inst.key)}</b></span>`).join("")}</div></div>`;
+  }
+
+  /* The saved records, counted by status: the same numbers the queue carries,
+     so the staff can see what is waiting without reading the table first. */
+  const SAVED_STATUS_CARDS = [
+    { key: "invite_ready", label: "Invite ready", tone: "" },
+    { key: "submitted", label: "Submitted", tone: "pending" },
+    { key: "needs_correction", label: "Needs correction", tone: "warning" },
+    { key: "approved", label: "Approved", tone: "success" },
+    { key: "rejected", label: "Rejected", tone: "warning" }
+  ];
+
+  function savedStatusCards(area) {
+    const rows = area === "membership" ? saved.membership : saved.exam;
+    if (saved.state !== "on" || !rows.length) return "";
+    const count = key => rows.filter(row => row.status === key).length;
+    return `<div class="appx-status-cards">${SAVED_STATUS_CARDS.map(card => `<div class="appx-status-card ${card.tone}"><span>${esc(card.label)}</span><b>${count(card.key)}</b></div>`).join("")}<div class="appx-status-card total"><span>All saved</span><b>${rows.length}</b></div></div>`;
+  }
+
   function renderMembership(el) {
     const rows = membershipPassers.length ? membershipPassers : [];
     const isStudentView = viewMode.membership === "student";
     const demoPasser = rows.find(row => row.email.toLowerCase() === DEMO_STUDENT.email.toLowerCase());
     const visiblePassers = filterRows(rows, listFilter.membership.q, listFilter.membership.status);
     el.innerHTML = `<div class="appx-page"><div class="appx-prototype-banner"><strong>TEST PROTOTYPE</strong><span>Membership is separate from Exam. The provided email is seeded only as a fictional Phase 2 passer for this preview.</span></div>
-      <div class="appx-heading"><div><div class="appx-eyebrow">Separate student portal · membership workflow</div><h1>Membership Applications</h1><p>Membership eligibility comes from saved official results in Blogger Phase 2. It is locked and not editable by students.</p></div><span class="appx-pill membership">${isStudentView ? "STUDENT PREVIEW" : "MEMBERSHIP ADMIN"}</span></div>
+      <section class="appx-hero appx-hero-membership">
+        <div class="appx-hero-id"><img src="assets/acti-logo.png" alt="ACTI seal" width="54" height="54" class="appx-hero-seal"><div><div class="appx-eyebrow">Separate student portal · membership workflow</div><h1>Membership Applications</h1><p>Membership eligibility comes from saved official results in Blogger Phase 2. It is locked and not editable by students.</p></div></div>
+        <span class="appx-pill membership">${isStudentView ? "STUDENT PREVIEW" : "MEMBERSHIP ADMIN"}</span>
+      </section>
+      ${isStudentView ? "" : instituteStrip()}
       <div class="appx-view-switch" role="tablist" aria-label="Membership app preview mode"><button data-view="admin" class="${isStudentView ? "" : "active"}">Admin dashboard</button><button data-view="student" class="${isStudentView ? "active" : ""}">Student view</button></div>
       ${isStudentView ? membershipStudentPortal(demoPasser) : `<div class="appx-stats"><div><span>Passers imported</span><b>${rows.length}</b></div><div><span>Invites ready</span><b>${rows.filter(r => r.status === "Invite ready").length}</b></div><div><span>Applications submitted</span><b>0</b></div><div><span>Needs review</span><b>0</b></div></div>
       <div class="appx-tabs"><button data-tab="passers" class="${activeTab.membership === "passers" ? "active" : ""}">Passers from Phase 2</button><button data-tab="membershipApps" class="${activeTab.membership === "membershipApps" ? "active" : ""}">Membership queue</button><button data-tab="membershipPdf" class="${activeTab.membership === "membershipPdf" ? "active" : ""}">PDF sample</button></div>
       <section class="appx-panel">${activeTab.membership === "membershipPdf" ? "" : filterBar("membership", rows, visiblePassers)}${activeTab.membership === "passers" ? `${saved.state === "on" ? `<div class="appx-form-actions"><button class="appx-btn primary" data-action="save-all" data-type="membership">Save all ${rows.length} passer(s)</button><span class="appx-muted">Only a PASSED Phase 2 result can become a membership record; the certificate number comes from the batch.</span></div>` : ""}<div class="appx-panel-head"><div><h2>Import passers from Phase 2</h2><p>Only confirmed PASSED results are imported. This prototype starts with the provided email as a demo passer.</p></div><button class="appx-btn primary" data-action="phase2-import">Import Phase 2 passers (demo)</button></div>
         ${rows.length ? `<div class="appx-import-footer"><span>${rows.length} passers in demo memory · failed result excluded · not saved.</span><button class="appx-btn secondary" data-action="clear-membership">Clear demo import</button></div>` : `<div class="appx-empty"><div class="appx-empty-icon">⇣</div><b>No passers imported yet</b><span>Use “Import Phase 2 passers” to test the handoff. Failed and duplicate results are excluded.</span></div>`}
         ${rows.length ? membershipTable(visiblePassers) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${rows.length ? membershipTable(visiblePassers) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
+      ${isStudentView ? "" : savedStatusCards("membership")}
       ${isStudentView ? "" : savedRecordsPanel("membership")}
       <div class="appx-note"><b>Preview only:</b> the provided email is not actually registered or written to Phase 2. This test does not send email or save data to Drive/Sheets/database.</div></div>`;
     bindViewTabs(el, "membership");
