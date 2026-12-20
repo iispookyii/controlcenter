@@ -69,7 +69,7 @@
 | `GET` | `/api/applications?type=exam\|membership&limit=` | the records of one type, newest first. `limit` defaults to 200 and never exceeds 500; the answer carries `count` (returned) and `total` (all of that type) |
 | `GET` | `/api/applications/:id` | one record, with its history |
 | `POST` | `/api/applications` | saves one application (type, e-mail, program, batch, names, optional profile fields) |
-| `PATCH` | `/api/applications/:id` | one change, with the note and the history kept: `{ status }` (one allowed step), `{ nameCorrection: {firstName, middleName, lastName, reason} }` (ask), or `{ decideCorrection: "approve"\|"reject" }` (staff decision) |
+| `PATCH` | `/api/applications/:id` | one change, with the note and the history kept: `{ status }` (one allowed step), `{ nameCorrection: {firstName, middleName, lastName, reason} }` (ask), `{ decideCorrection: "approve"\|"reject" }` (staff decision), or — from a **student session** — `{ submission: { consent: true, details: {…} } }`. A student may fill in the ten profile and education fields and nothing else; names go through the correction flow, and e-mail, program, batch, eligibility, result and exam date stay with the office. The exact consent sentence is stored with the moment it was given |
 | `POST` | `/api/applications/:id/pdf` | stores the PDF of that record in `APPLICATIONS_DRIVE_FOLDER_ID`; `{ pdf: "<base64>", filename }`. `503` when no folder is configured, `400` when it is not a PDF or is over 1 MB |
 | `GET` | `/api/applications/:id/pdf` | the stored link and the files kept before it |
 | `POST` | `/api/applications/session` | student sign-in: `{ email, code }` → a token that ends after 8 hours. `401` on a wrong code, `429` after 8 wrong tries, `503` while `STUDENT_SESSION_SECRET` is unset |
@@ -104,10 +104,10 @@ What the screens still do not do: create a record as a student, attach a PDF, or
 
 | Missing | Exam | Membership | Needs |
 | --- | --- | --- | --- |
-| The student submits the application themselves | staff still click **Save record**; there is no student `POST` | same | a decision: allow `POST` from a student session (it can reuse the claim code) |
+| The student submits the application themselves | **the route is done** (`PATCH … { submission }`) but the student page still only offers the name correction; the form that calls it is the next step | same | nothing — the field list is settled |
 | Signature is captured | demo only — the file never leaves the browser, the PDF prints a placeholder | n/a | where signatures are stored (Drive) and whether a picture is acceptable |
 | 2×2 photo | mentioned in the form, not implemented | n/a | a decision on upload + storage |
-| Consent / declaration is recorded | the checkbox is not saved, no timestamp | same wording question | consent text + whether to store it with the record |
+| Consent / declaration is recorded | **done** — the sentence shown in the form is stored verbatim with the record, plus `consent.at` and `consent.by`, and a submission without the tick is refused | same wording | confirm the sentence is the official one |
 | Fees, OR number, payment proof | n/a | **not invented** — no field exists | the actual fee and the payment rule |
 | Official Membership form wording and final field list | n/a | still the sample wording | your copy of the official form |
 | Invite is sent | n/a | `invite_ready` is only a status — no e-mail, no link | the deferred e-mail decision, or a printable slip |

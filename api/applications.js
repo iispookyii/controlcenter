@@ -67,6 +67,22 @@ const TRANSITIONS = {
   rejected: []
 };
 
+/* The exact sentence the student agrees to when they submit their own details.
+   The text is stored with the record, so changing the wording later cannot
+   rewrite what a past applicant consented to. */
+const CONSENT_TEXT = "I agree that the signature I submit for this exam application may be used on my Membership ID if I pass. This does not grant consent to post my photo publicly.";
+
+/* What a signed-in student may fill in themselves. Names go through the name
+   correction flow, and e-mail, program, batch, eligibility, result and exam date
+   stay locked to the office. */
+const STUDENT_EDITABLE = [
+  "homeAddress", "dateOfBirth", "gender", "civilStatus", "school", "schoolAddress",
+  "course", "yearGraduated", "contact", "shippingAddress"
+];
+
+/* A status in which the student is not the one who has to act */
+const STUDENT_WAITS = ["needs_correction", "approved", "rejected"];
+
 const PERSON_FIELDS = ["firstName", "middleName", "lastName"];
 const PROFILE_FIELDS = [
   "eligibility", "homeAddress", "dateOfBirth", "gender", "civilStatus", "school",
@@ -415,6 +431,67 @@ async function mine(req, res, session) {
   return json(res, 200, { ok: true, email: session.email, expiresAt: session.expiresAt, count: rows.length, applications: rows.map(publicRecord) });
 }
 
+/* body.submission = { details: { ... }, consent: true } */
+function readSubmission(body) {
+  const asked = body && body.submission;
+  if (!asked || typeof asked !== "object" || Array.isArray(asked)) {
+    return { error: "submission is required" };
+  }
+  const details = asked.details && typeof asked.details === "object" ? asked.details : {};
+  const unknown = Object.keys(details).filter(key => !STUDENT_EDITABLE.includes(key));
+  if (unknown.length) {
+    return { error: `The office keeps these fields: ${unknown.join(", ")}`, locked: true };
+  }
+  if (asked.consent !== true) return { error: "The consent box has to be ticked before submitting" };
+  const clean = {};
+  for (const key of STUDENT_EDITABLE) {
+    if (details[key] === undefined) continue;
+    const value = text(details[key], 300);
+    if (!value) return { error: `${key} cannot be empty` };
+    clean[key] = value;
+  }
+  if (!Object.keys(clean).length) return { error: "At least one detail is required" };
+  return { details: clean };
+}
+
+/* A student filling in and submitting their own application: the details they
+   own, the consent they ticked with its exact wording, and the status that tells
+   the staff it is ready to review. */
+async function studentSubmission(res, record, body, session) {
+  const asked = readSubmission(body);
+  if (asked.error) return json(res, asked.locked ? 403 : 400, { ok: false, error: asked.error });
+  if (STUDENT_WAITS.includes(record.status)) {
+    return json(res, 409, {
+      ok: false,
+      error: record.status === "needs_correction"
+        ? "The office is reviewing a correction. Wait for it to be reopened."
+        : `A ${record.status} application cannot be submitted again`
+    });
+  }
+
+  const at = new Date().toISOString();
+  const history = Array.isArray(record.history) ? record.history.slice(-19) : [];
+  history.push({
+    at,
+    from: record.status,
+    to: "submitted",
+    note: `details submitted by the student with consent (${Object.keys(asked.details).join(", ")})`,
+    by: session.email
+  });
+
+  const saved = await store.update("applications", record.id, {
+    ...asked.details,
+    status: "submitted",
+    submittedAt: at,
+    submittedBy: session.email,
+    consent: { text: CONSENT_TEXT, at, by: session.email },
+    updatedAt: at,
+    history
+  });
+  await logAudit({ email: session.email }, "application_submitted", record.email, `${record.type} · student session`);
+  return json(res, 200, { ok: true, application: publicRecord(saved) });
+}
+
 async function studentPatch(req, res, id, session) {
   const record = await store.get("applications", id);
   /* the same answer for "not yours" and "not there": nothing to learn by id */
@@ -424,14 +501,19 @@ async function studentPatch(req, res, id, session) {
   try { body = await readJson(req); }
   catch (e) { return json(res, e.status || 400, { ok: false, error: e.message }); }
 
-  const extra = Object.keys(body || {}).filter(key => key !== "nameCorrection");
+  const keys = Object.keys(body || {});
+  const extra = keys.filter(key => key !== "nameCorrection" && key !== "submission");
   if (extra.length) {
     return json(res, 403, {
       ok: false,
-      error: "A student can only ask for a name correction",
+      error: "A student can only ask for a name correction or submit their own details",
       detail: `Not allowed from a student session: ${extra.join(", ")}`
     });
   }
+  if (keys.includes("submission") && keys.includes("nameCorrection")) {
+    return json(res, 400, { ok: false, error: "Send either a name correction or a submission, not both" });
+  }
+  if (keys.includes("submission")) return studentSubmission(res, record, body, session);
   const asked = readCorrection(body);
   if (!asked) return json(res, 400, { ok: false, error: "nameCorrection is required" });
   if (asked.error) return json(res, 400, { ok: false, error: asked.error });

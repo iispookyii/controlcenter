@@ -559,3 +559,81 @@ test("each module can write its PDF into its own Drive folder", async () => {
     delete process.env.APPLICATIONS_DRIVE_FOLDER_ID;
   }
 });
+
+test("a student submits their own details, with the consent they ticked", async () => {
+  const m = await setup();
+  process.env.STUDENT_SESSION_SECRET = "test-secret-that-is-long-enough";
+  try {
+    /* membership starts at invite_ready, so submitting is the student's move */
+    const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "membership", email: "maria@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+      firstName: "Maria", lastName: "Santos"
+    });
+    assert.equal(created.status, 201);
+    const record = created.body.application;
+    assert.equal(record.status, "invite_ready");
+
+    const signIn = await call(m.handler, "POST", "/api/applications/session", null, {
+      email: "maria@example.invalid", code: created.body.claimCode
+    });
+    assert.equal(signIn.status, 200);
+    const token = signIn.body.token;
+
+    /* the tick-box is not enough on its own: the sentence is stored with it */
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, {
+      submission: { details: { contact: "09171234567" } }
+    })).status, 400, "no consent means no submission");
+    assert.equal((await m.store.get("applications", record.id)).status, "invite_ready", "nothing was written");
+
+    /* a field the office owns cannot be slipped in through the details */
+    const locked = await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, {
+      submission: { consent: true, details: { eligibility: "Certified Management Accountant" } }
+    });
+    assert.equal(locked.status, 403);
+    assert.match(locked.body.error, /eligibility/);
+    assert.equal((await m.store.get("applications", record.id)).eligibility, undefined);
+
+    const submitted = await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, {
+      submission: {
+        consent: true,
+        details: {
+          contact: "09171234567", homeAddress: "12 Sample Street", dateOfBirth: "1998-04-18",
+          gender: "Female", civilStatus: "Single", school: "Sample College", schoolAddress: "Sample Campus",
+          course: "BS Accountancy", yearGraduated: "2020", shippingAddress: "12 Sample Street"
+        }
+      }
+    });
+    assert.equal(submitted.status, 200);
+    const answered = submitted.body.application;
+    assert.equal(answered.status, "submitted", "the student's move is the transition");
+    assert.equal(answered.contact, "09171234567");
+    assert.equal(answered.school, "Sample College");
+    assert.equal(answered.consent.by, "maria@example.invalid");
+    assert.match(answered.consent.text, /used on my Membership ID/, "the exact wording is kept");
+    assert.ok(Date.parse(answered.consent.at) > 0, "and when it was given");
+    assert.equal(answered.submittedBy, "maria@example.invalid");
+    assert.equal(answered.claimCodeHash, undefined);
+
+    const stored = await m.store.get("applications", record.id);
+    assert.equal(stored.consent.text, answered.consent.text);
+    assert.match(stored.history.at(-1).note, /submitted by the student with consent/);
+    assert.equal(stored.history.at(-1).by, "maria@example.invalid");
+
+    /* the office can still move it on, and a finished record is not re-submittable */
+    assert.equal((await call(m.handler, "PATCH", `/api/applications/${record.id}`, OWNER, { status: "approved" })).status, 200);
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, {
+      submission: { consent: true, details: { contact: "09999999999" } }
+    })).status, 409);
+
+    /* and never somebody else's record, even with a valid token */
+    const other = await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "membership", email: "other@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+      firstName: "O", lastName: "R"
+    });
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${other.body.application.id}`, token, {
+      submission: { consent: true, details: { contact: "09000000000" } }
+    })).status, 404);
+  } finally {
+    delete process.env.STUDENT_SESSION_SECRET;
+  }
+});
