@@ -38,6 +38,9 @@
   /* What the server said about each tracking e-mail, so the summary can count
      them instead of claiming a send that never happened. */
   let lastEmailedByRecord = {};
+  /* The tracking e-mail's words, as the office last loaded them. The editor reads
+     this; nothing is written until Save. */
+  let trackingForm = { state: "unknown", subject: "", body: "", defaults: { subject: "", body: "" }, placeholders: [], preview: null, message: "" };
   let activeTab = { exam: "roster", membership: "passers" };
   let viewMode = { exam: "admin", membership: "admin" };
   let formDraft = { firstName: "ACTI", middleName: "", lastName: "ADMIN DEMO", consent: false };
@@ -775,6 +778,27 @@
     </div>`;
   }
 
+  /* The office writes the tracking notice itself: a subject and a body with
+     {{placeholders}}. The default is already the wording the office asked for —
+     the number, then "You may track this package here" and the track-and-trace
+     page — and can be changed without a deployment. */
+  function trackingTemplatePanel() {
+    if (saved.state !== "on") {
+      return `<div class="appx-template"><div class="appx-panel-head"><div><h2>Tracking e-mail</h2><p>The words the member receives with the tracking number. Available once the records API is on.</p></div></div></div>`;
+    }
+    const placeholders = trackingForm.placeholders.length
+      ? trackingForm.placeholders
+      : [{ key: "member", about: "the member's full name" }, { key: "tracking", about: "the tracking number" }, { key: "link", about: "the courier's track-and-trace page" }];
+    return `<div class="appx-template">
+      <div class="appx-panel-head"><div><h2>Tracking e-mail</h2><p>What the member reads when the parcel is on its way: the tracking number, and the courier's track-and-trace page. Saved on the server, so it survives a deployment.</p></div><div class="appx-actions"><button class="appx-btn secondary" data-action="tmpl-default">Insert the default wording</button><button class="appx-btn primary" data-action="tmpl-save"${trackingForm.state === "loading" ? " disabled" : ""}>Save the template</button></div></div>
+      <div class="appx-upload-hint">Placeholders: ${placeholders.map(item => `<code>{{${esc(item.key)}}}</code>`).join(" ")}. A line whose placeholder has no value is left out of the letter, never printed half finished.</div>
+      <div id="tmplMessage" aria-live="polite">${trackingForm.message || ""}</div>
+      <label class="appx-template-field"><span>Subject</span><input data-tmpl="subject" value="${esc(trackingForm.subject)}" placeholder="Your ACTI membership card is on its way"></label>
+      <label class="appx-template-field"><span>Body</span><textarea data-tmpl="body" rows="12">${esc(trackingForm.body)}</textarea></label>
+      ${trackingForm.preview ? `<div class="appx-template-preview"><b>Preview with a sample member</b><div>${esc(trackingForm.preview.subject)}</div><pre>${esc(trackingForm.preview.text)}</pre>${trackingForm.preview.link ? `<small>Track link: ${esc(trackingForm.preview.link)}</small>` : ""}</div>` : ""}
+    </div>`;
+  }
+
   /* A membership card leaves the office through a courier. The courier and the
      tracking number are kept on the record, so "where is my ID?" is answered from
      the record and not from a spreadsheet beside it. This module never sends
@@ -1478,7 +1502,7 @@
       <div class="appx-tabs"><button data-tab="passers" class="${activeTab.membership === "passers" ? "active" : ""}">Not yet applied · Passed</button><button data-tab="membershipApps" class="${activeTab.membership === "membershipApps" ? "active" : ""}">Membership queue</button><button data-tab="membershipPdf" class="${activeTab.membership === "membershipPdf" ? "active" : ""}">PDF sample</button></div>
       <section class="appx-panel">${activeTab.membership === "membershipPdf" ? "" : filterBar("membership", rows, visiblePassers)}${activeTab.membership === "passers" ? `${saved.state === "on" ? `<div class="appx-form-actions"><button class="appx-btn primary" data-action="save-all" data-type="membership">Save all ${rows.length} passer(s)</button><span class="appx-muted">Only a PASSED Phase 2 result can become a membership record; the certificate number comes from the batch.</span></div>` : ""}<div class="appx-panel-head"><div><h2>Import passers from Phase 2</h2><p>Only confirmed PASSED results are imported. This prototype starts with the provided email as a demo passer.</p></div><button class="appx-btn primary" data-action="phase2-import">Import Phase 2 passers (demo)</button></div>
         ${rows.length ? `<div class="appx-import-footer"><span>${rows.length} passers in demo memory · failed result excluded · not saved.</span><button class="appx-btn secondary" data-action="clear-membership">Clear demo import</button></div>` : `<div class="appx-empty"><div class="appx-empty-icon">⇣</div><b>No passers imported yet</b><span>Use “Import Phase 2 passers” to test the handoff. Failed and duplicate results are excluded.</span></div>`}
-        ${rows.length ? membershipTable(visiblePassers) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${postagePanel()}${rows.length ? membershipTable(visiblePassers) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
+        ${rows.length ? membershipTable(visiblePassers) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${postagePanel()}${trackingTemplatePanel()}${rows.length ? membershipTable(visiblePassers) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
       ${isStudentView ? "" : savedStatusCards("membership")}
       ${isStudentView ? "" : savedRecordsPanel("membership")}
       <div class="appx-note"><b>Preview only:</b> the provided email is not actually registered or written to Phase 2. This test does not send email or save data to Drive/Sheets/database.</div></div>`;
@@ -1546,9 +1570,17 @@
       area === "exam" ? renderExam(el) : renderMembership(el);
     }));
   }
+  /* Which tab a page opens on; the tab buttons call this too, and the tests use
+     it to stand on the tab they are checking. */
+  function setActiveTab(area, tab) {
+    const key = area === "exam" ? "exam" : "membership";
+    activeTab[key] = String(tab || "");
+    return activeTab[key];
+  }
+
   function bindTabs(el, area) {
     el.querySelectorAll("[data-tab]").forEach(button => button.addEventListener("click", () => {
-      activeTab[area] = button.getAttribute("data-tab");
+      setActiveTab(area, button.getAttribute("data-tab"));
       area === "exam" ? renderExam(el) : renderMembership(el);
     }));
   }
@@ -1646,7 +1678,27 @@
       else formDraft[input.dataset.field] = input.value;
     }));
   }
+  /* The tracking e-mail's words, read from the server. Called the first time the
+     page is drawn, and by the editor when it wants them fresh. */
+  async function loadTrackingTemplate() {
+    trackingForm = { ...trackingForm, state: "loading" };
+    try {
+      const value = recordApi && typeof recordApi.trackingTemplate === "function" ? await recordApi.trackingTemplate() : null;
+      trackingForm = value
+        ? { state: "ready", subject: value.subject || "", body: value.body || "", defaults: value.defaults || { subject: "", body: "" }, placeholders: value.placeholders || [], preview: value.preview || null, message: "" }
+        : { ...trackingForm, state: "ready" };
+    } catch (_) {
+      trackingForm = { ...trackingForm, state: "ready" };
+    }
+    return trackingForm;
+  }
+
   function bindMembershipActions(el) {
+    /* Read once, so the editor shows the office's own words rather than the
+       default. After the first read the boxes are what the staff typed. */
+    if (saved.state === "on" && trackingForm.state === "unknown") {
+      loadTrackingTemplate().then(() => renderMembership(el));
+    }
     const jtFile = el.querySelector("#jtFile");
     if (jtFile) jtFile.addEventListener("change", async () => {
       const message = el.querySelector("#jtMessage");
@@ -1675,6 +1727,28 @@
       const action = button.getAttribute("data-action");
       if (action === "phase2-import") { membershipPassers = sampleMembershipPreview(); renderMembership(el); }
       if (action === "jt-clear") { jtPreview = []; renderMembership(el); }
+      if (action === "tmpl-default") {
+        trackingForm = { ...trackingForm, subject: trackingForm.defaults.subject || trackingForm.subject, body: trackingForm.defaults.body || trackingForm.body, message: `<div class="appx-alert success">The default wording is in the boxes. Press <b>Save the template</b> to keep it.</div>` };
+        renderMembership(el);
+        return;
+      }
+      if (action === "tmpl-save") {
+        const subject = String((el.querySelector("[data-tmpl=\"subject\"]") || {}).value || "").trim();
+        const body = String((el.querySelector("[data-tmpl=\"body\"]") || {}).value || "").trim();
+        if (!subject || !body) {
+          trackingForm = { ...trackingForm, subject, body, message: `<div class="appx-alert warning">The subject and the body both need words.</div>` };
+          renderMembership(el);
+          return;
+        }
+        const answer = recordApi && typeof recordApi.saveTrackingTemplate === "function"
+          ? await recordApi.saveTrackingTemplate(subject, body).then(value => ({ ok: true, value })).catch(error => ({ ok: false, error }))
+          : { ok: false, error: "The records API is switched off." };
+        trackingForm = answer.ok
+          ? { ...trackingForm, state: "ready", subject: answer.value.subject, body: answer.value.body, placeholders: answer.value.placeholders || [], preview: answer.value.preview || null, message: `<div class="appx-alert success">Saved. The next tracking e-mail uses these words.</div>` }
+          : { ...trackingForm, subject, body, message: `<div class="appx-alert warning">${esc(String(answer.error && answer.error.message || answer.error || "The template could not be saved"))}</div>` };
+        renderMembership(el);
+        return;
+      }
       if (action === "jt-write") {
         const targets = jtPreview.filter(row => row.recordId);
         if (!targets.length) return;
@@ -1858,5 +1932,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, bulkSaveApplications, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter, mapCourierRows, matchCourierRows, nameTokens, shippingBlock, SHIP_COURIERS, readTabularFile, parseLooseTable };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, bulkSaveApplications, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter, setActiveTab, loadTrackingTemplate, mapCourierRows, matchCourierRows, nameTokens, shippingBlock, SHIP_COURIERS, readTabularFile, parseLooseTable };
 });

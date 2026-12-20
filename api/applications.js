@@ -26,6 +26,7 @@ const awarding = require("./_awarding.js");
 const { json, preflight, uid, readJson, requireAdmin, logAudit } = require("./_lib");
 const mailer = require("./_mailer");
 const trackingMail = require("./_tracking-mail");
+const trackingTemplate = require("./_tracking-template");
 
 /* Where a finished PDF is kept. Each module may have its own folder (the Drive
    already has "EXAM APPLICATION FILES" and a membership folder); one shared
@@ -356,6 +357,56 @@ function readShipping(body) {
   return { values: { courier, trackingNumber, emailedAt } };
 }
 
+/* The office's own words for the tracking notice. A missing or unreadable row is
+   the default, never an error that stops a send. */
+async function readTrackingTemplate() {
+  try {
+    const row = await store.get(trackingTemplate.COLLECTION, trackingTemplate.ID);
+    return trackingTemplate.sanitize(row || {});
+  } catch (_) {
+    return trackingTemplate.defaults();
+  }
+}
+
+async function trackingTemplateRoute(req, res, method) {
+  const check = await requireAdmin(req, "membershipapplications");
+  if (!check.ok) return json(res, check.status || 403, { ok: false, error: check.error });
+  if (method === "GET") {
+    const stored = await readTrackingTemplate();
+    return json(res, 200, {
+      ok: true,
+      subject: stored.subject,
+      body: stored.body,
+      defaults: trackingTemplate.defaults(),
+      placeholders: trackingTemplate.PLACEHOLDERS,
+      preview: trackingMail.preview(stored)
+    });
+  }
+  let body;
+  try { body = await readJson(req); }
+  catch (e) { return json(res, e.status || 400, { ok: false, error: e.message }); }
+  const checked = trackingTemplate.validate(body);
+  if (!checked.ok) return json(res, 400, { ok: false, error: checked.error });
+  const existing = await store.get(trackingTemplate.COLLECTION, trackingTemplate.ID);
+  const row = {
+    id: trackingTemplate.ID,
+    ...checked.template,
+    updatedAt: new Date().toISOString(),
+    updatedBy: req.user ? req.user.email : "unknown"
+  };
+  if (existing) await store.update(trackingTemplate.COLLECTION, trackingTemplate.ID, row);
+  else await store.create(trackingTemplate.COLLECTION, row);
+  await logAudit(req.user, "tracking_template_saved", trackingTemplate.ID, checked.template.subject.slice(0, 60));
+  return json(res, 200, {
+    ok: true,
+    subject: checked.template.subject,
+    body: checked.template.body,
+    defaults: trackingTemplate.defaults(),
+    placeholders: trackingTemplate.PLACEHOLDERS,
+    preview: trackingMail.preview(checked.template)
+  });
+}
+
 /* The tracking goes to the member once, when the number is written. A send that
    fails never loses the record: the courier and the number are already saved,
    and the reason is returned to the page so somebody can send it again. */
@@ -367,12 +418,13 @@ async function sendTrackingMail(record) {
   if (!record.shipping || !record.shipping.trackingNumber) {
     return { ok: false, error: "There is no tracking number on the record yet", code: "no_tracking" };
   }
+  const stored = await readTrackingTemplate();
   const sent = await mailer.sendMail({
     to: email,
     toName: trackingMail.fullName(record) || email,
-    subject: trackingMail.subject(record),
-    text: trackingMail.text(record),
-    html: trackingMail.html(record)
+    subject: trackingMail.subject(record, stored),
+    text: trackingMail.text(record, stored),
+    html: trackingMail.html(record, stored)
   });
   return sent.ok ? { ok: true, id: sent.id } : { ok: false, error: sent.error, code: sent.code || "" };
 }
@@ -592,7 +644,14 @@ async function patch(req, res, id) {
   const wantsMail = onItsWay && saved.shipping && saved.shipping.trackingNumber
     && (body.sendTracking === true || !saved.shipping.emailedAt);
   if (wantsMail) {
-    const sent = await sendTrackingMail(saved);
+    /* The words, the network or Gmail itself can fail; none of that may turn a
+       tracking number that is already saved into an error page. */
+    let sent;
+    try {
+      sent = await sendTrackingMail(saved);
+    } catch (e) {
+      sent = { ok: false, error: String((e && e.message) || e || "The e-mail could not be sent"), code: "exception" };
+    }
     const at2 = new Date().toISOString();
     const shippingNow = { ...(saved.shipping || {}) };
     if (sent.ok) {
@@ -1038,6 +1097,10 @@ module.exports = async (req, res) => {
   /* What the student page may offer: Google sign-in needs the OAuth client, the
      session secret and the state secret; the claim code needs the session secret
      alone. Nothing here is a secret — it is only which button to draw. */
+  if (url.pathname === "/api/applications/tracking-template" && (method === "GET" || method === "PUT")) {
+    return await trackingTemplateRoute(req, res, method);
+  }
+
   if (method === "GET" && url.pathname === "/api/applications/session") {
     const google = Boolean(
       String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim() &&

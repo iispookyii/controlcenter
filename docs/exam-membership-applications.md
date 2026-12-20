@@ -260,6 +260,28 @@ and only the **Write N tracking number(s)** button writes them, as courier `J&T`
 with each tracking number, moving those records to `shipped`. A row that matches
 two memberships is refused rather than guessed.
 
+**The wording is the office's.** Membership queue → *Tracking e-mail* holds the
+subject and the body, with `{{placeholders}}` (`member`, `tracking`, `courier`,
+`link`, `institute`, `designation`, `program`, `address`, `shipped`,
+`membershipNumber`, `certificateNumber`). It is stored in the database
+(`membership_templates`, id `tracking`), so it survives a deployment, and the
+editor shows a preview with a sample member.
+
+The default is the wording the office asked for:
+
+```
+Your membership card has been handed to {{courier}}.
+Tracking number: {{tracking}}
+You may track this package here: {{link}}
+```
+
+`{{link}}` is the official J&T page with the number in it —
+`https://www.jtexpress.ph/trajectoryQuery?orderNum=<number>` — and can be pointed
+elsewhere with `JNT_TRACK_URL` (a `{{tracking}}` inside that value is replaced by
+the number). Another courier gets no link rather than a guessed one. A line whose
+placeholder has no value is dropped, so "You may track this package here:" is
+never printed empty.
+
 **The e-mail.** When a tracking number is written to a membership that is on its
 way, the member is told once, at the address on the record: the institute that
 awarded the designation, the courier, the tracking number, the delivery address

@@ -1257,3 +1257,33 @@ test("a real binary .xls and a tab-separated export are each handled honestly", 
   const sep = "sep=,\nBarcode,Tracking No,Recipient Name\nJT-8,JT0008,CRUZ, ANA";
   assert.equal(applications.parseLooseTable(sep)[0][0], "Barcode");
 });
+
+test("the membership page carries the tracking e-mail editor, with its placeholders", async () => {
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+  const on = stubRoot();
+  applications.setActiveTab("membership", "membershipApps");
+  const template = {
+    subject: "Your card is on its way · {{courier}} {{tracking}}",
+    body: "Hello {{member}},\n\nYou may track this package here: {{link}}",
+    defaults: { subject: "Your ACTI membership card is on its way", body: "Hello {{member}}" },
+    placeholders: [{ key: "member", about: "the member's full name" }, { key: "link", about: "the track page" }],
+    preview: { subject: "Your card is on its way · J&T JT1", text: "Hello Ana Maria Cruz,\n\nYou may track this package here: https://www.jtexpress.ph/trajectoryQuery?orderNum=JT1", link: "https://www.jtexpress.ph/trajectoryQuery?orderNum=JT1" }
+  };
+  const client = {
+    applications: () => Promise.resolve({ ok: true, applications: [] }),
+    trackingTemplate: () => Promise.resolve(template),
+    saveTrackingTemplate: () => Promise.resolve(template)
+  };
+  await applications.mountWithRecords("membership", on, client);
+  await applications.loadTrackingTemplate();
+  applications.renderMembership(on);
+  assert.match(on.innerHTML, /data-tmpl="subject"/);
+  assert.match(on.innerHTML, /data-tmpl="body"/);
+  assert.match(on.innerHTML, /data-action="tmpl-save"/);
+  assert.match(on.innerHTML, /data-action="tmpl-default"/);
+  assert.match(on.innerHTML, /\{\{member\}\}/, "the placeholders are named next to the editor");
+  assert.match(on.innerHTML, /jtexpress\.ph\/trajectoryQuery/, "the preview shows the track-and-trace link");
+  applications.setRecordApi(null);
+});

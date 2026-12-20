@@ -1141,3 +1141,35 @@ test("the tracking e-mail goes out once, and its result is reported honestly", a
   assert.equal(examAgain.status, 200);
   assert.equal(examAgain.body.emailed, undefined, "an exam record has no tracking to send");
 });
+
+test("the tracking e-mail's words are the office's own, saved and read back", async () => {
+  const m = await setup();
+
+  /* the default is the wording the office asked for: the number, then the
+     track-and-trace page */
+  const initial = await call(m.handler, "GET", "/api/applications/tracking-template", OWNER, null);
+  assert.equal(initial.status, 200);
+  assert.match(initial.body.subject, /\{\{tracking\}\}/);
+  assert.match(initial.body.body, /You may track this package here: \{\{link\}\}/);
+  assert.ok(initial.body.placeholders.some(item => item.key === "tracking"));
+  assert.match(initial.body.preview.text, /jtexpress\.ph\/trajectoryQuery\?orderNum=JT0020033361680/,
+    "the preview shows the real track-and-trace link");
+
+  /* the office changes it; the change survives and is what the next send reads */
+  const saved = await call(m.handler, "PUT", "/api/applications/tracking-template", OWNER, {
+    subject: "Your card · {{tracking}}",
+    body: "Hi {{member}}.\n\nTrack it here: {{link}}"
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.subject, "Your card · {{tracking}}");
+  assert.match(saved.body.preview.subject, /Your card · JT0020033361680/);
+  assert.match(saved.body.preview.text, /Track it here: https:\/\/www\.jtexpress\.ph/);
+
+  const again = await call(m.handler, "GET", "/api/applications/tracking-template", OWNER, null);
+  assert.equal(again.body.subject, "Your card · {{tracking}}", "it was stored, not just echoed");
+
+  /* an empty template is refused rather than mailed */
+  const empty = await call(m.handler, "PUT", "/api/applications/tracking-template", OWNER, { subject: "  ", body: " " });
+  assert.equal(empty.status, 400);
+  assert.match(empty.body.error, /cannot be empty/);
+});
