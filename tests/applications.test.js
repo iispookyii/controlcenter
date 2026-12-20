@@ -1027,3 +1027,44 @@ test("the saved list says when it is only showing part of the records", async ()
   applications.setRecordApi(null);
   await applications.refreshSaved(true);
 });
+
+test("a membership record without a Phase 2 batch is flagged in the staff list", async () => {
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+  const rows = [
+    {
+      id: "app_m1", type: "membership", email: "loose@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+      firstName: "Ana", lastName: "Cruz", status: "submitted", result: "PASSED",
+      resultSource: { source: "unverified", note: "No saved Phase 2 batch covers this program and batch yet" }
+    },
+    {
+      id: "app_m2", type: "membership", email: "checked@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+      firstName: "Ben", lastName: "Reyes", status: "invite_ready", result: "PASSED",
+      resultSource: { source: "phase2", batch: "batch_1", line: 12 }
+    }
+  ];
+  const root = stubRoot();
+  await applications.mountWithRecords("membership", root, { applications: () => Promise.resolve({ ok: true, type: "membership", applications: rows }) });
+
+  assert.match(root.innerHTML, /result unverified/);
+  assert.match(root.innerHTML, /No saved Phase 2 batch covers this program and batch yet/);
+  /* one chip per record: the confirmed row is not flagged */
+  assert.equal((root.innerHTML.match(/appx-doc missing" title=/g) || []).length, 1);
+
+  applications.setRecordApi(null);
+});
+
+test("the printed sheet says where a membership result came from", () => {
+  const loose = applications.historySheet({
+    id: "app_m3", type: "membership", status: "submitted", result: "PASSED",
+    firstName: "Ana", lastName: "Cruz", resultSource: { source: "unverified" }
+  });
+  assert.match(loose, /PASSED · result unverified/);
+
+  const confirmed = applications.historySheet({
+    id: "app_m4", type: "membership", status: "invite_ready", result: "PASSED",
+    firstName: "Ben", lastName: "Reyes", resultSource: { source: "phase2", batch: "batch_1", line: 3 }
+  });
+  assert.match(confirmed, /PASSED · phase 2 batch/);
+});

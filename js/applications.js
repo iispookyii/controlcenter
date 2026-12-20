@@ -528,6 +528,31 @@
     return `<span class="appx-docs">${wanted.map(kind => `<span class="appx-doc ${files[kind] ? "sent" : "missing"}">${esc(kind)}: ${files[kind] ? "sent" : "missing"}</span>`).join("")}</span>`;
   }
 
+  /* Where a membership record got its result from. A record built without a
+     saved Phase 2 batch is a promise the office has not checked yet, so the
+     staff list says so instead of letting it look like a verified passer. */
+  const RESULT_SOURCE = {
+    unverified: { label: "result unverified", note: "No saved Phase 2 batch covered this program and batch." },
+    unavailable: { label: "results unreadable", note: "The saved Phase 2 results could not be read." }
+  };
+
+  function resultChip(row) {
+    const source = row && row.resultSource && row.resultSource.source;
+    const known = RESULT_SOURCE[source];
+    if (!known) return "";
+    const note = esc((row.resultSource && row.resultSource.note) || known.note);
+    return `<span class="appx-docs"><span class="appx-doc missing" title="${note}">${esc(known.label)}</span></span>`;
+  }
+
+  /* The same thing in words, for the printed sheet: the staff must be able to
+     read on paper that this result was not confirmed by a Phase 2 batch. */
+  function resultSourceNote(record) {
+    const source = record && record.resultSource && record.resultSource.source;
+    if (source === "phase2") return " · phase 2 batch";
+    const known = RESULT_SOURCE[source];
+    return known ? ` · ${known.label}` : "";
+  }
+
   function savedActionButtons(row) {
     const steps = NEXT_STEPS[row.status] || [];
     const reuse = row && row.type === "membership"
@@ -541,7 +566,7 @@
   function historySheet(record) {
     const rows = Array.isArray(record && record.history) ? record.history : [];
     const lines = rows.map(entry => `<tr><td>${esc(entry.at || "")}</td><td>${esc(String(entry.from || "").replace(/_/g, " "))} → ${esc(String(entry.to || "").replace(/_/g, " "))}</td><td>${esc(entry.note || "—")}<small>${esc(entry.by || "")}</small></td></tr>`).join("");
-    return `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>SAVED RECORD · SERVER COPY</small><h2>${esc([record.firstName, record.middleName, record.lastName].filter(Boolean).join(" ") || "Application")}</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet"><div class="appx-pdf-brand">ACTI · APPLICATION RECORD</div><h1>${esc((record.type || "").toUpperCase())} APPLICATION</h1><div class="appx-pdf-meta"><span>Record: ${esc(record.id)}</span><span>Status: ${esc(String(record.status || "").replace(/_/g, " "))}</span><span>${esc(record.program || "")} · ${esc(record.batch || "")}</span></div><div class="appx-pdf-grid"><span>E-mail</span><b>${esc(record.email || "—")}</b><span>Verified result</span><b>${esc(record.result || (record.type === "membership" ? "PASSED" : "—"))}</b><span>Certificate no.</span><b>${esc(record.certificateNumber || "—")}</b><span>Exam date</span><b>${esc(record.examDate || "—")}</b><span>Note</span><b>${esc(record.note || "—")}</b></div><h3>History</h3>${rows.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>When</th><th>Change</th><th>Note</th></tr></thead><tbody>${lines}</tbody></table></div>` : `<div class="appx-empty"><b>No change yet</b><span>The record was saved and has not moved.</span></div>`}<footer>Saved by the Control Center API · prototype record</footer></div><div class="appx-modal-actions"><button class="appx-btn secondary appx-close">Close</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
+    return `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>SAVED RECORD · SERVER COPY</small><h2>${esc([record.firstName, record.middleName, record.lastName].filter(Boolean).join(" ") || "Application")}</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet"><div class="appx-pdf-brand">ACTI · APPLICATION RECORD</div><h1>${esc((record.type || "").toUpperCase())} APPLICATION</h1><div class="appx-pdf-meta"><span>Record: ${esc(record.id)}</span><span>Status: ${esc(String(record.status || "").replace(/_/g, " "))}</span><span>${esc(record.program || "")} · ${esc(record.batch || "")}</span></div><div class="appx-pdf-grid"><span>E-mail</span><b>${esc(record.email || "—")}</b><span>Verified result</span><b>${esc(record.result ? `${record.result}${resultSourceNote(record)}` : (record.type === "membership" ? "PASSED" : "—"))}</b><span>Certificate no.</span><b>${esc(record.certificateNumber || "—")}</b><span>Exam date</span><b>${esc(record.examDate || "—")}</b><span>Note</span><b>${esc(record.note || "—")}</b></div><h3>History</h3>${rows.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>When</th><th>Change</th><th>Note</th></tr></thead><tbody>${lines}</tbody></table></div>` : `<div class="appx-empty"><b>No change yet</b><span>The record was saved and has not moved.</span></div>`}<footer>Saved by the Control Center API · prototype record</footer></div><div class="appx-modal-actions"><button class="appx-btn secondary appx-close">Close</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
   }
 
   /* ---------- the student session ----------
@@ -900,7 +925,7 @@
       }
       return `<span class="appx-status ${correction.status === "approved" ? "success" : ""}">${esc(String(correction.status).toUpperCase())}</span><small>${name}</small>`;
     };
-    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small></td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span>${documentChips(row)}</td><td>${correctionCell(row)}</td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
+    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small></td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span>${documentChips(row)}${resultChip(row)}</td><td>${correctionCell(row)}</td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
     return `<div class="appx-saved"><div class="appx-panel-head"><div><h2>Saved ${label.toLowerCase()} records</h2><p>Read from <code>/api/applications</code> — the server copy, not the demo rows. A note typed beside a record travels with the change.</p></div><span class="appx-pill">${rows.length} SAVED${total > rows.length ? ` OF ${total}` : ""}</span></div><div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Status</th><th>Name correction</th><th>Move</th><th>Updated</th></tr></thead><tbody>${rows.map(line).join("")}</tbody></table></div>${total > rows.length ? `<div class="appx-note"><b>Showing ${rows.length} of ${total}.</b> One list answer carries up to 500 records; narrow this list with the search box to reach the rest.</div>` : ""}<div id="savedRecordsMessage" aria-live="polite"></div></div>`;
   }
 

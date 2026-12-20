@@ -30,17 +30,18 @@ saved — a merge or a redeploy, not a page reload.
    must contain, exactly:
 
    - `https://controlcenter.acti.ph/api/google/callback`
-   - `https://examapp.acti.ph/api/google/callback` (if students open that host)
-   - `https://membership.acti.ph/api/google/callback` (same)
+   - `https://examapp.acti.ph/api/google/callback`
+   - `https://membership.acti.ph/api/google/callback`
    - plus the preview URL of the branch, for testing
 
    Staff sign-in and student sign-in use **one** callback, so one registered URI
    covers both. A missing URI shows up as `redirect_uri_mismatch` on Google's page.
 
-3. If `GOOGLE_OAUTH_REDIRECT_URI` is set in Production it pins every sign-in to
-   that one host. Either point students at that host (`…/student`) or clear the
-   variable so each host signs in on itself — every host it can be reached on must
-   then be in the list above.
+3. **The redirect URI is per host now.** The Production `GOOGLE_OAUTH_REDIRECT_URI`
+   variable was removed on 2026-12-20 so a student who starts on
+   `examapp.acti.ph` comes back to `examapp.acti.ph` — which is why every host above
+   has to be registered. A change to an environment variable only reaches the
+   running site after a **redeploy**.
 
 ## 3. Drive (one-time, office)
 
@@ -52,6 +53,13 @@ folders so the children inherit the right:
 - `EXAM APPLICATION FILES / SIGNATURES` — `1e6Vdr0e2mr7OeUJIyqkkxWG3hCF7FCAY`
 - `EXAM APPLICATION FILES / 2X2 PHOTOS` — `1EVAJ__St5bz58Ixlru61JP7rq9rYs_A2`
 - `MEMBERSHIP APPLICATION FILES / PROOF OF PAYMENT` — `16JrjqZKfnn3oYTDqQ2REDbJN3UaAvHza`
+
+The service account is **`control-center@automatic-vent-516723-r1.iam.gserviceaccount.com`**
+(shown in Blogger Automation → Setup → Service account). On 2026-12-20 it was granted
+**Editor** on `EXAM APPLICATION FILES`, `MEMBERSHIP APPLICATION FILES` and
+`APPLICATIONS DRIVE FOLDER`, so the three subfolders inherit write access. Drive and
+Sheets calls always authenticate as this service account (`getAccessToken` signs a
+JWT bearer assertion); the OAuth refresh token is not used for Drive.
 
 An upload that cannot write answers `502 … The file could not be stored` and
 nothing is lost: the details and the status still save.
