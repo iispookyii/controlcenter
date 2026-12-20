@@ -90,7 +90,7 @@ const TRANSITIONS = {
 /* The exact sentence the student agrees to when they submit their own details.
    The text is stored with the record, so changing the wording later cannot
    rewrite what a past applicant consented to. */
-const CONSENT_TEXT = "I agree that the signature I submit may be used on my Membership ID if I pass.";
+const CONSENT_TEXT = "I agree that the signature I submit may be used on my Membership ID if I pass the exam.";
 
 /* What a signed-in student may fill in themselves. Names go through the name
    correction flow, and e-mail, program, batch, eligibility, result and exam date

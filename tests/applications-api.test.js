@@ -846,7 +846,7 @@ test("a signed-in student sends their own signature and 2x2 photo, and nothing e
 
 test("the consent sentence covers the signature only, and is the approved one", () => {
   const api = require(path.join(ROOT, "api/applications.js"));
-  assert.equal(api.CONSENT_TEXT, "I agree that the signature I submit may be used on my Membership ID if I pass.");
+  assert.equal(api.CONSENT_TEXT, "I agree that the signature I submit may be used on my Membership ID if I pass the exam.");
   /* the 2x2 photo is not part of the consent: no clause about it, either way */
   assert.doesNotMatch(api.CONSENT_TEXT, /photo/i);
   assert.doesNotMatch(api.CONSENT_TEXT, /public/i);
