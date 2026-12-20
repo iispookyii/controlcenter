@@ -24,10 +24,19 @@ const google = require("./_google");
 const student = require("./_student");
 const { json, preflight, uid, readJson, requireAdmin, logAudit } = require("./_lib");
 
-/* Where a finished PDF is kept. Unset means files are not stored at all: the
-   route says so instead of writing anywhere, so a deployment keeps no file
-   until someone chooses a folder. */
-const PDF_FOLDER_ID = () => String(process.env.APPLICATIONS_DRIVE_FOLDER_ID || "").trim();
+/* Where a finished PDF is kept. Each module may have its own folder (the Drive
+   already has "EXAM APPLICATION FILES" and a membership folder); one shared
+   folder is the fallback. Unset everywhere means files are not stored at all:
+   the route says so instead of writing anywhere. */
+const env = name => String(process.env[name] || "").trim();
+const PDF_FOLDERS = () => ({
+  exam: env("APPLICATIONS_EXAM_FOLDER_ID") || env("APPLICATIONS_DRIVE_FOLDER_ID"),
+  membership: env("APPLICATIONS_MEMBERSHIP_FOLDER_ID") || env("APPLICATIONS_DRIVE_FOLDER_ID")
+});
+/* true when at least one folder is configured, whichever module it belongs to */
+const anyPdfFolder = () => Boolean(PDF_FOLDERS().exam || PDF_FOLDERS().membership);
+const pdfFolderFor = type => PDF_FOLDERS()[type] || "";
+const folderVariableFor = type => (type === "membership" ? "APPLICATIONS_MEMBERSHIP_FOLDER_ID" : "APPLICATIONS_EXAM_FOLDER_ID");
 const PDF_MAX_BYTES = 1024 * 1024;
 
 const TYPES = {
@@ -461,17 +470,17 @@ function readPdfBody(body) {
 }
 
 async function uploadPdf(req, res, id) {
-  const folderId = PDF_FOLDER_ID();
+  const record = await store.get("applications", id);
+  if (!record) return json(res, 404, { ok: false, error: "Application not found" });
+
+  const folderId = pdfFolderFor(record.type);
   if (!folderId) {
     return json(res, 503, {
       ok: false,
       error: "File storage is not configured for application records",
-      detail: "Set APPLICATIONS_DRIVE_FOLDER_ID to a Drive folder to keep the PDF of a record. Nothing was stored."
+      detail: `Set ${folderVariableFor(record.type)} (or APPLICATIONS_DRIVE_FOLDER_ID) to a Drive folder to keep the PDF of a record. Nothing was stored.`
     });
   }
-
-  const record = await store.get("applications", id);
-  if (!record) return json(res, 404, { ok: false, error: "Application not found" });
 
   let body;
   try { body = await readJson(req); }
@@ -516,7 +525,9 @@ async function showPdf(req, res, id) {
     return json(res, 404, {
       ok: false,
       error: "No PDF is stored for this record",
-      detail: PDF_FOLDER_ID() ? "Store one from the Exam/Membership screen." : "File storage is not configured (APPLICATIONS_DRIVE_FOLDER_ID)."
+      detail: pdfFolderFor(record.type)
+        ? "Store one from the Exam/Membership screen."
+        : `File storage is not configured (${folderVariableFor(record.type)} or APPLICATIONS_DRIVE_FOLDER_ID).`
     });
   }
   return json(res, 200, { ok: true, pdf: record.pdf, history: record.pdfHistory || [], claims: 0 });
@@ -628,3 +639,5 @@ module.exports.TRANSITIONS = TRANSITIONS;
 module.exports.enabled = enabled;
 module.exports.publicRecord = publicRecord;
 module.exports.student = student;
+module.exports.PDF_FOLDERS = PDF_FOLDERS;
+module.exports.anyPdfFolder = anyPdfFolder;

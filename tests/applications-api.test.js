@@ -503,3 +503,59 @@ test("a student signs in with the claim code and reaches only their own record",
     delete process.env.STUDENT_SESSION_SECRET;
   }
 });
+
+test("each module can write its PDF into its own Drive folder", async () => {
+  const m = await setup();
+  const google = require(path.join(ROOT, "api/_google.js"));
+  const uploads = [];
+  const saved = google.driveUpload;
+  google.driveUpload = async ({ folderId, name }) => {
+    uploads.push({ folderId, name });
+    return { id: "drive_" + uploads.length, name, url: "https://drive.google.com/file/d/drive_" + uploads.length + "/view" };
+  };
+  const pdf = Buffer.from("%PDF-1.4\n% test\n", "latin1").toString("base64");
+
+  try {
+    const exam = (await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "exam", email: "ana@example.invalid", program: "NCB", batch: "NCB BATCH 99", firstName: "Ana", lastName: "Cruz"
+    })).body.application;
+    const membership = (await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "membership", email: "p@example.invalid", program: "CFMA", batch: "CFMA BATCH 42", firstName: "P", lastName: "Q"
+    })).body.application;
+
+    /* only the exam folder is set: membership says exactly which variable it needs */
+    process.env.APPLICATIONS_EXAM_FOLDER_ID = "folder_exam";
+    assert.equal((await call(m.handler, "POST", `/api/applications/${exam.id}/pdf`, OWNER, { pdf })).status, 200);
+    const refused = await call(m.handler, "POST", `/api/applications/${membership.id}/pdf`, OWNER, { pdf });
+    assert.equal(refused.status, 503);
+    assert.match(refused.body.detail, /APPLICATIONS_MEMBERSHIP_FOLDER_ID/);
+    assert.equal((await call(m.handler, "GET", `/api/applications/${membership.id}/pdf`, OWNER)).status, 404);
+
+    /* both folders: each record lands in its own */
+    process.env.APPLICATIONS_MEMBERSHIP_FOLDER_ID = "folder_membership";
+    assert.equal((await call(m.handler, "POST", `/api/applications/${membership.id}/pdf`, OWNER, { pdf })).status, 200);
+    assert.deepEqual(uploads.map(row => row.folderId), ["folder_exam", "folder_membership"]);
+    assert.match(uploads[0].name, /^ACTI-EXAM-/);
+    assert.match(uploads[1].name, /^ACTI-MEMBERSHIP-/);
+
+    /* one shared folder still works for both */
+    delete process.env.APPLICATIONS_EXAM_FOLDER_ID;
+    delete process.env.APPLICATIONS_MEMBERSHIP_FOLDER_ID;
+    process.env.APPLICATIONS_DRIVE_FOLDER_ID = "folder_shared";
+    assert.equal((await call(m.handler, "POST", `/api/applications/${exam.id}/pdf`, OWNER, { pdf })).status, 200);
+    assert.equal((await call(m.handler, "POST", `/api/applications/${membership.id}/pdf`, OWNER, { pdf })).status, 200);
+    assert.deepEqual(uploads.slice(2).map(row => row.folderId), ["folder_shared", "folder_shared"]);
+
+    /* nothing configured at all */
+    delete process.env.APPLICATIONS_DRIVE_FOLDER_ID;
+    const off = await call(m.handler, "POST", `/api/applications/${exam.id}/pdf`, OWNER, { pdf });
+    assert.equal(off.status, 503);
+    assert.match(off.body.detail, /APPLICATIONS_EXAM_FOLDER_ID/);
+    assert.equal(m.handler.anyPdfFolder(), false);
+  } finally {
+    google.driveUpload = saved;
+    delete process.env.APPLICATIONS_EXAM_FOLDER_ID;
+    delete process.env.APPLICATIONS_MEMBERSHIP_FOLDER_ID;
+    delete process.env.APPLICATIONS_DRIVE_FOLDER_ID;
+  }
+});

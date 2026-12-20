@@ -91,6 +91,15 @@ Sa loob ng prototype, ang **"View sample exam PDF"** / **"View sample Membership
 | `preview/exam-membership.html`, `preview/server.py`, `assets/fonts/*` | Dinala kasama; walang binago sa behavior. |
 
 
+### 3.0h C7 · Hiwalay na Drive folder kada module
+
+| Item | Ano ang nangyari |
+| --- | --- |
+| Bago | Isang folder lang (`APPLICATIONS_DRIVE_FOLDER_ID`) para sa lahat. |
+| Ngayon | `APPLICATIONS_EXAM_FOLDER_ID` at `APPLICATIONS_MEMBERSHIP_FOLDER_ID`; fallback ang `APPLICATIONS_DRIVE_FOLDER_ID`. Ang `503` ay **pinangalanan** na ang kulang na variable. |
+| Bakit | May hiwalay nang folder sa Drive ang ACTI: “EXAM APPLICATION FILES” at ang membership folder. Hindi na kailangang paghalo-haluin. |
+| Tests | Bagong test sa `applications-api.test.js`: per-type folder, fallback, at ang `503` na may tamang pangalan. |
+
 ### 3.0g C6 · Student portal sa `/student` (kapalit ng email confirmation)
 
 | Item | Ano ang nangyari |
@@ -243,9 +252,9 @@ Pagkatapos ng trabaho sa branch ng session:
 
 ```
 node --test tests/applications.test.js      →  26 tests, 26 pass, 0 fail
-node --test tests/applications-api.test.js  →  12 tests, 12 pass, 0 fail
+node --test tests/applications-api.test.js  →  13 tests, 13 pass, 0 fail
 node --test tests/student-dashboard.test.js →  13 tests, 13 pass, 0 fail
-node --test tests/*.test.js                 →  780 tests, 780 pass, 0 fail
+node --test tests/*.test.js                 →  781 tests, 781 pass, 0 fail
 ```
 
 Class coverage — bago (`arena/59535664-controlcenter`):
