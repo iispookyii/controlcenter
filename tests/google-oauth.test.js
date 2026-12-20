@@ -185,6 +185,20 @@ test("Google sign-in start uses the registered callback, signed state, and a sam
   assert.match(res.headers["set-cookie"], /HttpOnly; SameSite=Lax; Secure/);
 });
 
+test("the active Arena preview branch is allowed to start OAuth with its exact callback host", async () => {
+  const { auth } = load({ ...GOOGLE_ENV, CRON_SECRET: "signin-secret" });
+  const previewHost = "controlcenter-git-arena-59535664-controlcenter-iispookyii.vercel.app";
+  const res = await get(auth, "/api/auth/google/start?next=%2Fdashboard.html", {
+    host: previewHost,
+    "x-forwarded-host": previewHost,
+    "x-forwarded-proto": "https"
+  });
+  assert.equal(res.statusCode, 302);
+  const authUrl = new URL(res.headers.location);
+  assert.equal(authUrl.searchParams.get("redirect_uri"), `https://${previewHost}/api/google/callback`);
+  assert.match(res.headers["set-cookie"], /cc_oauth_state=/);
+});
+
 test("Google callback creates a session only for an existing, verified super-admin; email-only login is rejected", async () => {
   const { auth, route } = load({
     ...GOOGLE_ENV, CRON_SECRET: "signin-secret", VERCEL: "1", VERCEL_ENV: "production",
