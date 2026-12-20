@@ -623,6 +623,7 @@ body.appx-standalone #applicationPrototype {
 }
 .appx-row-note:focus { outline: 2px solid #bfe6ec; border-color: var(--appx-teal); background: #fff; }
 .appx-saved .appx-text-btn { margin-top: 6px; }
+.appx-saved a.appx-text-btn { display: inline-block; margin-left: 8px; }
 
 .appx-correction-wrap { margin-top: 4px; }
 .appx-correction-table { margin-bottom: 10px; }

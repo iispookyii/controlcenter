@@ -91,6 +91,15 @@ Sa loob ng prototype, ang **"View sample exam PDF"** / **"View sample Membership
 | `preview/exam-membership.html`, `preview/server.py`, `assets/fonts/*` | Dinala kasama; walang binago sa behavior. |
 
 
+### 3.0d C3 · Storage ng PDF (Drive, opt-in)
+
+| Item | Ano ang nangyari |
+| --- | --- |
+| Endpoints | `POST /api/applications/:id/pdf` (base64 → Drive) at `GET …/pdf` (link + `pdfHistory`). `503` kapag walang `APPLICATIONS_DRIVE_FOLDER_ID` — walang isinusulat; `400` kapag hindi `%PDF-` o lampas 1 MB; module permission kada record type. |
+| UI | **Store PDF** button sa saved row; kapag may file na, **Saved PDF** link ang lumalabas; ang lumang file ay napupunta sa `pdfHistory` (max 5) at may history entry ang record. |
+| Client | `uploadApplicationPdf()`, `applicationPdf()`, `pdfBase64()`, `storeRecordPdf()`. |
+| Tests | 3: API (stubbed Drive, walang totoong request) at module (`pdfBase64` chunking, storage off/not configured, link sa row). |
+
 ### 3.0c C2 · PDF ng isang record (bagong gawain pagkatapos ng A–D)
 
 | Item | Ano ang nangyari |
@@ -201,9 +210,9 @@ node --test tests/*.test.js              →  733 tests, 733 pass, 0 fail  (53.6
 Pagkatapos ng trabaho sa branch ng session:
 
 ```
-node --test tests/applications.test.js     →  23 tests, 23 pass, 0 fail
-node --test tests/applications-api.test.js →  10 tests, 10 pass, 0 fail
-node --test tests/*.test.js                →  762 tests, 762 pass, 0 fail
+node --test tests/applications.test.js     →  24 tests, 24 pass, 0 fail
+node --test tests/applications-api.test.js →  11 tests, 11 pass, 0 fail
+node --test tests/*.test.js                →  764 tests, 764 pass, 0 fail
 ```
 
 Class coverage — bago (`arena/59535664-controlcenter`):

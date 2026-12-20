@@ -334,3 +334,71 @@ test("a name correction is asked, then approved or rejected, without touching th
   assert.equal((await call(m.handler, "PATCH", `/api/applications/${finalId}`, OWNER, { nameCorrection: { firstName: "Z", lastName: "W" } })).status, 400);
   assert.equal((await call(m.handler, "PATCH", `/api/applications/${finalId}`, OWNER, {})).status, 400);
 });
+
+test("a finished PDF is stored once, with the link kept on the record", async () => {
+  const m = await setup();
+  const google = require(path.join(ROOT, "api/_google.js"));
+  const uploads = [];
+  const saved = google.driveUpload;
+  google.driveUpload = async ({ folderId, name, mimeType, content }) => {
+    uploads.push({ folderId, name, mimeType, size: content.length });
+    return { id: "drive_1", name, url: "https://drive.google.com/file/d/drive_1/view" };
+  };
+
+  try {
+    const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "exam", email: "ana@example.invalid", program: "NCB", batch: "NCB BATCH 99", firstName: "Ana", lastName: "Cruz"
+    });
+    const id = created.body.application.id;
+    const pdf = Buffer.from("%PDF-1.4\n% test\n", "latin1").toString("base64");
+
+    /* storage is off until a folder is chosen */
+    const unconfigured = await call(m.handler, "POST", `/api/applications/${id}/pdf`, OWNER, { pdf });
+    assert.equal(unconfigured.status, 503);
+    assert.match(unconfigured.body.error, /not configured/);
+    assert.equal(uploads.length, 0, "nothing was written anywhere");
+
+    process.env.APPLICATIONS_DRIVE_FOLDER_ID = "folder_1";
+    assert.equal((await call(m.handler, "POST", `/api/applications/${id}/pdf`, OWNER, { pdf })).body.error, undefined);
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].folderId, "folder_1");
+    assert.equal(uploads[0].mimeType, "application/pdf");
+    assert.match(uploads[0].name, /^ACTI-EXAM-.*\.pdf$/);
+
+    const stored = await call(m.handler, "GET", `/api/applications/${id}/pdf`, OWNER);
+    assert.equal(stored.status, 200);
+    assert.equal(stored.body.pdf.id, "drive_1");
+    assert.equal(stored.body.pdf.size, Buffer.byteLength("%PDF-1.4\n% test\n"));
+
+    const record = await call(m.handler, "GET", `/api/applications/${id}`, OWNER);
+    assert.equal(record.body.application.pdf.url, "https://drive.google.com/file/d/drive_1/view");
+    assert.match(record.body.application.history.at(-1).note, /PDF stored/);
+
+    /* a second upload keeps the first one in the history of files */
+    google.driveUpload = async ({ name, content }) => { uploads.push({ name, size: content.length }); return { id: "drive_2", name, url: "https://drive.google.com/file/d/drive_2/view" }; };
+    await call(m.handler, "POST", `/api/applications/${id}/pdf`, OWNER, { pdf });
+    const updated = await call(m.handler, "GET", `/api/applications/${id}/pdf`, OWNER);
+    assert.equal(updated.body.pdf.id, "drive_2");
+    assert.equal(updated.body.history[0].id, "drive_1");
+
+    /* what is not a PDF is refused before anything is written */
+    const before = uploads.length;
+    assert.equal((await call(m.handler, "POST", `/api/applications/${id}/pdf`, OWNER, { pdf: Buffer.from("hello").toString("base64") })).status, 400);
+    assert.equal((await call(m.handler, "POST", `/api/applications/${id}/pdf`, OWNER, {})).status, 400);
+    assert.equal(uploads.length, before);
+
+    /* permissions and missing records */
+    assert.equal((await call(m.handler, "POST", `/api/applications/${id}/pdf`, null, { pdf })).status, 401);
+    assert.equal((await call(m.handler, "POST", `/api/applications/app_missing/pdf`, OWNER, { pdf })).status, 404);
+    const membership = await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "membership", email: "p@example.invalid", program: "CFMA", batch: "CFMA BATCH 42", firstName: "P", lastName: "Q"
+    });
+    assert.equal((await call(m.handler, "POST", `/api/applications/${membership.body.application.id}/pdf`, EXAM_ADMIN, { pdf })).status, 403);
+
+    /* no PDF yet for a record that never had one */
+    assert.equal((await call(m.handler, "GET", `/api/applications/${membership.body.application.id}/pdf`, OWNER)).status, 404);
+  } finally {
+    google.driveUpload = saved;
+    delete process.env.APPLICATIONS_DRIVE_FOLDER_ID;
+  }
+});

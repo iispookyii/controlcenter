@@ -313,7 +313,10 @@
     return membershipPassers.find(row => String(row.email || "").toLowerCase() === wanted) || null;
   }
 
-  function setRecordApi(client) { recordApi = client && typeof client.applications === "function" ? client : null; }
+  const RECORD_METHODS = ["applications", "application", "createApplication", "setApplicationStatus", "askApplicationCorrection", "decideApplicationCorrection", "uploadApplicationPdf"];
+  function setRecordApi(client) {
+    recordApi = client && RECORD_METHODS.some(name => typeof client[name] === "function") ? client : null;
+  }
 
   async function refreshSaved(force) {
     if (!force && saved.state === "on") return saved;
@@ -434,7 +437,7 @@
   function savedActionButtons(row) {
     const steps = NEXT_STEPS[row.status] || [];
     if (!steps.length) return `<span class="appx-muted">final</span>`;
-    return `<div class="appx-actions">${steps.map(([next, label]) => `<button class="appx-btn secondary" data-action="saved-status" data-id="${esc(row.id)}" data-next="${esc(next)}">${esc(label)}</button>`).join("")}<button class="appx-text-btn" data-action="saved-pdf" data-id="${esc(row.id)}">PDF</button><button class="appx-text-btn" data-action="saved-history" data-id="${esc(row.id)}">History</button></div>`;
+    return `<div class="appx-actions">${steps.map(([next, label]) => `<button class="appx-btn secondary" data-action="saved-status" data-id="${esc(row.id)}" data-next="${esc(next)}">${esc(label)}</button>`).join("")}<button class="appx-text-btn" data-action="saved-pdf" data-id="${esc(row.id)}">PDF</button>${row.pdf && row.pdf.url ? `<a class="appx-text-btn" href="${esc(row.pdf.url)}" target="_blank" rel="noopener">Saved PDF</a>` : `<button class="appx-text-btn" data-action="saved-pdf-store" data-id="${esc(row.id)}">Store PDF</button>`}<button class="appx-text-btn" data-action="saved-history" data-id="${esc(row.id)}">History</button></div>`;
   }
 
   /* one record, as the paper-like sheet the staff reads */
@@ -560,6 +563,40 @@
     link.remove();
     setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 4000);
     return bytes;
+  }
+
+  /* base64 without a dependency: chunked so a large file does not blow the
+     argument list of String.fromCharCode. */
+  function pdfBase64(bytes) {
+    const source = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < source.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, source.subarray(i, i + chunk));
+    }
+    if (typeof btoa === "function") return btoa(binary);
+    if (typeof Buffer !== "undefined") return Buffer.from(source).toString("base64");
+    throw new Error("This page cannot encode the PDF.");
+  }
+
+  /* Stores the PDF of a record and keeps the link on it. The server decides
+     where: without APPLICATIONS_DRIVE_FOLDER_ID it answers 503 and nothing is
+     written, which is what the message under the table shows. */
+  async function storeRecordPdf(id) {
+    if (!recordApi || typeof recordApi.uploadApplicationPdf !== "function") {
+      return { ok: false, error: "The records API is switched off in this deployment (EXAM_MEMBERSHIP_API)." };
+    }
+    const record = await readApplication(id);
+    if (!record) return { ok: false, error: "The record could not be read." };
+    let bytes;
+    try { bytes = buildApplicationPdf(record); }
+    catch (error) { return { ok: false, error: String((error && error.message) || error) }; }
+    try {
+      const res = await recordApi.uploadApplicationPdf(id, pdfBase64(bytes), pdfFileName(record));
+      return { ok: true, pdf: (res && res.pdf) || null, size: bytes.length };
+    } catch (error) {
+      return { ok: false, error: recordFailure(error), status: error && error.status };
+    }
   }
 
   async function readApplication(id) {
@@ -806,6 +843,11 @@
           showSavedMessage(el, { ok: true }, `The PDF of ${record.id} was made in this browser (${bytes.length} bytes). Nothing was uploaded.`);
         }
       }
+      if (action === "saved-pdf-store") {
+        const result = await storeRecordPdf(button.getAttribute("data-id"));
+        await mountWithRecords("exam", el, recordApi);
+        showSavedMessage(el, result, `The PDF was stored (${result.size} bytes) and its link is on the record.`);
+      }
       if (action === "saved-history") {
         const record = await readApplication(button.getAttribute("data-id"));
         if (record) {
@@ -896,6 +938,11 @@
           showSavedMessage(el, { ok: true }, `The PDF of ${record.id} was made in this browser (${bytes.length} bytes). Nothing was uploaded.`);
         }
       }
+      if (action === "saved-pdf-store") {
+        const result = await storeRecordPdf(button.getAttribute("data-id"));
+        await mountWithRecords("membership", el, recordApi);
+        showSavedMessage(el, result, `The PDF was stored (${result.size} bytes) and its link is on the record.`);
+      }
       if (action === "saved-history") {
         const record = await readApplication(button.getAttribute("data-id"));
         if (record) {
@@ -981,5 +1028,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
 });

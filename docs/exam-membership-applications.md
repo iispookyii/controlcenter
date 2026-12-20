@@ -69,6 +69,8 @@
 | `GET` | `/api/applications/:id` | one record, with its history |
 | `POST` | `/api/applications` | saves one application (type, e-mail, program, batch, names, optional profile fields) |
 | `PATCH` | `/api/applications/:id` | one change, with the note and the history kept: `{ status }` (one allowed step), `{ nameCorrection: {firstName, middleName, lastName, reason} }` (ask), or `{ decideCorrection: "approve"\|"reject" }` (staff decision) |
+| `POST` | `/api/applications/:id/pdf` | stores the PDF of that record in `APPLICATIONS_DRIVE_FOLDER_ID`; `{ pdf: "<base64>", filename }`. `503` when no folder is configured, `400` when it is not a PDF or is over 1 MB |
+| `GET` | `/api/applications/:id/pdf` | the stored link and the files kept before it |
 
 - **Switched off by default.** Without `EXAM_MEMBERSHIP_API=on` the route answers `501` and stores nothing, so deploying this branch cannot start collecting student data by accident.
 - Permission follows the module: `examapplications` for exam records, `membershipapplications` for membership records. Staff accounts are refused; an Exam-only admin cannot open the Membership records.
@@ -100,7 +102,9 @@ What the screens still do not do: create a record as a student, attach a PDF, or
 - Every saved record in the table has a **PDF** button. The file is written in the browser by `js/pdf.js` (the same dependency-free writer the Concerns report uses) and saved as `ACTI-EXAM-app_…​.pdf` or `ACTI-MEMBERSHIP-app_…​.pdf` — one file per record, named after the record, so two records never overwrite each other.
 - Its content: the title, program and batch, three cards (status, verified result or exam date, record id), the applicant table, the name-correction state when there is one, the certification/consent text, the full history, and a footer saying it is a prototype record.
 - The type is Helvetica — a core PDF font — so the file opens anywhere. Poppins is only in the browser screens and the e-mails; embedding Poppins in the file is a later decision, not a bug.
-- **Nothing is uploaded.** The bytes never leave the browser and the record keeps no link to a file, because file storage (Drive or a bucket) is still an open decision. When it is decided, the link goes on the record and this button writes it there.
+- **Where the file goes.** The **Store PDF** button sends the same bytes to `POST /api/applications/:id/pdf`, which writes them to the Drive folder in `APPLICATIONS_DRIVE_FOLDER_ID` and puts the link on the record (`pdf: {id, name, url, size, uploadedAt, uploadedBy}`). The row then shows **Saved PDF** instead of the button, and the older files stay in `pdfHistory` (the last five), so a record never points at two current files.
+- **Without that variable nothing is written anywhere.** The route answers `503 … not configured` and the message under the table says so; the browser download still works.
+- Only a real PDF is accepted (`%PDF-` header, at most 1 MB), and only an admin with that record's module may store it.
 - `buildApplicationPdf(record)` and `downloadApplicationPdf(record)` are the two entry points, and the tests read the produced bytes (header, names, dates, history) rather than trusting the screen.
 
 ## Canva

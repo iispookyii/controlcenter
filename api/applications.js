@@ -20,7 +20,14 @@
    ========================================================================== */
 
 const store = require("./_store");
+const google = require("./_google");
 const { json, preflight, uid, readJson, requireAdmin, logAudit } = require("./_lib");
+
+/* Where a finished PDF is kept. Unset means files are not stored at all: the
+   route says so instead of writing anywhere, so a deployment keeps no file
+   until someone chooses a folder. */
+const PDF_FOLDER_ID = () => String(process.env.APPLICATIONS_DRIVE_FOLDER_ID || "").trim();
+const PDF_MAX_BYTES = 1024 * 1024;
 
 const TYPES = {
   exam: {
@@ -277,6 +284,82 @@ async function patch(req, res, id) {
   return json(res, 200, { ok: true, application: saved });
 }
 
+/* The browser sends the PDF it just made, base64-encoded, because a serverless
+   body is JSON here. Only a real PDF of a sane size is accepted. */
+function readPdfBody(body) {
+  const encoded = String((body && body.pdf) || "").replace(/^data:application\/pdf;base64,/, "");
+  if (!encoded) return { error: "pdf is required (base64)" };
+  let bytes;
+  try { bytes = Buffer.from(encoded, "base64"); }
+  catch (_) { return { error: "pdf is not valid base64" }; }
+  if (!bytes.length) return { error: "pdf is empty" };
+  if (bytes.length > PDF_MAX_BYTES) return { error: `The PDF is larger than ${Math.round(PDF_MAX_BYTES / 1024)} KB` };
+  if (bytes.slice(0, 5).toString("latin1") !== "%PDF-") return { error: "That is not a PDF file" };
+  return { bytes };
+}
+
+async function uploadPdf(req, res, id) {
+  const folderId = PDF_FOLDER_ID();
+  if (!folderId) {
+    return json(res, 503, {
+      ok: false,
+      error: "File storage is not configured for application records",
+      detail: "Set APPLICATIONS_DRIVE_FOLDER_ID to a Drive folder to keep the PDF of a record. Nothing was stored."
+    });
+  }
+
+  const record = await store.get("applications", id);
+  if (!record) return json(res, 404, { ok: false, error: "Application not found" });
+
+  let body;
+  try { body = await readJson(req); }
+  catch (e) { return json(res, e.status || 400, { ok: false, error: e.message }); }
+  const read = readPdfBody(body);
+  if (read.error) return json(res, 400, { ok: false, error: read.error });
+
+  const type = String(record.type || "application").toUpperCase();
+  const name = text(body.filename, 120) || `ACTI-${type}-${record.id}.pdf`;
+  let uploaded;
+  try {
+    uploaded = await google.driveUpload({
+      folderId,
+      name,
+      mimeType: "application/pdf",
+      content: read.bytes
+    });
+  } catch (error) {
+    return json(res, 502, { ok: false, error: "The PDF could not be stored", detail: String((error && error.message) || error) });
+  }
+
+  const at = new Date().toISOString();
+  const previous = Array.isArray(record.pdfHistory) ? record.pdfHistory.slice(0, 4) : [];
+  const updates = {
+    pdf: { id: uploaded.id, name: uploaded.name || name, url: uploaded.url, size: read.bytes.length, uploadedAt: at, uploadedBy: req.user ? req.user.email : "unknown" },
+    pdfHistory: record.pdf ? [record.pdf, ...previous].slice(0, 5) : previous,
+    updatedAt: at
+  };
+  const history = Array.isArray(record.history) ? record.history.slice(-19) : [];
+  history.push({ at, from: record.status, to: record.status, note: `PDF stored: ${updates.pdf.name} (${read.bytes.length} bytes)`, by: req.user ? req.user.email : "unknown" });
+  updates.history = history;
+
+  const saved = await store.update("applications", id, updates);
+  await logAudit(req.user, "application_pdf", record.email, updates.pdf.name);
+  return json(res, 200, { ok: true, pdf: saved.pdf, application: saved });
+}
+
+async function showPdf(req, res, id) {
+  const record = await store.get("applications", id);
+  if (!record) return json(res, 404, { ok: false, error: "Application not found" });
+  if (!record.pdf) {
+    return json(res, 404, {
+      ok: false,
+      error: "No PDF is stored for this record",
+      detail: PDF_FOLDER_ID() ? "Store one from the Exam/Membership screen." : "File storage is not configured (APPLICATIONS_DRIVE_FOLDER_ID)."
+    });
+  }
+  return json(res, 200, { ok: true, pdf: record.pdf, history: record.pdfHistory || [] });
+}
+
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, PATCH, OPTIONS");
 
@@ -291,6 +374,7 @@ module.exports = async (req, res) => {
   const url = new URL(req.url || "/", "http://localhost");
   const method = req.method;
   const idMatch = url.pathname.match(/^\/api\/applications\/([^/]+)$/);
+  const pdfMatch = url.pathname.match(/^\/api\/applications\/([^/]+)\/pdf$/);
 
   try {
     const typeParam = text(url.searchParams.get("type"), 20).toLowerCase();
@@ -306,7 +390,10 @@ module.exports = async (req, res) => {
       return await list(req, res, url);
     }
 
-    const check = await requireAdmin(req, wanted || "examapplications");
+    /* A single record (and its PDF) is checked against the module of that
+       record once it is loaded, so an admin with only one of the two modules is
+       never refused by the type of the list they did not ask for. */
+    const check = await requireAdmin(req, idMatch || pdfMatch ? null : (wanted || "examapplications"));
     if (!check.ok) return json(res, check.status, { ok: false, error: check.error });
     req.user = check.user;
 
@@ -321,6 +408,18 @@ module.exports = async (req, res) => {
       }
       req.body = body;
       return await create(req, res);
+    }
+
+    if (pdfMatch) {
+      const record = await store.get("applications", pdfMatch[1]);
+      if (!record) return json(res, 404, { ok: false, error: "Application not found" });
+      const moduleKey = TYPES[record.type] ? TYPES[record.type].module : "examapplications";
+      const check = await requireAdmin(req, moduleKey);
+      if (!check.ok) return json(res, check.status, { ok: false, error: check.error });
+      req.user = check.user;
+      if (method === "POST") return await uploadPdf(req, res, pdfMatch[1]);
+      if (method === "GET") return await showPdf(req, res, pdfMatch[1]);
+      return json(res, 405, { ok: false, error: "Method not allowed" });
     }
 
     if (method === "GET" && idMatch) {

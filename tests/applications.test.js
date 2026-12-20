@@ -701,3 +701,67 @@ test("the saved table offers the PDF of each record", async () => {
   assert.match(root.innerHTML, /data-action="saved-pdf" data-id="app_21"/);
   applications.setRecordApi(null);
 });
+
+test("the PDF of a record is encoded and stored, and the link lands on the record", async () => {
+  assert.equal(applications.pdfBase64(new Uint8Array([37, 80, 68, 70, 45])), "JVBERi0=");
+  const big = new Uint8Array(70000).fill(65);
+  assert.equal(Buffer.from(applications.pdfBase64(big), "base64").length, 70000, "a big file survives the chunking");
+
+  const calls = [];
+  const record = {
+    id: "app_31", type: "exam", email: "ana@example.invalid", program: "NCB",
+    batch: "NCB BATCH 99", firstName: "Ana", lastName: "Cruz", status: "submitted", history: []
+  };
+  const client = {
+    application: () => Promise.resolve({ ok: true, application: record }),
+    uploadApplicationPdf(id, pdf, filename) {
+      calls.push({ id, pdf, filename });
+      return Promise.resolve({ ok: true, pdf: { id: "drive_9", url: "https://drive.google.com/file/d/drive_9/view", name: filename } });
+    }
+  };
+  applications.setRecordApi(client);
+
+  const stored = await applications.storeRecordPdf("app_31");
+  assert.equal(stored.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].filename, "ACTI-EXAM-app_31.pdf");
+  assert.equal(Buffer.from(calls[0].pdf, "base64").slice(0, 8).toString("latin1"), "%PDF-1.4");
+
+  /* storage not configured: the server's message is shown, nothing else happens */
+  applications.setRecordApi({
+    application: () => Promise.resolve({ ok: true, application: record }),
+    uploadApplicationPdf() {
+      const error = new Error("File storage is not configured for application records");
+      error.status = 503;
+      return Promise.reject(error);
+    }
+  });
+  const unconfigured = await applications.storeRecordPdf("app_31");
+  assert.equal(unconfigured.ok, false);
+  assert.match(unconfigured.error, /not configured/);
+
+  /* switched off entirely */
+  applications.setRecordApi(null);
+  assert.equal((await applications.storeRecordPdf("app_31")).ok, false);
+
+  /* the row shows the link when a file is stored, and the button when not */
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+  const withFile = stubRoot();
+  await applications.mountWithRecords("exam", withFile, {
+    applications: type => Promise.resolve({ ok: true, type, applications: type === "exam" ? [{ ...record, pdf: { url: "https://drive.google.com/file/d/drive_9/view" } }] : [] })
+  });
+  assert.match(withFile.innerHTML, /href="https:\/\/drive\.google\.com\/file\/d\/drive_9\/view"/);
+  assert.match(withFile.innerHTML, /Saved PDF/);
+  assert.doesNotMatch(withFile.innerHTML, /data-action="saved-pdf-store"/);
+
+  const withoutFile = stubRoot();
+  await applications.mountWithRecords("exam", withoutFile, {
+    applications: type => Promise.resolve({ ok: true, type, applications: type === "exam" ? [record] : [] })
+  });
+  assert.match(withoutFile.innerHTML, /data-action="saved-pdf-store" data-id="app_31"/);
+  assert.doesNotMatch(withoutFile.innerHTML, /Saved PDF/);
+
+  applications.setRecordApi(null);
+});

@@ -248,6 +248,17 @@ export class ApiClient {
     });
   }
 
+  async applicationPdf(id) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id) + "/pdf");
+  }
+
+  async uploadApplicationPdf(id, pdf, filename) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id) + "/pdf", {
+      method: "POST",
+      body: JSON.stringify({ pdf, filename })
+    });
+  }
+
   async setApplicationStatus(id, status, options = {}) {
     return apiFetch("/api/applications/" + encodeURIComponent(id), {
       method: "PATCH",
