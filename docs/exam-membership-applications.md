@@ -267,10 +267,13 @@ subject and the body, with `{{placeholders}}` (`member`, `tracking`, `courier`,
 (`membership_templates`, id `tracking`), so it survives a deployment, and the
 editor shows a preview with a sample member.
 
-The default is the wording the office asked for:
+The default is the wording the office asked for — the card has been sent, the
+number, then the track-and-trace page. The awarding institute and the delivery
+address are deliberately **not** in it (the placeholders exist if the office ever
+wants them back):
 
 ```
-Your membership card has been handed to {{courier}}.
+Your certificate and membership ID have been sent via {{courier}}.
 Tracking number: {{tracking}}
 You may track this package here: {{link}}
 ```
@@ -296,6 +299,12 @@ and what to do if nothing arrives (`api/_tracking-mail.js` builds the words,
 - **Nothing is guessed.** A record with no tracking number is refused
   (`no_tracking`), and an address that is not a valid e-mail is refused before
   the mailer is even called (`no_address`). An exam record is never mailed.
+- **A number the courier has not issued is not invented.** A card can be marked
+  shipped with the courier alone; the sheet then says *No tracking number yet —
+  only the courier issues one*, the send is not offered, and the moment the number
+  is written the member is e-mailed. The J&T upload now shows such a parcel
+  instead of dropping it silently: *no number in the export*, counted in the
+  summary and never written.
 
 The counters above the saved table now read *invite ready · submitted · needs
 correction · approved, print & ship · shipped · tracking emailed · rejected · all

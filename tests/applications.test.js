@@ -1287,3 +1287,26 @@ test("the membership page carries the tracking e-mail editor, with its placehold
   assert.match(on.innerHTML, /jtexpress\.ph\/trajectoryQuery/, "the preview shows the track-and-trace link");
   applications.setRecordApi(null);
 });
+
+test("a parcel with no tracking number is shown and left alone, never invented", () => {
+  const rows = [
+    ["Barcode", "Tracking No", "Recipient Name"],
+    ["JT-1", "JT001", "CRUZ, ANA"],
+    ["", "", "DELA CRUZ, JUAN"]
+  ];
+  const parsed = applications.mapCourierRows(rows);
+  assert.equal(parsed.length, 2, "the parcel without a number is still read");
+  assert.equal(parsed[0].trackingNumber, "JT001");
+  assert.equal(parsed[1].missingTracking, true);
+  assert.equal(parsed[1].trackingNumber, "");
+
+  /* the postage block says where the number comes from instead of offering a
+     send that cannot happen */
+  const waiting = applications.shippingBlock({
+    id: "app_wait", type: "membership", status: "shipped", email: "ana@example.invalid",
+    firstName: "Ana", lastName: "Cruz", shipping: { courier: "J&T", shippedAt: "2026-12-21T02:00:00.000Z" }
+  });
+  assert.match(waiting, /No tracking number yet/);
+  assert.match(waiting, /Only the courier issues one/);
+  assert.doesNotMatch(waiting, /data-sheet-mail/, "nothing is offered that would send an empty number");
+});
