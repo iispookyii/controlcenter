@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ACTI Exam &amp; Membership — the saved-record sheet</title>
+  <link rel="stylesheet" href="../css/applications.css">
+  <link rel="stylesheet" href="../css/student.css">
+  <style>
+    body.preview-sheet-body { margin: 0; padding: 28px 20px 60px; background: #eef5f7; }
+    .preview-sheet-wrap { max-width: 900px; margin: 0 auto 26px; }
+    .preview-sheet-note { margin: 0 0 18px; font-family: var(--appx-font); font-size: 13px; color: #526c77; }
+    .preview-sheet-card { background: #fff; border-radius: 14px; box-shadow: 0 10px 30px rgba(18, 48, 57, 0.10); overflow: hidden; }
+    .preview-sheet-actions { display: flex; gap: 9px; justify-content: flex-end; padding: 12px 16px; background: #123039; }
+    .preview-sheet-actions .appx-btn.secondary { color: #eaf7f9; background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.3); }
+    .preview-upload-card { background: #fff; border-radius: 14px; padding: 22px 24px; box-shadow: 0 10px 30px rgba(18, 48, 57, 0.10); }
+    .preview-upload-card h2 { margin: 0 0 4px; font-size: 18px; color: #123039; }
+    .preview-upload-card p { margin: 0 0 16px; font-size: 13px; color: #526c77; }
+  </style>
+</head>
+<body class="preview-sheet-body">
+  <div class="preview-sheet-wrap">
+    <p class="preview-sheet-note"><b>Preview only — fictional data.</b> This is the sheet the staff sees when they press <b>History</b> on a saved record: the seal and the sections first, then the decision. The buttons here are drawn but do nothing, because this page has no staff session.</p>
+    <div id="sheetHost"></div>
+  </div>
+
+  <div class="preview-sheet-wrap">
+    <div class="preview-upload-card">
+      <h2>The document field on <code>/student</code></h2>
+      <p>The browser's own “Choose file” is hidden; the page draws its own <b>Upload</b> button and shows the chosen file's name beside it.</p>
+      <div class="student-form" id="uploadHost"></div>
+    </div>
+  </div>
+
+  <script src="../js/pdf.js"></script>
+  <script src="../js/applications.js"></script>
+  <script>
+    const RECORD = {
+      id: "app_preview_01",
+      type: "exam",
+      status: "submitted",
+      email: "jamie.sample@example.invalid",
+      firstName: "Jamie",
+      middleName: "Sample",
+      lastName: "Dela Cruz",
+      dateOfBirth: "1999-05-15",
+      gender: "Female (sample)",
+      civilStatus: "Single (sample)",
+      contact: "09XX XXX XXXX",
+      homeAddress: "123 Sample Street, Brgy. Example, Example City, Ilocos Region 2700",
+      school: "Example State University (fictional)",
+      course: "Bachelor of Science in Accountancy (sample)",
+      schoolAddress: "100 University Road, Example City, Ilocos Region 2700",
+      yearGraduated: "2021",
+      program: "CJB",
+      eligibility: "Certified Junior Bookkeeper (sample)",
+      batch: "CJB-SAMPLE-BATCH-001 (fictional)",
+      examDate: "2027-02-15",
+      note: "Sample note: the middle name was confirmed by the office.",
+      resultSource: { source: "phase2", batch: "batch_sample", line: 12 },
+      history: [
+        { at: "2026-12-19 09:30", from: "", to: "submitted", note: "saved from the roster", by: "staff@acti.ph" },
+        { at: "2026-12-20 10:05", from: "submitted", to: "needs_correction", note: "middle name is wrong", by: "staff@acti.ph" }
+      ]
+    };
+
+    const host = document.getElementById("sheetHost");
+    host.innerHTML = `<div class="preview-sheet-card"><div class="appx-pdf-sheet appx-sheet">${
+      window.ACTIApplications.historySheet(RECORD)
+        .replace(/^[\s\S]*?<div class="appx-pdf-sheet appx-sheet">/, "")
+        .replace(/<\/div>\s*<div class="appx-modal-actions">[\s\S]*$/, "")
+        .replace('src="assets/acti-logo.png"', 'src="../assets/acti-logo.png"')
+    }</div><div class="preview-sheet-actions"><button class="appx-btn secondary">Close</button><button class="appx-btn primary">Print / Save as PDF</button></div></div>`;
+
+    document.getElementById("uploadHost").innerHTML = `
+      <label class="student-wide student-file">
+        <span class="student-file-head">Signature — PDF, JPG or PNG, up to 1 MB</span>
+        <span class="student-file-control">
+          <input class="student-file-input" type="file" accept="application/pdf,image/jpeg,image/png" data-preview-file>
+          <span class="student-file-btn" aria-hidden="true">Upload</span>
+          <span class="student-file-name">No file chosen</span>
+        </span>
+        <small>This is the only document the consent covers.</small>
+      </label>`;
+    const input = document.querySelector("[data-preview-file]");
+    input.addEventListener("change", () => {
+      const name = document.querySelector(".student-file-name");
+      const file = input.files && input.files[0];
+      name.textContent = file ? file.name : "No file chosen";
+      name.classList.toggle("chosen", !!file);
+    });
+  </script>
+</body>
+</html>
