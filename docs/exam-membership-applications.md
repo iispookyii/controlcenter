@@ -12,7 +12,7 @@
 
 ## How to look at the prototype
 
-- **Fastest, no sign-in:** open `/preview/exam-membership.html` on the deployment (it is a static file, so the Google callback does not matter), or run `python3 preview/server.py` from the repository root and open `http://localhost:8000`.
+- **Fastest, no sign-in:** open `/preview/exam-membership.html` on the deployment (it is a static file, so the Google callback does not matter), or run `python3 preview/server.py` from the repository root and open `http://localhost:8000`. Add `?demo=someone@example.invalid` to seed the Student view with another address; nothing leaves the browser.
 - **Inside the dashboard:** sign in, then `#/examapplications`, `#/membershipapplications` and `#/makecanvaposter`. This is the part that needs Google sign-in to work on a Preview host.
 - **PDF samples:** the "View sample exam PDF" / "View sample Membership PDF" buttons open the paper; Escape, a click outside, or "Close preview" closes it; "Print / Save as PDF" prints the paper only (the backdrop and buttons are hidden by the print stylesheet).
 
@@ -21,6 +21,8 @@
 - `css/applications.css` carries the whole look: page frame, prototype banner, heading, stats, panels, tabs, tables, status pills, alerts, callouts, the student form, the Canva future grid and the PDF paper (watermark, grid, declaration, consent, signature line, footer). No rule is missing for a class the JavaScript uses — `tests/applications.test.js` fails if one is added without styling.
 - Poppins is declared with `@font-face` from the four bundled weights (400/500/600/700), so the preview keeps the ACTI typeface with no network, in the dashboard and on the standalone page.
 - The roster import converts Excel date serial numbers back to dates, shows the problem under the student name of a row the import could not accept, and the stats, application list, student view and PDF samples all read from the imported roster (the demo rows only stand in when nothing has been imported).
+- The workbook is read from the tab that carries the roster headings, so a cover or instructions tab in front does not break the import; `TRUE`/`FALSE` cells and error cells are handled, and a browser that cannot decompress the workbook is told to save the tab as CSV instead.
+- The three prototype menus carry a `prototype` tag in the Admin & Permissions matrix, so nobody mistakes them for a finished module while permissions are being set.
 
 ## PDF review notes
 

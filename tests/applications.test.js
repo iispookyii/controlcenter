@@ -169,3 +169,38 @@ test("the prototype ships a real stylesheet: every class is styled and Poppins i
   assert.match(page, /applications\.css/);
   assert.match(page, /applications\.js/);
 });
+
+test("a workbook whose first tab is empty still imports from the tab with data", () => {
+  assert.equal(applications.sheetPathFor("/xl/worksheets/sheet2.xml"), "xl/worksheets/sheet2.xml");
+  assert.equal(applications.sheetPathFor("../worksheets/sheet3.xml"), "xl/worksheets/sheet3.xml");
+  assert.equal(applications.sheetPathFor("worksheets/sheet1.xml"), "xl/worksheets/sheet1.xml");
+  assert.equal(applications.sheetPathFor(""), "");
+
+  const cover = [["ACTI EXAM LIST"], []];
+  const roster = [applications.EXAM_HEADERS, ["a@example.invalid", "NCB", "A", "", "B", "NCB", "Home", "1998-04-18", "Not specified", "Not specified", "College", "School", "Course", "2020", "09", "Shipping", "NCB BATCH 99", "2027-02-15"]];
+  assert.deepEqual(applications.firstSheetWithData([cover, roster]), cover);
+  assert.deepEqual(applications.firstSheetWithData([[[]]]), []);
+
+  /* the tab with the roster headings is the one read, even after a cover tab */
+  assert.ok(applications.rosterSheetScore(roster) >= 3);
+  assert.equal(applications.rosterSheetScore(cover), 0);
+  assert.deepEqual(applications.pickRosterSheet([cover, roster]), roster);
+  assert.deepEqual(applications.pickRosterSheet([cover]), cover);
+});
+
+test("the demo identity can be reseeded for a review without touching the browser data", () => {
+  assert.equal(applications.setDemoEmail("not-an-email"), false);
+  assert.equal(applications.setDemoEmail("  Reviewer@Example.invalid "), true);
+  assert.deepEqual(applications.sampleMembershipPreview().map(row => row.email).sort(), ["passer.two@example.invalid", "reviewer@example.invalid"]);
+
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+  const examRoot = stubRoot();
+  applications.renderExam(examRoot);
+  assert.match(examRoot.innerHTML, /reviewer@example\.invalid/);
+
+  /* back to the address this prototype was agreed with */
+  assert.equal(applications.setDemoEmail("actinst.admin@gmail.com"), true);
+  assert.ok(applications.sampleMembershipPreview().some(row => row.email === "actinst.admin@gmail.com"));
+});

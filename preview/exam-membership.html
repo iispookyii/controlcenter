@@ -15,6 +15,11 @@
   <main id="applicationPrototype"></main>
   <script src="../js/applications.js"></script>
   <script>
+    /* ?demo=someone@example.invalid seeds the Student view with that address.
+       Everything stays in this browser; nothing is sent or saved. */
+    const seeded = new URLSearchParams(location.search).get('demo');
+    if (seeded) window.ACTIApplications.setDemoEmail(seeded);
+
     const root = document.getElementById('applicationPrototype');
     function show(page) {
       window.ACTIApplications.mountStandalone(root, page);

@@ -1366,6 +1366,22 @@ tr:last-child td { border-bottom: none; }
   font-size: 0.84rem;
   color: var(--ink);
 }
+/* Exam / Membership / Canva are still prototypes: the menu can be granted, but
+   the tag says so on the Admin & Permissions screen. */
+.perm-prototype-tag {
+  margin-left: 2px;
+  padding: 1px 5px;
+  font-size: 0.6rem;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8a5b06;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 4px;
+  vertical-align: middle;
+}
 /* "Select all" / "Deselect all" beside the title of the menu checkboxes */
 .perm-header {
   display: flex;

@@ -125,8 +125,57 @@
     return null;
   }
 
+  /* A relationship target can be "worksheets/sheet1.xml", "/xl/worksheets/…"
+     or "../worksheets/…"; all three address the same place inside the package. */
+  function sheetPathFor(target) {
+    const clean = String(target || "").replace(/^\/+/, "").replace(/^(\.\.\/)+/, "").replace(/^xl\//, "");
+    return clean ? `xl/${clean}` : "";
+  }
+
+  /* Words that appear in the header of an exam roster. A workbook that opens on
+     a cover or instructions tab is still read from the tab that carries them. */
+  const HEADER_HINTS = ["email", "emailaddress", "firstname", "middlename", "lastname", "eligibility", "certificationprograms", "certificationprogram", "exambatch", "examdate"];
+
+  function firstSheetWithData(sheets) {
+    return (sheets || []).find(rows => rows.some(row => row.some(cell => String(cell == null ? "" : cell).trim()))) || [];
+  }
+
+  function rosterSheetScore(rows) {
+    const headerRow = (rows || []).find(row => row.some(cell => String(cell == null ? "" : cell).trim())) || [];
+    return headerRow.map(normalizeHeader).filter(name => HEADER_HINTS.includes(name)).length;
+  }
+
+  /* The tab with the most roster headings wins; with none at all, the first tab
+     that has any value is used so the error still names the columns that are
+     missing. */
+  function pickRosterSheet(sheets) {
+    let best = [], bestScore = 0;
+    for (const rows of sheets || []) {
+      const score = rosterSheetScore(rows);
+      if (score > bestScore) { best = rows; bestScore = score; }
+    }
+    return bestScore >= 3 ? best : firstSheetWithData(sheets);
+  }
+
+  function columnIndexOf(reference) {
+    const letters = (String(reference || "").match(/^[A-Z]+/) || ["A"])[0];
+    let column = 0;
+    for (const ch of letters) column = column * 26 + ch.charCodeAt(0) - 64;
+    return column - 1;
+  }
+
+  function cellValue(cellNode, strings) {
+    const type = cellNode.getAttribute("t");
+    if (type === "inlineStr") return Array.from(cellNode.getElementsByTagName("t")).map(t => t.textContent || "").join("");
+    const valueNode = cellNode.getElementsByTagName("v")[0];
+    const raw = valueNode ? valueNode.textContent || "" : "";
+    if (type === "s") return strings[Number(raw)] || "";
+    if (type === "b") return raw === "1" ? "TRUE" : "FALSE";
+    if (type === "e") return "";
+    return raw;
+  }
+
   async function parseXlsx(arrayBuffer) {
-    const decoder = new TextDecoder();
     const sharedXml = await readZipEntry(arrayBuffer, "xl/sharedStrings.xml");
     const strings = [];
     if (sharedXml) {
@@ -136,40 +185,46 @@
     const workbookXml = await readZipEntry(arrayBuffer, "xl/workbook.xml");
     if (!workbookXml) throw new Error("The workbook has no readable worksheets.");
     const workbookDoc = new DOMParser().parseFromString(workbookXml, "application/xml");
-    const sheet = workbookDoc.getElementsByTagName("sheet")[0];
-    if (!sheet) throw new Error("The workbook has no worksheet.");
-    const relId = sheet.getAttribute("r:id");
+    const sheetNodes = Array.from(workbookDoc.getElementsByTagName("sheet"));
+    if (!sheetNodes.length) throw new Error("The workbook has no worksheet.");
     const relXml = await readZipEntry(arrayBuffer, "xl/_rels/workbook.xml.rels");
-    let target = "worksheets/sheet1.xml";
-    if (relXml && relId) {
-      const relDoc = new DOMParser().parseFromString(relXml, "application/xml");
-      const rel = Array.from(relDoc.getElementsByTagName("Relationship")).find(item => item.getAttribute("Id") === relId);
-      if (rel && rel.getAttribute("Target")) target = rel.getAttribute("Target").replace(/^\//, "").replace(/^xl\//, "");
+    const relDoc = relXml ? new DOMParser().parseFromString(relXml, "application/xml") : null;
+    const sheets = [];
+    for (const [index, sheet] of sheetNodes.entries()) {
+      const relId = sheet.getAttribute("r:id");
+      const rel = relDoc && relId ? Array.from(relDoc.getElementsByTagName("Relationship")).find(item => item.getAttribute("Id") === relId) : null;
+      const path = sheetPathFor((rel && rel.getAttribute("Target")) || `worksheets/sheet${index + 1}.xml`);
+      const sheetXml = path ? await readZipEntry(arrayBuffer, path) : null;
+      if (!sheetXml) continue;
+      const sheetDoc = new DOMParser().parseFromString(sheetXml, "application/xml");
+      sheets.push(Array.from(sheetDoc.getElementsByTagName("row")).map(rowNode => {
+        const cells = [];
+        for (const cellNode of Array.from(rowNode.getElementsByTagName("c"))) {
+          cells[columnIndexOf(cellNode.getAttribute("r"))] = cellValue(cellNode, strings);
+        }
+        return cells.map(value => value == null ? "" : String(value));
+      }));
     }
-    const sheetPath = target.startsWith("xl/") ? target : `xl/${target}`;
-    const sheetXml = await readZipEntry(arrayBuffer, sheetPath);
-    if (!sheetXml) throw new Error("The first worksheet could not be read.");
-    const sheetDoc = new DOMParser().parseFromString(sheetXml, "application/xml");
-    const rowNodes = Array.from(sheetDoc.getElementsByTagName("row"));
-    const rows = rowNodes.map(rowNode => {
-      const cells = [];
-      for (const cellNode of Array.from(rowNode.getElementsByTagName("c"))) {
-        const ref = cellNode.getAttribute("r") || "A1";
-        const letters = (ref.match(/^[A-Z]+/) || ["A"])[0];
-        let col = 0; for (const ch of letters) col = col * 26 + ch.charCodeAt(0) - 64; col--;
-        const valueNode = cellNode.getElementsByTagName("v")[0];
-        let value = valueNode ? valueNode.textContent || "" : "";
-        if (cellNode.getAttribute("t") === "s") value = strings[Number(value)] || "";
-        else if (cellNode.getAttribute("t") === "inlineStr") value = Array.from(cellNode.getElementsByTagName("t")).map(t => t.textContent || "").join("");
-        cells[col] = value;
-      }
-      return cells.map(value => value == null ? "" : String(value));
-    });
-    void decoder;
+    if (!sheets.length) throw new Error("The workbook has no readable worksheet.");
+    const rows = pickRosterSheet(sheets);
+    if (!rows.length) throw new Error("The workbook has no values in any worksheet.");
     return rows;
   }
 
   function setExamRoster(rows) { importedExamRows = Array.isArray(rows) ? rows : []; }
+
+  /* The standalone preview can be pointed at another address with
+     preview/exam-membership.html?demo=someone@example.invalid — useful for
+     showing the portal to a different reviewer. Nothing leaves the browser. */
+  function setDemoEmail(value) {
+    const email = String(value || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return false;
+    DEMO_STUDENT.email = email;
+    PHASE2_DEMO_RESULTS[0].email = email;
+    demoRoster[0].email = email;
+    membershipPassers = sampleMembershipPreview();
+    return true;
+  }
 
   async function readTabularFile(file) {
     const name = String(file && file.name || "").toLowerCase();
@@ -438,5 +493,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, readTabularFile, setExamRoster, mapExamRoster, sampleMembershipPreview, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, mapExamRoster, sampleMembershipPreview, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
 });

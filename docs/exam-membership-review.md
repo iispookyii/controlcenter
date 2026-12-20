@@ -109,9 +109,11 @@ May bundled na `assets/fonts/poppins-latin-{400,500,600,700}.woff2` + OFL licens
 
 Ang production mails at `css/style.css` ay may Poppins (Google Fonts import), kaya hindi ito problema sa ibang modules — prototype lang.
 
-### P2 — Ang demo identity ay totoong super-admin email
+### P2 — Ang demo identity ay totoong super-admin email — **may solusyon na, desisyon pa rin**
 
 `DEMO_STUDENT = { email: "actinst.admin@gmail.com", ... }` — iyon ang isa sa dalawang allowlisted production owners (README, "Main Admin"). Lumalabas ito sa Student view, sa PDF samples, at sa tests. Delikado sa review setting: puwedeng mapagkamalang totoong account, at kumakalat ang totoong address sa demo artifacts/screenshots. Mas malinis ang neutral demo address (hal. `demo.student@example.invalid`) — may `example.invalid` na gamit sa ibang demo rows.
+
+**Ngayon:** hindi na kailangang mag-edit ng code para magpalit — `preview/exam-membership.html?demo=someone@example.invalid` (o `setDemoEmail()`), at may test ito. Default pa rin ang email na hiningi mo noon; sabihin lang kung gawing neutral ang default.
 
 ### P2 — Hindi sinusundan ng stats ang imported roster — **NAAYOS**
 
@@ -138,6 +140,7 @@ Kaya pagkatapos mag-import ng bagong roster: tama ang bilang sa "Roster entries"
 - `t="str"` (formula result) support,
 - iba pang worksheet (unang sheet lang — tama para sa roster, pero dapat sabihin sa hint),
 - `.xls` (tama na tanggihan, malinaw ang error).
+- **Naayos:** tinatanggap na ang `t="b"` (TRUE/FALSE) at `t="e"` (error cell); ang tinatanggap na tab ay ang may roster headings (`pickRosterSheet`), kaya hindi nababara ng cover tab; may tests para sa `sheetPathFor()`, `firstSheetWithData()`, `rosterSheetScore()` at `pickRosterSheet()`.
 
 CSV path ay maayos: quoted commas, escaped quotes, embedded newlines — may test.
 
@@ -149,12 +152,12 @@ Ang 5 tests ay logic-level: `mapExamRoster`, `parseCsv`, `sampleMembershipPrevie
 
 - Dalawang magkaibang key (`examapplications`, `membershipapplications`) — magkahiwalay ang permission, kaya puwedeng bigyan ng Exam-only ang isang admin. ✔
 - Staff na walang admin record: `hasModuleAccess()` returns false → hindi lumalabas sa sidebar at "You do not have permission…" kung direktang pumasok sa hash. ✔
-- Detalye: automatic na lumalabas ang 3 bagong menu sa permission matrix ng lahat ng admins (galing sa `MODULES`). Kaya pag na-deploy ito sa production, biglang may tatlong bagong checkbox ang Admin & Permissions screen — prototype items sa totoong permission UI. Kung ayaw pang ipakita, kailangang i-flag (hal. `prototype: true` at i-filter sa matrix) o i-hold ang production deploy.
+- Detalye: automatic na lumalabas ang 3 bagong menu sa permission matrix ng lahat ng admins (galing sa `MODULES`). **Naayos:** may `prototype: true` na flag na naglalagay ng maliit na **prototype** tag sa tabi ng label sa dalawang matrix (Add Admin at Edit Permissions), at may test.
 - Walang server-side allowlist ng permission keys sa `api/admins.js` — kaya ang isang typo ay "tahimik" lang na walang epekto (hindi ito bug ng feature na ito, pero alam dapat).
 
 ### P3 — Ilang maliliit na bagay
 
-- `preview/server.py` ay bind sa `0.0.0.0:8000` at nasa loob ng deployed bundle (`.vercelignore` ay `tests` lang). Hindi makakasama (`.py` ay hindi static-served), pero mas malinis kung ma-exclude.
+- `preview/server.py` ay bind sa `0.0.0.0:8000` — **naidagdag na sa `.vercelignore`** (ang `preview/exam-membership.html` ay nananatiling deployed para mabuksan ng reviewer).
 - `api/auth.js` ay may hard-coded na host per branch. Functional, pero kada bagong preview branch ay may dagdag na linya sa `api/auth.js` — pansamantala itong listahan; dapat may plano para linisin.
 - `renderExam()`/`renderMembership()` ay nagre-render buong `innerHTML` kada click — OK para sa prototype; sa production, kailangan ng state na hindi nawawala (hal. ang `formDraft` ay module-level, kaya nananatili — mabuti).
 - `showPdfPreview()` ay naglalagay ng signature data URL sa `<img src>`; `<img>` ay hindi nagpapatakbo ng script, kaya walang XSS path doon. Ang `esc()` ay ginagamit sa lahat ng interpolated values na tiningnan ko. ✔
