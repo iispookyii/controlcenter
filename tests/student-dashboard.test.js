@@ -366,7 +366,7 @@ test("a document field offers an Upload button, not the browser's own chooser", 
 
 test("the new sheet and upload pieces are styled", () => {
   const appCss = read("css/applications.css");
-  for (const rule of [".appx-sheet-head", ".appx-sheet-logo", ".appx-sheet-section", ".appx-sheet-grid", ".appx-sheet-field", ".appx-sheet-decide", ".appx-sheet-final", ".appx-sheet-message"]) {
+  for (const rule of [".appx-sheet-head", ".appx-sheet-logo", ".appx-sheet-section", ".appx-sheet-grid", ".appx-sheet-field", ".appx-sheet-decide", ".appx-sheet-final", ".appx-sheet-message", ".appx-hero", ".appx-hero-seal", ".appx-institutes", ".appx-institutes-item", ".appx-status-cards", ".appx-status-card", ".appx-institute-seal"]) {
     assert.ok(appCss.includes(rule), `${rule} needs a rule`);
   }
   const studentCss = read("css/student.css");
