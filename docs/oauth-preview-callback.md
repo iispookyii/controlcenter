@@ -106,6 +106,30 @@ Two layers therefore have to agree:
   client. After a branch is merged or dropped, remove its callback from Google so
   the list does not grow forever.
 
+## 6b. Plan B: a dedicated Preview client
+
+Use this when the branch callback is saved in the Console and Google still answers
+`redirect_uri_mismatch`. At that point the app is using a different client than the
+one being edited, and no amount of editing the old client will help.
+
+1. In the **same** Google Cloud project, **Create credentials → OAuth client ID →
+   Web application**, name it e.g. `Control Center Preview`.
+2. Its Authorized redirect URIs: the branch callback(s) only, one row each. No
+   JavaScript origins are needed — this client is used by the server, not the
+   browser SDK.
+3. In Vercel → Settings → Environment Variables, add **both** of these for
+   **Preview**, scoped to the branch `arena/515fd9af-controlcenter`:
+   `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (Sensitive).
+   A branch-scoped entry wins over the project-wide one, so the branch uses the new
+   client while every other environment keeps the old one.
+4. Redeploy the branch. `GOOGLE_OAUTH_REDIRECT_URI` for this branch is already set,
+   so the callback no longer depends on host detection.
+5. Production keeps the project-wide client and is untouched; the consent screen is
+   shared because both clients live in the same project, so no re-verification.
+
+**Rollback:** delete the two branch-scoped variables and redeploy. The branch falls
+back to the project-wide client and behaves exactly as it did before.
+
 ## 7. What is deliberately not done
 
 - No Google Cloud project, client or consent-screen change from this session.
