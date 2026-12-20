@@ -1206,3 +1206,43 @@ test("the saved-record sheet shows the postage form for a membership and never f
   assert.doesNotMatch(exam, /data-sheet-ship/);
   assert.match(exam, /cannot move again/);
 });
+
+test("the bookmarklet's 'Excel' file is an HTML table, and it is read as one", async () => {
+  /* This is what a bookmarklet export really is: an HTML table under an .xls
+     name, which Excel opens without complaint. */
+  const html = `<html><head><meta charset="utf-8"></head><body>
+    <h3>J&amp;T parcels · 2026-12-20</h3>
+    <table border="1">
+      <tr><th>Barcode</th><th>Tracking No</th><th>Sender</th><th>Recipient Name</th><th>Recipient Phone</th><th>Recipient Address</th></tr>
+      <tr><td>JT-0001</td><td>JT0012345678</td><td>ACTI</td><td>CRUZ, ANA MARIA</td><td>09170000000</td><td>Dagupan City, Pangasinan</td></tr>
+      <tr><td>JT-0002</td><td>JT0099999999</td><td>ACTI</td><td>DELA CRUZ, JUAN</td><td>09171111111</td><td>San Carlos &amp; Bayambang</td></tr>
+    </table></body></html>`;
+  const file = { name: "jnt-parcels.xls", text: async () => html, arrayBuffer: async () => new TextEncoder().encode(html).buffer };
+  const rows = await applications.readTabularFile(file);
+  assert.equal(rows.length, 3, "the headings and two parcels; the title outside the table is not a row");
+
+  /* a title row *inside* the table does not confuse the importer either */
+  const withBanner = [["J&T parcels · 2026-12-20"], ...rows];
+  const parcels = applications.mapCourierRows(withBanner);
+  assert.equal(parcels.length, 2);
+  assert.equal(parcels[0].trackingNumber, "JT0012345678");
+  assert.equal(parcels[0].recipientName, "CRUZ, ANA MARIA");
+  assert.equal(parcels[1].recipientAddress, "San Carlos & Bayambang", "the entity is decoded, not printed raw");
+});
+
+test("a real binary .xls and a tab-separated export are each handled honestly", async () => {
+  const binary = new Uint8Array([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0, 0, 0]);
+  await assert.rejects(
+    applications.readTabularFile({ name: "old.xls", text: async () => "", arrayBuffer: async () => binary.buffer }),
+    /Save As → \.xlsx or \.csv/
+  );
+
+  const tsv = "Barcode\tTracking No\tRecipient Name\nJT-9\tJT0009\tCRUZ, ANA";
+  const rows = await applications.readTabularFile({ name: "export.tsv", text: async () => tsv, arrayBuffer: async () => new TextEncoder().encode(tsv).buffer });
+  assert.deepEqual(rows[0], ["Barcode", "Tracking No", "Recipient Name"]);
+  assert.equal(applications.mapCourierRows(rows)[0].trackingNumber, "JT0009");
+
+  /* Excel writes a sep= line above a file it saved as text */
+  const sep = "sep=,\nBarcode,Tracking No,Recipient Name\nJT-8,JT0008,CRUZ, ANA";
+  assert.equal(applications.parseLooseTable(sep)[0][0], "Barcode");
+});
