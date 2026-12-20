@@ -341,7 +341,7 @@ test("an active staff-roster Google account receives staff scope, not admin/payr
     assert.equal(rows.sessions[0].accountRole, "staff");
 
     const sid = [].concat(callback.headers["set-cookie"]).map(value => /cc_sid=([^;]+)/.exec(value)).find(Boolean)[1];
-    const bootstrap = require(path.join(ROOT, "api/bootstrap.js"));
+    const bootstrap = require(path.join(ROOT, "api/data.js"));
     const data = require(path.join(ROOT, "api/data.js"));
     const boot = await get(bootstrap, "/api/bootstrap", { cookie: `cc_sid=${sid}` });
     const body = JSON.parse(boot.body);

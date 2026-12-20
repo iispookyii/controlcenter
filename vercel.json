@@ -3,7 +3,7 @@
   "routes": [
     { "src": "/api/auth(.*)", "dest": "/api/auth.js" },
     { "src": "/api/admins(.*)", "dest": "/api/admins.js" },
-    { "src": "/api/bootstrap", "dest": "/api/bootstrap.js" },
+    { "src": "/api/bootstrap", "dest": "/api/data.js" },
     { "src": "/api/google/connect", "dest": "/api/google.js" },
     { "src": "/api/google/callback", "dest": "/api/google.js" },
     { "src": "/api/data/(.*)", "dest": "/api/data.js" },

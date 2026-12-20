@@ -91,6 +91,15 @@ Sa loob ng prototype, ang **"View sample exam PDF"** / **"View sample Membership
 | `preview/exam-membership.html`, `preview/server.py`, `assets/fonts/*` | Dinala kasama; walang binago sa behavior. |
 
 
+### 3.0f C5 · Ang 13th function (hadlang sa deployment, natuklasan sa inspeksyon)
+
+| Item | Ano ang nangyari |
+| --- | --- |
+| Sintomas | Ang Preview deployment ng branch (`dpl_qzdUrJsNuGpaWFrvF3YUL8suEJs4`, commit `293923f`) ay `ERROR`, pero "Build Completed" — walang code error. |
+| Dahilan | `errorCode: exceeded_serverless_functions_per_deployment` — **Hobby plan: 12 lang** ang Serverless Functions kada deployment, at 13 na (`api/applications.js` ang pang-13). |
+| Ayos | Inilipat ang `/api/bootstrap` sa `api/data.js` (parehong store at helpers, walang binagong logic); `vercel.json` `/api/bootstrap` → `/api/data.js`; tinanggal ang `api/bootstrap.js`. **12 na.** |
+| Bunga | Walang production deploy na ginawa; ang susunod na push sa branch ang magpapatakbo ng bagong Preview, at iyon din ang kailangan para masubukan ang D. |
+
 ### 3.0e C4 · Student sign-in (item 1 ng backlog)
 
 | Item | Ano ang nangyari |

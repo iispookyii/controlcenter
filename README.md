@@ -22,7 +22,7 @@ Google sign-in requires `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, 
 | `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
 | `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, leaves, overtime, tasks, audit |
 | `api/billing.js` | Reads and writes the REFUND AND INVOICE REQUEST sheet (Student Invoices & Refunds) |
-| `api/bootstrap.js` | One request for the signed-in user, the admins and every collection (what a page load needs) |
+| `api/data.js` | The collections, and `/api/bootstrap` — one request for the signed-in user, the admins and every collection (what a page load needs). Served from this file so the project stays at 12 Serverless Functions, the Hobby-plan limit |
 | `api/sync.js` | Saves the browser's changes to the database; reports storage status |
 | `api/concerns.js` | Student Concerns: dashboard data, KPI, and the staff actions (On-Process, Needs More Proof/Details, Resolve, Resend) |
 | `api/concerns-upload.js` | Public endpoint behind the "send more proof" link in the e-mail (no sign-in, signed link) |
