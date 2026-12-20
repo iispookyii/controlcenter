@@ -1508,7 +1508,30 @@ async function buildDashboard(refresh, req) {
 
 /* ---------- route ---------- */
 
+/* The Hobby plan counts every non-underscore file in api/ as a function, so the
+   three sub-routes of this module live beside it as _concerns-*.js instead of
+   being functions of their own. vercel.json sends all four paths here and this
+   table picks the handler; each one keeps its own access rule. */
+
+const SUB_ROUTES = {
+  "/api/concerns/cron": "./_concerns-cron",
+  "/api/concerns/upload": "./_concerns-upload",
+  "/api/concerns/templates": "./_concerns-templates",
+  "/api/concerns/templates/preview": "./_concerns-templates"
+};
+
+function subRouteFor(req) {
+  let pathname;
+  try { pathname = new URL(req.url || "/api/concerns", "http://localhost").pathname; }
+  catch (_) { return null; }
+  const module = SUB_ROUTES[pathname.replace(/\/+$/, "")];
+  return module ? require(module) : null;
+}
+
 module.exports = async (req, res) => {
+  const subRoute = subRouteFor(req);
+  if (subRoute) return subRoute(req, res);
+
   if (req.method === "OPTIONS") return preflight(res, "GET, POST, OPTIONS");
 
   const check = await requireSession(req);
@@ -1551,5 +1574,6 @@ module.exports.processNewTickets = async (req) => {
 };
 module.exports.processOverdue = processOverdue; // also used by the daily cron
 
-/* Google can be slow on a cold start; keep the function alive a little longer. */
-module.exports.config = { maxDuration: 30 };
+/* Google can be slow on a cold start; keep the function alive a little longer.
+   The daily cron, now part of this function, asked for 60 seconds on its own. */
+module.exports.config = { maxDuration: 60 };

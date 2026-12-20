@@ -23,10 +23,10 @@ Google sign-in requires `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, 
 | `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, leaves, overtime, tasks, audit — and `/api/bootstrap`, one request for the signed-in user, the admins and every collection. Both live in this file so the project stays at 12 Serverless Functions, the Hobby-plan limit |
 | `api/billing.js` | Reads and writes the REFUND AND INVOICE REQUEST sheet (Student Invoices & Refunds) |
 | `api/sync.js` | Saves the browser's changes to the database; reports storage status |
-| `api/concerns.js` | Student Concerns: dashboard data, KPI, and the staff actions (On-Process, Needs More Proof/Details, Resolve, Resend) |
-| `api/concerns-upload.js` | Public endpoint behind the "send more proof" link in the e-mail (no sign-in, signed link) |
-| `api/concerns-cron.js` | Scheduled check that turns new form answers into tickets (Vercel Cron) |
-| `api/concerns-templates.js` | Student Concerns: lists, saves, resets and previews the e-mail templates (`/api/concerns/templates`) |
+| `api/concerns.js` | Student Concerns: dashboard data, KPI, and the staff actions (On-Process, Needs More Proof/Details, Resolve, Resend). One file serves four paths (`/api/concerns`, `/api/concerns/upload`, `/api/concerns/cron`, `/api/concerns/templates*`) to stay inside the 12-function limit |
+| `api/_concerns-upload.js` | Public endpoint behind the "send more proof" link in the e-mail (no sign-in, signed link); loaded by `api/concerns.js` for `/api/concerns/upload` |
+| `api/_concerns-cron.js` | Scheduled check that turns new form answers into tickets (Vercel Cron → `/api/concerns/cron`); loaded by `api/concerns.js` |
+| `api/_concerns-templates.js` | Student Concerns: lists, saves, resets and previews the e-mail templates (`/api/concerns/templates`); loaded by `api/concerns.js` |
 | `api/_concerns.js` | Shared helpers for the three endpoints: dates, ticket numbers, the category table (processing time, assigned staff), upload tokens |
 | `api/_google.js` | Google client (no dependencies): Sheets and Drive with the service account, Gmail with the OAuth refresh token (legacy: service account) |
 | `api/google.js` | OAuth callback for verified login plus the one-time Gmail/Blogger connect flow |
