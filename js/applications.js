@@ -265,6 +265,45 @@
     return parsed;
   }
 
+  /* ---------- proposed name corrections (mock) ----------
+     A student may ask for a name correction; the verified result never changes.
+     Staff approve or reject it. Nothing is stored or e-mailed in this
+     prototype: the request lives in the browser for the length of the visit. */
+  function proposeCorrection(passer, values) {
+    if (!passer) return { ok: false, error: "No demo passer is loaded." };
+    const read = key => String((values && values[key]) || "").trim().slice(0, 80);
+    const firstName = read("firstName"), middleName = read("middleName"), lastName = read("lastName");
+    const reason = String((values && values.reason) || "").trim().slice(0, 300);
+    if (!firstName || !lastName) return { ok: false, error: "First name and last name are required." };
+    if (passer.correction && passer.correction.status === "pending") return { ok: false, error: "A correction is already waiting for the staff." };
+    if (firstName === passer.firstName && lastName === passer.lastName && middleName === (passer.middleName || "")) {
+      return { ok: false, error: "That is already the name on your result." };
+    }
+    passer.correction = { firstName, middleName, lastName, reason, status: "pending", at: new Date().toISOString() };
+    return { ok: true, correction: passer.correction };
+  }
+
+  function decideCorrection(passer, decision) {
+    if (!passer || !passer.correction || passer.correction.status !== "pending") {
+      return { ok: false, error: "There is no correction waiting." };
+    }
+    const at = new Date().toISOString();
+    if (decision === "approve") {
+      passer.firstName = passer.correction.firstName || passer.firstName;
+      passer.middleName = passer.correction.middleName || passer.middleName;
+      passer.lastName = passer.correction.lastName || passer.lastName;
+      passer.correction = { ...passer.correction, status: "approved", decidedAt: at };
+    } else {
+      passer.correction = { ...passer.correction, status: "rejected", decidedAt: at };
+    }
+    return { ok: true, correction: passer.correction };
+  }
+
+  function membershipPasserFor(email) {
+    const wanted = String(email || "").toLowerCase();
+    return membershipPassers.find(row => String(row.email || "").toLowerCase() === wanted) || null;
+  }
+
   function sampleMembershipPreview() {
     return PHASE2_DEMO_RESULTS.filter(row => row.result === "PASSED").map(row => ({ ...row, status: "Invite ready" }));
   }
@@ -333,7 +372,7 @@
       <div class="appx-tabs"><button data-tab="passers" class="${activeTab.membership === "passers" ? "active" : ""}">Passers from Phase 2</button><button data-tab="membershipApps" class="${activeTab.membership === "membershipApps" ? "active" : ""}">Membership queue</button><button data-tab="membershipPdf" class="${activeTab.membership === "membershipPdf" ? "active" : ""}">PDF sample</button></div>
       <section class="appx-panel">${activeTab.membership === "passers" ? `<div class="appx-panel-head"><div><h2>Import passers from Phase 2</h2><p>Only confirmed PASSED results are imported. This prototype starts with the provided email as a demo passer.</p></div><button class="appx-btn primary" data-action="phase2-import">Import Phase 2 passers (demo)</button></div>
         ${rows.length ? `<div class="appx-import-footer"><span>${rows.length} passers in demo memory · failed result excluded · not saved.</span><button class="appx-btn secondary" data-action="clear-membership">Clear demo import</button></div>` : `<div class="appx-empty"><div class="appx-empty-icon">⇣</div><b>No passers imported yet</b><span>Use “Import Phase 2 passers” to test the handoff. Failed and duplicate results are excluded.</span></div>`}
-        ${rows.length ? membershipTable(rows) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here.</p></div></div>${rows.length ? membershipTable(rows) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
+        ${rows.length ? membershipTable(rows) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${rows.length ? membershipTable(rows) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
       <div class="appx-note"><b>Preview only:</b> the provided email is not actually registered or written to Phase 2. This test does not send email or save data to Drive/Sheets/database.</div></div>`;
     bindViewTabs(el, "membership");
     if (!isStudentView) bindTabs(el, "membership");
@@ -342,7 +381,34 @@
 
   function membershipStudentPortal(passer) {
     if (!passer) return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Demo membership account</h2><p>${esc(DEMO_STUDENT.email)}</p></div><span class="appx-status warning">NO DEMO RESULT LOADED</span></section><div class="appx-empty"><b>Import the demo passer first</b><span>Return to Admin dashboard and choose “Import Phase 2 passers (demo)”.</span></div></div>`;
-    return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Welcome, ${esc([passer.firstName, passer.middleName, passer.lastName].filter(Boolean).join(" "))}</h2><p>Demo account: <b>${esc(passer.email)}</b></p></div><span class="appx-status success">PASSED · PHASE 2</span></section><div class="appx-portal-summary"><div><span>Certification program</span><b>${esc(passer.program)}</b></div><div><span>Exam batch</span><b>${esc(passer.batch)}</b></div><div><span>Membership application</span><b>${esc(passer.status || "Invite ready")}</b></div></div><section class="appx-panel appx-student-card"><div class="appx-panel-head"><div><h2>Your Membership Application</h2><p>Your passing result is verified from the Phase 2 demo import. Eligibility is locked; profile details can be reused from your Exam record rather than entered twice.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">View sample Membership PDF</button></div><div class="appx-locked-callout"><b>Student preview only</b><span>This page lets staff review the student experience. It is not a real sign-in and this demo record is not saved or enrolled in production.</span></div></section></div>`;
+    return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Welcome, ${esc([passer.firstName, passer.middleName, passer.lastName].filter(Boolean).join(" "))}</h2><p>Demo account: <b>${esc(passer.email)}</b></p></div><span class="appx-status success">PASSED · PHASE 2</span></section><div class="appx-portal-summary"><div><span>Certification program</span><b>${esc(passer.program)}</b></div><div><span>Exam batch</span><b>${esc(passer.batch)}</b></div><div><span>Membership application</span><b>${esc(passer.status || "Invite ready")}</b></div></div><section class="appx-panel appx-student-card"><div class="appx-panel-head"><div><h2>Your Membership Application</h2><p>Your passing result is verified from the Phase 2 demo import. Eligibility is locked; profile details can be reused from your Exam record rather than entered twice.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">View sample Membership PDF</button></div><div class="appx-locked-callout"><b>Student preview only</b><span>This page lets staff review the student experience. It is not a real sign-in and this demo record is not saved or enrolled in production.</span></div>${membershipCorrectionBlock(passer)}</section></div>`;
+  }
+
+  /* What the student sees under their name: ask for a correction, or the state
+     of the one they already sent. */
+  function membershipCorrectionBlock(passer) {
+    const correction = passer && passer.correction;
+    const state = correction && correction.status;
+    const line = correction
+      ? `${esc([correction.firstName, correction.middleName, correction.lastName].filter(Boolean).join(" "))}${correction.reason ? ` · “${esc(correction.reason)}”` : ""}`
+      : "";
+    if (state === "pending") {
+      return `<div class="appx-correction"><div class="appx-panel-head"><div><h2>Name correction · waiting for staff</h2><p>Your verified result stays locked. Only the staff can accept a name change.</p></div><span class="appx-status warning">PENDING REVIEW</span></div><div class="appx-correction-state">${line}</div><div class="appx-locked-callout"><b>Not saved</b><span>This request lives in this browser only; nothing was e-mailed or stored.</span></div></div>`;
+    }
+    return `<div class="appx-correction"><div class="appx-panel-head"><div><h2>Name correction</h2><p>The name on your result comes from Blogger Phase 2 and cannot be edited here. You may ask the staff for a correction.</p></div>${state ? `<span class="appx-status ${state === "approved" ? "success" : ""}">${esc(state.toUpperCase())}</span>` : ""}</div>${line ? `<div class="appx-correction-state">${line}</div>` : ""}
+      <div class="appx-correction-form"><label>First name<input data-correction="firstName" value="${esc(passer && passer.firstName)}"></label><label>Middle name<input data-correction="middleName" value="${esc(passer && passer.middleName)}"></label><label>Last name<input data-correction="lastName" value="${esc(passer && passer.lastName)}"></label><label class="appx-correction-reason">What should be corrected?<input data-correction="reason" placeholder="Example: the last name has an extra letter"></label><button class="appx-btn primary" data-action="propose-correction" data-email="${esc(passer && passer.email)}">Send to staff (demo)</button></div>
+      <div id="membershipCorrectionMessage" aria-live="polite"></div></div>`;
+  }
+
+  /* The staff side: what is waiting, with the verified result beside it. */
+  function membershipCorrectionPanel(rows) {
+    const waiting = (rows || []).filter(row => row.correction && row.correction.status === "pending");
+    const decided = (rows || []).filter(row => row.correction && row.correction.status !== "pending");
+    const line = row => `<tr><td><strong>${esc([row.correction.firstName, row.correction.middleName, row.correction.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.correction.reason || "no reason given")}</small></td><td>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}<small>${esc(row.certificateNumber || "—")} · locked result</small></td><td><span class="appx-status ${row.correction.status === "approved" ? "success" : row.correction.status === "rejected" ? "warning" : "pending"}">${esc(row.correction.status.toUpperCase())}</span></td><td>${row.correction.status === "pending" ? `<div class="appx-actions"><button class="appx-btn secondary" data-action="correction-approve" data-email="${esc(row.email)}">Approve</button><button class="appx-btn secondary" data-action="correction-reject" data-email="${esc(row.email)}">Reject</button></div>` : "—"}</td></tr>`;
+    if (!waiting.length && !decided.length) {
+      return `<div class="appx-empty"><div class="appx-empty-icon">✎</div><b>No name correction asked</b><span>The Student view has a “Name correction” form; a request would appear here with the verified result beside it.</span></div>`;
+    }
+    return `<div class="appx-table-wrap appx-correction-table"><table class="appx-table"><thead><tr><th>Proposed name</th><th>Verified result</th><th>State</th><th>Decision</th></tr></thead><tbody>${[...waiting, ...decided].map(line).join("")}</tbody></table></div><div class="appx-note"><b>Rule:</b> approving a correction changes the name on the membership record only; the Phase 2 result, program and batch stay as they are. No e-mail is sent in this prototype.</div>`;
   }
 
   function membershipTable(rows) {
@@ -422,6 +488,23 @@
       if (action === "phase2-import") { membershipPassers = sampleMembershipPreview(); renderMembership(el); }
       if (action === "clear-membership") { membershipPassers = []; renderMembership(el); }
       if (action === "membership-pdf-preview") showMembershipPdfPreview();
+      if (action === "propose-correction") {
+        const passer = membershipPasserFor(button.getAttribute("data-email"));
+        const values = {};
+        el.querySelectorAll("[data-correction]").forEach(input => { values[input.getAttribute("data-correction")] = input.value; });
+        const result = proposeCorrection(passer, values);
+        if (!result.ok) {
+          const message = el.querySelector("#membershipCorrectionMessage");
+          if (message) message.innerHTML = `<div class="appx-alert warning">${esc(result.error)}</div>`;
+          return;
+        }
+        renderMembership(el);
+      }
+      if (action === "correction-approve" || action === "correction-reject") {
+        const passer = membershipPasserFor(button.getAttribute("data-email"));
+        decideCorrection(passer, action === "correction-approve" ? "approve" : "reject");
+        renderMembership(el);
+      }
     }));
   }
   function downloadCsvTemplate() {
@@ -493,5 +576,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, mapExamRoster, sampleMembershipPreview, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
 });

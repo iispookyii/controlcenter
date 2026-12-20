@@ -14,6 +14,7 @@
     { "src": "/api/concerns", "dest": "/api/concerns.js" },
     { "src": "/api/billing", "dest": "/api/billing.js" },
     { "src": "/api/blogger", "dest": "/api/blogger.js" },
+    { "src": "/api/applications(.*)", "dest": "/api/applications.js" },
     { "src": "/favicon.ico", "dest": "/favicon.svg" },
     { "src": "/", "dest": "/index.html" },
     { "src": "/(.*\\.(css|js|html|png|jpg|jpeg|svg|ico))", "dest": "/$1" },

@@ -55,7 +55,11 @@ function googleCallbackUri(req) {
     "controlcenter.acti.ph",
     "controlcenter-iispookyii.vercel.app",
     "controlcenter-kappa.vercel.app",
-    "controlcenter-git-arena-62641af7-controlcenter-iispookyii.vercel.app"
+    "controlcenter-git-arena-62641af7-controlcenter-iispookyii.vercel.app",
+    // Arena preview branches. Each one is a stable Vercel branch URL, and each
+    // must also be registered as an authorized redirect URI in the OAuth client
+    // before Google will accept it. See docs/oauth-preview-callback.md.
+    "controlcenter-git-arena-515fd9af-controlcenter-iispookyii.vercel.app"
   ]);
   if (!allowed.has(host)) return "";
   return `https://${host}/api/google/callback`;

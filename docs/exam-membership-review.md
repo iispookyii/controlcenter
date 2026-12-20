@@ -91,6 +91,15 @@ Sa loob ng prototype, ang **"View sample exam PDF"** / **"View sample Membership
 | `preview/exam-membership.html`, `preview/server.py`, `assets/fonts/*` | Dinala kasama; walang binago sa behavior. |
 
 
+### 3.0b Susunod na batch (A–D)
+
+| Item | Ano ang nangyari |
+| --- | --- |
+| A · Records API skeleton | Bagong `api/applications.js`: `GET`/`POST`/`PATCH`, naka-off hangga't walang `EXAM_MEMBERSHIP_API=on` (501 kung off), hiwalay ang permission ng exam at membership, may validation, 409 sa doble, at status transitions na hindi pwedeng lundagin. 8 tests sa `tests/applications-api.test.js`. |
+| B · Membership name correction (mock) | May "Name correction" form sa Student view at "Name corrections" table sa queue na may Approve/Reject; `proposeCorrection()` / `decideCorrection()` ang lohika. Locked pa rin ang result; browser-only pa, walang email. 2 tests. |
+| C · Draft PR | Buksan sa `main` bilang **draft** — walang merge. |
+| D · Preview OAuth callback | Naidagdag ang branch host sa `api/auth.js` allowlist + test; ang manual na Google Cloud at Vercel na hakbang ay nasa `docs/oauth-preview-callback.md`. Walang binago sa Google project, client, o production env. |
+
 ### P1 — Ang prototype ay halos walang CSS — **NAAYOS**
 
 `js/applications.js` ay gumagamit ng **53** `appx-*` / helper classes, pero **41** sa kanila ay walang kahit isang rule saanman sa repo. `css/applications.css` ay 3 linya lang at 12 classes lang ang sakop (view-switch, portal hero, summary, membership sheet tweaks). Wala ring `<style>` na ini-inject ang JS.
@@ -186,8 +195,9 @@ node --test tests/*.test.js              →  733 tests, 733 pass, 0 fail  (53.6
 Pagkatapos ng trabaho sa branch ng session:
 
 ```
-node --test tests/applications.test.js   →  8 tests, 8 pass, 0 fail
-node --test tests/*.test.js              →  735 tests, 735 pass, 0 fail  (53.9 s)
+node --test tests/applications.test.js    →  12 tests, 12 pass, 0 fail
+node --test tests/applications-api.test.js →  8 tests,  8 pass, 0 fail
+node --test tests/*.test.js               →  749 tests, 749 pass, 0 fail  (55 s)
 ```
 
 Class coverage — bago (`arena/59535664-controlcenter`):

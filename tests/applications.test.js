@@ -204,3 +204,97 @@ test("the demo identity can be reseeded for a review without touching the browse
   assert.equal(applications.setDemoEmail("actinst.admin@gmail.com"), true);
   assert.ok(applications.sampleMembershipPreview().some(row => row.email === "actinst.admin@gmail.com"));
 });
+
+test("a membership name correction is proposed by the student and decided by staff", () => {
+  const passer = {
+    email: "passer@example.invalid", firstName: "SAMPLE", middleName: "B", lastName: "PASER",
+    program: "NCB", batch: "NCB BATCH 99", result: "PASSED", certificateNumber: "DEMO-NCB-002", status: "Invite ready"
+  };
+
+  /* the verified result is never changed by the request */
+  assert.equal(applications.proposeCorrection(passer, { firstName: "", lastName: "PASER" }).ok, false);
+  assert.equal(applications.proposeCorrection(passer, { firstName: "SAMPLE", middleName: "B", lastName: "PASER" }).ok, false);
+  assert.equal(passer.result, "PASSED");
+
+  const asked = applications.proposeCorrection(passer, { firstName: "SAMPLE", middleName: "B", lastName: "PEREZ", reason: "wrong spelling" });
+  assert.equal(asked.ok, true);
+  assert.equal(passer.correction.status, "pending");
+  assert.equal(passer.firstName, "SAMPLE", "asking does not change the name yet");
+
+  /* one request at a time */
+  assert.equal(applications.proposeCorrection(passer, { firstName: "Anna", lastName: "PEREZ" }).ok, false);
+
+  const approved = applications.decideCorrection(passer, "approve");
+  assert.equal(approved.ok, true);
+  assert.equal(passer.lastName, "PEREZ", "the proposal is applied on approval");
+  assert.equal(passer.correction.status, "approved");
+  assert.equal(passer.result, "PASSED", "the verified result stays locked");
+  assert.equal(applications.decideCorrection(passer, "approve").ok, false, "nothing is waiting any more");
+
+  const rejected = { ...passer, correction: { firstName: "X", lastName: "Y", status: "pending" } };
+  applications.decideCorrection(rejected, "reject");
+  assert.equal(rejected.correction.status, "rejected");
+  assert.equal(rejected.firstName, passer.firstName);
+});
+
+test("the membership Student view offers the correction form and the queue decides it", () => {
+  function stubRoot() {
+    const handlers = [];
+    const values = { firstName: "ACTI", middleName: "", lastName: "ADMIN DEMOS", reason: "extra letter in the last name" };
+    const buttons = { "[data-view]": ["admin", "student"], "[data-tab]": ["passers", "membershipApps", "membershipPdf"] };
+    const actions = ["propose-correction", "correction-approve", "correction-reject"];
+    return {
+      innerHTML: "",
+      querySelector() { return null; },
+      querySelectorAll(selector) {
+        if (buttons[selector]) {
+          const attribute = selector === "[data-view]" ? "data-view" : "data-tab";
+          return buttons[selector].map(view => ({
+            getAttribute(name) { return name === attribute ? view : null; },
+            addEventListener(event, callback) { if (event === "click") handlers.push({ kind: view, callback }); }
+          }));
+        }
+        if (selector === "[data-correction]") {
+          return Object.keys(values).map(key => ({ getAttribute: () => key, value: values[key] }));
+        }
+        if (selector === "[data-action]") {
+          return actions.map(action => ({
+            getAttribute(name) { return name === "data-action" ? action : name === "data-email" ? "actinst.admin@gmail.com" : null; },
+            addEventListener(event, callback) { if (event === "click") handlers.push({ kind: action, callback }); }
+          }));
+        }
+        return [];
+      },
+      click(kind) { handlers.findLast(item => item.kind === kind).callback(); }
+    };
+  }
+
+  /* a clean demo passer */
+  applications.setDemoEmail("actinst.admin@gmail.com");
+
+  const root = stubRoot();
+  applications.renderMembership(root);
+  root.click("student");
+  assert.match(root.innerHTML, /Name correction/);
+  assert.match(root.innerHTML, /Send to staff \(demo\)/);
+  assert.doesNotMatch(root.innerHTML, /PENDING REVIEW/);
+
+  root.click("propose-correction");
+  assert.match(root.innerHTML, /PENDING REVIEW/);
+  assert.match(root.innerHTML, /ADMIN DEMOS/);
+  assert.match(root.innerHTML, /extra letter in the last name/);
+
+  root.click("admin");
+  root.click("membershipApps");
+  assert.match(root.innerHTML, /Name corrections/);
+  assert.match(root.innerHTML, /Approve/);
+  assert.match(root.innerHTML, /Reject/);
+  assert.match(root.innerHTML, /ADMIN DEMO/);
+
+  root.click("correction-approve");
+  assert.match(root.innerHTML, /APPROVED/);
+  assert.doesNotMatch(root.innerHTML, /Reject/);
+
+  /* the demo passer is left as it was for the next test */
+  applications.setDemoEmail("actinst.admin@gmail.com");
+});

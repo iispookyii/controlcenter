@@ -938,3 +938,23 @@ test("other methods and paths are refused", async () => {
   assert.equal((await get(route, "/api/google")).statusCode, 404);
   assert.equal((await get(route, "/api/google/other")).statusCode, 404);
 });
+
+test("a Preview branch host uses its own callback, and only a known host is accepted", async () => {
+  const { auth } = load({ ...GOOGLE_ENV, CRON_SECRET: "signin-secret" });
+
+  /* the preview branch keeps the cookie and the callback on the same host */
+  const branchHost = "controlcenter-git-arena-515fd9af-controlcenter-iispookyii.vercel.app";
+  const branch = await get(auth, "/api/auth/google/start", { "x-forwarded-host": branchHost });
+  assert.equal(branch.statusCode, 302);
+  const branchUrl = new URL(branch.headers.location);
+  assert.equal(branchUrl.searchParams.get("redirect_uri"), `https://${branchHost}/api/google/callback`);
+
+  /* production keeps its own address */
+  const production = await get(auth, "/api/auth/google/start", { host: "controlcenter.acti.ph", "x-forwarded-host": "controlcenter.acti.ph" });
+  assert.equal(new URL(production.headers.location).searchParams.get("redirect_uri"), "https://controlcenter.acti.ph/api/google/callback");
+
+  /* an address nobody registered is refused instead of guessed */
+  const stranger = await get(auth, "/api/auth/google/start", { "x-forwarded-host": "controlcenter-git-arena-deadbeef-controlcenter-iispookyii.vercel.app" });
+  assert.equal(stranger.statusCode, 400);
+  assert.match(stranger.body, /not configured for Google OAuth/);
+});

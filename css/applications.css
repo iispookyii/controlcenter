@@ -547,6 +547,56 @@ body.appx-standalone #applicationPrototype {
 .appx-mini-doc hr { margin: 9px 0; border: 0; border-top: 1px solid var(--appx-line); }
 .appx-mini-doc span { display: block; margin-bottom: 5px; }
 
+/* ---------- proposed name correction (membership) ---------- */
+
+.appx-subhead {
+  margin: 22px 0 10px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--appx-teal-dark);
+}
+
+.appx-correction { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--appx-line-2); }
+.appx-correction .appx-panel-head { margin-bottom: 10px; }
+.appx-correction-state {
+  padding: 9px 12px;
+  font-size: 11px;
+  color: var(--appx-ink-2);
+  background: var(--appx-pale-2);
+  border: 1px solid #d7ecef;
+  border-radius: var(--appx-radius-sm);
+}
+.appx-correction-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 10px;
+  align-items: end;
+  margin-top: 10px;
+}
+.appx-correction-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--appx-muted);
+}
+.appx-correction-form .appx-correction-reason { grid-column: span 2; }
+.appx-correction-form input {
+  padding: 9px 11px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--appx-ink);
+  background: #fbfdfd;
+  border: 1px solid var(--appx-line);
+  border-radius: var(--appx-radius-sm);
+}
+.appx-correction-form input:focus { outline: 2px solid #bfe6ec; border-color: var(--appx-teal); background: #fff; }
+.appx-correction-wrap { margin-top: 4px; }
+.appx-correction-table { margin-bottom: 10px; }
+
 /* ---------- future (Canva) ---------- */
 
 .appx-future-grid {
@@ -762,6 +812,8 @@ body.appx-standalone #applicationPrototype {
   .appx-form-aside { order: -1; }
   .appx-mini-doc { position: static; }
   .appx-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .appx-correction-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .appx-correction-form .appx-correction-reason { grid-column: span 2; }
   .appx-future-grid { grid-template-columns: minmax(0, 1fr); }
   .appx-pdf-sheet { padding: 30px 24px; }
   .appx-pdf-grid { grid-template-columns: 150px minmax(0, 1fr); }
