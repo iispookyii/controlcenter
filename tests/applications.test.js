@@ -1068,3 +1068,34 @@ test("the printed sheet says where a membership result came from", () => {
   });
   assert.match(confirmed, /PASSED · phase 2 batch/);
 });
+
+test("the record sheet carries the seal, the sections and the staff decision", () => {
+  const sheet = applications.historySheet({
+    id: "app_9", type: "exam", status: "submitted", email: "ana@example.invalid",
+    firstName: "Ana", middleName: "B", lastName: "Cruz",
+    program: "NCB", batch: "NCB BATCH 99", school: "Sample College", course: "Accountancy",
+    schoolAddress: "Sample Campus", yearGraduated: "2019", examDate: "2027-02-15"
+  });
+  assert.match(sheet, /assets\/acti-logo\.png/, "the seal sits at the top, like the sign-in page");
+  assert.match(sheet, /EXAM APPLICATION/);
+  assert.match(sheet, /Applicant/);
+  assert.match(sheet, /Educational background/);
+  assert.match(sheet, /Examination/);
+  assert.match(sheet, /Sample College/);
+  assert.match(sheet, /Accountancy/);
+
+  /* the office decides from the sheet itself */
+  assert.match(sheet, /data-sheet-next="approved"/);
+  assert.match(sheet, /data-sheet-next="rejected"/);
+  assert.match(sheet, /data-sheet-next="needs_correction"/);
+  assert.match(sheet, />Approve</);
+  assert.match(sheet, />Reject</);
+  assert.match(sheet, /Request corrections/);
+  assert.match(sheet, /data-sheet-note/, "a rejection needs a note");
+});
+
+test("a final record cannot be decided again from the sheet", () => {
+  const approved = applications.historySheet({ id: "app_10", type: "membership", status: "approved", firstName: "Ben", lastName: "Reyes" });
+  assert.doesNotMatch(approved, /data-sheet-next/);
+  assert.match(approved, /cannot move again/);
+});

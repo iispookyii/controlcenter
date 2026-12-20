@@ -349,3 +349,27 @@ test("sign in goes through Google first, and says why when it refuses", () => {
   assert.equal(student.tokenFromHash(""), "");
   assert.equal(student.tokenFromHash("#nothing=1"), "");
 });
+
+test("a document field offers an Upload button, not the browser's own chooser", () => {
+  const html = student.page({
+    ...SESSION,
+    applications: [{ ...RECORD, status: "submitted" }],
+    consentText: "I agree that the signature I submit may be used on my Membership ID if I pass the exam."
+  });
+  assert.match(html, /class="student-file-btn" aria-hidden="true">Upload</);
+  assert.match(html, /data-file-name="signature"/);
+  assert.match(html, /data-file-label="signature">No file chosen</);
+  assert.match(html, /name="file-signature" accept="application\/pdf,image\/jpeg,image\/png"/, "the input is still inside the label, so the button opens the picker");
+  assert.equal((html.match(/data-file-name=/g) || []).length, 2, "exam records take a signature and a 2x2 photo");
+});
+
+test("the new sheet and upload pieces are styled", () => {
+  const appCss = read("css/applications.css");
+  for (const rule of [".appx-sheet-head", ".appx-sheet-logo", ".appx-sheet-section", ".appx-sheet-grid", ".appx-sheet-field", ".appx-sheet-decide", ".appx-sheet-final", ".appx-sheet-message"]) {
+    assert.ok(appCss.includes(rule), `${rule} needs a rule`);
+  }
+  const studentCss = read("css/student.css");
+  for (const rule of [".student-file-control", ".student-file-btn", ".student-file-name"]) {
+    assert.ok(studentCss.includes(rule), `${rule} needs a rule`);
+  }
+});

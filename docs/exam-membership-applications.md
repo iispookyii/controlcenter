@@ -96,7 +96,7 @@
 
 - **Save record** on a roster or passer row: `POST /api/applications` with that row's fields. The button only appears when the panel says the API is reachable; otherwise the cell says “API off”.
 - **Move** a saved record along its own path — `Needs correction`, `Approve`, `Reject`, `Reopen`, `Mark resubmitted` — with an optional note per row typed beside it. The server's answer is shown under the table, including “already exists” (409) and “cannot become …” (400).
-- **History** opens the saved record as a sheet: fields, locked result, and every change with its note, time and staff address.
+- **History** opens the saved record as a sheet: the ACTI seal, the applicant, the educational background and the examination (or the membership block), then every change with its note, time and staff address. The sheet is where the decision is made — **Approve**, **Reject** and **Request corrections** sit at the bottom and call the same `PATCH` the list calls, so the record moves without going back to the table. A rejection asks for the note first, and a record that is already `approved` or `rejected` says it is final instead of offering the buttons. The screen keeps the browser's own "Choose file" wording out of the way: the document fields on `/student` draw an **Upload** button.
 
 What the screens still do not do: create a record as a student, attach a PDF, or send any e-mail. The demo rows, the CSV/XLSX import and the PDF samples never leave the browser.
 
