@@ -1,0 +1,356 @@
+/* ==========================================================================
+   CONTROL CENTER — Student portal (Exam & Membership applications)
+
+   The page a student opens: sign in with the e-mail on the application and the
+   claim code from the office, then see their own record, ask for a name
+   correction, and download the PDF of their application.
+
+   It talks to the same three endpoints the prototype already has:
+     POST /api/applications/session      e-mail + code -> token
+     GET  /api/applications/me           own records (Bearer token)
+     PATCH /api/applications/:id         nameCorrection only (Bearer token)
+
+   Nothing here can move a status, change a result, or read another student's
+   record: the server refuses all of that (403 / 404), and this page has no
+   control that would ask for it.
+   ========================================================================== */
+
+(function (root) {
+  "use strict";
+
+  const STORE_KEY = "acti.student.session";
+  const STATUS = {
+    invite_ready: "Invite ready",
+    submitted: "Submitted",
+    needs_correction: "Needs correction",
+    reopened: "Reopened",
+    approved: "Approved",
+    rejected: "Rejected"
+  };
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function statusLabel(value) {
+    const key = String(value || "").toLowerCase();
+    return STATUS[key] || (key ? key.replace(/_/g, " ") : "—");
+  }
+
+  function statusClass(value) {
+    const s = String(value || "").toLowerCase();
+    if (s === "approved") return "success";
+    if (s === "rejected" || s === "needs_correction") return "warning";
+    return "pending";
+  }
+
+  function monthNames() {
+    return ["January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December"];
+  }
+
+  function formatDate(value) {
+    const text = String(value || "").trim();
+    const match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) return text;
+    const month = monthNames()[Number(match[2]) - 1];
+    if (!month) return text;
+    return `${Number(match[3])} ${month} ${match[1]}`;
+  }
+
+  function formatMoment(value) {
+    const text = String(value || "").trim();
+    if (!text) return "—";
+    return text.replace("T", " ").slice(0, 16);
+  }
+
+  function fullName(record) {
+    return [record && record.firstName, record && record.middleName, record && record.lastName]
+      .filter(Boolean).join(" ") || "—";
+  }
+
+  /* ---------- the session, kept in sessionStorage so closing the tab ends it ---------- */
+  let memory = null;
+
+  function readSession() {
+    if (memory && memory.token && (!memory.expiresAt || Date.parse(memory.expiresAt) > Date.now())) return memory;
+    memory = null;
+    try {
+      const raw = typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(STORE_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && parsed.token && (!parsed.expiresAt || Date.parse(parsed.expiresAt) > Date.now())) {
+        memory = parsed;
+        return parsed;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function writeSession(value) {
+    memory = value || null;
+    try {
+      if (typeof sessionStorage === "undefined") return;
+      if (value) sessionStorage.setItem(STORE_KEY, JSON.stringify(value));
+      else sessionStorage.removeItem(STORE_KEY);
+    } catch (_) {}
+  }
+
+  /* ---------- the API, with the message the server gave ---------- */
+  async function request(path, options) {
+    const opts = options || {};
+    const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+    const response = await fetch(path, { ...opts, headers });
+    let body = null;
+    try { body = await response.json(); } catch (_) { body = null; }
+    if (!response.ok) {
+      const detail = body && body.detail ? ` — ${body.detail}` : "";
+      const failure = new Error(((body && body.error) || "Request failed") + detail);
+      failure.status = response.status;
+      throw failure;
+    }
+    return body || {};
+  }
+
+  function failureText(error) {
+    const status = error && error.status;
+    const message = String((error && error.message) || error || "Something went wrong.");
+    if (status === 501) return "This prototype is switched off in this deployment. Nothing was saved or read.";
+    if (status === 503) return message;
+    if (status === 429) return message;
+    if (error && error.name === "TypeError") return "The server could not be reached. Check the connection and try again.";
+    return message;
+  }
+
+  /* ---------- markup ---------- */
+  function signInPanel(message) {
+    return `<section class="appx-panel student-auth">
+      <div class="appx-panel-head"><div><h2>Sign in</h2><p>Use the e-mail on your application and the claim code the office gave you. There is no password.</p></div><span class="appx-pill">STUDENT</span></div>
+      ${message ? `<div class="student-alert warning">${escapeHtml(message)}</div>` : ""}
+      <form class="student-form" data-form="signin" autocomplete="on">
+        <label>E-mail on your application<input type="email" name="email" placeholder="you@example.invalid" autocomplete="username" required></label>
+        <label>Claim code<input name="code" placeholder="ABCD-EFGH" autocomplete="one-time-code" required></label>
+        <button class="appx-btn primary" type="submit">Sign in</button>
+      </form>
+      <p class="student-hint">The code comes from the ACTI office with your saved application. If it is lost, ask the office for a new one.</p>
+    </section>`;
+  }
+
+  function correctionForm(record) {
+    const pending = record.nameCorrection && record.nameCorrection.status === "pending";
+    if (pending) {
+      return `<div class="student-alert info">A name correction is waiting for the office: <b>${escapeHtml([record.nameCorrection.firstName, record.nameCorrection.middleName, record.nameCorrection.lastName].filter(Boolean).join(" "))}</b></div>`;
+    }
+    if (["approved", "rejected"].includes(String(record.status || ""))) {
+      return `<div class="student-alert info">This application is closed, so a name correction can no longer be asked here. Please contact the office.</div>`;
+    }
+    return `<form class="student-form student-correction" data-form="correction" data-id="${escapeHtml(record.id)}">
+      <label>First name<input name="firstName" value="${escapeHtml(record.firstName || "")}" required></label>
+      <label>Middle name<input name="middleName" value="${escapeHtml(record.middleName || "")}"></label>
+      <label>Last name<input name="lastName" value="${escapeHtml(record.lastName || "")}" required></label>
+      <label class="student-wide">Why is the name wrong?<input name="reason" placeholder="e.g. the middle name is spelled out, not initial" maxlength="300"></label>
+      <button class="appx-btn secondary" type="submit">Send correction request</button>
+    </form>`;
+  }
+
+  function historyList(record) {
+    const history = Array.isArray(record.history) ? record.history.slice(-5).reverse() : [];
+    if (!history.length) return `<p class="student-hint">No change yet. The office has your application.</p>`;
+    return `<ul class="student-history">${history.map(entry => `<li>
+      <b>${escapeHtml(statusLabel(entry.to))}</b>
+      <span>${escapeHtml(formatMoment(entry.at))}</span>
+      ${entry.note ? `<em>${escapeHtml(entry.note)}</em>` : ""}
+    </li>`).join("")}</ul>`;
+  }
+
+  function recordCard(record) {
+    const membership = record.type === "membership";
+    const locked = membership ? record.result || "PASSED" : formatDate(record.examDate) || "—";
+    return `<section class="appx-panel student-card" data-record="${escapeHtml(record.id)}">
+      <div class="appx-panel-head">
+        <div>
+          <h2>${membership ? "Membership" : "Exam"} application</h2>
+          <p>${escapeHtml(record.program || "—")} · ${escapeHtml(record.batch || "—")}</p>
+        </div>
+        <span class="appx-status ${statusClass(record.status)}">${escapeHtml(statusLabel(record.status))}</span>
+      </div>
+      <div class="student-facts">
+        <div><span>Applicant name</span><b>${escapeHtml(fullName(record))}</b></div>
+        <div><span>${membership ? "Verified result" : "Exam date"}</span><b>${escapeHtml(locked)} <em class="student-lock">LOCKED</em></b></div>
+        <div><span>Submitted</span><b>${escapeHtml(formatMoment(record.createdAt || record.updatedAt))}</b></div>
+        ${record.certificateNumber ? `<div><span>Certificate number</span><b>${escapeHtml(record.certificateNumber)}</b></div>` : ""}
+      </div>
+      <div class="student-actions">
+        <button class="appx-btn secondary" data-action="download-pdf" data-id="${escapeHtml(record.id)}">Download my application (PDF)</button>
+      </div>
+      <h3 class="student-subhead">Name correction</h3>
+      ${correctionForm(record)}
+      <h3 class="student-subhead">What happened so far</h3>
+      ${historyList(record)}
+    </section>`;
+  }
+
+  function signedInPanel(state, message) {
+    const records = Array.isArray(state.applications) ? state.applications : [];
+    const which = records.length === 1 ? "application" : "applications";
+    return `<section class="student-session">
+      <div class="student-session-line">
+        <div><b>${escapeHtml(state.email || "")}</b><span>Signed in until ${escapeHtml(formatMoment(state.expiresAt))}</span></div>
+        <button class="appx-btn secondary" data-action="signout">Sign out</button>
+      </div>
+    </section>
+    ${message ? `<div class="student-alert ${message.ok ? "success" : "warning"}">${escapeHtml(message.text)}</div>` : ""}
+    <h2 class="student-count">Your ${records.length} ${which}</h2>
+    ${records.length ? records.map(recordCard).join("") : `<div class="appx-empty"><div class="appx-empty-icon">◻</div><b>No saved application for this e-mail</b><span>The sign-in worked, but this account has no application in the records API yet. Ask the office whether your application has been saved.</span></div>`}`;
+  }
+
+  /* The whole page as one string, so the tests can read it without a browser. */
+  function page(state, message) {
+    const session = state && state.token ? state : null;
+    return `<div class="student-shell">
+      <header class="student-head">
+        <div><div class="appx-eyebrow">ACTI CONTROL CENTER</div><h1>Student portal</h1>
+        <p>Your Exam and Membership application: what the office has, what it decided, and what you can still do.</p></div>
+        <a class="appx-text-btn" href="dashboard.html">Staff sign-in</a>
+      </header>
+      ${session ? signedInPanel(session, message) : signInPanel(message && message.text)}
+      <footer class="student-foot">Prototype only. This page reads the ACTI application records API; it is not connected to production enrollment, payments or Google services.</footer>
+    </div>`;
+  }
+
+  /* ---------- the PDF of one record ---------- */
+  function buildPdf(record) {
+    const api = root.ACTIApplications;
+    if (!api || typeof api.buildApplicationPdf !== "function") {
+      throw new Error("The PDF writer is not loaded on this page.");
+    }
+    return api.buildApplicationPdf(record);
+  }
+
+  function downloadPdf(record) {
+    const bytes = buildPdf(record);
+    const name = root.ACTIApplications && root.ACTIApplications.pdfFileName
+      ? root.ACTIApplications.pdfFileName(record)
+      : `ACTI-${String(record.type || "application").toUpperCase()}-${record.id}.pdf`;
+    if (typeof URL === "undefined" || !URL.createObjectURL || typeof document === "undefined") return { bytes, name };
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 4000);
+    return { bytes, name };
+  }
+
+  /* ---------- the page itself ---------- */
+  function mount(el, options) {
+    const opts = options || {};
+    const request_ = opts.request || request;
+    let state = opts.session || readSession();
+    let message = null;
+
+    const draw = () => {
+      el.innerHTML = page(state, message);
+      bind();
+    };
+
+    const setSession = value => { state = value; writeSession(value); };
+
+    async function refresh() {
+      if (!state || !state.token) return;
+      const res = await request_("/api/applications/me", { headers: { Authorization: `Bearer ${state.token}` } });
+      setSession({ ...state, email: res.email || state.email, expiresAt: res.expiresAt || state.expiresAt, applications: res.applications || [] });
+    }
+
+    function bind() {
+      const signIn = el.querySelector('[data-form="signin"]');
+      if (signIn && signIn.addEventListener) {
+        signIn.addEventListener("submit", async event => {
+          if (event && event.preventDefault) event.preventDefault();
+          const data = new FormData(signIn);
+          try {
+            const res = await request_("/api/applications/session", {
+              method: "POST",
+              body: JSON.stringify({ email: String(data.get("email") || "").trim(), code: String(data.get("code") || "").trim() })
+            });
+            setSession({ token: res.token, email: res.email, expiresAt: res.expiresAt, applications: res.applications || [] });
+            message = { ok: true, text: `Signed in as ${res.email}. Only your own records are shown.` };
+            draw();
+          } catch (error) {
+            message = { ok: false, text: failureText(error) };
+            draw();
+          }
+        });
+      }
+
+      const correction = el.querySelectorAll('[data-form="correction"]');
+      Array.prototype.forEach.call(correction || [], form => {
+        form.addEventListener("submit", async event => {
+          if (event && event.preventDefault) event.preventDefault();
+          const id = form.getAttribute("data-id");
+          const data = new FormData(form);
+          try {
+            await request_(`/api/applications/${encodeURIComponent(id)}`, {
+              method: "PATCH",
+              headers: { Authorization: `Bearer ${state.token}` },
+              body: JSON.stringify({
+                nameCorrection: {
+                  firstName: String(data.get("firstName") || "").trim(),
+                  middleName: String(data.get("middleName") || "").trim(),
+                  lastName: String(data.get("lastName") || "").trim(),
+                  reason: String(data.get("reason") || "").trim()
+                }
+              })
+            });
+            await refresh();
+            message = { ok: true, text: "Your name correction was sent. The office still decides; your result and status do not change." };
+            draw();
+          } catch (error) {
+            message = { ok: false, text: failureText(error) };
+            draw();
+          }
+        });
+      });
+
+      Array.prototype.forEach.call(el.querySelectorAll("[data-action]") || [], button => {
+        button.addEventListener("click", async () => {
+          const action = button.getAttribute("data-action");
+          if (action === "signout") {
+            setSession(null);
+            message = null;
+            draw();
+            return;
+          }
+          if (action === "download-pdf") {
+            const id = button.getAttribute("data-id");
+            const record = (state.applications || []).find(row => row.id === id);
+            if (!record) return;
+            try {
+              const made = downloadPdf(record);
+              message = { ok: true, text: `Your application was downloaded as ${made.name} (${made.bytes.length} bytes). Nothing was uploaded.` };
+            } catch (error) {
+              message = { ok: false, text: failureText(error) };
+            }
+            draw();
+          }
+        });
+      });
+    }
+
+    draw();
+    return { redraw: draw, state: () => state };
+  }
+
+  const exported = {
+    page, recordCard, signInPanel, signedInPanel, correctionForm, historyList,
+    statusLabel, statusClass, formatDate, formatMoment, fullName, escapeHtml,
+    failureText, request, readSession, writeSession, buildPdf, downloadPdf, mount,
+    STORE_KEY
+  };
+
+  if (typeof module === "object" && module.exports) module.exports = exported;
+  root.ACTIStudent = exported;
+})(typeof window !== "undefined" ? window : globalThis);

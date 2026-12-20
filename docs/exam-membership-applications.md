@@ -99,6 +99,19 @@
 
 What the screens still do not do: create a record as a student, attach a PDF, or send any e-mail. The demo rows, the CSV/XLSX import and the PDF samples never leave the browser.
 
+## The student portal (`/student`)
+
+A student opens **`/student`** (Vercel rewrites it to `student.html`) and sees one screen, not the staff dashboard:
+
+- **Sign in** with the e-mail on the application and the claim code from the office; the token lives in `sessionStorage`, so closing the tab ends it.
+- **Their application**: program and batch, the status in words, the verified result or exam date marked `LOCKED`, the certificate number for Membership, and **Download my application (PDF)** — the same writer and the same layout the staff side uses.
+- **Name correction**: a form while it is still allowed, "waiting for the office" while a request is pending, and a plain "this application is closed" once approved or rejected. The server enforces all three; the page only reflects them.
+- **What happened so far**: the last five history entries, newest first.
+
+Three things it deliberately does not do: it never shows another student's record (the API answers `404`), it has no control that could move a status or a result (`403`), and it says at the bottom that it is a prototype, not production enrollment. It is one static page, so it adds **no Serverless Function** — the project is at the Hobby limit of 12.
+
+The file that renders it is `js/studentDashboard.js`; every part is a function that returns a string (`page`, `recordCard`, `correctionForm`, `historyList`), which is how `tests/student-dashboard.test.js` reads the screen without a browser.
+
 ## Student sign-in, without a password
 
 The student side does not invent a login and does not need an e-mail to be sent:

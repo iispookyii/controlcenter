@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ACTI · Student portal</title>
+  <link rel="stylesheet" href="css/applications.css">
+  <link rel="stylesheet" href="css/student.css">
+</head>
+<body class="appx-standalone student-body">
+  <main id="studentPortal"></main>
+  <script src="js/pdf.js"></script>
+  <script src="js/applications.js"></script>
+  <script src="js/studentDashboard.js"></script>
+  <script>
+    /* The page mounts itself; a student only ever sees this one screen. */
+    window.ACTIStudent.mount(document.getElementById("studentPortal"));
+  </script>
+</body>
+</html>
