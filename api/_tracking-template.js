@@ -36,19 +36,15 @@ const PLACEHOLDERS = [
   { key: "certificateNumber", about: "the certificate number, when there is one" }
 ];
 
-const DEFAULT_SUBJECT = "Your ACTI membership card is on its way · {{courier}} {{tracking}}";
+const DEFAULT_SUBJECT = "Your ACTI certificate and membership ID are on their way · {{courier}} {{tracking}}";
 
 const DEFAULT_BODY = `Hello {{member}},
 
-Your membership card has been handed to {{courier}}.
+Your certificate and membership ID have been sent via {{courier}}.
 
 Tracking number: {{tracking}}
 
 You may track this package here: {{link}}
-
-It is going to: {{address}}
-
-Awarded by: {{institute}} — {{designation}}
 
 Keep this tracking number. If the parcel has not arrived after a few days, reply to this message and the office will follow it up with the courier.
 

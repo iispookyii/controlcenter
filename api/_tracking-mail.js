@@ -34,15 +34,15 @@ function textFor(record, stored) {
 /* The details, in the same order in the plain text and in the letter. A row the
    record has nothing for is left out, never printed empty. */
 function detailRows(values) {
+  /* What the member needs to follow the parcel and recognise the card when it
+     arrives. The institute and the delivery address are deliberately not printed:
+     the office asked for a short notice. */
   return [
     ["Courier", values.courier],
     ["Tracking number", values.tracking],
     ["Handed over", values.shipped],
-    ["Awarded by", [values.institute, values.designation].filter(Boolean).join(" · ")],
-    ["Program", values.program],
     ["Membership no.", values.membershipNumber],
-    ["Certificate no.", values.certificateNumber],
-    ["Delivering to", values.address]
+    ["Certificate no.", values.certificateNumber]
   ].filter((pair) => pair[1]);
 }
 
@@ -52,7 +52,9 @@ function subject(record, stored) {
 
 function text(record, stored) {
   const composed = textFor(record, stored);
-  const rows = detailRows(composed.values);
+  /* The body usually names the courier and the number already; the plain-text
+     block adds only what it has not said, so nothing is repeated twice. */
+  const rows = detailRows(composed.values).filter(([label, value]) => !composed.body.includes(value));
   if (!rows.length) return composed.body;
   return `${composed.body}\n\n${rows.map(([label, value]) => `${label}: ${value}`).join("\n")}`;
 }

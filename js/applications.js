@@ -732,9 +732,11 @@
         const item = {};
         for (const [key, index] of Object.entries(columns)) item[key] = index < 0 ? "" : String(row[index] || "").trim();
         if (!item.trackingNumber) item.trackingNumber = item.barcode;
+        /* A parcel with no number yet is kept and shown, so the office sees that
+           it was in the export and was left alone — only J&T can issue the number. */
+        if (!item.trackingNumber) item.missingTracking = true;
         return item;
-      })
-      .filter(item => item.trackingNumber);
+      });
   }
 
   function nameTokens(value) {
@@ -752,6 +754,9 @@
     const records = (saved.membership || []).filter(row => ["approved", "shipped"].includes(String(row.status || "")));
     return parsed.map(row => {
       const full = record => [record.firstName, record.middleName, record.lastName].filter(Boolean).join(" ");
+      if (row.missingTracking) {
+        return { ...row, recordId: "", recordName: "", recordProgram: "", recordStatus: "", why: "the export has no tracking number for this parcel" };
+      }
       const hits = records.filter(record => sameName(row.recipientName, full(record)));
       const match = hits.length === 1 ? hits[0] : null;
       return {
@@ -773,8 +778,8 @@
       <div class="appx-panel-head"><div><h2>Courier export</h2><p>Upload the J&amp;T export for the parcels that left the office. One row per parcel: Barcode, Tracking No, Sender, Recipient Name, Recipient Phone, Recipient Address.</p></div><div class="appx-actions"><label class="appx-btn primary" for="jtFile">Upload</label><input id="jtFile" type="file" accept=".xlsx,.csv" hidden></div></div>
       <div class="appx-upload-hint">A row is matched by the recipient's whole name. Nothing is written until you press the button below, and only an approved or shipped membership is touched.</div>
       <div id="jtMessage" aria-live="polite"></div>
-      ${jtPreview.length ? `<div class="appx-import-footer"><span>${jtPreview.length} parcel(s) read · ${matched.length} matched · ${unmatched.length} left alone.</span><button class="appx-btn primary" data-action="jt-write"${matched.length ? "" : " disabled"}>Write ${matched.length} tracking number(s)</button><button class="appx-btn secondary" data-action="jt-clear">Clear</button></div>
-      <div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Recipient</th><th>Tracking no.</th><th>Membership</th><th>Address on the export</th><th>Match</th></tr></thead><tbody>${jtPreview.map(row => `<tr><td><strong>${esc(row.recipientName || "—")}</strong><small>${esc(row.recipientPhone || "")}</small></td><td>${esc(row.trackingNumber || "—")}${row.barcode && row.barcode !== row.trackingNumber ? `<small>barcode ${esc(row.barcode)}</small>` : ""}</td><td>${row.recordId ? `${esc(row.recordName)}<small>${esc(row.recordProgram)} · ${esc(row.recordStatus)}</small>` : "—"}</td><td><small>${esc(row.recipientAddress || "—")}</small></td><td><span class="appx-status ${row.recordId ? "success" : "warning"}">${row.recordId ? "MATCHED" : "NOT WRITTEN"}</span>${row.why ? `<small>${esc(row.why)}</small>` : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}
+      ${jtPreview.length ? `<div class="appx-import-footer"><span>${jtPreview.length} parcel(s) read · ${matched.length} matched · ${unmatched.length} left alone${jtPreview.some(row => row.missingTracking) ? ` · ${jtPreview.filter(row => row.missingTracking).length} with no tracking number` : ""}.</span><button class="appx-btn primary" data-action="jt-write"${matched.length ? "" : " disabled"}>Write ${matched.length} tracking number(s)</button><button class="appx-btn secondary" data-action="jt-clear">Clear</button></div>
+      <div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Recipient</th><th>Tracking no.</th><th>Membership</th><th>Address on the export</th><th>Match</th></tr></thead><tbody>${jtPreview.map(row => `<tr><td><strong>${esc(row.recipientName || "—")}</strong><small>${esc(row.recipientPhone || "")}</small></td><td>${row.missingTracking ? `<span class="appx-muted">no number in the export</span>` : esc(row.trackingNumber)}${row.barcode && row.barcode !== row.trackingNumber ? `<small>barcode ${esc(row.barcode)}</small>` : ""}</td><td>${row.recordId ? `${esc(row.recordName)}<small>${esc(row.recordProgram)} · ${esc(row.recordStatus)}</small>` : "—"}</td><td><small>${esc(row.recipientAddress || "—")}</small></td><td><span class="appx-status ${row.recordId ? "success" : "warning"}">${row.recordId ? "MATCHED" : "NOT WRITTEN"}</span>${row.why ? `<small>${esc(row.why)}</small>` : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}
     </div>`;
   }
 
@@ -816,12 +821,14 @@
       ["E-mailed", ship.emailedAt ? `${String(ship.emailedAt).slice(0, 10)} · ${record.email || ""}` : ""]
     ].filter(pair => pair[1]);
     const needsMail = status === "shipped" && Boolean(ship.trackingNumber) && !ship.emailedAt;
+    const waitingForNumber = status === "shipped" && !ship.trackingNumber;
     return `<div class="appx-sheet-ship">
       <h3 class="appx-sheet-section">${status === "shipped" ? "Postage" : "Hand the card to a courier"}</h3>
       ${lines.length
         ? `<dl class="appx-sheet-ship-list">${lines.map(pair => `<div><dt>${esc(pair[0])}</dt><dd>${esc(pair[1])}</dd></div>`).join("")}</dl>`
         : `<p class="appx-muted">${status === "shipped" ? "No courier details were recorded on this record yet." : "The card is printed and ready. Record the courier and the tracking number here and the member is told by e-mail, once."}</p>`}
       ${ship.emailError ? `<div class="appx-alert warning">The e-mail did not go out: ${esc(ship.emailError)}</div>` : ""}
+      ${waitingForNumber ? `<div class="appx-alert warning">No tracking number yet. Only the courier issues one — leave this record as it is, and when J&amp;T gives the number, write it here and the member is e-mailed at once.</div>` : ""}
       <div class="appx-sheet-ship-form">
         <label>Courier<select data-ship-courier>${["", ...SHIP_COURIERS].map(name => `<option value="${esc(name)}"${ship.courier === name ? " selected" : ""}>${esc(name || "Choose a courier")}</option>`).join("")}</select></label>
         <label>Tracking no.<input data-ship-tracking value="${esc(ship.trackingNumber || "")}" placeholder="e.g. JT0012345678" autocomplete="off"></label>
