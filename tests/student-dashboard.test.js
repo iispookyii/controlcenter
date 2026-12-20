@@ -216,3 +216,41 @@ test("the PDF of a record comes from the same writer the staff screens use", () 
   if (real === undefined) delete globalThis.ACTIApplications;
   else globalThis.ACTIApplications = real;
 });
+
+test("?sample=1 shows the layout with fictional records and nothing that can be sent", () => {
+  const html = student.page(student.SAMPLE, null, { sample: true });
+  assert.match(html, /Sample data\./);
+  assert.match(html, /fictional records/);
+  assert.match(html, /Sample layout — this is not your record/);
+  assert.match(html, /sample\.student@example\.invalid/);
+  assert.match(html, /NCB BATCH 99/);
+  assert.match(html, /CFMA-SAMPLE-001/);
+  assert.match(html, /Sample session/);
+  assert.doesNotMatch(html, /data-form="correction"/, "no form in sample mode");
+  assert.doesNotMatch(html, /data-action="download-pdf"/);
+  assert.doesNotMatch(html, /data-action="signout"/);
+  assert.doesNotMatch(html, /data-form="signin"/);
+
+  assert.equal(student.isSample("1"), true);
+  assert.equal(student.isSample("yes"), true);
+  assert.equal(student.isSample(null), false);
+  assert.equal(student.isSample("0"), false);
+
+  /* the real page is unchanged */
+  const real = student.page({ token: "t", email: "a@example.invalid", applications: [RECORD] });
+  assert.match(real, /data-form="correction"/);
+  assert.doesNotMatch(real, /Sample data\./);
+});
+
+test("mount renders the sample when the page is opened with ?sample=1", () => {
+  const el = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  const real = globalThis.location;
+  globalThis.location = { search: "?sample=1" };
+  try {
+    student.mount(el, {});
+    assert.match(el.innerHTML, /Sample data\./);
+  } finally {
+    if (real === undefined) delete globalThis.location;
+    else globalThis.location = real;
+  }
+});

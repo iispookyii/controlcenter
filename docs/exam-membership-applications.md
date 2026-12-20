@@ -108,6 +108,8 @@ A student opens **`/student`** (Vercel rewrites it to `student.html`) and sees o
 - **Name correction**: a form while it is still allowed, "waiting for the office" while a request is pending, and a plain "this application is closed" once approved or rejected. The server enforces all three; the page only reflects them.
 - **What happened so far**: the last five history entries, newest first.
 
+Open it with **`?sample=1`** to review the layout without the records API: the same page renders two fictional records behind a “Sample data” banner, with the forms and the download turned off.
+
 Three things it deliberately does not do: it never shows another student's record (the API answers `404`), it has no control that could move a status or a result (`403`), and it says at the bottom that it is a prototype, not production enrollment. It is one static page, so it adds **no Serverless Function** — the project is at the Hobby limit of 12.
 
 The file that renders it is `js/studentDashboard.js`; every part is a function that returns a string (`page`, `recordCard`, `correctionForm`, `historyList`), which is how `tests/student-dashboard.test.js` reads the screen without a browser.

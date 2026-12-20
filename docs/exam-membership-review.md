@@ -100,7 +100,8 @@ Sa loob ng prototype, ang **"View sample exam PDF"** / **"View sample Membership
 | Ginagawa | Sign in (e-mail + claim code), sariling application, status sa salita, `LOCKED` na resulta, history, PDF download, name-correction form na may tamang estado (open / waiting / closed). |
 | Hindi ginagawa | Walang record ng ibang estudyante, walang status/result control, walang submission, walang email. |
 | Function | **Static lang** — walang bagong Serverless Function, kaya nananatiling 12. |
-| Tests | `tests/student-dashboard.test.js` — 11: sign-in page, signed-in page, correction states, membership card, escaping, wording, failure messages, session expiry, endpoints, page wiring, PDF. |
+| Tests | `tests/student-dashboard.test.js` — 13: sign-in page, signed-in page, correction states, membership card, escaping, wording, failure messages, session expiry, endpoints, page wiring, PDF, `?sample=1`. |
+| Review | `student.html?sample=1` — fictional records, walang form o download, may “Sample data” banner. |
 
 ### 3.0f C5 · Ang 13th function (hadlang sa deployment, natuklasan sa inspeksyon)
 
@@ -243,8 +244,8 @@ Pagkatapos ng trabaho sa branch ng session:
 ```
 node --test tests/applications.test.js      →  26 tests, 26 pass, 0 fail
 node --test tests/applications-api.test.js  →  12 tests, 12 pass, 0 fail
-node --test tests/student-dashboard.test.js →  11 tests, 11 pass, 0 fail
-node --test tests/*.test.js                 →  778 tests, 778 pass, 0 fail
+node --test tests/student-dashboard.test.js →  13 tests, 13 pass, 0 fail
+node --test tests/*.test.js                 →  780 tests, 780 pass, 0 fail
 ```
 
 Class coverage — bago (`arena/59535664-controlcenter`):

@@ -28,6 +28,37 @@
     rejected: "Rejected"
   };
 
+  /* Sample mode (?sample=1) shows the layout with fictional records so the page
+     can be reviewed while the records API is switched off. Nothing in it can be
+     sent anywhere: the forms and the download are not drawn. */
+  const SAMPLE = {
+    token: "sample",
+    email: "sample.student@example.invalid",
+    expiresAt: null,
+    applications: [
+      {
+        id: "app_sample_exam", type: "exam", email: "sample.student@example.invalid",
+        program: "NCB", batch: "NCB BATCH 99", firstName: "SAMPLE", middleName: "B", lastName: "STUDENT",
+        status: "needs_correction", examDate: "2027-02-15", createdAt: "2026-12-19T09:30:00.000Z",
+        history: [
+          { at: "2026-12-19T09:30:00.000Z", from: "", to: "submitted", note: "saved by the office" },
+          { at: "2026-12-20T09:00:00.000Z", from: "submitted", to: "needs_correction", note: "middle name needs to be spelled out" }
+        ]
+      },
+      {
+        id: "app_sample_membership", type: "membership", email: "sample.student@example.invalid",
+        program: "CFMA", batch: "CFMA BATCH 42", firstName: "SAMPLE", middleName: "B", lastName: "STUDENT",
+        status: "invite_ready", result: "PASSED", certificateNumber: "CFMA-SAMPLE-001",
+        nameCorrection: { firstName: "SAMPLE", middleName: "BEE", lastName: "STUDENT", status: "pending" },
+        history: [{ at: "2026-12-18T08:15:00.000Z", from: "", to: "invite_ready", note: "invite prepared" }]
+      }
+    ]
+  };
+
+  function isSample(value) {
+    return value === true || value === "1" || value === "yes";
+  }
+
   function escapeHtml(value) {
     return String(value == null ? "" : value)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -164,7 +195,8 @@
     </li>`).join("")}</ul>`;
   }
 
-  function recordCard(record) {
+  function recordCard(record, options) {
+    const sample = !!(options && options.sample);
     const membership = record.type === "membership";
     const locked = membership ? record.result || "PASSED" : formatDate(record.examDate) || "—";
     return `<section class="appx-panel student-card" data-record="${escapeHtml(record.id)}">
@@ -181,40 +213,49 @@
         <div><span>Submitted</span><b>${escapeHtml(formatMoment(record.createdAt || record.updatedAt))}</b></div>
         ${record.certificateNumber ? `<div><span>Certificate number</span><b>${escapeHtml(record.certificateNumber)}</b></div>` : ""}
       </div>
-      <div class="student-actions">
+      ${sample
+        ? `<div class="student-alert info">Sample layout — this is not your record and the buttons are turned off here.</div>`
+        : `<div class="student-actions">
         <button class="appx-btn secondary" data-action="download-pdf" data-id="${escapeHtml(record.id)}">Download my application (PDF)</button>
-      </div>
+      </div>`}
       <h3 class="student-subhead">Name correction</h3>
-      ${correctionForm(record)}
+      ${sample
+        ? (record.nameCorrection && record.nameCorrection.status === "pending"
+          ? `<div class="student-alert info">A name correction is waiting for the office: <b>${escapeHtml([record.nameCorrection.firstName, record.nameCorrection.middleName, record.nameCorrection.lastName].filter(Boolean).join(" "))}</b></div>`
+          : `<div class="student-alert info">Your correction form appears here while the application still allows one.</div>`)
+        : correctionForm(record)}
       <h3 class="student-subhead">What happened so far</h3>
       ${historyList(record)}
     </section>`;
   }
 
-  function signedInPanel(state, message) {
+  function signedInPanel(state, message, options) {
+    const sample = !!(options && options.sample);
     const records = Array.isArray(state.applications) ? state.applications : [];
     const which = records.length === 1 ? "application" : "applications";
     return `<section class="student-session">
       <div class="student-session-line">
-        <div><b>${escapeHtml(state.email || "")}</b><span>Signed in until ${escapeHtml(formatMoment(state.expiresAt))}</span></div>
-        <button class="appx-btn secondary" data-action="signout">Sign out</button>
+        <div><b>${escapeHtml(state.email || "")}</b><span>${sample ? "Sample session" : `Signed in until ${escapeHtml(formatMoment(state.expiresAt))}`}</span></div>
+        ${sample ? "" : `<button class="appx-btn secondary" data-action="signout">Sign out</button>`}
       </div>
     </section>
     ${message ? `<div class="student-alert ${message.ok ? "success" : "warning"}">${escapeHtml(message.text)}</div>` : ""}
     <h2 class="student-count">Your ${records.length} ${which}</h2>
-    ${records.length ? records.map(recordCard).join("") : `<div class="appx-empty"><div class="appx-empty-icon">◻</div><b>No saved application for this e-mail</b><span>The sign-in worked, but this account has no application in the records API yet. Ask the office whether your application has been saved.</span></div>`}`;
+    ${records.length ? records.map(record => recordCard(record, options)).join("") : `<div class="appx-empty"><div class="appx-empty-icon">◻</div><b>No saved application for this e-mail</b><span>The sign-in worked, but this account has no application in the records API yet. Ask the office whether your application has been saved.</span></div>`}`;
   }
 
   /* The whole page as one string, so the tests can read it without a browser. */
-  function page(state, message) {
+  function page(state, message, options) {
     const session = state && state.token ? state : null;
+    const sample = !!(options && options.sample);
     return `<div class="student-shell">
       <header class="student-head">
         <div><div class="appx-eyebrow">ACTI CONTROL CENTER</div><h1>Student portal</h1>
         <p>Your Exam and Membership application: what the office has, what it decided, and what you can still do.</p></div>
         <a class="appx-text-btn" href="dashboard.html">Staff sign-in</a>
       </header>
-      ${session ? signedInPanel(session, message) : signInPanel(message && message.text)}
+      ${sample ? `<div class="student-alert warning"><b>Sample data.</b> This page is showing fictional records so the layout can be reviewed; sign-in and the real records are switched off here.</div>` : ""}
+      ${session ? signedInPanel(session, message, options) : signInPanel(message && message.text)}
       <footer class="student-foot">Prototype only. This page reads the ACTI application records API; it is not connected to production enrollment, payments or Google services.</footer>
     </div>`;
   }
@@ -248,6 +289,14 @@
   /* ---------- the page itself ---------- */
   function mount(el, options) {
     const opts = options || {};
+    const fromUrl = (() => {
+      try { return typeof location === "undefined" ? null : new URLSearchParams(location.search).get("sample"); }
+      catch (_) { return null; }
+    })();
+    if (opts.sample || isSample(fromUrl)) {
+      el.innerHTML = page(SAMPLE, null, { sample: true });
+      return { redraw: () => {}, state: () => null };
+    }
     const request_ = opts.request || request;
     let state = opts.session || readSession();
     let message = null;
@@ -348,7 +397,7 @@
     page, recordCard, signInPanel, signedInPanel, correctionForm, historyList,
     statusLabel, statusClass, formatDate, formatMoment, fullName, escapeHtml,
     failureText, request, readSession, writeSession, buildPdf, downloadPdf, mount,
-    STORE_KEY
+    SAMPLE, isSample, STORE_KEY
   };
 
   if (typeof module === "object" && module.exports) module.exports = exported;
