@@ -71,6 +71,8 @@
 | `PATCH` | `/api/applications/:id` | one change, with the note and the history kept: `{ status }` (one allowed step), `{ nameCorrection: {firstName, middleName, lastName, reason} }` (ask), or `{ decideCorrection: "approve"\|"reject" }` (staff decision) |
 | `POST` | `/api/applications/:id/pdf` | stores the PDF of that record in `APPLICATIONS_DRIVE_FOLDER_ID`; `{ pdf: "<base64>", filename }`. `503` when no folder is configured, `400` when it is not a PDF or is over 1 MB |
 | `GET` | `/api/applications/:id/pdf` | the stored link and the files kept before it |
+| `POST` | `/api/applications/session` | student sign-in: `{ email, code }` → a token that ends after 8 hours. `401` on a wrong code, `429` after 8 wrong tries, `503` while `STUDENT_SESSION_SECRET` is unset |
+| `GET` | `/api/applications/me` | the student's own records, read with `Authorization: Bearer <token>` |
 
 - **Switched off by default.** Without `EXAM_MEMBERSHIP_API=on` the route answers `501` and stores nothing, so deploying this branch cannot start collecting student data by accident.
 - Permission follows the module: `examapplications` for exam records, `membershipapplications` for membership records. Staff accounts are refused; an Exam-only admin cannot open the Membership records.
@@ -96,6 +98,18 @@
 - **History** opens the saved record as a sheet: fields, locked result, and every change with its note, time and staff address.
 
 What the screens still do not do: create a record as a student, attach a PDF, or send any e-mail. The demo rows, the CSV/XLSX import and the PDF samples never leave the browser.
+
+## Student sign-in, without a password
+
+The student side does not invent a login and does not need an e-mail to be sent:
+
+1. When staff save a record, the server makes a **claim code** (`ABCD-EFGH`, no letters or digits that are easy to misread) and shows it **once**, in the answer that created the record. The record keeps only a salted hash, and no response ever contains it again.
+2. The student opens the Student view, types the e-mail on the application and the code, and gets a signed token that ends after 8 hours. The panel says `PROTOTYPE AUTH` until that moment, then `SIGNED IN`.
+3. With the token the student reaches **only their own records** (`GET /api/applications/me`) and can **only ask for a name correction** (`PATCH` with `nameCorrection`). A status change, a decision, a PDF or another student's record answers `403`, and another student's record answers `404` so nothing can be learned by guessing an id.
+4. Guesses are counted per e-mail: 8 wrong codes close sign-in for an hour (`429`), and the counter lives outside the record so a wrong e-mail cannot lock a real student out.
+5. Staff can issue a fresh code with `PATCH { reissueClaimCode: true }`; the old slip stops working at that moment and the history records the reissue.
+
+It stays off until `STUDENT_SESSION_SECRET` (16+ characters) is set: no code is issued, `/api/applications/session` answers `503`, and the staff screens are unaffected. That is a prototype limitation to state plainly — there is no password reset, no rate limit beyond the counter above, and no e-mail delivery; a production version should add the delivery and a real audit of the office hand-off.
 
 ## The PDF of a saved record
 

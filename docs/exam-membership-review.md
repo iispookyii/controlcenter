@@ -91,6 +91,17 @@ Sa loob ng prototype, ang **"View sample exam PDF"** / **"View sample Membership
 | `preview/exam-membership.html`, `preview/server.py`, `assets/fonts/*` | Dinala kasama; walang binago sa behavior. |
 
 
+### 3.0e C4 · Student sign-in (item 1 ng backlog)
+
+| Item | Ano ang nangyari |
+| --- | --- |
+| Claim code | `api/_student.js`: 8-character code (walang I/L/O/0/1), salt + SHA-256 lang ang naka-save; ipinapakita **isang beses** sa sagot na gumawa ng record; `reissueClaimCode` para sa bagong slip. |
+| Session | `POST /api/applications/session` → HMAC token (8 oras), `Authorization: Bearer`; 8 maling code kada e-mail → `429` ng isang oras; `503` habang walang `STUDENT_SESSION_SECRET`. |
+| Ano ang kaya | `GET /api/applications/me` (sariling record lang) at `PATCH` na `nameCorrection` lang. Status, decision, PDF at record ng iba → `403`; record ng iba → `404`. |
+| UI | **Student sign-in** panel sa Student view ng dalawang module: e-mail + code, `SIGNED IN` + listahan ng sariling record, inline na name-correction form, `Sign out` (sessionStorage). Nakalagay pa rin ang `PROTOTYPE AUTH`/demo notes. |
+| Claim internals | `publicRecord()`: walang `claimCodeHash`/`claimSalt` sa kahit anong sagot. |
+| Tests | 2: API (sign-in, /me, sarili lang, 403/404/429, reissue, hash lang ang naka-save) at module (panel, sign-in, ask, sign-out, maling code). |
+
 ### 3.0d C3 · Storage ng PDF (Drive, opt-in)
 
 | Item | Ano ang nangyari |
@@ -210,9 +221,9 @@ node --test tests/*.test.js              →  733 tests, 733 pass, 0 fail  (53.6
 Pagkatapos ng trabaho sa branch ng session:
 
 ```
-node --test tests/applications.test.js     →  24 tests, 24 pass, 0 fail
-node --test tests/applications-api.test.js →  11 tests, 11 pass, 0 fail
-node --test tests/*.test.js                →  764 tests, 764 pass, 0 fail
+node --test tests/applications.test.js     →  26 tests, 26 pass, 0 fail
+node --test tests/applications-api.test.js →  12 tests, 12 pass, 0 fail
+node --test tests/*.test.js                →  767 tests, 767 pass, 0 fail
 ```
 
 Class coverage — bago (`arena/59535664-controlcenter`):

@@ -248,6 +248,29 @@ export class ApiClient {
     });
   }
 
+  /* ---------- the student side ----------
+     A student types the e-mail and the claim code from the office and gets a
+     token that only reaches their own records. Nothing is remembered on the
+     server beyond the token's end. */
+  async studentSignIn(email, code) {
+    return apiFetch("/api/applications/session", {
+      method: "POST",
+      body: JSON.stringify({ email, code })
+    });
+  }
+
+  async studentApplications(token) {
+    return apiFetch("/api/applications/me", { headers: { Authorization: `Bearer ${token}` } });
+  }
+
+  async studentAskCorrection(token, id, nameCorrection) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id), {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ nameCorrection })
+    });
+  }
+
   async applicationPdf(id) {
     return apiFetch("/api/applications/" + encodeURIComponent(id) + "/pdf");
   }

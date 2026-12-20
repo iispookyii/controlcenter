@@ -313,7 +313,7 @@
     return membershipPassers.find(row => String(row.email || "").toLowerCase() === wanted) || null;
   }
 
-  const RECORD_METHODS = ["applications", "application", "createApplication", "setApplicationStatus", "askApplicationCorrection", "decideApplicationCorrection", "uploadApplicationPdf"];
+  const RECORD_METHODS = ["applications", "application", "createApplication", "setApplicationStatus", "askApplicationCorrection", "decideApplicationCorrection", "uploadApplicationPdf", "studentSignIn", "studentApplications", "studentAskCorrection"];
   function setRecordApi(client) {
     recordApi = client && RECORD_METHODS.some(name => typeof client[name] === "function") ? client : null;
   }
@@ -366,7 +366,8 @@
     const payload = { type, ...values };
     try {
       const res = await recordApi.createApplication(payload);
-      return { ok: true, application: (res && res.application) || null };
+      /* the claim code exists only in this answer: staff write it down here */
+      return { ok: true, application: (res && res.application) || null, claimCode: (res && res.claimCode) || "" };
     } catch (error) {
       return { ok: false, error: recordFailure(error), status: error && error.status };
     }
@@ -445,6 +446,151 @@
     const rows = Array.isArray(record && record.history) ? record.history : [];
     const lines = rows.map(entry => `<tr><td>${esc(entry.at || "")}</td><td>${esc(String(entry.from || "").replace(/_/g, " "))} → ${esc(String(entry.to || "").replace(/_/g, " "))}</td><td>${esc(entry.note || "—")}<small>${esc(entry.by || "")}</small></td></tr>`).join("");
     return `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>SAVED RECORD · SERVER COPY</small><h2>${esc([record.firstName, record.middleName, record.lastName].filter(Boolean).join(" ") || "Application")}</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet"><div class="appx-pdf-brand">ACTI · APPLICATION RECORD</div><h1>${esc((record.type || "").toUpperCase())} APPLICATION</h1><div class="appx-pdf-meta"><span>Record: ${esc(record.id)}</span><span>Status: ${esc(String(record.status || "").replace(/_/g, " "))}</span><span>${esc(record.program || "")} · ${esc(record.batch || "")}</span></div><div class="appx-pdf-grid"><span>E-mail</span><b>${esc(record.email || "—")}</b><span>Verified result</span><b>${esc(record.result || (record.type === "membership" ? "PASSED" : "—"))}</b><span>Certificate no.</span><b>${esc(record.certificateNumber || "—")}</b><span>Exam date</span><b>${esc(record.examDate || "—")}</b><span>Note</span><b>${esc(record.note || "—")}</b></div><h3>History</h3>${rows.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>When</th><th>Change</th><th>Note</th></tr></thead><tbody>${lines}</tbody></table></div>` : `<div class="appx-empty"><b>No change yet</b><span>The record was saved and has not moved.</span></div>`}<footer>Saved by the Control Center API · prototype record</footer></div><div class="appx-modal-actions"><button class="appx-btn secondary appx-close">Close</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
+  }
+
+  /* ---------- the student session ----------
+     The office gives the student a claim code; the code is traded here for a
+     token that reaches only that student's records. The token lives in
+     sessionStorage, so closing the tab ends it. */
+  const STUDENT_STORE_KEY = "acti.student.session";
+  let studentSession = readStudentSession();
+
+  function readStudentSession() {
+    try {
+      const raw = typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(STUDENT_STORE_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && parsed.token && parsed.email && (!parsed.expiresAt || Date.parse(parsed.expiresAt) > Date.now())) return parsed;
+    } catch (_) {}
+    return null;
+  }
+
+  function writeStudentSession(value) {
+    studentSession = value;
+    try {
+      if (typeof sessionStorage === "undefined") return;
+      if (value) sessionStorage.setItem(STUDENT_STORE_KEY, JSON.stringify(value));
+      else sessionStorage.removeItem(STUDENT_STORE_KEY);
+    } catch (_) {}
+  }
+
+  function studentCorrectionText(record) {
+    const correction = record && record.nameCorrection;
+    if (!correction) return "None";
+    const names = [correction.firstName, correction.middleName, correction.lastName].filter(Boolean).join(" ");
+    return `${names} · ${String(correction.status || "").toUpperCase()}`;
+  }
+
+  function studentRecordRows(area) {
+    const rows = (studentSession && Array.isArray(studentSession.applications) ? studentSession.applications : [])
+      .filter(row => row && (!area || row.type === area));
+    if (!rows.length) {
+      return `<div class="appx-empty"><div class="appx-empty-icon">◻</div><b>No saved application for this e-mail</b><span>The session is real, but this account has no ${area} record in the API yet.</span></div>`;
+    }
+    return `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Record</th><th>Status</th><th>Name correction</th><th>Ask for a correction</th></tr></thead><tbody>${rows.map(row => `<tr>
+      <td><strong>${esc(row.program || "—")}</strong><small>${esc(row.batch || "—")}</small><small>${esc(row.id)}</small></td>
+      <td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span></td>
+      <td>${esc(studentCorrectionText(row))}</td>
+      <td class="appx-ask-cell"><input data-student-first="${esc(row.id)}" value="${esc(row.firstName || "")}" aria-label="First name"><input data-student-middle="${esc(row.id)}" value="${esc(row.middleName || "")}" aria-label="Middle name"><input data-student-last="${esc(row.id)}" value="${esc(row.lastName || "")}" aria-label="Last name"><input data-student-reason="${esc(row.id)}" placeholder="Why is the name wrong?" aria-label="Reason"><button class="appx-text-btn" data-action="student-ask" data-id="${esc(row.id)}">Send request</button></td>
+    </tr>`).join("")}</tbody></table></div>`;
+  }
+
+  /* Shown inside the Student view only. It says what it is: a prototype
+     session backed by a code from the office, not a student portal login. */
+  function studentAuthPanel(area) {
+    const signedIn = !!(studentSession && studentSession.email);
+    const body = signedIn
+      ? `<div class="appx-session-line"><div><b>${esc(studentSession.email)}</b><span>Session ends ${esc(String(studentSession.expiresAt || "—").replace("T", " ").slice(0, 16))}</span></div><div><button class="appx-text-btn" data-action="student-refresh">Refresh my records</button><button class="appx-btn secondary" data-action="student-signout">Sign out</button></div></div>${studentRecordRows(area)}`
+      : `<div class="appx-form-grid"><label>E-mail on your application<input id="studentSignInEmail" type="email" placeholder="you@example.invalid" autocomplete="username"></label><label>Claim code from the office<input id="studentSignInCode" placeholder="ABCD-EFGH" autocomplete="one-time-code"></label></div><div class="appx-form-actions"><button class="appx-btn primary" data-action="student-signin">Sign in</button><span class="appx-muted">No password, and nothing is e-mailed in this prototype.</span></div>`;
+    return `<section class="appx-panel appx-student-auth"><div class="appx-panel-head"><div><h2>Student sign-in</h2><p>Prototype session: the office gives you a claim code with your saved record. It only opens your own application and only lets you ask for a name correction.</p></div><span class="appx-pill">${signedIn ? "SIGNED IN" : "PROTOTYPE AUTH"}</span></div><div id="studentAuthMessage" aria-live="polite"></div>${body}</section>`;
+  }
+
+  /* A student error is not a staff error: a 401 here means the code or the
+     session is wrong, not that an admin cookie is missing. */
+  function studentFailure(error) {
+    const status = error && error.status;
+    const message = String((error && error.message) || error || "Unknown error");
+    if (status === 501) return "The records API is switched off in this deployment (EXAM_MEMBERSHIP_API).";
+    if (status === 503) return message;
+    if (status === 429) return message;
+    if (status === 403) return message;
+    return message;
+  }
+
+  /* One handler for both modules: the panel is the same, the record type is not. */
+  async function handleStudentAction(area, action, button, el) {
+    const message = el.querySelector("#studentAuthMessage");
+    const say = (ok, text) => { if (message) message.innerHTML = `<div class="appx-alert ${ok ? "success" : "warning"}">${esc(text)}</div>`; };
+
+    if (action === "student-signin") {
+      if (!recordApi || typeof recordApi.studentSignIn !== "function") {
+        say(false, "Student sign-in is switched off in this deployment (the records API is not loaded).");
+        return true;
+      }
+      const emailInput = el.querySelector("#studentSignInEmail");
+      const codeInput = el.querySelector("#studentSignInCode");
+      const email = String((emailInput && emailInput.value) || "").trim();
+      const code = String((codeInput && codeInput.value) || "").trim();
+      if (!email || !code) { say(false, "Type the e-mail on your application and the claim code."); return true; }
+      try {
+        const res = await recordApi.studentSignIn(email, code);
+        writeStudentSession({ token: res.token, email: res.email, expiresAt: res.expiresAt, applications: res.applications || [] });
+        await mountWithRecords(area, el, recordApi);
+        const after = el.querySelector("#studentAuthMessage");
+        if (after) after.innerHTML = `<div class="appx-alert success">Signed in as ${esc(res.email)}. Only your own records are shown.</div>`;
+      } catch (error) {
+        say(false, studentFailure(error));
+      }
+      return true;
+    }
+
+    if (action === "student-signout") {
+      writeStudentSession(null);
+      await mountWithRecords(area, el, recordApi);
+      return true;
+    }
+
+    if (action === "student-refresh") {
+      if (!studentSession) { say(false, "Sign in again."); return true; }
+      try {
+        const res = await recordApi.studentApplications(studentSession.token);
+        writeStudentSession({ ...studentSession, applications: res.applications || [] });
+        await mountWithRecords(area, el, recordApi);
+        const after = el.querySelector("#studentAuthMessage");
+        if (after) after.innerHTML = `<div class="appx-alert success">${(res.applications || []).length} record(s) read with your session.</div>`;
+      } catch (error) {
+        if (error && error.status === 401) writeStudentSession(null);
+        say(false, studentFailure(error));
+      }
+      return true;
+    }
+
+    if (action === "student-ask") {
+      if (!studentSession) { say(false, "Sign in again."); return true; }
+      const id = button.getAttribute("data-id");
+      const value = name => String((el.querySelector(`[data-student-${name}="${id}"]`) || {}).value || "").trim();
+      const nameCorrection = {
+        firstName: value("first"),
+        middleName: value("middle"),
+        lastName: value("last"),
+        reason: value("reason")
+      };
+      try {
+        const res = await recordApi.studentAskCorrection(studentSession.token, id, nameCorrection);
+        const refreshed = await recordApi.studentApplications(studentSession.token);
+        writeStudentSession({ ...studentSession, applications: refreshed.applications || [] });
+        await mountWithRecords(area, el, recordApi);
+        const after = el.querySelector("#studentAuthMessage");
+        if (after) {
+          after.innerHTML = `<div class="appx-alert success">Sent: ${esc([nameCorrection.firstName, nameCorrection.middleName, nameCorrection.lastName].filter(Boolean).join(" "))}. The staff still decides; your verified result and status do not change.</div>`;
+        }
+        return res ? true : true;
+      } catch (error) {
+        say(false, studentFailure(error));
+      }
+      return true;
+    }
+
+    return false;
   }
 
   /* ---------- the PDF of one record ----------
@@ -684,7 +830,7 @@
     const row = record || demoRoster[0];
     const name = [formDraft.firstName, formDraft.middleName, formDraft.lastName].filter(Boolean).join(" ");
     const examDate = formatIsoDate(row.examDate);
-    return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Welcome, ${esc(name)}</h2><p>Demo account: <b>${esc(DEMO_STUDENT.email)}</b></p></div><span class="appx-status success">ELIGIBLE · ${esc(row.program || "—")}</span></section><div class="appx-portal-summary"><div><span>Exam batch</span><b>${esc(row.batch || "—")}</b></div><div><span>Exam date</span><b>${esc(examDate || "—")}</b></div><div><span>Application status</span><b>${esc(hasApplication(row) ? row.status : "Not submitted")}</b></div></div><div class="appx-panel-head appx-student-portal-actions"><div><h2>Your exam application</h2><p>Review your prefilled profile, edit name fields only, attach your signature and record the separate consent.</p></div><button class="appx-btn secondary" data-action="pdf-preview">View sample exam PDF</button></div>${studentPreviewPanel(row)}</div>`;
+    return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Welcome, ${esc(name)}</h2><p>Demo account: <b>${esc(DEMO_STUDENT.email)}</b></p></div><span class="appx-status success">ELIGIBLE · ${esc(row.program || "—")}</span></section><div class="appx-portal-summary"><div><span>Exam batch</span><b>${esc(row.batch || "—")}</b></div><div><span>Exam date</span><b>${esc(examDate || "—")}</b></div><div><span>Application status</span><b>${esc(hasApplication(row) ? row.status : "Not submitted")}</b></div></div><div class="appx-panel-head appx-student-portal-actions"><div><h2>Your exam application</h2><p>Review your prefilled profile, edit name fields only, attach your signature and record the separate consent.</p></div><button class="appx-btn secondary" data-action="pdf-preview">View sample exam PDF</button></div>${studentAuthPanel("exam")}${studentPreviewPanel(row)}</div>`;
   }
 
   function rosterPanel(rows) {
@@ -733,7 +879,7 @@
 
   function membershipStudentPortal(passer) {
     if (!passer) return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Demo membership account</h2><p>${esc(DEMO_STUDENT.email)}</p></div><span class="appx-status warning">NO DEMO RESULT LOADED</span></section><div class="appx-empty"><b>Import the demo passer first</b><span>Return to Admin dashboard and choose “Import Phase 2 passers (demo)”.</span></div></div>`;
-    return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Welcome, ${esc([passer.firstName, passer.middleName, passer.lastName].filter(Boolean).join(" "))}</h2><p>Demo account: <b>${esc(passer.email)}</b></p></div><span class="appx-status success">PASSED · PHASE 2</span></section><div class="appx-portal-summary"><div><span>Certification program</span><b>${esc(passer.program)}</b></div><div><span>Exam batch</span><b>${esc(passer.batch)}</b></div><div><span>Membership application</span><b>${esc(passer.status || "Invite ready")}</b></div></div><section class="appx-panel appx-student-card"><div class="appx-panel-head"><div><h2>Your Membership Application</h2><p>Your passing result is verified from the Phase 2 demo import. Eligibility is locked; profile details can be reused from your Exam record rather than entered twice.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">View sample Membership PDF</button></div><div class="appx-locked-callout"><b>Student preview only</b><span>This page lets staff review the student experience. It is not a real sign-in and this demo record is not saved or enrolled in production.</span></div>${membershipCorrectionBlock(passer)}</section></div>`;
+    return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Welcome, ${esc([passer.firstName, passer.middleName, passer.lastName].filter(Boolean).join(" "))}</h2><p>Demo account: <b>${esc(passer.email)}</b></p></div><span class="appx-status success">PASSED · PHASE 2</span></section><div class="appx-portal-summary"><div><span>Certification program</span><b>${esc(passer.program)}</b></div><div><span>Exam batch</span><b>${esc(passer.batch)}</b></div><div><span>Membership application</span><b>${esc(passer.status || "Invite ready")}</b></div></div><section class="appx-panel appx-student-card"><div class="appx-panel-head"><div><h2>Your Membership Application</h2><p>Your passing result is verified from the Phase 2 demo import. Eligibility is locked; profile details can be reused from your Exam record rather than entered twice.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">View sample Membership PDF</button></div><div class="appx-locked-callout"><b>Student preview only</b><span>This page lets staff review the student experience. It is not a real sign-in and this demo record is not saved or enrolled in production.</span></div>${studentAuthPanel("membership")}${membershipCorrectionBlock(passer)}</section></div>`;
   }
 
   /* What the student sees under their name: ask for a correction, or the state
@@ -818,7 +964,7 @@
         const row = activeRoster().find(item => String(item.email || "").toLowerCase() === email);
         const result = await saveApplication("exam", applicationPayload("exam", row));
         await mountWithRecords("exam", el, recordApi);
-        showSavedMessage(el, result, `Saved ${row ? row.email : "the row"} to the records API. The roster copy stays in this browser.`);
+        showSavedMessage(el, result, `Saved ${row ? row.email : "the row"} to the records API. The roster copy stays in this browser.${result.claimCode ? ` Claim code: ${result.claimCode} — shown once, write it down for the student.` : ""}`);
       }
       if (action === "saved-status") {
         const id = button.getAttribute("data-id");
@@ -836,6 +982,7 @@
         await mountWithRecords("exam", el, recordApi);
         showSavedMessage(el, result, `Name correction ${decision === "approve" ? "approved" : "rejected"} on ${id}.`);
       }
+      if (action.indexOf("student-") === 0 && await handleStudentAction("exam", action, button, el)) return;
       if (action === "saved-pdf") {
         const record = await readApplication(button.getAttribute("data-id"));
         if (record) {
@@ -913,7 +1060,7 @@
         const row = membershipPassers.find(item => String(item.email || "").toLowerCase() === email);
         const result = await saveApplication("membership", applicationPayload("membership", row));
         await mountWithRecords("membership", el, recordApi);
-        showSavedMessage(el, result, `Saved ${row ? row.email : "the passer"} to the records API.`);
+        showSavedMessage(el, result, `Saved ${row ? row.email : "the passer"} to the records API.${result.claimCode ? ` Claim code: ${result.claimCode} — shown once, write it down for the student.` : ""}`);
       }
       if (action === "saved-status") {
         const id = button.getAttribute("data-id");
@@ -931,6 +1078,7 @@
         await mountWithRecords("membership", el, recordApi);
         showSavedMessage(el, result, `Name correction ${decision === "approve" ? "approved" : "rejected"} on ${id}.`);
       }
+      if (action.indexOf("student-") === 0 && await handleStudentAction("membership", action, button, el)) return;
       if (action === "saved-pdf") {
         const record = await readApplication(button.getAttribute("data-id"));
         if (record) {
@@ -1028,5 +1176,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
 });

@@ -21,6 +21,7 @@
 
 const store = require("./_store");
 const google = require("./_google");
+const student = require("./_student");
 const { json, preflight, uid, readJson, requireAdmin, logAudit } = require("./_lib");
 
 /* Where a finished PDF is kept. Unset means files are not stored at all: the
@@ -124,6 +125,27 @@ function buildRecord(body) {
   return record;
 }
 
+/* A claim code is never part of a response. Only the moment a code is made is
+   it ever shown, and only to the staff member who made it. */
+function publicRecord(row) {
+  if (!row || typeof row !== "object") return row;
+  const copy = { ...row };
+  delete copy.claimCodeHash;
+  delete copy.claimSalt;
+  delete copy.claimAttempts;
+  delete copy.claimLockedUntil;
+  return copy;
+}
+
+function withClaim(record, code) {
+  const body = { ok: true, application: publicRecord(record) };
+  if (code) {
+    body.claimCode = code;
+    body.claimNote = "Shown once. Give it to the student; only the hash is kept on the record.";
+  }
+  return body;
+}
+
 function limitOf(url) {
   const asked = Number(url.searchParams.get("limit"));
   if (!Number.isFinite(asked) || asked <= 0) return 200;
@@ -138,14 +160,14 @@ async function list(req, res, url) {
   const limit = limitOf(url);
   const rows = await store.list("applications");
   const mine = rows.filter(row => row && row.type === type);
-  const records = mine.slice(0, limit).map(row => ({ ...row }));
+  const records = mine.slice(0, limit).map(publicRecord);
   return json(res, 200, { ok: true, type, count: records.length, total: mine.length, applications: records });
 }
 
 async function show(req, res, id) {
   const record = await store.get("applications", id);
   if (!record) return json(res, 404, { ok: false, error: "Application not found" });
-  return json(res, 200, { ok: true, application: record });
+  return json(res, 200, { ok: true, application: publicRecord(record) });
 }
 
 async function create(req, res) {
@@ -171,9 +193,19 @@ async function create(req, res) {
   );
   if (clash) return json(res, 409, { ok: false, error: "An application for this student, program and batch already exists" });
 
+  /* A claim code is made only when student sign-in is configured. While it is
+     not, no code exists and nobody can pretend to sign in. */
+  let claimCode = "";
+  if (student.configured()) {
+    const claim = student.issueClaim(record.email);
+    claimCode = claim.code;
+    const { code, ...stored } = claim;
+    Object.assign(record, stored);
+  }
+
   const saved = await store.create("applications", record);
   await logAudit(req.user, "application_created", record.email, `${record.type} · ${record.program} · ${record.batch}`);
-  return json(res, 201, { ok: true, application: saved });
+  return json(res, 201, withClaim(saved, claimCode || null));
 }
 
 /* A membership name correction travels two ways:
@@ -214,8 +246,8 @@ async function patch(req, res, id) {
   const asked = readCorrection(body);
   const decision = text(body.decideCorrection, 20).toLowerCase();
 
-  if (!next && !asked && !decision) {
-    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection or a decideCorrection" });
+  if (!next && !asked && !decision && !body.reissueClaimCode) {
+    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection, a decideCorrection or reissueClaimCode" });
   }
 
   /* ---- a status change ---- */
@@ -278,10 +310,140 @@ async function patch(req, res, id) {
     action = "application_correction_decided";
   }
 
+  /* ---- a fresh claim code, for a student who lost the slip ---- */
+  let reissued = "";
+  if (body.reissueClaimCode) {
+    if (!student.configured()) {
+      return json(res, 400, {
+        ok: false,
+        error: "Student sign-in is not configured",
+        detail: "Set STUDENT_SESSION_SECRET (16+ characters) before handing out a claim code."
+      });
+    }
+    const claim = student.issueClaim(record.email);
+    reissued = claim.code;
+    const { code, ...stored } = claim;
+    Object.assign(updates, stored);
+    history.push({ at, from: record.status, to: record.status, note: "claim code reissued", by });
+    action = action || "application_claim_reissued";
+  }
+
   updates.history = history;
   const saved = await store.update("applications", id, updates);
   await logAudit(req.user, action, record.email, `${record.status}${updates.status ? ` -> ${updates.status}` : ""}`);
-  return json(res, 200, { ok: true, application: saved });
+  return json(res, 200, withClaim(saved, reissued || null));
+}
+
+/* ---------- the student side ----------
+   A student never touches a status, a result, a PDF or another student's
+   record. Sign-in needs a claim code issued by staff, and every attempt is
+   counted outside the record so a wrong e-mail cannot lock somebody else out. */
+
+async function claimEntry(email) {
+  const found = await store.find("application_claims", row => row && row.email === email);
+  if (found) return found;
+  return store.create("application_claims", { id: uid("claim_"), email, attempts: 0, lockedUntil: null, lastAttemptAt: null });
+}
+
+async function signIn(req, res) {
+  if (!student.configured()) {
+    return json(res, 503, {
+      ok: false,
+      error: "Student sign-in is switched off",
+      detail: "Set STUDENT_SESSION_SECRET (16+ characters) to enable it. The staff screens work without it."
+    });
+  }
+  let body;
+  try { body = await readJson(req); }
+  catch (e) { return json(res, e.status || 400, { ok: false, error: e.message }); }
+
+  const email = student.normalizeEmail(body.email);
+  const code = text(body.code, 40);
+  if (!isEmail(email) || !code) return json(res, 400, { ok: false, error: "email and code are required" });
+
+  const entry = await claimEntry(email);
+  if (entry.lockedUntil && Date.parse(entry.lockedUntil) > Date.now()) {
+    return json(res, 429, {
+      ok: false,
+      error: "Too many wrong codes for this e-mail",
+      detail: `Try again after ${entry.lockedUntil}. Ask the office for a new claim code if the slip is lost.`
+    });
+  }
+
+  const rows = (await store.list("applications")).filter(row => row && row.email === email);
+  const match = rows.find(row => student.checkClaim(row, code));
+  if (!match) {
+    const attempts = Number(entry.attempts || 0) + 1;
+    const updates = { attempts, lastAttemptAt: new Date().toISOString() };
+    if (attempts >= student.MAX_ATTEMPTS) {
+      updates.attempts = 0;
+      updates.lockedUntil = new Date(Date.now() + student.LOCK_MS).toISOString();
+    }
+    await store.update("application_claims", entry.id, updates);
+    return json(res, 401, {
+      ok: false,
+      error: "That e-mail and code do not match a saved application",
+      detail: "The code is on the slip from the office and looks like ABCD-EFGH. It is checked against the saved record only."
+    });
+  }
+
+  if (entry.attempts || entry.lockedUntil) {
+    await store.update("application_claims", entry.id, { attempts: 0, lockedUntil: null });
+  }
+  const session = student.signSession(email);
+  await logAudit({ email }, "application_student_signed_in", email, `${rows.length} record(s)`);
+  return json(res, 200, {
+    ok: true,
+    email,
+    token: session.token,
+    expiresAt: session.expiresAt,
+    applications: rows.map(publicRecord)
+  });
+}
+
+async function mine(req, res, session) {
+  const rows = (await store.list("applications")).filter(row => row && row.email === session.email);
+  return json(res, 200, { ok: true, email: session.email, expiresAt: session.expiresAt, count: rows.length, applications: rows.map(publicRecord) });
+}
+
+async function studentPatch(req, res, id, session) {
+  const record = await store.get("applications", id);
+  /* the same answer for "not yours" and "not there": nothing to learn by id */
+  if (!record || record.email !== session.email) return json(res, 404, { ok: false, error: "Application not found" });
+
+  let body;
+  try { body = await readJson(req); }
+  catch (e) { return json(res, e.status || 400, { ok: false, error: e.message }); }
+
+  const extra = Object.keys(body || {}).filter(key => key !== "nameCorrection");
+  if (extra.length) {
+    return json(res, 403, {
+      ok: false,
+      error: "A student can only ask for a name correction",
+      detail: `Not allowed from a student session: ${extra.join(", ")}`
+    });
+  }
+  const asked = readCorrection(body);
+  if (!asked) return json(res, 400, { ok: false, error: "nameCorrection is required" });
+  if (asked.error) return json(res, 400, { ok: false, error: asked.error });
+  if (["approved", "rejected"].includes(record.status)) {
+    return json(res, 400, { ok: false, error: `A ${record.status} application cannot take a name correction` });
+  }
+  if (record.nameCorrection && record.nameCorrection.status === "pending") {
+    return json(res, 409, { ok: false, error: "A correction is already waiting for a decision" });
+  }
+  if (sameNames(asked.correction, record)) return json(res, 400, { ok: false, error: "That is already the name on the record" });
+
+  const at = new Date().toISOString();
+  const history = Array.isArray(record.history) ? record.history.slice(-19) : [];
+  history.push({ at, from: record.status, to: record.status, note: `name correction asked by the student: ${asked.correction.firstName} ${asked.correction.lastName}`, by: session.email });
+  const saved = await store.update("applications", id, {
+    nameCorrection: { ...asked.correction, status: "pending", at, askedBy: session.email },
+    updatedAt: at,
+    history
+  });
+  await logAudit({ email: session.email }, "application_correction_asked", record.email, "student session");
+  return json(res, 200, { ok: true, application: publicRecord(saved) });
 }
 
 /* The browser sends the PDF it just made, base64-encoded, because a serverless
@@ -344,7 +506,7 @@ async function uploadPdf(req, res, id) {
 
   const saved = await store.update("applications", id, updates);
   await logAudit(req.user, "application_pdf", record.email, updates.pdf.name);
-  return json(res, 200, { ok: true, pdf: saved.pdf, application: saved });
+  return json(res, 200, { ok: true, pdf: saved.pdf, application: publicRecord(saved) });
 }
 
 async function showPdf(req, res, id) {
@@ -357,7 +519,7 @@ async function showPdf(req, res, id) {
       detail: PDF_FOLDER_ID() ? "Store one from the Exam/Membership screen." : "File storage is not configured (APPLICATIONS_DRIVE_FOLDER_ID)."
     });
   }
-  return json(res, 200, { ok: true, pdf: record.pdf, history: record.pdfHistory || [] });
+  return json(res, 200, { ok: true, pdf: record.pdf, history: record.pdfHistory || [], claims: 0 });
 }
 
 module.exports = async (req, res) => {
@@ -377,6 +539,20 @@ module.exports = async (req, res) => {
   const pdfMatch = url.pathname.match(/^\/api\/applications\/([^/]+)\/pdf$/);
 
   try {
+    /* The student side is reached without an admin session: sign-in needs the
+       claim code, and everything after it needs the token it hands back. */
+    if (method === "POST" && url.pathname === "/api/applications/session") {
+      return await signIn(req, res);
+    }
+    const session = student.readSession(req);
+    if (method === "GET" && url.pathname === "/api/applications/me") {
+      if (!session) return json(res, 401, { ok: false, error: "Sign in with your e-mail and claim code first" });
+      return await mine(req, res, session);
+    }
+    if (session && method === "PATCH" && idMatch) {
+      return await studentPatch(req, res, idMatch[1], session);
+    }
+
     const typeParam = text(url.searchParams.get("type"), 20).toLowerCase();
     const wanted = idMatch ? null : TYPES[typeParam] ? TYPES[typeParam].module : "examapplications";
 
@@ -450,3 +626,5 @@ module.exports = async (req, res) => {
 module.exports.TYPES = TYPES;
 module.exports.TRANSITIONS = TRANSITIONS;
 module.exports.enabled = enabled;
+module.exports.publicRecord = publicRecord;
+module.exports.student = student;

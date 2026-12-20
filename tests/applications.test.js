@@ -765,3 +765,104 @@ test("the PDF of a record is encoded and stored, and the link lands on the recor
 
   applications.setRecordApi(null);
 });
+
+test("the student panel signs in, asks for a correction and signs out", async () => {
+  const bag = new Map();
+  globalThis.sessionStorage = {
+    getItem: key => (bag.has(key) ? bag.get(key) : null),
+    setItem: (key, value) => bag.set(key, String(value)),
+    removeItem: key => bag.delete(key)
+  };
+
+  const record = {
+    id: "app_41", type: "exam", email: "ana@example.invalid", program: "NCB", batch: "NCB BATCH 99",
+    firstName: "Ana", middleName: "B", lastName: "Cruz", status: "submitted", history: []
+  };
+  const calls = [];
+  const client = {
+    applications: type => Promise.resolve({ ok: true, type, applications: type === "exam" ? [record] : [] }),
+    studentSignIn(email, code) {
+      calls.push({ what: "signin", email, code });
+      return Promise.resolve({ ok: true, email, token: "tok_1", expiresAt: "2030-01-01T00:00:00.000Z", applications: [record] });
+    },
+    studentApplications(token) {
+      calls.push({ what: "me", token });
+      return Promise.resolve({ ok: true, applications: [{ ...record, nameCorrection: { firstName: "Ana", middleName: "Bee", lastName: "Cruz", status: "pending" } }] });
+    },
+    studentAskCorrection(token, id, nameCorrection) {
+      calls.push({ what: "ask", token, id, nameCorrection });
+      return Promise.resolve({ ok: true, application: record });
+    }
+  };
+  applications.setRecordApi(client);
+
+  /* the panel before anyone signs in */
+  assert.equal(applications.studentAuthPanel("exam").includes("PROTOTYPE AUTH"), true);
+  assert.match(applications.studentAuthPanel("exam"), /studentSignInCode/);
+
+  const nodes = new Map();
+  const root = {
+    innerHTML: "",
+    querySelector(selector) { return nodes.get(selector) || null; },
+    querySelectorAll() { return []; }
+  };
+  nodes.set("#studentAuthMessage", { innerHTML: "" });
+  nodes.set("#studentSignInEmail", { value: "ana@example.invalid" });
+  nodes.set("#studentSignInCode", { value: "abcd-efgh" });
+
+  try {
+    assert.equal(await applications.handleStudentAction("exam", "student-signin", {}, root), true);
+    assert.deepEqual(calls[0], { what: "signin", email: "ana@example.invalid", code: "abcd-efgh" });
+    assert.equal(applications.readStudentSession().token, "tok_1");
+    assert.match(applications.studentAuthPanel("exam"), /SIGNED IN/);
+    assert.match(applications.studentAuthPanel("exam"), /app_41/);
+
+    /* the correction a student sends */
+    nodes.set('[data-student-first="app_41"]', { value: "Ana" });
+    nodes.set('[data-student-middle="app_41"]', { value: "Bee" });
+    nodes.set('[data-student-last="app_41"]', { value: "Cruz" });
+    nodes.set('[data-student-reason="app_41"]', { value: "middle name spelled out" });
+    const button = { getAttribute: name => (name === "data-id" ? "app_41" : null) };
+    assert.equal(await applications.handleStudentAction("exam", "student-ask", button, root), true);
+    const ask = calls.find(c => c.what === "ask");
+    assert.deepEqual(ask.nameCorrection, { firstName: "Ana", middleName: "Bee", lastName: "Cruz", reason: "middle name spelled out" });
+    assert.equal(ask.token, "tok_1");
+    assert.match(applications.studentAuthPanel("exam"), /PENDING/);
+
+    /* a wrong code is shown, not swallowed */
+    applications.writeStudentSession(null);
+    nodes.set("#studentSignInCode", { value: "ZZZZ-ZZZZ" });
+    applications.setRecordApi({
+      studentSignIn() {
+        const error = new Error("That e-mail and code do not match a saved application");
+        error.status = 401;
+        return Promise.reject(error);
+      }
+    });
+    await applications.handleStudentAction("exam", "student-signin", {}, root);
+    assert.match(nodes.get("#studentAuthMessage").innerHTML, /do not match/);
+    assert.equal(applications.readStudentSession(), null);
+
+    /* sign out ends the session */
+    applications.setRecordApi(client);
+    applications.writeStudentSession({ token: "tok_1", email: "ana@example.invalid", expiresAt: "2030-01-01T00:00:00.000Z", applications: [record] });
+    assert.equal(await applications.handleStudentAction("exam", "student-signout", {}, root), true);
+    assert.equal(applications.readStudentSession(), null);
+    assert.equal(bag.size, 0);
+  } finally {
+    applications.writeStudentSession(null);
+    applications.setRecordApi(null);
+    delete globalThis.sessionStorage;
+  }
+});
+
+test("the claim code comes back once, on the answer that created the record", async () => {
+  applications.setRecordApi({ createApplication: () => Promise.resolve({ ok: true, application: { id: "app_51" }, claimCode: "ABCD-EFGH" }) });
+  const saved = await applications.saveApplication("exam", { email: "a@example.invalid" });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.claimCode, "ABCD-EFGH");
+
+  applications.setRecordApi({ createApplication: () => Promise.resolve({ ok: true, application: { id: "app_52" } }) });
+  assert.equal((await applications.saveApplication("exam", {})).claimCode, "");
+  applications.setRecordApi(null);
+});

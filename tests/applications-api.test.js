@@ -19,7 +19,7 @@ process.chdir(WORK_DIR);
 const FILES = [
   "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/applications.js"
 ].map(p => path.join(ROOT, p));
-const ENV_KEYS = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE", "EXAM_MEMBERSHIP_API", "VERCEL_ENV"];
+const ENV_KEYS = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE", "EXAM_MEMBERSHIP_API", "VERCEL_ENV", "STUDENT_SESSION_SECRET", "APPLICATIONS_DRIVE_FOLDER_ID"];
 
 const OWNER = "s0";      // actinst.admin@gmail.com — Super Admin
 const EXAM_ADMIN = "s1"; // admin with Exam Applications only
@@ -51,6 +51,18 @@ async function call(handler, method, url, sid, body) {
   req.method = method;
   req.url = url;
   req.headers = { cookie: sid ? `cc_sid=${sid}` : "", "content-type": "application/json" };
+  const res = makeRes();
+  await handler(req, res);
+  return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
+}
+
+/* the student screens send a bearer token, not the staff cookie */
+async function callToken(handler, method, url, token, body) {
+  const payload = body === undefined ? "" : JSON.stringify(body);
+  const req = Readable.from([Buffer.from(payload, "utf8")]);
+  req.method = method;
+  req.url = url;
+  req.headers = { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
   const res = makeRes();
   await handler(req, res);
   return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
@@ -400,5 +412,94 @@ test("a finished PDF is stored once, with the link kept on the record", async ()
   } finally {
     google.driveUpload = saved;
     delete process.env.APPLICATIONS_DRIVE_FOLDER_ID;
+  }
+});
+
+test("a student signs in with the claim code and reaches only their own record", async () => {
+  const m = await setup();
+  assert.equal((await call(m.handler, "POST", "/api/applications/session", null, { email: "ana@example.invalid", code: "AAAA-BBBB" })).status, 503, "sign-in is off without a secret");
+
+  process.env.STUDENT_SESSION_SECRET = "test-secret-that-is-long-enough";
+  try {
+    const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "exam", email: "ana@example.invalid", program: "NCB", batch: "NCB BATCH 99",
+      firstName: "Ana", middleName: "B", lastName: "Cruz"
+    });
+    const record = created.body.application;
+    assert.match(created.body.claimCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/, "staff see the code once");
+    assert.equal(record.claimCodeHash, undefined, "the hash is not in the response");
+    assert.equal(record.claimSalt, undefined);
+
+    const stored = (await m.store.list("applications")).find(row => row.id === record.id);
+    assert.equal(typeof stored.claimCodeHash, "string", "the record keeps only the hash");
+    assert.ok(!JSON.stringify(record).includes(created.body.claimCode.replace("-", "")), "the code itself is never stored");
+
+    /* someone else's record, for the cross-record checks */
+    const other = await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "exam", email: "other@example.invalid", program: "NCB", batch: "NCB BATCH 99", firstName: "O", lastName: "R"
+    });
+
+    assert.equal((await call(m.handler, "POST", "/api/applications/session", null, { email: "ana@example.invalid", code: "AAAA-BBBB" })).status, 401);
+    assert.equal((await call(m.handler, "POST", "/api/applications/session", null, { email: "nobody@example.invalid", code: created.body.claimCode })).status, 401);
+    assert.equal((await call(m.handler, "POST", "/api/applications/session", null, { email: "ana@example.invalid" })).status, 400);
+
+    const signIn = await call(m.handler, "POST", "/api/applications/session", null, { email: "ANA@example.invalid", code: created.body.claimCode.toLowerCase().replace("-", " ") });
+    assert.equal(signIn.status, 200, "the code is read forgivingly");
+    const token = signIn.body.token;
+    assert.ok(token && token.includes("."));
+    assert.equal(signIn.body.applications.length, 1);
+    assert.equal(signIn.body.applications[0].email, "ana@example.invalid");
+
+    assert.equal((await callToken(m.handler, "GET", "/api/applications/me", null)).status, 401);
+    assert.equal((await callToken(m.handler, "GET", "/api/applications/me", "not-a-token")).status, 401);
+    const me = await callToken(m.handler, "GET", "/api/applications/me", token);
+    assert.equal(me.status, 200);
+    assert.equal(me.body.count, 1);
+    assert.equal(me.body.applications[0].id, record.id);
+
+    /* the only thing a student may change */
+    const asked = await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, {
+      nameCorrection: { firstName: "Ana", middleName: "Bee", lastName: "Cruz", reason: "middle name is spelled out" }
+    });
+    assert.equal(asked.status, 200);
+    assert.equal(asked.body.application.nameCorrection.status, "pending");
+    assert.equal(asked.body.application.status, "submitted", "the status does not move");
+    assert.equal(asked.body.application.claimCodeHash, undefined);
+    assert.match((await m.store.get("applications", record.id)).history.at(-1).note, /asked by the student/);
+
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, {
+      nameCorrection: { firstName: "A", lastName: "B" }
+    })).status, 409, "one request at a time");
+
+    /* everything else is refused, even on their own record */
+    for (const body of [{ status: "approved" }, { decideCorrection: "approve" }, { reissueClaimCode: true }, { note: "hi", nameCorrection: { firstName: "A", middleName: "B", lastName: "C" } }]) {
+      assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, body)).status, 403, JSON.stringify(body));
+    }
+    assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${other.body.application.id}`, token, {
+      nameCorrection: { firstName: "O", middleName: "X", lastName: "R" }
+    })).status, 404, "another student's record is not even visible");
+
+    /* a staff route still refuses a student token */
+    assert.equal((await callToken(m.handler, "GET", "/api/applications?type=exam", token)).status, 401);
+    assert.equal((await callToken(m.handler, "GET", `/api/applications/${record.id}`, token)).status, 401);
+    assert.equal((await callToken(m.handler, "GET", `/api/applications/${record.id}/pdf`, token)).status, 401);
+
+    /* staff reissue a code; the old slip stops working */
+    const reissued = await call(m.handler, "PATCH", `/api/applications/${record.id}`, OWNER, { reissueClaimCode: true });
+    assert.equal(reissued.status, 200);
+    assert.match(reissued.body.claimCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    assert.equal(reissued.body.application.claimCodeHash, undefined);
+    assert.equal((await call(m.handler, "POST", "/api/applications/session", null, { email: "ana@example.invalid", code: created.body.claimCode })).status, 401);
+    assert.equal((await call(m.handler, "POST", "/api/applications/session", null, { email: "ana@example.invalid", code: reissued.body.claimCode })).status, 200);
+
+    /* guesses are counted per e-mail and then stopped */
+    for (let i = 0; i < 8; i++) {
+      await call(m.handler, "POST", "/api/applications/session", null, { email: "ana@example.invalid", code: "ZZZZ-ZZZZ" });
+    }
+    const lockedOut = await call(m.handler, "POST", "/api/applications/session", null, { email: "ana@example.invalid", code: reissued.body.claimCode });
+    assert.equal(lockedOut.status, 429);
+    assert.match(lockedOut.body.detail, /claim code/);
+  } finally {
+    delete process.env.STUDENT_SESSION_SECRET;
   }
 });
