@@ -1,0 +1,442 @@
+/* ACTI Exam + Membership application prototype.
+   Demo-only: imported files are parsed in the browser and never uploaded or saved.
+   Replace the local demo adapters with permission-checked APIs before production. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) root.ACTIApplications = api;
+})(typeof window !== "undefined" ? window : globalThis, function () {
+  "use strict";
+
+  const EXAM_HEADERS = [
+    "Email Address", "Certification Programs", "First Name", "Middle Name", "Last Name",
+    "Eligibility", "Home Address", "Date of Birth", "Gender", "Civil Status", "School",
+    "School Address", "Course", "Year Graduated", "Contact Number", "Complete Shipping Address",
+    "Exam Batch", "Exam Date"
+  ];
+  const DEMO_STUDENT = { email: "actinst.admin@gmail.com", firstName: "ACTI", middleName: "", lastName: "ADMIN DEMO" };
+  const PHASE2_DEMO_RESULTS = [
+    { ...DEMO_STUDENT, program: "CFMA", batch: "CFMA BATCH 42", result: "PASSED", certificateNumber: "DEMO-CFMA-001" },
+    { email: "passer.two@example.invalid", firstName: "SAMPLE", middleName: "B", lastName: "PASSER", program: "NCB", batch: "NCB BATCH 99", result: "PASSED", certificateNumber: "DEMO-NCB-002" },
+    { email: "student.failed@example.invalid", firstName: "DEMO", middleName: "C", lastName: "NOT-PASSER", program: "NCB", batch: "NCB BATCH 99", result: "FAILED", certificateNumber: "" }
+  ];
+
+  let importedExamRows = [];
+  let membershipPassers = sampleMembershipPreview();
+  let activeTab = { exam: "roster", membership: "passers" };
+  let viewMode = { exam: "admin", membership: "admin" };
+  let formDraft = { firstName: "ACTI", middleName: "", lastName: "ADMIN DEMO", consent: false };
+
+  const demoRoster = [
+    { email: DEMO_STUDENT.email, program: "CFMA", firstName: DEMO_STUDENT.firstName, middleName: DEMO_STUDENT.middleName, lastName: DEMO_STUDENT.lastName, eligibility: "Certified Management Accountant", homeAddress: "Demo Home Address", dateOfBirth: "1998-04-18", gender: "Not specified", civilStatus: "Not specified", school: "Sample College", schoolAddress: "Demo School Address", course: "Sample Course", yearGraduated: "2020", contact: "09000000001", shippingAddress: "Demo Shipping Address", batch: "CFMA BATCH 42", examDate: "2027-02-15", status: "No application" },
+    { email: "student.two@example.invalid", program: "NCB", firstName: "SAMPLE", middleName: "B", lastName: "STUDENT TWO", eligibility: "National Certified Bookkeeper", homeAddress: "Example Home Address", dateOfBirth: "1997-09-05", gender: "Not specified", civilStatus: "Not specified", school: "Example University", schoolAddress: "Example School Address", course: "Sample Course", yearGraduated: "2019", contact: "09000000002", shippingAddress: "Example Shipping Address", batch: "NCB BATCH 99", examDate: "2027-02-15", status: "Pending review" },
+    { email: "student.three@example.invalid", program: "CPS", firstName: "TEST", middleName: "", lastName: "STUDENT THREE", eligibility: "Certified Public Sector Professional", homeAddress: "Test Home Address", dateOfBirth: "1999-01-12", gender: "Not specified", civilStatus: "Not specified", school: "Demo Institute", schoolAddress: "Demo Campus", course: "Sample Course", yearGraduated: "2021", contact: "09000000003", shippingAddress: "Demo Delivery Address", batch: "CPS BATCH 21", examDate: "2027-02-22", status: "Needs correction" }
+  ];
+
+  /* The roster on screen: the imported file when there is one, the demo rows
+     otherwise. The stats, the application list, the student view and both PDF
+     samples read from here, so the sample always shows the same program and
+     batch as the table. */
+  function activeRoster() { return importedExamRows.length ? importedExamRows : demoRoster; }
+  function hasApplication(row) { return !!(row && row.status && row.status !== "No application"); }
+  function demoExamRecord() {
+    const rows = activeRoster();
+    const wanted = DEMO_STUDENT.email.toLowerCase();
+    return rows.find(row => String(row.email || "").toLowerCase() === wanted) || rows[0] || demoRoster[0];
+  }
+  /* An Excel date cell holds a serial number (2027-02-15 is 46373), so an
+     imported roster would otherwise print the number. Text dates are untouched. */
+  function excelSerialToIso(value) {
+    const text = String(value == null ? "" : value).trim();
+    if (!/^\d+(\.\d+)?$/.test(text)) return text;
+    const serial = Number(text);
+    if (!(serial > 59 && serial < 60000)) return text;
+    const day = new Date(Math.round((serial - 25569) * 86400000));
+    return Number.isNaN(day.getTime()) ? text : day.toISOString().slice(0, 10);
+  }
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  function formatIsoDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || "").trim());
+    if (!match) return String(value || "");
+    return `${Number(match[3])} ${MONTHS[Number(match[2]) - 1]} ${match[1]}`;
+  }
+
+  function esc(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  }
+  function normalizeHeader(value) { return String(value || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
+  function parseCsv(text) {
+    const rows = [];
+    let row = [], cell = "", quoted = false;
+    const input = String(text || "").replace(/^\uFEFF/, "");
+    for (let i = 0; i < input.length; i++) {
+      const ch = input[i];
+      if (quoted) {
+        if (ch === '"' && input[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') quoted = false;
+        else cell += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === ",") { row.push(cell); cell = ""; }
+      else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && input[i + 1] === "\n") i++;
+        row.push(cell); cell = "";
+        if (row.some(v => String(v).trim())) rows.push(row);
+        row = [];
+      } else cell += ch;
+    }
+    row.push(cell);
+    if (row.some(v => String(v).trim())) rows.push(row);
+    return rows;
+  }
+
+  async function readZipEntry(bytes, name) {
+    const view = new DataView(bytes);
+    let eocd = -1;
+    for (let i = bytes.byteLength - 22; i >= Math.max(0, bytes.byteLength - 65558); i--) {
+      if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error("This file is not a valid .xlsx workbook.");
+    const count = view.getUint16(eocd + 10, true);
+    let at = view.getUint32(eocd + 16, true);
+    const decoder = new TextDecoder();
+    for (let n = 0; n < count; n++) {
+      if (view.getUint32(at, true) !== 0x02014b50) throw new Error("The .xlsx workbook appears damaged.");
+      const method = view.getUint16(at + 10, true);
+      const compressedSize = view.getUint32(at + 20, true);
+      const nameLength = view.getUint16(at + 28, true);
+      const extraLength = view.getUint16(at + 30, true);
+      const commentLength = view.getUint16(at + 32, true);
+      const localOffset = view.getUint32(at + 42, true);
+      const entryName = decoder.decode(new Uint8Array(bytes, at + 46, nameLength));
+      if (entryName === name) {
+        const localNameLength = view.getUint16(localOffset + 26, true);
+        const localExtraLength = view.getUint16(localOffset + 28, true);
+        const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+        const compressed = bytes.slice(dataStart, dataStart + compressedSize);
+        if (method === 0) return decoder.decode(compressed);
+        if (method !== 8 || typeof DecompressionStream === "undefined") throw new Error("This browser cannot read this Excel compression format. Save as CSV and try again.");
+        try {
+          const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+          return await new Response(stream).text();
+        } catch (_) { throw new Error("Could not decompress the Excel workbook. Save it again as .xlsx or export it as CSV."); }
+      }
+      at += 46 + nameLength + extraLength + commentLength;
+    }
+    return null;
+  }
+
+  async function parseXlsx(arrayBuffer) {
+    const decoder = new TextDecoder();
+    const sharedXml = await readZipEntry(arrayBuffer, "xl/sharedStrings.xml");
+    const strings = [];
+    if (sharedXml) {
+      const doc = new DOMParser().parseFromString(sharedXml, "application/xml");
+      for (const si of Array.from(doc.getElementsByTagName("si"))) strings.push(Array.from(si.getElementsByTagName("t")).map(t => t.textContent || "").join(""));
+    }
+    const workbookXml = await readZipEntry(arrayBuffer, "xl/workbook.xml");
+    if (!workbookXml) throw new Error("The workbook has no readable worksheets.");
+    const workbookDoc = new DOMParser().parseFromString(workbookXml, "application/xml");
+    const sheet = workbookDoc.getElementsByTagName("sheet")[0];
+    if (!sheet) throw new Error("The workbook has no worksheet.");
+    const relId = sheet.getAttribute("r:id");
+    const relXml = await readZipEntry(arrayBuffer, "xl/_rels/workbook.xml.rels");
+    let target = "worksheets/sheet1.xml";
+    if (relXml && relId) {
+      const relDoc = new DOMParser().parseFromString(relXml, "application/xml");
+      const rel = Array.from(relDoc.getElementsByTagName("Relationship")).find(item => item.getAttribute("Id") === relId);
+      if (rel && rel.getAttribute("Target")) target = rel.getAttribute("Target").replace(/^\//, "").replace(/^xl\//, "");
+    }
+    const sheetPath = target.startsWith("xl/") ? target : `xl/${target}`;
+    const sheetXml = await readZipEntry(arrayBuffer, sheetPath);
+    if (!sheetXml) throw new Error("The first worksheet could not be read.");
+    const sheetDoc = new DOMParser().parseFromString(sheetXml, "application/xml");
+    const rowNodes = Array.from(sheetDoc.getElementsByTagName("row"));
+    const rows = rowNodes.map(rowNode => {
+      const cells = [];
+      for (const cellNode of Array.from(rowNode.getElementsByTagName("c"))) {
+        const ref = cellNode.getAttribute("r") || "A1";
+        const letters = (ref.match(/^[A-Z]+/) || ["A"])[0];
+        let col = 0; for (const ch of letters) col = col * 26 + ch.charCodeAt(0) - 64; col--;
+        const valueNode = cellNode.getElementsByTagName("v")[0];
+        let value = valueNode ? valueNode.textContent || "" : "";
+        if (cellNode.getAttribute("t") === "s") value = strings[Number(value)] || "";
+        else if (cellNode.getAttribute("t") === "inlineStr") value = Array.from(cellNode.getElementsByTagName("t")).map(t => t.textContent || "").join("");
+        cells[col] = value;
+      }
+      return cells.map(value => value == null ? "" : String(value));
+    });
+    void decoder;
+    return rows;
+  }
+
+  function setExamRoster(rows) { importedExamRows = Array.isArray(rows) ? rows : []; }
+
+  async function readTabularFile(file) {
+    const name = String(file && file.name || "").toLowerCase();
+    if (name.endsWith(".csv")) return parseCsv(await file.text());
+    if (name.endsWith(".xlsx")) return parseXlsx(await file.arrayBuffer());
+    throw new Error("Upload an .xlsx or .csv file.");
+  }
+
+  function mapExamRoster(rows) {
+    if (!rows || rows.length < 2) throw new Error("The file needs a header row and at least one student.");
+    const headers = rows[0].map(normalizeHeader);
+    const aliases = {
+      email: ["emailaddress", "email"], program: ["certificationprograms", "certificationprogram", "program"],
+      firstName: ["firstname"], middleName: ["middlename"], lastName: ["lastname"], eligibility: ["eligibility", "title"],
+      school: ["school", "collegeuniversity", "college", "university"], schoolAddress: ["schooladdress"],
+      homeAddress: ["address", "homeaddress", "completeaddress"], dateOfBirth: ["dateofbirth", "dob"], gender: ["gender"], civilStatus: ["civilstatus"],
+      contact: ["contactnumber", "mobilenumber", "mobile"], shippingAddress: ["completeshippingaddress", "shippingaddress"],
+      course: ["course", "degree", "programofstudy"], yearGraduated: ["yeargraduated", "yeargraduation"],
+      batch: ["exambatch", "batch"], examDate: ["examdate", "dateofexam"]
+    };
+    const columns = {};
+    for (const [key, names] of Object.entries(aliases)) columns[key] = headers.findIndex(h => names.includes(h));
+    const required = ["email", "program", "firstName", "lastName", "eligibility", "batch"];
+    const missing = required.filter(key => columns[key] < 0);
+    if (missing.length) throw new Error(`Missing required column${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}. Download the template for exact headings.`);
+    const seen = new Set();
+    const parsed = rows.slice(1).filter(row => row.some(v => String(v || "").trim())).map((row, idx) => {
+      const item = {};
+      for (const [key, index] of Object.entries(columns)) item[key] = index < 0 ? "" : String(row[index] || "").trim();
+      item.email = item.email.toLowerCase(); item.sourceRow = idx + 2;
+      item.dateOfBirth = excelSerialToIso(item.dateOfBirth); item.examDate = excelSerialToIso(item.examDate);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item.email)) item.rowError = "Invalid email";
+      else if (seen.has(item.email + "|" + item.program.toLowerCase() + "|" + item.batch.toLowerCase())) item.rowError = "Duplicate email/program/batch";
+      seen.add(item.email + "|" + item.program.toLowerCase() + "|" + item.batch.toLowerCase());
+      return item;
+    });
+    if (!parsed.length) throw new Error("No student rows found.");
+    return parsed;
+  }
+
+  function sampleMembershipPreview() {
+    return PHASE2_DEMO_RESULTS.filter(row => row.result === "PASSED").map(row => ({ ...row, status: "Invite ready" }));
+  }
+
+  function renderExam(el) {
+    const rows = activeRoster();
+    const applicants = rows.filter(hasApplication);
+    const record = demoExamRecord();
+    const currentTab = activeTab.exam;
+    const isStudentView = viewMode.exam === "student";
+    el.innerHTML = `
+      <div class="appx-page">
+        <div class="appx-prototype-banner"><strong>TEST PROTOTYPE</strong><span>Demo data only. Uploads are read in this browser and are not saved to ACTI Drive, Sheets, database, Canva or email.</span></div>
+        <div class="appx-heading"><div><div class="appx-eyebrow">Separate student portal · exam workflow</div><h1>Exam Applications</h1><p>Exam roster is imported per program and batch. Eligibility is locked; only name corrections are editable in the student form.</p></div><span class="appx-pill">${isStudentView ? "STUDENT PREVIEW" : "EXAM ADMIN"}</span></div>
+        <div class="appx-view-switch" role="tablist" aria-label="Exam app preview mode"><button data-view="admin" class="${isStudentView ? "" : "active"}">Admin dashboard</button><button data-view="student" class="${isStudentView ? "active" : ""}">Student view</button></div>
+        ${isStudentView ? examStudentPortal(record) : `<div class="appx-stats"><div><span>Roster entries</span><b>${rows.length}</b></div><div><span>No application</span><b>${rows.filter(r => (r.status || "No application") === "No application").length}</b></div><div><span>Pending review</span><b>${applicants.filter(r => r.status === "Pending review").length}</b></div><div><span>Needs correction</span><b>${applicants.filter(r => r.status === "Needs correction").length}</b></div></div>
+        <div class="appx-tabs" role="tablist"><button data-tab="roster" class="${currentTab === "roster" ? "active" : ""}">Exam roster</button><button data-tab="applications" class="${currentTab === "applications" ? "active" : ""}">Applications & PDF</button></div>
+        <section class="appx-panel">${currentTab === "roster" ? rosterPanel(rows) : applicationsPanel(applicants)}</section>`}
+        <div class="appx-note"><b>Preview only:</b> Student View is a staff-side look at the student portal, signed in as the demo email shown below. It does not create a separate student login or save a real enrollment.</div>
+      </div>`;
+    bindViewTabs(el, "exam");
+    if (!isStudentView) bindTabs(el, "exam");
+    bindExamActions(el);
+  }
+
+  function examStudentPortal(record) {
+    const row = record || demoRoster[0];
+    const name = [formDraft.firstName, formDraft.middleName, formDraft.lastName].filter(Boolean).join(" ");
+    const examDate = formatIsoDate(row.examDate);
+    return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Welcome, ${esc(name)}</h2><p>Demo account: <b>${esc(DEMO_STUDENT.email)}</b></p></div><span class="appx-status success">ELIGIBLE · ${esc(row.program || "—")}</span></section><div class="appx-portal-summary"><div><span>Exam batch</span><b>${esc(row.batch || "—")}</b></div><div><span>Exam date</span><b>${esc(examDate || "—")}</b></div><div><span>Application status</span><b>${esc(hasApplication(row) ? row.status : "Not submitted")}</b></div></div><div class="appx-panel-head appx-student-portal-actions"><div><h2>Your exam application</h2><p>Review your prefilled profile, edit name fields only, attach your signature and record the separate consent.</p></div><button class="appx-btn secondary" data-action="pdf-preview">View sample exam PDF</button></div>${studentPreviewPanel(row)}</div>`;
+  }
+
+  function rosterPanel(rows) {
+    return `<div class="appx-panel-head"><div><h2>Upload exam list</h2><p>Import a separate list for each program and batch. Eligibility values are displayed, never edited here.</p></div><div class="appx-actions"><button class="appx-btn secondary" data-action="template-exam">Download CSV template</button><label class="appx-btn primary" for="examRosterFile">Choose Excel / CSV</label><input id="examRosterFile" type="file" accept=".xlsx,.csv" hidden></div></div>
+      <div class="appx-upload-hint">Required columns: Email Address, Certification Programs, First Name, Last Name, Eligibility, Exam Batch. Add approved form details (address, birth date, gender, civil status, school, school address, course, year graduated, contact, shipping address and exam date) to prefill the application. No 2×2 photo is collected.</div>
+      <div id="examImportMessage" aria-live="polite"></div>
+      <div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Email</th><th>Program / batch</th><th>Eligibility <span class="lock-tag">LOCKED</span></th><th>Exam date</th><th>Status</th></tr></thead><tbody>${rows.map(r => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong>${r.rowError ? `<small class="appx-row-error">${esc(r.rowError)}</small>` : ""}</td><td>${esc(r.email)}</td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${esc(r.eligibility)}</td><td>${esc(r.examDate || "—")}</td><td><span class="appx-status ${statusClass(r.status || "Eligible")}">${esc(r.status || "Eligible")}</span></td></tr>`).join("")}</tbody></table></div>
+      ${importedExamRows.length ? `<div class="appx-import-footer"><span>${importedExamRows.length} row(s) parsed for this test; no save to server.</span><button class="appx-btn secondary" data-action="clear-import">Clear preview</button></div>` : ""}`;
+  }
+
+  function applicationsPanel(rows) {
+    return `<div class="appx-panel-head"><div><h2>Application monitoring</h2><p>One application record per eligible student, program and batch. PDF preview uses fictional data.</p></div><button class="appx-btn secondary" data-action="pdf-preview">Open sample PDF preview</button></div>
+      ${rows.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Submitted</th><th>Status</th><th>PDF</th></tr></thead><tbody>${rows.map((r, i) => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong><small>${esc(r.email)}</small></td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${i ? "Demo · 2026-12-18" : "—"}</td><td><span class="appx-status ${statusClass(r.status)}">${esc(r.status)}</span>${r.status === "Needs correction" ? `<small>Admin correction note is shown in portal; no email in this scope.</small>` : ""}</td><td><button class="appx-text-btn" data-action="pdf-preview">View PDF</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="appx-empty"><div class="appx-empty-icon">◻</div><b>No submission yet</b><span>Every student on this roster is still at “No application”. A submitted application appears here with its PDF.</span></div>`}
+      <div class="appx-locked-callout"><b>Review rule</b><span>Pending and approved applications are read-only for students. The admin can reopen only a Needs correction application. Eligibility, email, program and batch remain system-locked.</span></div>`;
+  }
+
+  function studentPreviewPanel(record) {
+    const row = record || demoRoster[0];
+    const examDate = formatIsoDate(row.examDate);
+    const locked = (label, value) => `<label>${label}<input value="${esc(value || "—")}" disabled></label>`;
+    return `<div class="appx-student-form"><div><div class="appx-eyebrow">Student portal preview</div><h2>Review your exam application</h2><p>Prefilled details are shown for confirmation. In the agreed scope, names are the only editable profile fields.</p>
+      <div class="appx-form-grid"><label>First name<input data-field="firstName" value="${esc(formDraft.firstName)}"></label><label>Middle name<input data-field="middleName" value="${esc(formDraft.middleName)}"></label><label>Last name<input data-field="lastName" value="${esc(formDraft.lastName)}"></label>${locked("Personal email", DEMO_STUDENT.email)}${locked("Certification program", row.program)}${locked("Exam batch / date", [row.batch, examDate].filter(Boolean).join(" · "))}<label>Eligibility / professional title<input value="${esc(row.eligibility || "—")}" disabled><small>Locked — not editable by student.</small></label>${locked("Home address", row.homeAddress)}${locked("Date of birth", formatIsoDate(row.dateOfBirth))}${locked("Gender", row.gender)}${locked("Civil status", row.civilStatus)}${locked("Mobile number", row.contact)}${locked("University / college", row.school)}${locked("School address", row.schoolAddress)}${locked("Course", row.course)}${locked("Year graduated", row.yearGraduated)}<label class="span-2">Complete shipping address<input value="${esc(row.shippingAddress || "—")}" disabled></label></div>
+      <label class="appx-consent"><input type="checkbox" data-field="consent" ${formDraft.consent ? "checked" : ""}><span>I agree that the signature I submit for this exam application may be used on my Membership ID if I pass. This does not grant consent to post my photo publicly.</span></label>
+      <div class="appx-form-actions"><label class="appx-btn secondary" for="signatureDemo">Attach signature (test only)</label><input id="signatureDemo" type="file" accept="image/png,image/jpeg" hidden><span id="signatureName" class="appx-muted">No signature selected</span><button class="appx-btn primary" data-action="student-submit">Preview submission</button></div>
+      <div id="studentPreviewMessage" aria-live="polite"></div></div><aside class="appx-form-aside"><div class="appx-mini-doc">ACTI<br><b>EXAM APPLICATION</b><hr><span>Signature is separate from 2×2 photo.</span><span>One submission PDF per application.</span><button class="appx-text-btn" data-action="pdf-preview">View sample PDF layout</button></div></aside></div>`;
+  }
+
+  function renderMembership(el) {
+    const rows = membershipPassers.length ? membershipPassers : [];
+    const isStudentView = viewMode.membership === "student";
+    const demoPasser = rows.find(row => row.email.toLowerCase() === DEMO_STUDENT.email.toLowerCase());
+    el.innerHTML = `<div class="appx-page"><div class="appx-prototype-banner"><strong>TEST PROTOTYPE</strong><span>Membership is separate from Exam. The provided email is seeded only as a fictional Phase 2 passer for this preview.</span></div>
+      <div class="appx-heading"><div><div class="appx-eyebrow">Separate student portal · membership workflow</div><h1>Membership Applications</h1><p>Membership eligibility comes from saved official results in Blogger Phase 2. It is locked and not editable by students.</p></div><span class="appx-pill membership">${isStudentView ? "STUDENT PREVIEW" : "MEMBERSHIP ADMIN"}</span></div>
+      <div class="appx-view-switch" role="tablist" aria-label="Membership app preview mode"><button data-view="admin" class="${isStudentView ? "" : "active"}">Admin dashboard</button><button data-view="student" class="${isStudentView ? "active" : ""}">Student view</button></div>
+      ${isStudentView ? membershipStudentPortal(demoPasser) : `<div class="appx-stats"><div><span>Passers imported</span><b>${rows.length}</b></div><div><span>Invites ready</span><b>${rows.filter(r => r.status === "Invite ready").length}</b></div><div><span>Applications submitted</span><b>0</b></div><div><span>Needs review</span><b>0</b></div></div>
+      <div class="appx-tabs"><button data-tab="passers" class="${activeTab.membership === "passers" ? "active" : ""}">Passers from Phase 2</button><button data-tab="membershipApps" class="${activeTab.membership === "membershipApps" ? "active" : ""}">Membership queue</button><button data-tab="membershipPdf" class="${activeTab.membership === "membershipPdf" ? "active" : ""}">PDF sample</button></div>
+      <section class="appx-panel">${activeTab.membership === "passers" ? `<div class="appx-panel-head"><div><h2>Import passers from Phase 2</h2><p>Only confirmed PASSED results are imported. This prototype starts with the provided email as a demo passer.</p></div><button class="appx-btn primary" data-action="phase2-import">Import Phase 2 passers (demo)</button></div>
+        ${rows.length ? `<div class="appx-import-footer"><span>${rows.length} passers in demo memory · failed result excluded · not saved.</span><button class="appx-btn secondary" data-action="clear-membership">Clear demo import</button></div>` : `<div class="appx-empty"><div class="appx-empty-icon">⇣</div><b>No passers imported yet</b><span>Use “Import Phase 2 passers” to test the handoff. Failed and duplicate results are excluded.</span></div>`}
+        ${rows.length ? membershipTable(rows) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here.</p></div></div>${rows.length ? membershipTable(rows) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
+      <div class="appx-note"><b>Preview only:</b> the provided email is not actually registered or written to Phase 2. This test does not send email or save data to Drive/Sheets/database.</div></div>`;
+    bindViewTabs(el, "membership");
+    if (!isStudentView) bindTabs(el, "membership");
+    bindMembershipActions(el);
+  }
+
+  function membershipStudentPortal(passer) {
+    if (!passer) return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Demo membership account</h2><p>${esc(DEMO_STUDENT.email)}</p></div><span class="appx-status warning">NO DEMO RESULT LOADED</span></section><div class="appx-empty"><b>Import the demo passer first</b><span>Return to Admin dashboard and choose “Import Phase 2 passers (demo)”.</span></div></div>`;
+    return `<div class="appx-student-portal"><section class="appx-portal-hero"><div><div class="appx-eyebrow">STUDENT PORTAL · PREVIEW MODE</div><h2>Welcome, ${esc([passer.firstName, passer.middleName, passer.lastName].filter(Boolean).join(" "))}</h2><p>Demo account: <b>${esc(passer.email)}</b></p></div><span class="appx-status success">PASSED · PHASE 2</span></section><div class="appx-portal-summary"><div><span>Certification program</span><b>${esc(passer.program)}</b></div><div><span>Exam batch</span><b>${esc(passer.batch)}</b></div><div><span>Membership application</span><b>${esc(passer.status || "Invite ready")}</b></div></div><section class="appx-panel appx-student-card"><div class="appx-panel-head"><div><h2>Your Membership Application</h2><p>Your passing result is verified from the Phase 2 demo import. Eligibility is locked; profile details can be reused from your Exam record rather than entered twice.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">View sample Membership PDF</button></div><div class="appx-locked-callout"><b>Student preview only</b><span>This page lets staff review the student experience. It is not a real sign-in and this demo record is not saved or enrolled in production.</span></div></section></div>`;
+  }
+
+  function membershipTable(rows) {
+    return `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Passer</th><th>Program / batch</th><th>Official result ID</th><th>Membership eligibility <span class="lock-tag">LOCKED</span></th><th>Status</th></tr></thead><tbody>${rows.map(r => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong><small>${esc(r.email)}</small></td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${esc(r.certificateNumber || "—")}</td><td><span class="appx-status success">PASSED · Phase 2</span></td><td><span class="appx-status">${esc(r.status || "Invite ready")}</span></td></tr>`).join("")}</tbody></table></div>`;
+  }
+
+  function renderCanva(el) {
+    el.innerHTML = `<div class="appx-page"><div class="appx-prototype-banner future"><strong>FUTURE PROJECT</strong><span>Canva integration is planned separately; no Canva account or designs are connected.</span></div><div class="appx-heading"><div><div class="appx-eyebrow">Poster production</div><h1>Make Canva Poster</h1><p>Future module: reviewed student details → poster draft → staff approval → export/update.</p></div><span class="appx-pill future">NOT CONNECTED</span></div><div class="appx-future-grid"><article><b>1 · Select verified student</b><p>Pull approved name, program, eligibility, school and consent status from the application record.</p></article><article><b>2 · Preview poster draft</b><p>Render a template and show changes before any public poster is created.</p></article><article><b>3 · Staff approval</b><p>Do not publish student-edited details automatically. Staff approves before Canva/Blogger export.</p></article></div><div class="appx-locked-callout"><b>Integration decision pending</b><span>We can first build ACTI-branded poster preview/export in Control Center. Direct editing of an editable Canva design requires approved Canva API/account access; no connection has been made.</span></div></div>`;
+  }
+
+  function showMembershipPdfPreview() {
+    const modal = document.createElement("div"); modal.className = "appx-modal-backdrop";
+    modal.innerHTML = `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>FICTIONAL SAMPLE · FOR YOUR REVIEW</small><h2>Membership Application Preview</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet appx-membership-sheet"><div class="appx-pdf-watermark">SAMPLE</div><div class="appx-pdf-brand">ACTI · MEMBERSHIP</div><h1>MEMBERSHIP APPLICATION</h1><div class="appx-pdf-meta"><span>Program: CFMA · sample data</span><span>Result source: Phase 2 · PASSED (demo)</span></div><h3>Applicant information</h3><div class="appx-pdf-grid"><span>Applicant name</span><b>${esc([DEMO_STUDENT.firstName, DEMO_STUDENT.middleName, DEMO_STUDENT.lastName].filter(Boolean).join(" "))}</b><span>Home address</span><b>123 Demo Street, Sample City</b><span>Date of birth</span><b>01 January 1990</b><span>Gender · civil status</span><b>Sample value · Sample value</b><span>Personal email</span><b>${esc(DEMO_STUDENT.email)}</b><span>Mobile number</span><b>09XX XXX XXXX</b></div><h3>Educational information</h3><div class="appx-pdf-grid"><span>University / college</span><b>Sample College</b><span>School address</span><b>Sample Campus, Sample City</b><span>Course</span><b>Sample Course</b><span>Year graduated</span><b>2020</b></div><div class="appx-pdf-declaration"><b>Signature</b><p>Signature over printed name of applicant</p><div class="appx-pdf-sign"><span class="appx-signature-placeholder">Sample signature area</span><span>Date accomplished: 19 December 2026</span></div></div><footer>Draft layout for review · fictional data · no fees or payment details shown · Poppins typeface</footer></div><div class="appx-modal-actions"><button class="appx-btn secondary appx-close">Close preview</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
+    document.body.appendChild(modal);
+    modal.querySelectorAll(".appx-close").forEach(button => button.addEventListener("click", () => modal.remove()));
+    modal.querySelector(".appx-print").addEventListener("click", async () => { if (document.fonts && document.fonts.ready) await document.fonts.ready; window.print(); });
+    modal.addEventListener("click", event => { if (event.target === modal) modal.remove(); });
+  }
+
+  function statusClass(value) {
+    const s = String(value || "").toLowerCase();
+    return s.includes("approved") || s.includes("invite ready") || s.includes("eligible") ? "success" : s.includes("correction") || s.includes("reject") ? "warning" : "pending";
+  }
+  function bindViewTabs(el, area) {
+    el.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => {
+      viewMode[area] = button.getAttribute("data-view");
+      area === "exam" ? renderExam(el) : renderMembership(el);
+    }));
+  }
+  function bindTabs(el, area) {
+    el.querySelectorAll("[data-tab]").forEach(button => button.addEventListener("click", () => {
+      activeTab[area] = button.getAttribute("data-tab");
+      area === "exam" ? renderExam(el) : renderMembership(el);
+    }));
+  }
+  function bindExamActions(el) {
+    const file = el.querySelector("#examRosterFile");
+    if (file) file.addEventListener("change", async () => {
+      const message = el.querySelector("#examImportMessage");
+      try {
+        const rows = await readTabularFile(file.files[0]);
+        setExamRoster(mapExamRoster(rows));
+        renderExam(el);
+        const target = el.querySelector("#examImportMessage");
+        if (target) target.innerHTML = `<div class="appx-alert ${importedExamRows.some(r => r.rowError) ? "warning" : "success"}">${importedExamRows.length} row(s) parsed. ${importedExamRows.filter(r => r.rowError).length} row(s) need review. No data was sent or saved.</div>`;
+      } catch (error) { if (message) message.innerHTML = `<div class="appx-alert warning">${esc(error.message)}</div>`; }
+    });
+    el.querySelectorAll("[data-action]").forEach(button => button.addEventListener("click", async () => {
+      const action = button.getAttribute("data-action");
+      if (action === "template-exam") downloadCsvTemplate();
+      if (action === "clear-import") { setExamRoster([]); renderExam(el); }
+      if (action === "pdf-preview") showPdfPreview();
+      if (action === "student-submit") {
+        const names = [...el.querySelectorAll("[data-field]")];
+        names.forEach(input => { if (input.type === "checkbox") formDraft.consent = input.checked; else if (input.dataset.field) formDraft[input.dataset.field] = input.value; });
+        const msg = el.querySelector("#studentPreviewMessage");
+        const signatureFile = el.querySelector("#signatureDemo") && el.querySelector("#signatureDemo").files[0];
+        if (!signatureFile) { if (msg) msg.innerHTML = `<div class="appx-alert warning">Attach your signature image before continuing. This demo keeps it in the browser only.</div>`; return; }
+        if (!formDraft.consent) { if (msg) msg.innerHTML = `<div class="appx-alert warning">Please review the signature-for-ID consent for this prototype.</div>`; return; }
+        if (msg) msg.innerHTML = `<div class="appx-alert success">Demo submission preview ready. In production this would create one private PDF and one application record; no email is sent from this prototype.</div>`;
+        showPdfPreview(signatureFile);
+      }
+    }));
+    const signature = el.querySelector("#signatureDemo");
+    if (signature) signature.addEventListener("change", () => {
+      const label = el.querySelector("#signatureName");
+      if (label) label.textContent = signature.files[0] ? `${signature.files[0].name} · test only` : "No signature selected";
+    });
+    el.querySelectorAll("[data-field]").forEach(input => input.addEventListener("input", () => {
+      if (input.type === "checkbox") formDraft[input.dataset.field] = input.checked;
+      else formDraft[input.dataset.field] = input.value;
+    }));
+  }
+  function bindMembershipActions(el) {
+    el.querySelectorAll("[data-action]").forEach(button => button.addEventListener("click", () => {
+      const action = button.getAttribute("data-action");
+      if (action === "phase2-import") { membershipPassers = sampleMembershipPreview(); renderMembership(el); }
+      if (action === "clear-membership") { membershipPassers = []; renderMembership(el); }
+      if (action === "membership-pdf-preview") showMembershipPdfPreview();
+    }));
+  }
+  function downloadCsvTemplate() {
+    const rows = [EXAM_HEADERS, ["student@example.com", "CFMA", "First", "Middle", "Last", "Eligibility", "Home Address", "1998-04-18", "Not specified", "Not specified", "School", "School Address", "Course", "2020", "09xxxxxxxx", "Complete shipping address", "CFMA BATCH 42", "2027-02-15"]];
+    const csv = rows.map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = "ACTI-exam-roster-template.csv"; a.click(); URL.revokeObjectURL(a.href);
+  }
+  function readFileDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) return resolve("");
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("The signature image could not be previewed."));
+      reader.readAsDataURL(file);
+    });
+  }
+  /* Every PDF sample opens the same way: a backdrop over the page, Escape or a
+     click outside closes it, and body.appx-modal-open makes the print stylesheet
+     print the paper only. */
+  function mountAppxModal(modal) {
+    document.body.appendChild(modal);
+    document.body.classList.add("appx-modal-open");
+    const close = () => {
+      modal.remove();
+      document.body.classList.remove("appx-modal-open");
+      document.removeEventListener("keydown", onKey);
+    };
+    const onKey = event => { if (event.key === "Escape") close(); };
+    document.addEventListener("keydown", onKey);
+    modal.querySelectorAll(".appx-close").forEach(button => button.addEventListener("click", close));
+    modal.addEventListener("click", event => { if (event.target === modal) close(); });
+    const print = modal.querySelector(".appx-print");
+    if (print) print.addEventListener("click", async () => {
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      window.print();
+    });
+    return { close };
+  }
+
+  function signedOn() {
+    return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" }).format(new Date());
+  }
+
+  async function showPdfPreview(signatureFile) {
+    const row = demoExamRecord();
+    let signatureMarkup = `<span class="appx-signature-placeholder">No signature image attached in this sample preview.</span>`;
+    if (signatureFile) {
+      try { signatureMarkup = `<img class="appx-signature-image" src="${esc(await readFileDataUrl(signatureFile))}" alt="Applicant signature, demo preview">`; }
+      catch (_) { signatureMarkup = `<span class="appx-signature-placeholder">Signature image could not be previewed.</span>`; }
+    }
+    const name = [formDraft.firstName || row.firstName || "DEMO", formDraft.middleName || row.middleName, formDraft.lastName || row.lastName || "APPLICANT"].filter(Boolean).join(" ");
+    const modal = document.createElement("div"); modal.className = "appx-modal-backdrop";
+    modal.innerHTML = `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>DEMO PDF · NOT OFFICIAL</small><h2>Exam Application Preview</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet"><div class="appx-pdf-watermark">DEMO PREVIEW</div><div class="appx-pdf-brand">ASSOCIATION OF CERTIFIED TRAINING INSTITUTES</div><h1>EXAM APPLICATION FORM</h1><div class="appx-pdf-meta"><span>Certification program: ${esc(row.program || "—")}</span><span>Examination date: ${esc(formatIsoDate(row.examDate) || "—")}</span></div><h3>Personal information</h3><div class="appx-pdf-grid"><span>Applicant name</span><b>${esc(name)}</b><span>Professional title / eligibility</span><b>${esc(row.eligibility || "—")}</b><span>Home address</span><b>${esc(row.homeAddress || "—")}</b><span>Date of birth · gender · civil status</span><b>${esc([formatIsoDate(row.dateOfBirth), row.gender, row.civilStatus].filter(Boolean).join(" · ") || "—")}</b><span>Personal email · mobile number</span><b>${esc(row.email || DEMO_STUDENT.email)} · ${esc(row.contact || "—")}</b><span>Shipping address</span><b>${esc(row.shippingAddress || "—")}</b></div><h3>Educational information</h3><div class="appx-pdf-grid"><span>University / college</span><b>${esc(row.school || "—")}</b><span>School address</span><b>${esc(row.schoolAddress || "—")}</b><span>Course · year graduated</span><b>${esc([row.course, row.yearGraduated].filter(Boolean).join(" · ") || "—")}</b></div><div class="appx-pdf-declaration"><b>Applicant certification</b><p>I hereby certify that the information and statements in this application, including supporting documents submitted, are true and correct to the best of my knowledge.</p></div><div class="appx-pdf-consent"><b>Separate signature-use consent for Membership ID</b><p>${formDraft.consent ? "CONSENT RECORDED (DEMO):" : "CONSENT NOT YET RECORDED (DEMO):"} If I pass, ACTI may use the signature submitted with this exam application on my Membership ID. This does not authorize public posting of my photo.</p></div><div class="appx-pdf-sign"><span>${signatureMarkup}<small>Applicant signature · separate from photo</small></span><span>Date accomplished: ${esc(signedOn())}</span></div><footer>Private application record · fictional test data · no 2×2 photo collected</footer></div><div class="appx-modal-actions"><button class="appx-btn secondary appx-close">Close preview</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
+    mountAppxModal(modal);
+  }
+
+  function showMembershipPdfPreview() {
+    const passer = membershipPassers.find(row => String(row.email || "").toLowerCase() === DEMO_STUDENT.email.toLowerCase()) || membershipPassers[0] || PHASE2_DEMO_RESULTS[0];
+    const examRow = demoRoster[0];
+    const name = [passer.firstName, passer.middleName, passer.lastName].filter(Boolean).join(" ");
+    const modal = document.createElement("div"); modal.className = "appx-modal-backdrop";
+    modal.innerHTML = `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>FICTIONAL SAMPLE · FOR YOUR REVIEW</small><h2>Membership Application Preview</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet appx-membership-sheet"><div class="appx-pdf-watermark">SAMPLE</div><div class="appx-pdf-brand">ACTI · MEMBERSHIP</div><h1>MEMBERSHIP APPLICATION</h1><div class="appx-pdf-meta"><span>Program: ${esc(passer.program || "—")} · sample data</span><span>Result source: Phase 2 · ${esc(passer.result || "PASSED")} (demo)</span></div><h3>Applicant information</h3><div class="appx-pdf-grid"><span>Applicant name</span><b>${esc(name || "—")}</b><span>Home address</span><b>${esc(examRow.homeAddress || "123 Demo Street, Sample City")}</b><span>Date of birth</span><b>${esc(formatIsoDate(examRow.dateOfBirth) || "01 January 1990")}</b><span>Gender · civil status</span><b>${esc([examRow.gender, examRow.civilStatus].filter(Boolean).join(" · ") || "Sample value · Sample value")}</b><span>Personal email</span><b>${esc(passer.email || DEMO_STUDENT.email)}</b><span>Mobile number</span><b>${esc(examRow.contact || "09XX XXX XXXX")}</b></div><h3>Educational information</h3><div class="appx-pdf-grid"><span>University / college</span><b>${esc(examRow.school || "Sample College")}</b><span>School address</span><b>${esc(examRow.schoolAddress || "Sample Campus, Sample City")}</b><span>Course</span><b>${esc(examRow.course || "Sample Course")}</b><span>Year graduated</span><b>${esc(examRow.yearGraduated || "2020")}</b></div><div class="appx-pdf-declaration"><b>Signature</b><p>Signature over printed name of applicant</p><div class="appx-pdf-sign"><span class="appx-signature-placeholder">Sample signature area</span><span>Date accomplished: ${esc(signedOn())}</span></div></div><footer>Draft layout for review · fictional data · no fees or payment details shown · Poppins typeface</footer></div><div class="appx-modal-actions"><button class="appx-btn secondary appx-close">Close preview</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
+    mountAppxModal(modal);
+  }
+
+  function mountStandalone(el, page) {
+    if (page === "membership") renderMembership(el);
+    else if (page === "canva") renderCanva(el);
+    else renderExam(el);
+  }
+
+  return { EXAM_HEADERS, parseCsv, parseXlsx, readTabularFile, setExamRoster, mapExamRoster, sampleMembershipPreview, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
+});

@@ -569,6 +569,9 @@ const MODULES = [
   { key: "cashflow", label: "Cash Flow + SOA", hash: "#/cashflow", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 6v12M17 10h-7a2.5 2.5 0 000 5h5a2.5 2.5 0 010 5H7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "payroll", label: "Auto Payroll", hash: "#/autopayroll", svg: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="2" y1="10" x2="22" y2="10" stroke="currentColor" stroke-width="2.2"/><circle cx="7" cy="15" r="1" fill="currentColor"/></svg>' },
   { key: "blogger", label: "Blogger Automation", hash: "#/blogger", svg: '<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+  { key: "examapplications", label: "Exam Applications", hash: "#/examapplications", svg: '<svg viewBox="0 0 24 24"><path d="M8 3h8l4 4v14H4V3h4zM8 12h8M8 16h8M8 8h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+  { key: "membershipapplications", label: "Membership Applications", hash: "#/membershipapplications", svg: '<svg viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 12l2.5 2.5L16 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+  { key: "makecanvaposter", label: "Make Canva Poster · Future", hash: "#/makecanvaposter", svg: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="8.5" r="1.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M21 15l-5-5L5 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
   { key: "leave", label: "File Leave", hash: "#/onlineleavefiling", svg: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="2" x2="16" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="8" y1="2" x2="8" y2="6" stroke="currentColor" stroke-width="2.2"/><line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2.2"/></svg>' },
   { key: "overtime", label: "Overtime", hash: "#/overtime", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><polyline points="12 6 12 12 16 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "invoice", label: "Student Invoices & Refunds", hash: "#/invoice", svg: '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="13" x2="8" y2="13" stroke="currentColor" stroke-width="2.2"/><line x1="16" y1="17" x2="8" y2="17" stroke="currentColor" stroke-width="2.2"/><polyline points="10 9 9 9 8 9" stroke="currentColor" stroke-width="2.2"/></svg>' },
@@ -657,6 +660,9 @@ function renderModule(key) {
     cashflow: "Cash Flow + SOA",
     payroll: "Auto Payroll",
     blogger: "Blogger Automation",
+    examapplications: "Exam Applications · Prototype",
+    membershipapplications: "Membership Applications · Prototype",
+    makecanvaposter: "Make Canva Poster · Future Project",
     leave: "File Leave",
     overtime: "Overtime / Offset",
     invoice: "Student Invoices & Refunds",
@@ -679,6 +685,9 @@ function renderModule(key) {
   else if (key === "cashflow") renderCashFlow(content);
   else if (key === "payroll") renderPayroll(content);
   else if (key === "blogger") renderBlogger(content);
+  else if (key === "examapplications" && window.ACTIApplications) window.ACTIApplications.renderExam(content);
+  else if (key === "membershipapplications" && window.ACTIApplications) window.ACTIApplications.renderMembership(content);
+  else if (key === "makecanvaposter" && window.ACTIApplications) window.ACTIApplications.renderCanva(content);
   else if (key === "leave") renderLeave(content);
   else if (key === "overtime") renderOvertime(content);
   else if (key === "invoice") renderInvoice(content);
@@ -6470,6 +6479,9 @@ const HASH_TO_MODULE = {
   "#/cashflow": "cashflow",
   "#/autopayroll": "payroll",
   "#/blogger": "blogger",
+  "#/examapplications": "examapplications",
+  "#/membershipapplications": "membershipapplications",
+  "#/makecanvaposter": "makecanvaposter",
   "#/onlineleavefiling": "leave",
   "#/filealeave": "leave",
   "#/overtime": "overtime",
@@ -6487,6 +6499,9 @@ const MODULE_TO_HASH = {
   "cashflow": "#/cashflow",
   "payroll": "#/autopayroll",
   "blogger": "#/blogger",
+  "examapplications": "#/examapplications",
+  "membershipapplications": "#/membershipapplications",
+  "makecanvaposter": "#/makecanvaposter",
   "leave": "#/onlineleavefiling",
   "overtime": "#/overtime",
   "invoice": "#/invoice",
