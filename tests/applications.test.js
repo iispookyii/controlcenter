@@ -401,3 +401,128 @@ test("the dashboard draws the page, reads the saved records, then draws again", 
 
   applications.setRecordApi(null);
 });
+
+test("a roster row is turned into the payload the records API accepts", () => {
+  const examRow = {
+    email: "ana@example.invalid", program: "NCB", batch: "NCB BATCH 99",
+    firstName: "Ana", middleName: "B", lastName: "Cruz",
+    eligibility: "National Certified Bookkeeper", examDate: "2027-02-15",
+    homeAddress: "Home", dateOfBirth: "1998-04-18", school: "College",
+    schoolAddress: "School", course: "Course", yearGraduated: "2020",
+    contact: "0900", shippingAddress: "Shipping", gender: "Female", civilStatus: "Single",
+    status: "No application", rowError: undefined
+  };
+  const exam = applications.applicationPayload("exam", examRow);
+  assert.equal(exam.email, "ana@example.invalid");
+  assert.equal(exam.examDate, "2027-02-15");
+  assert.equal(exam.eligibility, "National Certified Bookkeeper");
+  assert.equal(exam.status, undefined, "the workflow owns the status");
+  assert.equal(exam.rowError, undefined, "a browser-only field never reaches the server");
+
+  const membership = applications.applicationPayload("membership", {
+    email: "passer@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+    firstName: "P", lastName: "Q", certificateNumber: "CFMA-001", homeAddress: "not sent"
+  });
+  assert.equal(membership.certificateNumber, "CFMA-001");
+  assert.equal(membership.homeAddress, undefined, "membership sends no profile fields");
+  assert.equal(applications.applicationPayload("exam", null), null);
+});
+
+test("saving and moving a record report the server answer, including a duplicate", async () => {
+  const sent = [];
+  const client = {
+    applications: () => Promise.resolve({ ok: true, applications: [] }),
+    createApplication(payload) {
+      sent.push({ kind: "create", payload });
+      if (payload.email === "dupe@example.invalid") {
+        const error = new Error("An application for this student, program and batch already exists");
+        error.status = 409;
+        return Promise.reject(error);
+      }
+      return Promise.resolve({ ok: true, application: { id: "app_1", ...payload, status: "submitted" } });
+    },
+    setApplicationStatus(id, status, options) {
+      sent.push({ kind: "patch", id, status, options });
+      if (status === "approved" && id === "app_locked") {
+        const error = new Error("A approved application cannot become approved");
+        error.status = 400;
+        return Promise.reject(error);
+      }
+      return Promise.resolve({ ok: true, application: { id, status } });
+    }
+  };
+
+  applications.setRecordApi(client);
+  const payload = applications.applicationPayload("exam", { email: "ana@example.invalid", program: "NCB", batch: "NCB BATCH 99", firstName: "Ana", lastName: "Cruz" });
+
+  const saved = await applications.saveApplication("exam", payload);
+  assert.equal(saved.ok, true);
+  assert.equal(sent[0].payload.type, "exam");
+
+  const duplicate = await applications.saveApplication("exam", { ...payload, email: "dupe@example.invalid" });
+  assert.equal(duplicate.ok, false);
+  assert.equal(duplicate.status, 409);
+  assert.match(duplicate.error, /already exists/);
+
+  const moved = await applications.changeApplicationStatus("app_1", "needs_correction", "Middle name missing");
+  assert.equal(moved.ok, true);
+  assert.deepEqual(sent.at(-1), { kind: "patch", id: "app_1", status: "needs_correction", options: { note: "Middle name missing" } });
+
+  const refused = await applications.changeApplicationStatus("app_locked", "approved");
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /cannot become/);
+
+  /* switched off: no request is even attempted */
+  applications.setRecordApi(null);
+  const off = await applications.saveApplication("exam", payload);
+  assert.equal(off.ok, false);
+  assert.match(off.error, /switched off/);
+  assert.equal((await applications.changeApplicationStatus("app_1", "approved")).ok, false);
+});
+
+test("the saved record sheet shows the whole history", () => {
+  const sheet = applications.historySheet({
+    id: "app_7", type: "membership", status: "needs_correction", email: "p@example.invalid",
+    firstName: "Ana", lastName: "Cruz", program: "CFMA", batch: "CFMA BATCH 42",
+    result: "PASSED", certificateNumber: "CFMA-001", note: "Middle name is missing",
+    history: [
+      { at: "2026-12-20T09:00:00.000Z", from: "submitted", to: "needs_correction", note: "Middle name is missing", by: "staff@acti.ph" }
+    ]
+  });
+  assert.match(sheet, /MEMBERSHIP APPLICATION/);
+  assert.match(sheet, /app_7/);
+  assert.match(sheet, /needs correction/);
+  assert.match(sheet, /Middle name is missing/);
+  assert.match(sheet, /staff@acti\.ph/);
+  assert.match(sheet, /PASSED/);
+
+  const empty = applications.historySheet({ id: "app_8", type: "exam", status: "submitted", firstName: "Ben", lastName: "Reyes" });
+  assert.match(empty, /No change yet/);
+});
+
+test("the actions only appear when the records API is reachable", async () => {
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+  const rows = [{
+    id: "app_5", type: "exam", email: "ana@example.invalid", program: "NCB", batch: "NCB BATCH 99",
+    firstName: "Ana", lastName: "Cruz", status: "submitted"
+  }];
+  const client = { applications: type => Promise.resolve({ ok: true, type, applications: type === "exam" ? rows : [] }) };
+
+  const onRoot = stubRoot();
+  await applications.mountWithRecords("exam", onRoot, client);
+  assert.match(onRoot.innerHTML, /data-action="saved-status" data-id="app_5" data-next="needs_correction"/);
+  assert.match(onRoot.innerHTML, /data-next="approved"/);
+  assert.match(onRoot.innerHTML, /data-action="saved-history" data-id="app_5"/);
+  assert.match(onRoot.innerHTML, /data-action="save-application"/, "the roster can save a row too");
+
+  const offRoot = stubRoot();
+  await applications.mountWithRecords("exam", offRoot, {
+    applications() { const error = new Error("switched off"); error.status = 501; return Promise.reject(error); }
+  });
+  assert.doesNotMatch(offRoot.innerHTML, /data-action="saved-status"/);
+  assert.match(offRoot.innerHTML, /API off/);
+
+  applications.setRecordApi(null);
+});

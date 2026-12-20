@@ -609,6 +609,21 @@ body.appx-standalone #applicationPrototype {
   border-radius: var(--appx-radius-sm);
 }
 .appx-correction-form input:focus { outline: 2px solid #bfe6ec; border-color: var(--appx-teal); background: #fff; }
+/* the optional note that travels with a status change */
+.appx-row-note {
+  width: 138px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 10.5px;
+  color: var(--appx-ink);
+  background: #fbfdfd;
+  border: 1px solid var(--appx-line);
+  border-radius: 7px;
+}
+.appx-row-note:focus { outline: 2px solid #bfe6ec; border-color: var(--appx-teal); background: #fff; }
+.appx-saved .appx-text-btn { margin-top: 6px; }
+
 .appx-correction-wrap { margin-top: 4px; }
 .appx-correction-table { margin-bottom: 10px; }
 

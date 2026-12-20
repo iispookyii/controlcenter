@@ -338,6 +338,99 @@
     return saved;
   }
 
+  /* ---------- writing to the records API ----------
+     Staff-side only for now: a student session does not exist yet, so these two
+     calls are what the module permission already allows (save a roster row,
+     move a record along its status path). */
+  function recordFailure(error) {
+    const status = error && error.status;
+    const message = String((error && error.message) || error || "Unknown error");
+    if (status === 501) return "The records API is switched off in this deployment (EXAM_MEMBERSHIP_API).";
+    if (status === 401) return "This page has no staff session; sign in again.";
+    if (status === 403) return "This account does not have access to that module.";
+    return message;
+  }
+
+  async function saveApplication(type, values) {
+    if (!recordApi || typeof recordApi.createApplication !== "function") {
+      return { ok: false, error: "The records API is switched off in this deployment (EXAM_MEMBERSHIP_API)." };
+    }
+    const payload = { type, ...values };
+    try {
+      const res = await recordApi.createApplication(payload);
+      return { ok: true, application: (res && res.application) || null };
+    } catch (error) {
+      return { ok: false, error: recordFailure(error), status: error && error.status };
+    }
+  }
+
+  async function changeApplicationStatus(id, next, note) {
+    if (!recordApi || typeof recordApi.setApplicationStatus !== "function") {
+      return { ok: false, error: "The records API is switched off in this deployment (EXAM_MEMBERSHIP_API)." };
+    }
+    try {
+      const res = await recordApi.setApplicationStatus(id, next, note ? { note } : {});
+      return { ok: true, application: (res && res.application) || null };
+    } catch (error) {
+      return { ok: false, error: recordFailure(error), status: error && error.status };
+    }
+  }
+
+  /* the roster row, in the shape the API accepts */
+  function applicationPayload(type, row) {
+    if (!row) return null;
+    const values = {
+      email: row.email, program: row.program, batch: row.batch,
+      firstName: row.firstName, middleName: row.middleName, lastName: row.lastName
+    };
+    if (type === "membership") {
+      values.certificateNumber = row.certificateNumber;
+      return values;
+    }
+    for (const key of ["eligibility", "homeAddress", "dateOfBirth", "gender", "civilStatus", "school", "schoolAddress", "course", "yearGraduated", "contact", "shippingAddress", "examDate"]) {
+      if (row[key]) values[key] = row[key];
+    }
+    return values;
+  }
+
+  const NEXT_STEPS = {
+    submitted: [["needs_correction", "Needs correction"], ["approved", "Approve"], ["rejected", "Reject"]],
+    needs_correction: [["reopened", "Reopen"]],
+    reopened: [["submitted", "Mark resubmitted"]],
+    invite_ready: [["submitted", "Mark started"], ["rejected", "Reject"]],
+    approved: [],
+    rejected: []
+  };
+
+  function savedActionButtons(row) {
+    const steps = NEXT_STEPS[row.status] || [];
+    if (!steps.length) return `<span class="appx-muted">final</span>`;
+    return `<div class="appx-actions">${steps.map(([next, label]) => `<button class="appx-btn secondary" data-action="saved-status" data-id="${esc(row.id)}" data-next="${esc(next)}">${esc(label)}</button>`).join("")}<button class="appx-text-btn" data-action="saved-history" data-id="${esc(row.id)}">History</button></div>`;
+  }
+
+  /* one record, as the paper-like sheet the staff reads */
+  function historySheet(record) {
+    const rows = Array.isArray(record && record.history) ? record.history : [];
+    const lines = rows.map(entry => `<tr><td>${esc(entry.at || "")}</td><td>${esc(String(entry.from || "").replace(/_/g, " "))} → ${esc(String(entry.to || "").replace(/_/g, " "))}</td><td>${esc(entry.note || "—")}<small>${esc(entry.by || "")}</small></td></tr>`).join("");
+    return `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>SAVED RECORD · SERVER COPY</small><h2>${esc([record.firstName, record.middleName, record.lastName].filter(Boolean).join(" ") || "Application")}</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet"><div class="appx-pdf-brand">ACTI · APPLICATION RECORD</div><h1>${esc((record.type || "").toUpperCase())} APPLICATION</h1><div class="appx-pdf-meta"><span>Record: ${esc(record.id)}</span><span>Status: ${esc(String(record.status || "").replace(/_/g, " "))}</span><span>${esc(record.program || "")} · ${esc(record.batch || "")}</span></div><div class="appx-pdf-grid"><span>E-mail</span><b>${esc(record.email || "—")}</b><span>Verified result</span><b>${esc(record.result || (record.type === "membership" ? "PASSED" : "—"))}</b><span>Certificate no.</span><b>${esc(record.certificateNumber || "—")}</b><span>Exam date</span><b>${esc(record.examDate || "—")}</b><span>Note</span><b>${esc(record.note || "—")}</b></div><h3>History</h3>${rows.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>When</th><th>Change</th><th>Note</th></tr></thead><tbody>${lines}</tbody></table></div>` : `<div class="appx-empty"><b>No change yet</b><span>The record was saved and has not moved.</span></div>`}<footer>Saved by the Control Center API · prototype record</footer></div><div class="appx-modal-actions"><button class="appx-btn secondary appx-close">Close</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
+  }
+
+  async function readApplication(id) {
+    if (!recordApi || typeof recordApi.application !== "function") return null;
+    try {
+      const res = await recordApi.application(id);
+      return (res && res.application) || null;
+    } catch (_) { return null; }
+  }
+
+  function showSavedMessage(el, result, okText) {
+    const box = el.querySelector && el.querySelector("#savedRecordsMessage");
+    if (!box) return;
+    box.innerHTML = result && result.ok
+      ? `<div class="appx-alert success">${esc(okText)}</div>`
+      : `<div class="appx-alert warning">${esc((result && result.error) || "The change was not saved.")}</div>`;
+  }
+
   /* Draws the screen, reads the saved records once, then draws again so the
      panel is current. The dashboard calls this; the standalone page does not. */
   async function mountWithRecords(area, el, client) {
@@ -364,8 +457,8 @@
     if (!rows.length) {
       return `<div class="appx-empty appx-saved"><div class="appx-empty-icon">▤</div><b>No ${label.toLowerCase()} record saved yet</b><span>The API is on, but no application has been written to it. The demo rows above are not saved anywhere.</span></div>`;
     }
-    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small></td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
-    return `<div class="appx-saved"><div class="appx-panel-head"><div><h2>Saved ${label.toLowerCase()} records</h2><p>Read from <code>/api/applications</code> — the server copy, not the demo rows.</p></div><span class="appx-pill">${rows.length} SAVED</span></div><div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Status</th><th>Updated</th></tr></thead><tbody>${rows.map(line).join("")}</tbody></table></div></div>`;
+    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small></td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span></td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
+    return `<div class="appx-saved"><div class="appx-panel-head"><div><h2>Saved ${label.toLowerCase()} records</h2><p>Read from <code>/api/applications</code> — the server copy, not the demo rows. A note typed beside a record travels with the change.</p></div><span class="appx-pill">${rows.length} SAVED</span></div><div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Status</th><th>Move</th><th>Updated</th></tr></thead><tbody>${rows.map(line).join("")}</tbody></table></div><div id="savedRecordsMessage" aria-live="polite"></div></div>`;
   }
 
   function sampleMembershipPreview() {
@@ -405,7 +498,7 @@
     return `<div class="appx-panel-head"><div><h2>Upload exam list</h2><p>Import a separate list for each program and batch. Eligibility values are displayed, never edited here.</p></div><div class="appx-actions"><button class="appx-btn secondary" data-action="template-exam">Download CSV template</button><label class="appx-btn primary" for="examRosterFile">Choose Excel / CSV</label><input id="examRosterFile" type="file" accept=".xlsx,.csv" hidden></div></div>
       <div class="appx-upload-hint">Required columns: Email Address, Certification Programs, First Name, Last Name, Eligibility, Exam Batch. Add approved form details (address, birth date, gender, civil status, school, school address, course, year graduated, contact, shipping address and exam date) to prefill the application. No 2×2 photo is collected.</div>
       <div id="examImportMessage" aria-live="polite"></div>
-      <div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Email</th><th>Program / batch</th><th>Eligibility <span class="lock-tag">LOCKED</span></th><th>Exam date</th><th>Status</th></tr></thead><tbody>${rows.map(r => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong>${r.rowError ? `<small class="appx-row-error">${esc(r.rowError)}</small>` : ""}</td><td>${esc(r.email)}</td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${esc(r.eligibility)}</td><td>${esc(r.examDate || "—")}</td><td><span class="appx-status ${statusClass(r.status || "Eligible")}">${esc(r.status || "Eligible")}</span></td></tr>`).join("")}</tbody></table></div>
+      <div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Email</th><th>Program / batch</th><th>Eligibility <span class="lock-tag">LOCKED</span></th><th>Exam date</th><th>Status</th><th>Records API</th></tr></thead><tbody>${rows.map(r => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong>${r.rowError ? `<small class="appx-row-error">${esc(r.rowError)}</small>` : ""}</td><td>${esc(r.email)}</td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${esc(r.eligibility)}</td><td>${esc(r.examDate || "—")}</td><td><span class="appx-status ${statusClass(r.status || "Eligible")}">${esc(r.status || "Eligible")}</span></td><td>${saved.state === "on" ? `<button class="appx-text-btn" data-action="save-application" data-email="${esc(r.email)}">Save record</button>` : `<span class="appx-muted">API off</span>`}</td></tr>`).join("")}</tbody></table></div>
       ${importedExamRows.length ? `<div class="appx-import-footer"><span>${importedExamRows.length} row(s) parsed for this test; no save to server.</span><button class="appx-btn secondary" data-action="clear-import">Clear preview</button></div>` : ""}`;
   }
 
@@ -478,7 +571,7 @@
   }
 
   function membershipTable(rows) {
-    return `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Passer</th><th>Program / batch</th><th>Official result ID</th><th>Membership eligibility <span class="lock-tag">LOCKED</span></th><th>Status</th></tr></thead><tbody>${rows.map(r => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong><small>${esc(r.email)}</small></td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${esc(r.certificateNumber || "—")}</td><td><span class="appx-status success">PASSED · Phase 2</span></td><td><span class="appx-status">${esc(r.status || "Invite ready")}</span></td></tr>`).join("")}</tbody></table></div>`;
+    return `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Passer</th><th>Program / batch</th><th>Official result ID</th><th>Membership eligibility <span class="lock-tag">LOCKED</span></th><th>Status</th><th>Records API</th></tr></thead><tbody>${rows.map(r => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong><small>${esc(r.email)}</small></td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${esc(r.certificateNumber || "—")}</td><td><span class="appx-status success">PASSED · Phase 2</span></td><td><span class="appx-status">${esc(r.status || "Invite ready")}</span></td><td>${saved.state === "on" ? `<button class="appx-text-btn" data-action="save-application" data-email="${esc(r.email)}">Save record</button>` : `<span class="appx-muted">API off</span>`}</td></tr>`).join("")}</tbody></table></div>`;
   }
 
   function renderCanva(el) {
@@ -527,6 +620,30 @@
       if (action === "template-exam") downloadCsvTemplate();
       if (action === "clear-import") { setExamRoster([]); renderExam(el); }
       if (action === "pdf-preview") showPdfPreview();
+      if (action === "save-application") {
+        const email = String(button.getAttribute("data-email") || "").toLowerCase();
+        const row = activeRoster().find(item => String(item.email || "").toLowerCase() === email);
+        const result = await saveApplication("exam", applicationPayload("exam", row));
+        await mountWithRecords("exam", el, recordApi);
+        showSavedMessage(el, result, `Saved ${row ? row.email : "the row"} to the records API. The roster copy stays in this browser.`);
+      }
+      if (action === "saved-status") {
+        const id = button.getAttribute("data-id");
+        const next = button.getAttribute("data-next");
+        const noteInput = el.querySelector && el.querySelector(`[data-note="${id}"]`);
+        const result = await changeApplicationStatus(id, next, noteInput ? String(noteInput.value || "").trim() : "");
+        await mountWithRecords("exam", el, recordApi);
+        showSavedMessage(el, result, `Moved ${id} to ${String(next).replace(/_/g, " ")}.`);
+      }
+      if (action === "saved-history") {
+        const record = await readApplication(button.getAttribute("data-id"));
+        if (record) {
+          const modal = document.createElement("div");
+          modal.className = "appx-modal-backdrop";
+          modal.innerHTML = historySheet(record);
+          mountAppxModal(modal);
+        }
+      }
       if (action === "student-submit") {
         const names = [...el.querySelectorAll("[data-field]")];
         names.forEach(input => { if (input.type === "checkbox") formDraft.consent = input.checked; else if (input.dataset.field) formDraft[input.dataset.field] = input.value; });
@@ -549,7 +666,7 @@
     }));
   }
   function bindMembershipActions(el) {
-    el.querySelectorAll("[data-action]").forEach(button => button.addEventListener("click", () => {
+    el.querySelectorAll("[data-action]").forEach(button => button.addEventListener("click", async () => {
       const action = button.getAttribute("data-action");
       if (action === "phase2-import") { membershipPassers = sampleMembershipPreview(); renderMembership(el); }
       if (action === "clear-membership") { membershipPassers = []; renderMembership(el); }
@@ -565,6 +682,30 @@
           return;
         }
         renderMembership(el);
+      }
+      if (action === "save-application") {
+        const email = String(button.getAttribute("data-email") || "").toLowerCase();
+        const row = membershipPassers.find(item => String(item.email || "").toLowerCase() === email);
+        const result = await saveApplication("membership", applicationPayload("membership", row));
+        await mountWithRecords("membership", el, recordApi);
+        showSavedMessage(el, result, `Saved ${row ? row.email : "the passer"} to the records API.`);
+      }
+      if (action === "saved-status") {
+        const id = button.getAttribute("data-id");
+        const next = button.getAttribute("data-next");
+        const noteInput = el.querySelector && el.querySelector(`[data-note="${id}"]`);
+        const result = await changeApplicationStatus(id, next, noteInput ? String(noteInput.value || "").trim() : "");
+        await mountWithRecords("membership", el, recordApi);
+        showSavedMessage(el, result, `Moved ${id} to ${String(next).replace(/_/g, " ")}.`);
+      }
+      if (action === "saved-history") {
+        const record = await readApplication(button.getAttribute("data-id"));
+        if (record) {
+          const modal = document.createElement("div");
+          modal.className = "appx-modal-backdrop";
+          modal.innerHTML = historySheet(record);
+          mountAppxModal(modal);
+        }
       }
       if (action === "correction-approve" || action === "correction-reject") {
         const passer = membershipPasserFor(button.getAttribute("data-email"));
@@ -642,5 +783,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, applicationPayload, historySheet, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
 });
