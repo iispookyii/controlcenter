@@ -183,6 +183,10 @@ The code path stays off until `STUDENT_SESSION_SECRET` (16+ characters) is set: 
 - **The three document subfolders** already exist in Drive, made for this module: `EXAM APPLICATION FILES / SIGNATURES` (`1e6Vdr0e2mr7OeUJIyqkkxWG3hCF7FCAY`), `EXAM APPLICATION FILES / 2X2 PHOTOS` (`1EVAJ__St5bz58Ixlru61JP7rq9rYs_A2`) and `MEMBERSHIP APPLICATION FILES / PROOF OF PAYMENT` (`16JrjqZKfnn3oYTDqQ2REDbJN3UaAvHza`). They are kept in `SUBFOLDERS` in `api/applications.js`; an env var (`APPLICATIONS_SIGNATURE_FOLDER_ID`, `APPLICATIONS_PHOTO_FOLDER_ID`, `APPLICATIONS_PAYMENT_FOLDER_ID`) moves one without a code change.
 - **Documents, not PDFs.** `POST /api/applications/:id/pdf` with `{ kind: "signature" | "photo" | "payment", file: <base64> }` stores the file itself; a signed-in student may send their own with `PATCH /api/applications/:id { documents: { signature: <base64> } }`. A PDF, a JPEG or a PNG up to 1 MB is accepted (the first bytes are checked, not the name), an unknown kind is refused, and the record keeps `files.signature / files.photo / files.payment` with the file id, link, size and who sent it. The record PDF stays separate in `pdf`, so a signature never replaces the application's own file.
 
+## Going live
+
+`docs/exam-membership-go-live.md` is the checklist: the Vercel variables and their values, the one-time Google Cloud settings (published consent screen, the registered callback per host), the Drive folders, the first run in order, what the app deliberately does not do, and a troubleshooting table for every answer the API can give.
+
 ## Canva
 
 - Direct Canva editing is not connected. A future workflow should generate a draft from approved application data, show a preview, and require staff approval before export/publication.
