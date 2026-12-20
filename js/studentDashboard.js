@@ -292,7 +292,7 @@
     return `${submitted ? `<div class="student-alert success">Your details were submitted on ${escapeHtml(formatMoment(record.consent.at))}. You can send them again if something changed.</div>` : ""}
       <form class="student-form student-details" data-form="submission" data-id="${escapeHtml(record.id)}">
         ${DETAIL_FIELDS.map(field => `<label${field.wide ? ' class="student-wide"' : ""}>${escapeHtml(field.label)}${fieldInput(field, record)}</label>`).join("")}
-        ${documentSpecs(record).map(spec => `<label class="student-wide student-file">${escapeHtml(spec.label)}<input type="file" name="file-${spec.kind}" accept="application/pdf,image/jpeg,image/png"><small>${escapeHtml(spec.hint)}</small></label>`).join("")}
+        ${documentSpecs(record).map(spec => `<label class="student-wide student-file"><span class="student-file-head">${escapeHtml(spec.label)}</span><span class="student-file-control"><input class="student-file-input" type="file" name="file-${spec.kind}" accept="application/pdf,image/jpeg,image/png" data-file-name="${escapeHtml(spec.kind)}"><span class="student-file-btn" aria-hidden="true">Upload</span><span class="student-file-name" data-file-label="${escapeHtml(spec.kind)}">No file chosen</span></span><small>${escapeHtml(spec.hint)}</small></label>`).join("")}
         ${documentState(record)}
         <label class="student-wide student-consent"><input type="checkbox" name="consent" required> <span class="student-consent-text">${escapeHtml(consentText)}</span></label>
         <button class="appx-btn primary" type="submit">Submit my details</button>
@@ -487,7 +487,28 @@
       });
     }
 
+    /* The browser's own "Choose file" button cannot be renamed, so the input is
+       kept out of sight and this page draws its own Upload button. The label
+       still opens the picker, because the input sits inside it. */
+    function bindFileNames() {
+      Array.prototype.forEach.call(el.querySelectorAll("[data-file-name]") || [], input => {
+        if (!input.addEventListener) return;
+        const show = () => {
+          const label = el.querySelector(`[data-file-label="${input.getAttribute("data-file-name")}"]`);
+          if (!label) return;
+          const file = input.files && input.files[0];
+          label.textContent = file ? file.name : "No file chosen";
+          if (label.classList) {
+            if (file) label.classList.add("chosen");
+            else label.classList.remove("chosen");
+          }
+        };
+        input.addEventListener("change", show);
+      });
+    }
+
     function bind() {
+      bindFileNames();
       const signIn = el.querySelector('[data-form="signin"]');
       if (signIn && signIn.addEventListener) {
         signIn.addEventListener("submit", async event => {

@@ -872,6 +872,78 @@ body.appx-standalone #applicationPrototype {
   border-bottom: 1px solid #cbd5e1;
 }
 
+/* ---- the saved-record sheet: seal, sections, and the staff decision ---- */
+.appx-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding-bottom: 14px;
+  margin-bottom: 4px;
+  border-bottom: 2px solid var(--appx-teal);
+}
+.appx-sheet-logo {
+  flex: 0 0 auto;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 2px 8px rgba(14, 144, 162, 0.22);
+}
+.appx-sheet-id { flex: 1 1 auto; min-width: 0; }
+.appx-sheet-id h1 { margin: 2px 0 4px; border-bottom: 0; padding-bottom: 0; }
+.appx-sheet-id small { display: block; font-size: 9.5px; color: var(--appx-muted); }
+.appx-sheet-head .appx-status { flex: 0 0 auto; margin-top: 4px; }
+.appx-sheet-section {
+  margin: 18px 0 8px;
+  padding-left: 8px;
+  border-left: 3px solid var(--appx-teal);
+}
+.appx-sheet-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.appx-sheet-field {
+  padding: 7px 10px;
+  background: #f7fbfc;
+  border: 1px solid #e4edf0;
+  border-radius: 7px;
+}
+.appx-sheet-field span {
+  display: block;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--appx-muted);
+}
+.appx-sheet-field b { display: block; margin-top: 2px; font-weight: 500; font-size: 11px; color: var(--appx-ink); }
+.appx-sheet-flag {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  font-size: 10px;
+  color: var(--appx-warning);
+  background: var(--appx-warning-bg);
+  border: 1px solid #f7e3bf;
+  border-radius: 7px;
+}
+.appx-sheet-decide {
+  margin-top: 18px;
+  padding: 12px 14px;
+  background: #f4fafb;
+  border: 1px dashed #cbe3e8;
+  border-radius: 9px;
+}
+.appx-sheet-decide .appx-actions { justify-content: flex-start; flex-wrap: wrap; }
+.appx-sheet-note { display: block; margin-bottom: 9px; font-size: 9px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--appx-muted); }
+.appx-sheet-note textarea { width: 100%; margin-top: 5px; font-family: var(--appx-font); font-size: 11px; }
+.appx-sheet-final {
+  margin-top: 18px;
+  padding: 10px 12px;
+  font-size: 10px;
+  color: var(--appx-teal-dark);
+  background: #eef8fa;
+  border-radius: 7px;
+}
+.appx-sheet-message { flex: 1 1 auto; text-align: left; }
+.appx-sheet-message .appx-alert { margin: 0; }
+
 .appx-pdf-sheet footer {
   margin-top: 22px;
   padding-top: 9px;
@@ -934,6 +1006,7 @@ body.appx-standalone #applicationPrototype {
   body.appx-modal-open .appx-modal { width: 100%; gap: 0; }
   body.appx-modal-open .appx-modal header,
   body.appx-modal-open .appx-modal-actions { display: none !important; }
+  .appx-sheet-decide { display: none !important; }
   body.appx-modal-open .appx-pdf-sheet {
     padding: 18mm 16mm;
     border-radius: 0;

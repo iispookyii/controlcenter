@@ -562,11 +562,122 @@
     return `<div class="appx-actions">${steps.map(([next, label]) => `<button class="appx-btn secondary" data-action="saved-status" data-id="${esc(row.id)}" data-next="${esc(next)}">${esc(label)}</button>`).join("")}<button class="appx-text-btn" data-action="saved-pdf" data-id="${esc(row.id)}">PDF</button>${row.pdf && row.pdf.url ? `<a class="appx-text-btn" href="${esc(row.pdf.url)}" target="_blank" rel="noopener">Saved PDF</a>` : `<button class="appx-text-btn" data-action="saved-pdf-store" data-id="${esc(row.id)}">Store PDF</button>`}<button class="appx-text-btn" data-action="saved-history" data-id="${esc(row.id)}">History</button>${reuse}</div>`;
   }
 
-  /* one record, as the paper-like sheet the staff reads */
+  /* one record, as the paper-like sheet the staff reads. The shape follows the
+     printed application the office already uses — applicant, education, then the
+     examination — and the staff can decide from here without going back to the
+     list: approve, reject, or ask for a correction. */
+  function sheetField(label, value) {
+    const text = String(value == null ? "" : value).trim();
+    return `<div class="appx-sheet-field"><span>${esc(label)}</span><b>${esc(text || "—")}</b></div>`;
+  }
+
+  function sheetSection(title, fields) {
+    const filled = fields.filter(([, value]) => String(value == null ? "" : value).trim());
+    if (!filled.length) return "";
+    return `<h3 class="appx-sheet-section">${esc(title)}</h3><div class="appx-sheet-grid">${filled.map(([label, value]) => sheetField(label, value)).join("")}</div>`;
+  }
+
+  const DECISION_LABELS = {
+    approved: "Approve",
+    rejected: "Reject",
+    needs_correction: "Request corrections",
+    reopened: "Reopen",
+    submitted: "Mark resubmitted",
+    invite_ready: "Mark started"
+  };
+
   function historySheet(record) {
     const rows = Array.isArray(record && record.history) ? record.history : [];
     const lines = rows.map(entry => `<tr><td>${esc(entry.at || "")}</td><td>${esc(String(entry.from || "").replace(/_/g, " "))} → ${esc(String(entry.to || "").replace(/_/g, " "))}</td><td>${esc(entry.note || "—")}<small>${esc(entry.by || "")}</small></td></tr>`).join("");
-    return `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>SAVED RECORD · SERVER COPY</small><h2>${esc([record.firstName, record.middleName, record.lastName].filter(Boolean).join(" ") || "Application")}</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet"><div class="appx-pdf-brand">ACTI · APPLICATION RECORD</div><h1>${esc((record.type || "").toUpperCase())} APPLICATION</h1><div class="appx-pdf-meta"><span>Record: ${esc(record.id)}</span><span>Status: ${esc(String(record.status || "").replace(/_/g, " "))}</span><span>${esc(record.program || "")} · ${esc(record.batch || "")}</span></div><div class="appx-pdf-grid"><span>E-mail</span><b>${esc(record.email || "—")}</b><span>Verified result</span><b>${esc(record.result ? `${record.result}${resultSourceNote(record)}` : (record.type === "membership" ? "PASSED" : "—"))}</b><span>Certificate no.</span><b>${esc(record.certificateNumber || "—")}</b><span>Exam date</span><b>${esc(record.examDate || "—")}</b><span>Note</span><b>${esc(record.note || "—")}</b></div><h3>History</h3>${rows.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>When</th><th>Change</th><th>Note</th></tr></thead><tbody>${lines}</tbody></table></div>` : `<div class="appx-empty"><b>No change yet</b><span>The record was saved and has not moved.</span></div>`}<footer>Saved by the Control Center API · prototype record</footer></div><div class="appx-modal-actions"><button class="appx-btn secondary appx-close">Close</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
+    const membership = record && record.type === "membership";
+    const name = [record && record.firstName, record && record.middleName, record && record.lastName].filter(Boolean).join(" ") || "Application";
+    const correction = record && record.nameCorrection && record.nameCorrection.status === "pending"
+      ? `<div class="appx-sheet-flag">Name correction waiting: ${esc([record.nameCorrection.firstName, record.nameCorrection.middleName, record.nameCorrection.lastName].filter(Boolean).join(" "))}${record.nameCorrection.reason ? ` — ${esc(record.nameCorrection.reason)}` : ""}</div>`
+      : "";
+    const steps = NEXT_STEPS[record && record.status] || [];
+    const decisions = steps.length
+      ? `<div class="appx-sheet-decide"><label class="appx-sheet-note">Note for the record (a rejection needs one)<textarea data-sheet-note rows="2" placeholder="Why is this the decision?"></textarea></label><div class="appx-actions">${steps.map(([next]) => `<button class="appx-btn ${next === "approved" ? "primary" : "secondary"}" data-sheet-next="${esc(next)}" data-id="${esc(record.id)}">${esc(DECISION_LABELS[next] || next)}</button>`).join("")}</div></div>`
+      : `<div class="appx-sheet-final">This record is final at <b>${esc(String((record && record.status) || "").replace(/_/g, " "))}</b>; it cannot move again.</div>`;
+    return `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>SAVED RECORD · SERVER COPY</small><h2>${esc(name)}</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet appx-sheet">
+      <div class="appx-sheet-head">
+        <img src="assets/acti-logo.png" alt="ACTI seal" class="appx-sheet-logo" width="54" height="54">
+        <div class="appx-sheet-id">
+          <span class="appx-pdf-brand">ACTI · Control Center</span>
+          <h1>${esc(String((record && record.type) || "").toUpperCase())} APPLICATION</h1>
+          <small>Accounting Certification &amp; Training Institute · record ${esc((record && record.id) || "—")}</small>
+        </div>
+        <span class="appx-status ${statusClass(record && record.status)}">${esc(String((record && record.status) || "").replace(/_/g, " "))}</span>
+      </div>
+      ${correction}
+      ${sheetSection("Applicant", [
+        ["Name", name],
+        ["Date of birth", record.dateOfBirth],
+        ["Gender", record.gender],
+        ["Civil status", record.civilStatus],
+        ["Mobile number", record.contact],
+        ["Personal e-mail", record.email],
+        ["Home address", record.homeAddress]
+      ])}
+      ${sheetSection("Educational background", [
+        ["School / university", record.school],
+        ["Course", record.course],
+        ["School address", record.schoolAddress],
+        ["Year graduated", record.yearGraduated]
+      ])}
+      ${sheetSection(membership ? "Membership" : "Examination", membership ? [
+        ["Program", record.program],
+        ["Batch", record.batch],
+        ["Verified result", record.result ? `${record.result}${resultSourceNote(record)}` : "PASSED"],
+        ["Certificate no.", record.certificateNumber],
+        ["Note", record.note]
+      ] : [
+        ["Program", record.program],
+        ["Batch", record.batch],
+        ["Eligibility", record.eligibility],
+        ["Exam date", record.examDate],
+        ["Note", record.note]
+      ])}
+      <h3 class="appx-sheet-section">History</h3>${rows.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>When</th><th>Change</th><th>Note</th></tr></thead><tbody>${lines}</tbody></table></div>` : `<div class="appx-empty"><b>No change yet</b><span>The record was saved and has not moved.</span></div>`}
+      ${decisions}
+      <footer>Saved by the Control Center API · prototype record, not an official ACTI form</footer></div>
+    <div class="appx-modal-actions"><div id="sheetMessage" aria-live="polite" class="appx-sheet-message"></div><button class="appx-btn secondary appx-close">Close</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
+  }
+
+  /* The sheet is a dialog, so its decision buttons are bound here and not by the
+     page: the list redraws underneath when a decision is saved. */
+  async function openSavedRecord(area, id, el) {
+    const record = await readApplication(id);
+    if (!record) return;
+    const modal = document.createElement("div");
+    modal.className = "appx-modal-backdrop";
+    modal.innerHTML = historySheet(record);
+    mountAppxModal(modal);
+    const say = html => {
+      const box = modal.querySelector("#sheetMessage");
+      if (box) box.innerHTML = html;
+    };
+    Array.prototype.forEach.call(modal.querySelectorAll("[data-sheet-next]") || [], button => {
+      button.addEventListener("click", async () => {
+        const next = button.getAttribute("data-sheet-next");
+        const noteField = modal.querySelector("[data-sheet-note]");
+        const note = String((noteField && noteField.value) || "").trim();
+        if (next === "rejected" && !note) {
+          say(`<div class="appx-alert warning">Write why it is rejected: the note is kept with the record.</div>`);
+          return;
+        }
+        button.disabled = true;
+        const result = await changeApplicationStatus(id, next, note);
+        if (!result.ok) {
+          say(`<div class="appx-alert warning">${esc(result.error)}</div>`);
+          button.disabled = false;
+          return;
+        }
+        modal.remove();
+        document.body.classList.remove("appx-modal-open");
+        await mountWithRecords(area, el, recordApi);
+        showSavedMessage(el, result, `${record.email || "The record"} is now ${String(next).replace(/_/g, " ")}.`);
+      });
+    });
   }
 
   /* ---------- the student session ----------
@@ -1174,15 +1285,7 @@
         await mountWithRecords("exam", el, recordApi);
         showSavedMessage(el, result, `The PDF was stored (${result.size} bytes) and its link is on the record.`);
       }
-      if (action === "saved-history") {
-        const record = await readApplication(button.getAttribute("data-id"));
-        if (record) {
-          const modal = document.createElement("div");
-          modal.className = "appx-modal-backdrop";
-          modal.innerHTML = historySheet(record);
-          mountAppxModal(modal);
-        }
-      }
+      if (action === "saved-history") await openSavedRecord("exam", button.getAttribute("data-id"), el);
       if (action === "student-submit") {
         const names = [...el.querySelectorAll("[data-field]")];
         names.forEach(input => { if (input.type === "checkbox") formDraft.consent = input.checked; else if (input.dataset.field) formDraft[input.dataset.field] = input.value; });
@@ -1297,15 +1400,7 @@
         await mountWithRecords("membership", el, recordApi);
         showSavedMessage(el, result, `The PDF was stored (${result.size} bytes) and its link is on the record.`);
       }
-      if (action === "saved-history") {
-        const record = await readApplication(button.getAttribute("data-id"));
-        if (record) {
-          const modal = document.createElement("div");
-          modal.className = "appx-modal-backdrop";
-          modal.innerHTML = historySheet(record);
-          mountAppxModal(modal);
-        }
-      }
+      if (action === "saved-history") await openSavedRecord("membership", button.getAttribute("data-id"), el);
       if (action === "correction-approve" || action === "correction-reject") {
         const passer = membershipPasserFor(button.getAttribute("data-email"));
         decideCorrection(passer, action === "correction-approve" ? "approve" : "reject");
