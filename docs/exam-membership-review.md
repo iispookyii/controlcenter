@@ -91,6 +91,17 @@ Sa loob ng prototype, ang **"View sample exam PDF"** / **"View sample Membership
 | `preview/exam-membership.html`, `preview/server.py`, `assets/fonts/*` | Dinala kasama; walang binago sa behavior. |
 
 
+### 3.0g C6 · Student portal sa `/student` (kapalit ng email confirmation)
+
+| Item | Ano ang nangyari |
+| --- | --- |
+| Desisyon | Sa halip na email confirmation, **dashboard ng estudyante** — walang ipapadalang email, walang bagong external config, at nagagamit ang claim-code sign-in na naipatupad na. |
+| Page | `student.html` + `css/student.css` + `js/studentDashboard.js`. Hiwalay na page (walang staff sidebar), reuses ang `css/applications.css` at ang PDF writer. |
+| Ginagawa | Sign in (e-mail + claim code), sariling application, status sa salita, `LOCKED` na resulta, history, PDF download, name-correction form na may tamang estado (open / waiting / closed). |
+| Hindi ginagawa | Walang record ng ibang estudyante, walang status/result control, walang submission, walang email. |
+| Function | **Static lang** — walang bagong Serverless Function, kaya nananatiling 12. |
+| Tests | `tests/student-dashboard.test.js` — 11: sign-in page, signed-in page, correction states, membership card, escaping, wording, failure messages, session expiry, endpoints, page wiring, PDF. |
+
 ### 3.0f C5 · Ang 13th function (hadlang sa deployment, natuklasan sa inspeksyon)
 
 | Item | Ano ang nangyari |
@@ -230,9 +241,10 @@ node --test tests/*.test.js              →  733 tests, 733 pass, 0 fail  (53.6
 Pagkatapos ng trabaho sa branch ng session:
 
 ```
-node --test tests/applications.test.js     →  26 tests, 26 pass, 0 fail
-node --test tests/applications-api.test.js →  12 tests, 12 pass, 0 fail
-node --test tests/*.test.js                →  767 tests, 767 pass, 0 fail
+node --test tests/applications.test.js      →  26 tests, 26 pass, 0 fail
+node --test tests/applications-api.test.js  →  12 tests, 12 pass, 0 fail
+node --test tests/student-dashboard.test.js →  11 tests, 11 pass, 0 fail
+node --test tests/*.test.js                 →  778 tests, 778 pass, 0 fail
 ```
 
 Class coverage — bago (`arena/59535664-controlcenter`):

@@ -20,9 +20,8 @@ Google sign-in requires `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, 
 | `api/_supabase.js` | Zero-dependency Supabase (PostgREST) client |
 | `api/auth.js` | Google OAuth start, verified sessions, logout, active-staff checks |
 | `api/admins.js` | Admin CRUD + block/unblock + menu permissions |
-| `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, leaves, overtime, tasks, audit |
+| `api/data.js` | CRUD for vouchers, cashflow, payroll, blogs, leaves, overtime, tasks, audit — and `/api/bootstrap`, one request for the signed-in user, the admins and every collection. Both live in this file so the project stays at 12 Serverless Functions, the Hobby-plan limit |
 | `api/billing.js` | Reads and writes the REFUND AND INVOICE REQUEST sheet (Student Invoices & Refunds) |
-| `api/data.js` | The collections, and `/api/bootstrap` — one request for the signed-in user, the admins and every collection (what a page load needs). Served from this file so the project stays at 12 Serverless Functions, the Hobby-plan limit |
 | `api/sync.js` | Saves the browser's changes to the database; reports storage status |
 | `api/concerns.js` | Student Concerns: dashboard data, KPI, and the staff actions (On-Process, Needs More Proof/Details, Resolve, Resend) |
 | `api/concerns-upload.js` | Public endpoint behind the "send more proof" link in the e-mail (no sign-in, signed link) |
@@ -41,6 +40,7 @@ Google sign-in requires `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, 
 | `api/_qr.js` | Blogger Automation, New Batch: the QR picture of a page address as a PNG, with the name and program under the code (no dependency) |
 | `api/_email.js` | Blogger Automation, Email Templates: the one PASSED and one FAILED template, the programs, the institutes, and the e-mail a student would get (no network) |
 | `js/concernsReport.js` | Student Concerns **Report** tab: KPI per staff (complexity + urgency points), the lists for a date range, and the PDF |
+| `student.html`, `css/student.css`, `js/studentDashboard.js` | The student portal at `/student`: claim-code sign-in, the student's own application, the last five history entries, a name-correction request and the PDF download. Static, so it adds no Serverless Function |
 | `js/pdf.js` | Minimal PDF writer with no dependencies: headings, paragraphs, summary cards and tables that break across pages |
 | `vercel.json` | Routes `/api/*` to serverless functions |
 
