@@ -1105,3 +1105,39 @@ test("a card that is not approved yet cannot be shipped", async () => {
   assert.equal(res.status, 409);
   assert.match(res.body.error, /not approved yet/);
 });
+
+test("the tracking e-mail goes out once, and its result is reported honestly", async () => {
+  const m = await setup();
+  const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "mailme@example.invalid", program: "CJB", batch: "CJB BATCH 9",
+    firstName: "Ana", lastName: "Cruz", certificateNumber: "CJB-9"
+  });
+  const id = created.body.application.id;
+  await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { status: "submitted" });
+  await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { status: "approved" });
+
+  /* No Gmail is connected in this test, so the send is refused — and the answer
+     says so instead of pretending. The tracking itself is written anyway. */
+  const shipped = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, {
+    status: "shipped", shipping: { courier: "J&T", trackingNumber: "JT55" }
+  });
+  assert.equal(shipped.status, 200);
+  assert.equal(shipped.body.application.status, "shipped");
+  assert.equal(shipped.body.application.shipping.trackingNumber, "JT55");
+  assert.equal(shipped.body.emailed.ok, false);
+  assert.equal(shipped.body.emailed.to, "mailme@example.invalid");
+  assert.ok(shipped.body.emailed.error, "the reason travels with the answer");
+  assert.equal(shipped.body.application.shipping.emailedAt, undefined, "nothing claims to be sent");
+  assert.match(shipped.body.application.shipping.emailError, /not connected|E-mail/i);
+  assert.match(shipped.body.application.history.at(-1).note, /tracking e-mail failed/);
+
+  /* asking again sends again; asking on an exam record never does */
+  const again = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { sendTracking: true });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.emailed.ok, false);
+
+  const exam = await call(m.handler, "POST", "/api/applications", OWNER, { ...EXAM, email: "nomail@example.invalid" });
+  const examAgain = await call(m.handler, "PATCH", `/api/applications/${exam.body.application.id}`, OWNER, { sendTracking: true });
+  assert.equal(examAgain.status, 200);
+  assert.equal(examAgain.body.emailed, undefined, "an exam record has no tracking to send");
+});

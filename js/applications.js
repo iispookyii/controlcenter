@@ -35,6 +35,9 @@
   /* The courier export, parsed but not yet written: a preview the staff reads
      before a single tracking number lands on a record. */
   let jtPreview = [];
+  /* What the server said about each tracking e-mail, so the summary can count
+     them instead of claiming a send that never happened. */
+  let lastEmailedByRecord = {};
   let activeTab = { exam: "roster", membership: "passers" };
   let viewMode = { exam: "admin", membership: "admin" };
   let formDraft = { firstName: "ACTI", middleName: "", lastName: "ADMIN DEMO", consent: false };
@@ -786,21 +789,23 @@
       ["Courier", ship.courier],
       ["Tracking no.", ship.trackingNumber],
       ["Handed over", ship.shippedAt ? String(ship.shippedAt).slice(0, 10) : ""],
-      ["Tracking sent", ship.emailedAt ? `${String(ship.emailedAt).slice(0, 10)}${ship.emailedBy ? ` · ${ship.emailedBy}` : ""}` : ""]
+      ["E-mailed", ship.emailedAt ? `${String(ship.emailedAt).slice(0, 10)} · ${record.email || ""}` : ""]
     ].filter(pair => pair[1]);
+    const needsMail = status === "shipped" && Boolean(ship.trackingNumber) && !ship.emailedAt;
     return `<div class="appx-sheet-ship">
       <h3 class="appx-sheet-section">${status === "shipped" ? "Postage" : "Hand the card to a courier"}</h3>
       ${lines.length
         ? `<dl class="appx-sheet-ship-list">${lines.map(pair => `<div><dt>${esc(pair[0])}</dt><dd>${esc(pair[1])}</dd></div>`).join("")}</dl>`
-        : `<p class="appx-muted">${status === "shipped" ? "No courier details were recorded on this record yet." : "The card is printed and ready. Record the courier and the tracking number here so the student can be answered without opening a spreadsheet."}</p>`}
+        : `<p class="appx-muted">${status === "shipped" ? "No courier details were recorded on this record yet." : "The card is printed and ready. Record the courier and the tracking number here and the member is told by e-mail, once."}</p>`}
+      ${ship.emailError ? `<div class="appx-alert warning">The e-mail did not go out: ${esc(ship.emailError)}</div>` : ""}
       <div class="appx-sheet-ship-form">
         <label>Courier<select data-ship-courier>${["", ...SHIP_COURIERS].map(name => `<option value="${esc(name)}"${ship.courier === name ? " selected" : ""}>${esc(name || "Choose a courier")}</option>`).join("")}</select></label>
         <label>Tracking no.<input data-ship-tracking value="${esc(ship.trackingNumber || "")}" placeholder="e.g. JT0012345678" autocomplete="off"></label>
-        <label class="appx-sheet-ship-check"><input type="checkbox" data-ship-emailed${ship.emailedAt ? " checked" : ""}> Tracking already given to the student</label>
       </div>
       <div class="appx-sheet-ship-actions">
-        <button class="appx-btn primary" data-sheet-ship>${status === "shipped" ? "Save courier details" : "Mark shipped"}</button>
-        <small>The tick only records that the tracking went out — this module sends no e-mail.</small>
+        <button class="appx-btn primary" data-sheet-ship>${status === "shipped" ? "Save courier details" : "Mark shipped & e-mail the tracking"}</button>
+        ${needsMail ? `<button class="appx-btn secondary" data-sheet-mail>Send the tracking e-mail</button>` : ""}
+        <small>One e-mail, to the address on the record, when the tracking number is written. Nothing is sent twice.</small>
       </div>
     </div>`;
   }
@@ -877,36 +882,73 @@
       const box = modal.querySelector("#sheetMessage");
       if (box) box.innerHTML = html;
     };
+    const fieldValue = selector => {
+      const field = modal.querySelector(selector);
+      return field ? String(field.value || "").trim() : "";
+    };
+    /* What the office should read after a save: the write, then the e-mail. */
+    const mailLine = emailed => {
+      if (!emailed) return "";
+      return emailed.ok
+        ? `<div class="appx-alert success">The tracking was e-mailed to ${esc(emailed.to || record.email || "the member")}.</div>`
+        : `<div class="appx-alert warning">The tracking is saved, but the e-mail did not go out: ${esc(emailed.error || "unknown reason")}</div>`;
+    };
+
     const shipButton = modal.querySelector("[data-sheet-ship]");
     if (shipButton) shipButton.addEventListener("click", async () => {
-      const value = selector => {
-        const field = modal.querySelector(selector);
-        return field ? String(field.value || "").trim() : "";
-      };
-      const courier = value("[data-ship-courier]");
-      const trackingNumber = value("[data-ship-tracking]");
-      const emailed = Boolean(modal.querySelector("[data-ship-emailed]") && modal.querySelector("[data-ship-emailed]").checked);
+      const courier = fieldValue("[data-ship-courier]");
+      const trackingNumber = fieldValue("[data-ship-tracking]");
       if (!courier && !trackingNumber) {
         say(`<div class="appx-alert warning">Choose the courier or write the tracking number first.</div>`);
         return;
       }
       shipButton.disabled = true;
-      /* An approved card moves to "shipped" by the same call; a record that is
-         already shipped only has its details corrected. */
+      /* An approved card moves to "shipped" by the same call — and the server
+         e-mails the tracking once; a record already shipped only has its details
+         corrected. */
       const result = await changeApplicationStatus(id, record.status === "approved" ? "shipped" : "", "", {
-        shipping: { courier, trackingNumber, trackingEmailed: emailed }
+        shipping: { courier, trackingNumber }
       });
       if (!result.ok) {
         say(`<div class="appx-alert warning">${esc(result.error)}</div>`);
         shipButton.disabled = false;
         return;
       }
+      if (result.emailed && !result.emailed.ok) {
+        say(mailLine(result.emailed));
+        shipButton.disabled = false;
+        await mountWithRecords(area, el, recordApi);
+        return;
+      }
       modal.remove();
       document.body.classList.remove("appx-modal-open");
       await mountWithRecords(area, el, recordApi);
-      showSavedMessage(el, result, record.status === "approved"
-        ? `${record.email || "The card"} is on its way${trackingNumber ? ` · ${trackingNumber}` : ""}.`
-        : `Courier details updated for ${record.email || "the record"}.`);
+      showSavedMessage(el, result, [
+        record.status === "approved"
+          ? `${record.email || "The card"} is on its way${trackingNumber ? ` · ${trackingNumber}` : ""}.`
+          : `Courier details updated for ${record.email || "the record"}.`,
+        result.emailed && result.emailed.ok ? `Tracking e-mailed to ${result.emailed.to || record.email}.` : ""
+      ].filter(Boolean).join(" "));
+    });
+
+    const mailButton = modal.querySelector("[data-sheet-mail]");
+    if (mailButton) mailButton.addEventListener("click", async () => {
+      mailButton.disabled = true;
+      const result = await changeApplicationStatus(id, "", "", { sendTracking: true });
+      if (!result.ok) {
+        say(`<div class="appx-alert warning">${esc(result.error)}</div>`);
+        mailButton.disabled = false;
+        return;
+      }
+      if (!result.emailed || !result.emailed.ok) {
+        say(mailLine(result.emailed || { ok: false, error: "The server did not report a send" }));
+        mailButton.disabled = false;
+        return;
+      }
+      modal.remove();
+      document.body.classList.remove("appx-modal-open");
+      await mountWithRecords(area, el, recordApi);
+      showSavedMessage(el, result, `Tracking e-mailed to ${result.emailed.to || record.email}.`);
     });
 
     Array.prototype.forEach.call(modal.querySelectorAll("[data-sheet-next]") || [], button => {
@@ -1643,15 +1685,21 @@
           const result = await changeApplicationStatus(row.recordId, "", "", {
             shipping: { courier: "J&T", trackingNumber: row.trackingNumber }
           });
-          if (result.ok) written.push(row);
+          if (result.ok) {
+            written.push(row);
+            lastEmailedByRecord[row.recordId] = result.emailed || null;
+          }
           else refused.push(`${row.recipientName || row.trackingNumber}: ${result.error}`);
         }
+        const mailed = targets.map(row => lastEmailedByRecord[row.recordId]).filter(Boolean);
+        const sentOk = mailed.filter(entry => entry.ok).length;
+        const sentFailed = mailed.filter(entry => !entry.ok);
         const left = jtPreview.filter(row => !row.recordId).length;
         jtPreview = [];
         await mountWithRecords("membership", el, recordApi);
         const box = el.querySelector && el.querySelector("#jtMessage");
         if (box) {
-          box.innerHTML = `<div class="appx-alert ${refused.length ? "warning" : "success"}">${written.length} membership(s) marked shipped with their J&amp;T tracking number.${left ? ` ${left} parcel(s) matched nobody and were left alone.` : ""}${refused.length ? ` ${esc(refused.join(" · "))}` : ""} No e-mail was sent: tick “Tracking already given” on the record when it goes out.</div>`;
+          box.innerHTML = `<div class="appx-alert ${refused.length || sentFailed.length ? "warning" : "success"}">${written.length} membership(s) marked shipped with their J&amp;T tracking number.${sentOk ? ` ${sentOk} tracking e-mail(s) sent.` : ""}${sentFailed.length ? ` ${sentFailed.length} e-mail(s) failed: ${esc(sentFailed.map(entry => entry.error).join(" · "))}` : ""}${left ? ` ${left} parcel(s) matched nobody and were left alone.` : ""}${refused.length ? ` ${esc(refused.join(" · "))}` : ""}</div>`;
         }
       }
       if (action === "filter-clear") { setListFilter("membership", { q: "", status: "" }); renderMembership(el); }
