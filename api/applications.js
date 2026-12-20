@@ -24,6 +24,8 @@ const google = require("./_google");
 const student = require("./_student");
 const awarding = require("./_awarding.js");
 const { json, preflight, uid, readJson, requireAdmin, logAudit } = require("./_lib");
+const mailer = require("./_mailer");
+const trackingMail = require("./_tracking-mail");
 
 /* Where a finished PDF is kept. Each module may have its own folder (the Drive
    already has "EXAM APPLICATION FILES" and a membership folder); one shared
@@ -354,6 +356,27 @@ function readShipping(body) {
   return { values: { courier, trackingNumber, emailedAt } };
 }
 
+/* The tracking goes to the member once, when the number is written. A send that
+   fails never loses the record: the courier and the number are already saved,
+   and the reason is returned to the page so somebody can send it again. */
+async function sendTrackingMail(record) {
+  const email = String((record && record.email) || "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, error: "The record has no usable e-mail address", code: "no_address" };
+  }
+  if (!record.shipping || !record.shipping.trackingNumber) {
+    return { ok: false, error: "There is no tracking number on the record yet", code: "no_tracking" };
+  }
+  const sent = await mailer.sendMail({
+    to: email,
+    toName: trackingMail.fullName(record) || email,
+    subject: trackingMail.subject(record),
+    text: trackingMail.text(record),
+    html: trackingMail.html(record)
+  });
+  return sent.ok ? { ok: true, id: sent.id } : { ok: false, error: sent.error, code: sent.code || "" };
+}
+
 function readCorrection(body) {
   const source = body && typeof body.nameCorrection === "object" ? body.nameCorrection : null;
   if (!source) return null;
@@ -388,8 +411,8 @@ async function patch(req, res, id) {
   const decision = text(body.decideCorrection, 20).toLowerCase();
   const shipping = readShipping(body);
 
-  if (!next && !asked && !decision && !body.reissueClaimCode && body.reuseProfile !== true && !shipping) {
-    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection, a decideCorrection, reissueClaimCode, reuseProfile or shipping" });
+  if (!next && !asked && !decision && !body.reissueClaimCode && body.reuseProfile !== true && !shipping && body.sendTracking !== true) {
+    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection, a decideCorrection, reissueClaimCode, reuseProfile, shipping or sendTracking" });
   }
 
   /* ---- reuse the profile the student already filled in for the exam ----
@@ -556,9 +579,45 @@ async function patch(req, res, id) {
   }
 
   updates.history = history;
-  const saved = await store.update("applications", id, updates);
+  let saved = await store.update("applications", id, updates);
   await logAudit(req.user, action, record.email, `${record.status}${updates.status ? ` -> ${updates.status}` : ""}`);
-  return json(res, 200, withClaim(saved, reissued || null));
+
+  /* ---- the tracking e-mail ----
+     Sent once, when a membership that is on its way has a tracking number and
+     no send recorded yet. body.sendTracking asks for it explicitly on a record
+     that was shipped before this existed. A failure is reported, never hidden,
+     and never blocks the write that already happened. */
+  let emailed = null;
+  const onItsWay = saved && saved.type === "membership" && saved.status === "shipped";
+  const wantsMail = onItsWay && saved.shipping && saved.shipping.trackingNumber
+    && (body.sendTracking === true || !saved.shipping.emailedAt);
+  if (wantsMail) {
+    const sent = await sendTrackingMail(saved);
+    const at2 = new Date().toISOString();
+    const shippingNow = { ...(saved.shipping || {}) };
+    if (sent.ok) {
+      shippingNow.emailedAt = at2;
+      shippingNow.emailedBy = req.user ? req.user.email : "unknown";
+      delete shippingNow.emailError;
+      emailed = { ok: true, at: at2, to: saved.email };
+      action = "application_tracking_emailed";
+    } else {
+      shippingNow.emailError = String(sent.error || "The e-mail could not be sent");
+      emailed = { ok: false, error: sent.error, code: sent.code || "", to: saved.email };
+      action = "application_tracking_email_failed";
+    }
+    const after = Array.isArray(saved.history) ? saved.history.slice(-19) : [];
+    after.push({
+      at: at2, from: saved.status, to: saved.status, by: req.user ? req.user.email : "unknown",
+      note: sent.ok ? `tracking e-mailed to ${saved.email}` : `tracking e-mail failed: ${sent.error}`
+    });
+    saved = await store.update("applications", id, { shipping: shippingNow, history: after, updatedAt: at2 });
+    if (sent.ok) await logAudit(req.user, "application_tracking_emailed", saved.email, saved.shipping.trackingNumber);
+  }
+
+  const body200 = withClaim(saved, reissued || null);
+  if (emailed) body200.emailed = emailed;
+  return json(res, 200, body200);
 }
 
 /* ---------- the student side ----------

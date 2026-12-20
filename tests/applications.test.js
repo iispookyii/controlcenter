@@ -1179,6 +1179,8 @@ test("the record sheet carries the postage form once the card is approved", () =
   const approved = applications.shippingBlock(base);
   assert.match(approved, /Hand the card to a courier/);
   assert.match(approved, /data-sheet-ship/);
+  assert.match(approved, /Mark shipped & e-mail the tracking/, "the button says what happens next");
+  assert.doesNotMatch(approved, /data-sheet-mail/, "nothing to send twice");
   for (const courier of ["J&amp;T", "LBC", "Philpost"]) assert.match(approved, new RegExp(`<option value="${courier}"`));
 
   const shipped = applications.shippingBlock({
@@ -1189,7 +1191,16 @@ test("the record sheet carries the postage form once the card is approved", () =
   assert.match(shipped, /JT0012345678/);
   assert.match(shipped, /2026-12-21/);
   assert.match(shipped, /Save courier details/);
-  assert.match(shipped, /checked/, "the tracking-sent tick reflects the record");
+  assert.match(shipped, /E-mailed/);
+  assert.doesNotMatch(shipped, /data-sheet-mail/, "an e-mail that went out is not offered again");
+
+  /* shipped but the e-mail failed: the reason is shown and the send is offered */
+  const failed = applications.shippingBlock({
+    ...base, status: "shipped",
+    shipping: { courier: "J&T", trackingNumber: "JT0012345678", shippedAt: "2026-12-21T02:00:00.000Z", emailError: "Gmail is not connected" }
+  });
+  assert.match(failed, /The e-mail did not go out: Gmail is not connected/);
+  assert.match(failed, /data-sheet-mail/);
 });
 
 test("the saved-record sheet shows the postage form for a membership and never for an exam", async () => {

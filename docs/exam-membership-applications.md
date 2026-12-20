@@ -260,7 +260,28 @@ and only the **Write N tracking number(s)** button writes them, as courier `J&T`
 with each tracking number, moving those records to `shipped`. A row that matches
 two memberships is refused rather than guessed.
 
-**No e-mail.** This module never sends the tracking; the tick records that the
-office gave it out. The counters above the saved table now read *invite ready ·
-submitted · needs correction · approved, print & ship · shipped · tracking
-emailed · rejected · all saved*.
+**The e-mail.** When a tracking number is written to a membership that is on its
+way, the member is told once, at the address on the record: the institute that
+awarded the designation, the courier, the tracking number, the delivery address
+and what to do if nothing arrives (`api/_tracking-mail.js` builds the words,
+`api/_mailer.js` sends them through the office's Gmail).
+
+- **Once.** A record that already carries `emailedAt` is never mailed again. The
+  J&T upload mails every parcel it writes, and reports how many went out.
+- **Never at the cost of the record.** The courier and the number are saved
+  first; a send that fails leaves `shipping.emailError` on the record, shows the
+  reason in the sheet, and offers *Send the tracking e-mail* again.
+- **Nothing is guessed.** A record with no tracking number is refused
+  (`no_tracking`), and an address that is not a valid e-mail is refused before
+  the mailer is even called (`no_address`). An exam record is never mailed.
+
+The counters above the saved table now read *invite ready · submitted · needs
+correction · approved, print & ship · shipped · tracking emailed · rejected · all
+saved*.
+
+**Demo records for trying this out.** Three membership rows carry `demo: true`
+in Supabase (`cc_records`, collection `applications`): `app_demo_mgmt_exam`,
+`app_demo_mgmt_membership` (invite ready, form open),
+`app_demo_mgmt_postage` (already approved, for the J&T upload and the tracking
+e-mail). All three are labelled *DEMO ENROLLMENT* in their note. Remove them with
+`delete from cc_records where collection='applications' and id like 'app_demo_%'`
