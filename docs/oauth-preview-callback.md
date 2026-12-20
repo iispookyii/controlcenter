@@ -79,6 +79,19 @@ Two layers therefore have to agree:
 4. If you still see the mismatch, the callback in Google does not match
    byte-for-byte: check for `http` vs `https`, a trailing `/`, or an extra
    `www.`/unique-deployment host.
+5. Two traps in the Google form itself:
+   - **"Duplicate redirect URIs are not allowed"** means Save was refused, so the
+     correct row was never stored. Delete the extra row, keep one, then Save and
+     wait for the confirmation. A refused Save looks identical to a saved one when
+     you come back later.
+   - The input is a single scrolled line, so a correct URI and a cut-off URI look
+     the same. Click the row, press `Ctrl+A`, `Ctrl+C`, and paste it somewhere
+     plain to read the whole value.
+6. If the saved row is definitely correct and Google still refuses, the app is
+   probably using a **different client** than the one being edited. Open
+   `/api/auth/google/start` on the Preview host and read `client_id=` in the
+   address bar; it must be the client in the Console project whose redirect list
+   you just changed.
 
 ## 6. If something goes wrong
 
