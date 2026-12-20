@@ -1,18 +1,20 @@
 /* ==========================================================================
    CONTROL CENTER — the tracking e-mail
 
-   One notice, sent when a membership card is handed to a courier: the institute
-   that awarded the designation, the member's name, the courier, the tracking
-   number and the address the card is going to. Text and HTML are built here so
-   the words can be tested without sending anything.
+   One notice, sent when a membership card is handed to a courier. The words come
+   from api/_tracking-template.js (the office's stored template, or the default);
+   this file turns them into the letter — ACTI seal, company name, teal rule, the
+   details, the footer — and links the track-and-trace page.
 
-   The layout follows the Student Concerns notice — ACTI seal, company name, teal
-   rule, greeting, the details, the footer — and nothing the office types is ever
-   pasted in raw: every value is escaped and the sentence is ours.
+   Nothing typed by a staff member becomes markup: the body arrives as plain
+   text, is escaped line by line, and only an http(s) address on its own line is
+   turned into a link.
 
    This module never decides to send. api/applications.js sends once, when the
    tracking number is written to the record, and keeps the answer.
    ========================================================================== */
+
+const template = require("./_tracking-template");
 
 const SEAL = "https://controlcenter.acti.ph/assets/acti-logo.png";
 const TEAL = "#0a879e";
@@ -20,85 +22,69 @@ const TEXT = "#134f5c";
 const MUTED = "#5b7c85";
 const FONT = "'Poppins','Avenir Next','Century Gothic','Trebuchet MS',Arial,sans-serif";
 
-const esc = (value) => String(value === null || value === undefined ? "" : value)
-  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const esc = template.esc;
+const fullName = template.fullName;
 
-const fullName = (record) => [record && record.firstName, record && record.middleName, record && record.lastName]
-  .filter(Boolean).join(" ").trim();
+const LINK = /^https?:\/\/[^\s<>"']+$/i;
 
-const day = (value) => {
-  const at = new Date(String(value || ""));
-  if (!at || Number.isNaN(at.getTime())) return "";
-  return at.toLocaleDateString("en-PH", { timeZone: "Asia/Manila", year: "numeric", month: "long", day: "numeric" });
-};
-
-/* Everything the notice says, from the record and nothing else. A missing
-   institute or address leaves the line out rather than printing a guess. */
-function details(record) {
-  const ship = (record && record.shipping) || {};
-  const awarding = (record && record.awarding) || {};
-  const member = fullName(record) || record.email || "member";
-  return {
-    member,
-    institute: awarding.instituteName || awarding.institute || "",
-    designation: awarding.designation || "",
-    program: record.program || "",
-    programName: awarding.programName || "",
-    membershipNumber: record.membershipNumber || "",
-    certificateNumber: record.certificateNumber || "",
-    courier: ship.courier || "",
-    trackingNumber: ship.trackingNumber || "",
-    shippedOn: day(ship.shippedAt),
-    address: record.shippingAddress || ""
-  };
+function textFor(record, stored) {
+  return template.compose(record, stored);
 }
 
-function subject(record) {
-  const d = details(record);
-  return d.trackingNumber
-    ? `Your ACTI membership card is on its way · ${d.courier || "courier"} ${d.trackingNumber}`.replace(/\s+/g, " ").trim()
-    : "Your ACTI membership card is on its way";
+/* The details, in the same order in the plain text and in the letter. A row the
+   record has nothing for is left out, never printed empty. */
+function detailRows(values) {
+  return [
+    ["Courier", values.courier],
+    ["Tracking number", values.tracking],
+    ["Handed over", values.shipped],
+    ["Awarded by", [values.institute, values.designation].filter(Boolean).join(" · ")],
+    ["Program", values.program],
+    ["Membership no.", values.membershipNumber],
+    ["Certificate no.", values.certificateNumber],
+    ["Delivering to", values.address]
+  ].filter((pair) => pair[1]);
 }
 
-function text(record) {
-  const d = details(record);
-  const lines = [
-    `Hello ${d.member},`,
-    "",
-    `Your membership card has been handed to ${d.courier || "the courier"}${d.trackingNumber ? ` under tracking number ${d.trackingNumber}` : ""}.`
-  ];
-  if (d.address) lines.push("", `It is going to: ${d.address}`);
-  if (d.institute) lines.push("", `Awarded by: ${d.institute}${d.designation ? ` — ${d.designation}` : ""}`);
-  if (d.membershipNumber || d.certificateNumber) {
-    lines.push("", [d.membershipNumber ? `Membership no. ${d.membershipNumber}` : "", d.certificateNumber ? `Certificate no. ${d.certificateNumber}` : ""]
-      .filter(Boolean).join(" · "));
+function subject(record, stored) {
+  return textFor(record, stored).subject;
+}
+
+function text(record, stored) {
+  const composed = textFor(record, stored);
+  const rows = detailRows(composed.values);
+  if (!rows.length) return composed.body;
+  return `${composed.body}\n\n${rows.map(([label, value]) => `${label}: ${value}`).join("\n")}`;
+}
+
+/* A line that is only an address becomes a link; everything else stays text. */
+function line(textLine) {
+  const value = String(textLine || "");
+  const bare = value.trim();
+  if (LINK.test(bare)) {
+    return `<a href="${esc(bare)}" style="color:${TEAL};font-weight:600;word-break:break-all;">${esc(bare)}</a>`;
   }
-  lines.push(
-    "",
-    "Keep this tracking number. If the parcel has not arrived after a few days, reply to this message and the office will follow it up with the courier.",
-    "",
-    "ACTI · Accounting Certification & Training Institute",
-    "This message was sent because an application carries this e-mail address."
-  );
-  return lines.join("\n");
+  /* "You may track this package here: https://…" keeps its sentence */
+  const inline = value.match(/^(.*?)(https?:\/\/[^\s<>"']+)(.*)$/i);
+  if (inline) {
+    return `${esc(inline[1])}<a href="${esc(inline[2])}" style="color:${TEAL};font-weight:600;word-break:break-all;">${esc(inline[2])}</a>${esc(inline[3])}`;
+  }
+  return esc(value);
 }
 
-function html(record) {
-  const d = details(record);
-  const rows = [
-    ["Courier", d.courier],
-    ["Tracking number", d.trackingNumber],
-    ["Handed over", d.shippedOn],
-    ["Awarded by", [d.institute, d.designation].filter(Boolean).join(" · ")],
-    ["Program", [d.program, d.programName].filter(Boolean).join(" · ")],
-    ["Membership no.", d.membershipNumber],
-    ["Certificate no.", d.certificateNumber],
-    ["Delivering to", d.address]
-  ].filter(([, value]) => value);
+function html(record, stored) {
+  const composed = textFor(record, stored);
+  const values = composed.values;
+  const rows = detailRows(values);
+
+  const paragraphs = composed.body.split(/\n{2,}/).map(block => {
+    const inner = block.split("\n").map(line).join("<br>");
+    return `<p style="margin:0 0 14px;font-size:14px;line-height:1.65;">${inner}</p>`;
+  }).join("");
 
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(subject(record))}</title></head>
+<title>${esc(composed.subject)}</title></head>
 <body style="margin:0;padding:24px 12px;background:#eef4f6;font-family:${FONT};color:${TEXT};">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;">
   <tr><td style="padding:22px 26px 18px;border-bottom:3px solid ${TEAL};">
@@ -110,12 +96,8 @@ function html(record) {
       </td>
     </tr></table>
   </td></tr>
-  <tr><td style="padding:26px;">
-    <p style="margin:0 0 12px;font-size:14px;">Hello <b>${esc(d.member)}</b>,</p>
-    <p style="margin:0 0 18px;font-size:14px;line-height:1.65;">
-      Your membership card has been handed to <b>${esc(d.courier || "the courier")}</b>${d.trackingNumber ? ` under tracking number <b>${esc(d.trackingNumber)}</b>` : ""}.
-      Keep the number below; if the parcel has not arrived after a few days, reply to this message and the office will follow it up with the courier.
-    </p>
+  <tr><td style="padding:26px 26px 8px;">${paragraphs}</td></tr>
+  <tr><td style="padding:0 26px 24px;">
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f6fbfc;border:1px solid #d5e8ec;border-radius:10px;">
       ${rows.map(([label, value]) => `<tr>
         <td style="padding:9px 16px;font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${MUTED};width:44%;">${esc(label)}</td>
@@ -131,4 +113,22 @@ function html(record) {
 </body></html>`;
 }
 
-module.exports = { subject, text, html, details, fullName };
+/* What the editor shows: the stored words with a sample record filled in. */
+const SAMPLE = {
+  firstName: "Ana", middleName: "Maria", lastName: "Cruz",
+  email: "ana@example.invalid", program: "CJB", batch: "CJB BATCH 7",
+  certificateNumber: "CJB-7", membershipNumber: "NCBI-2026-0017",
+  shippingAddress: "123 Rizal St, Dagupan City, Pangasinan",
+  awarding: {
+    program: "CJB", programName: "Certified Junior Bookkeeper", designation: "Certified Junior Bookkeeper",
+    institute: "NCBI", instituteName: "National Certified Bookkeepers Institute, Inc."
+  },
+  shipping: { courier: "J&T", trackingNumber: "JT0020033361680", shippedAt: "2026-12-21T02:00:00.000Z" }
+};
+
+function preview(stored) {
+  const composed = textFor(SAMPLE, stored);
+  return { subject: composed.subject, text: composed.body, link: composed.values.link };
+}
+
+module.exports = { subject, text, html, preview, SAMPLE, LINK, fullName, esc };

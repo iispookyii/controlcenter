@@ -27,10 +27,11 @@ test("the tracking notice says who, which courier, which number, and where it is
 
   const text = tracking.text(RECORD);
   assert.match(text, /^Hello Ana Maria Cruz,/m);
-  assert.match(text, /handed to J&T under tracking number JT0012345678/);
+  assert.match(text, /handed to J&T\./);
+  assert.match(text, /Tracking number: JT0012345678/);
   assert.match(text, /123 Rizal St, Dagupan City/);
   assert.match(text, /Awarded by: National Certified Bookkeepers Institute, Inc\. — Certified Junior Bookkeeper/);
-  assert.match(text, /Certificate no\. CJB-7/);
+  assert.match(text, /Certificate no\.: CJB-7/);
   assert.match(text, /reply to this message/, "the member is told what to do if nothing arrives");
 
   const html = tracking.html(RECORD);
@@ -41,9 +42,9 @@ test("the tracking notice says who, which courier, which number, and where it is
 });
 
 test("a notice never invents a line it was not given", () => {
-  const bare = tracking.details({ email: "x@example.invalid", firstName: "Ben", lastName: "Reyes" });
+  const bare = require(path.join(ROOT, "api/_tracking-template.js")).valuesFor({ email: "x@example.invalid", firstName: "Ben", lastName: "Reyes" });
   assert.equal(bare.institute, "");
-  assert.equal(bare.trackingNumber, "");
+  assert.equal(bare.tracking, "");
   assert.equal(bare.address, "");
   const text = tracking.text({ email: "x@example.invalid", firstName: "Ben", lastName: "Reyes" });
   assert.match(text, /handed to the courier/);

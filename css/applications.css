@@ -189,6 +189,68 @@ body.appx-standalone #applicationPrototype {
 .appx-pill.membership { color: #7c3aed; background: #f3efff; border-color: #e0d8ff; }
 .appx-pill.future { color: #5b21b6; background: #f5f3ff; border-color: #ddd6fe; }
 
+/* ---------- the tracking e-mail's words ---------- */
+
+.appx-template {
+  margin: 16px 0 4px;
+  padding: 16px 18px;
+  background: var(--appx-white);
+  border: 1px solid var(--appx-line);
+  border-radius: var(--appx-radius);
+  box-shadow: var(--appx-shadow);
+}
+.appx-template .appx-panel-head { padding: 0 0 10px; }
+.appx-template-field { display: block; margin-top: 10px; }
+.appx-template-field span {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--appx-muted);
+}
+.appx-template-field input,
+.appx-template-field textarea {
+  width: 100%;
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--appx-ink);
+  background: #fff;
+  border: 1px solid var(--appx-line);
+  border-radius: 8px;
+  resize: vertical;
+}
+.appx-template-field textarea { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 11.5px; }
+.appx-template .appx-upload-hint code {
+  padding: 1px 5px;
+  font-size: 10.5px;
+  color: var(--appx-teal-deep);
+  background: var(--appx-pale);
+  border-radius: 5px;
+}
+.appx-template-preview {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: #f6fbfc;
+  border: 1px solid #d5e8ec;
+  border-radius: 10px;
+}
+.appx-template-preview b { display: block; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--appx-muted); }
+.appx-template-preview div { margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--appx-ink); }
+.appx-template-preview pre {
+  margin: 8px 0 0;
+  padding: 0;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--appx-muted);
+  white-space: pre-wrap;
+}
+.appx-template-preview small { display: block; margin-top: 8px; font-size: 10.5px; color: var(--appx-teal-dark); word-break: break-all; }
+
 /* ---------- the card's last mile: courier, tracking, "sent" ---------- */
 
 .appx-postage {

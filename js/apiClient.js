@@ -299,6 +299,18 @@ export class ApiClient {
     });
   }
 
+  /* The office's own words for the tracking notice */
+  async trackingTemplate() {
+    return apiFetch("/api/applications/tracking-template");
+  }
+
+  async saveTrackingTemplate(subject, body) {
+    return apiFetch("/api/applications/tracking-template", {
+      method: "PUT",
+      body: JSON.stringify({ subject, body })
+    });
+  }
+
   async setApplicationStatus(id, status, options = {}) {
     return apiFetch("/api/applications/" + encodeURIComponent(id), {
       method: "PATCH",
