@@ -151,6 +151,7 @@ It stays off until `STUDENT_SESSION_SECRET` (16+ characters) is set: no code is 
 - Only a real PDF is accepted (`%PDF-` header, at most 1 MB), and only an admin with that record's module may store it.
 - `buildApplicationPdf(record)` and `downloadApplicationPdf(record)` are the two entry points, and the tests read the produced bytes (header, names, dates, history) rather than trusting the screen.
 - Both pages load `js/pdf.js` before `js/applications.js` (dashboard layout and `preview/exam-membership.html`), because the writer is a plain script there and a `require` in the tests.
+- Folders used by the ACTI Drive (children of `CONTROL CENTER`): `EXAM APPLICATION FILES` → `APPLICATIONS_EXAM_FOLDER_ID`, `MEMBERSHIP APPLICATION FILES` → `APPLICATIONS_MEMBERSHIP_FOLDER_ID`, `APPLICATIONS DRIVE FOLDER` → `APPLICATIONS_DRIVE_FOLDER_ID` (the fallback for both). Paste the **id only**, never the whole URL, and give the service account access to the parent folder so the children inherit it.
 
 ## Canva
 
