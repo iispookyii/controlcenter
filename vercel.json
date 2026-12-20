@@ -18,6 +18,10 @@
       "dest": "/api/google.js"
     },
     {
+      "src": "/api/google/student",
+      "dest": "/api/google.js"
+    },
+    {
       "src": "/api/google/callback",
       "dest": "/api/google.js"
     },

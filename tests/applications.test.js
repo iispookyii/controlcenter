@@ -942,3 +942,88 @@ test("the staff lists can be searched and filtered by status", () => {
   applications.setListFilter("exam", { q: "", status: "" });
   applications.setListFilter("membership", { q: "", status: "" });
 });
+
+test("a whole imported batch is saved in one click, but only where students can sign in", async () => {
+  const rows = applications.mapExamRoster([
+    applications.EXAM_HEADERS,
+    ["one@example.invalid", "CFMA", "One", "A", "Student", "CMA", "Address", "", "", "", "College", "Campus", "Course", "2020", "0900", "Ship", "CFMA BATCH 42", "2027-02-15"],
+    ["two@example.invalid", "CFMA", "Two", "B", "Student", "CMA", "Address", "", "", "", "College", "Campus", "Course", "2020", "0901", "Ship", "CFMA BATCH 42", "2027-02-15"],
+    ["three@example.invalid", "CFMA", "Three", "C", "Student", "CMA", "Address", "", "", "", "College", "Campus", "Course", "2020", "0902", "Ship", "CFMA BATCH 42", "2027-02-15"]
+  ]);
+
+  /* no Google sign-in: a bulk save would leave the students with no way in */
+  const created = [];
+  applications.setRecordApi({
+    applicationSignIn: () => Promise.resolve({ googleSignIn: false, claimCode: true }),
+    createApplication: payload => { created.push(payload); return Promise.resolve({ application: payload }); }
+  });
+  const refused = await applications.bulkSaveApplications("exam", rows);
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /Google sign-in is off/);
+  assert.equal(created.length, 0, "nothing is written when the students could not sign in");
+
+  /* with Google sign-in: every clean row is sent, a duplicate is skipped */
+  applications.setRecordApi({
+    applicationSignIn: () => Promise.resolve({ googleSignIn: true }),
+    createApplication(payload) {
+      if (payload.email === "two@example.invalid") {
+        const error = new Error("An application for this student, program and batch already exists");
+        error.status = 409;
+        return Promise.reject(error);
+      }
+      if (payload.email === "three@example.invalid") {
+        const error = new Error("The records API is switched off in this deployment (EXAM_MEMBERSHIP_API).");
+        error.status = 501;
+        return Promise.reject(error);
+      }
+      created.push(payload);
+      return Promise.resolve({ application: payload });
+    }
+  });
+  const run = await applications.bulkSaveApplications("exam", rows);
+  assert.equal(run.ok, false, "a failure is reported, not swallowed");
+  assert.deepEqual(run.saved, ["one@example.invalid"]);
+  assert.deepEqual(run.skipped, ["two@example.invalid"]);
+  assert.deepEqual(run.failed.map(row => row.email), ["three@example.invalid"]);
+  assert.match(run.failed[0].error, /switched off/);
+  assert.equal(created[0].program, "CFMA");
+  assert.equal(created[0].batch, "CFMA BATCH 42");
+
+  /* a row the import flagged is never sent */
+  const flagged = [{ ...rows[0], email: "flagged@example.invalid", rowError: "Missing eligibility" }];
+  const skippedRun = await applications.bulkSaveApplications("exam", flagged);
+  assert.equal(skippedRun.ok, true);
+  assert.deepEqual(skippedRun.saved, []);
+
+  /* and the roster offers the button, with the count, when the API is readable */
+  applications.setRecordApi({ applications: type => Promise.resolve({ ok: true, type, count: 0, total: 0, applications: [] }) });
+  applications.setExamRoster(rows);
+  await applications.refreshSaved(true);
+  const root = { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  applications.renderExam(root);
+  assert.match(root.innerHTML, /data-action="save-all" data-type="exam"/);
+  assert.match(root.innerHTML, /Save all 3 roster row\(s\)/);
+  assert.match(root.innerHTML, /Students sign in with Google, so no claim code is printed here/);
+
+  applications.setRecordApi(null);
+  applications.setExamRoster([]);
+  await applications.refreshSaved(true);
+});
+
+test("the saved list says when it is only showing part of the records", async () => {
+  const many = Array.from({ length: 200 }, (_, i) => ({
+    id: "app_" + i, type: "exam", email: `s${i}@example.invalid`, program: "CFMA", batch: "CFMA BATCH 42",
+    firstName: "Student", lastName: String(i), status: "submitted"
+  }));
+  applications.setRecordApi({
+    applications: type => Promise.resolve({ ok: true, type, count: type === "exam" ? 200 : 0, total: type === "exam" ? 312 : 0, limit: 200, applications: type === "exam" ? many : [] })
+  });
+  await applications.refreshSaved(true);
+  assert.deepEqual(applications.savedState().totals, { exam: 312, membership: 0 });
+  const root = { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  applications.renderExam(root);
+  assert.match(root.innerHTML, /200 SAVED OF 312/);
+  assert.match(root.innerHTML, /Showing 200 of 312/);
+  applications.setRecordApi(null);
+  await applications.refreshSaved(true);
+});

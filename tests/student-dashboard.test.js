@@ -319,3 +319,33 @@ test("a student fills in their own details, with the consent sentence the server
   assert.ok(html.includes(api.CONSENT_TEXT));
   assert.doesNotMatch(html, /is connected to production/);
 });
+
+test("sign in goes through Google first, and says why when it refuses", () => {
+  const google = student.signInPanel(null, { google: true, claimCode: true });
+  assert.match(google, /href="\/api\/google\/student\?next=\/student\.html"/);
+  assert.match(google, /Sign in with Google/);
+  assert.match(google, /Sign in with the claim code/, "the code stays as the fallback");
+  assert.match(google, /data-form="signin"/);
+  assert.match(google, /Only an account that already has an Exam or Membership application can sign in/);
+
+  /* a deployment without the Google client draws only the code form */
+  const codeOnly = student.signInPanel(null, { google: false, claimCode: true });
+  assert.doesNotMatch(codeOnly, /api\/google\/student/);
+  assert.match(codeOnly, /Sign in with the claim code/);
+
+  /* every reason the server can send has a sentence, and none is a dead end */
+  for (const reason of ["no_record", "unverified", "denied", "failed", "not_configured", "unavailable"]) {
+    const text = student.AUTH_ERRORS[reason];
+    assert.ok(text && text.length > 20, reason);
+    const page = student.page(null, { ok: false, text }, { signIn: { google: true, claimCode: true } });
+    assert.ok(page.includes(student.escapeHtml(text)), reason);
+  }
+  assert.match(student.AUTH_ERRORS.no_record, /Ask the office to save your application/);
+
+  /* the token is only read from the fragment, and only when it looks like one */
+  assert.equal(student.tokenFromHash("#token=abc.def"), "abc.def");
+  assert.equal(student.tokenFromHash("token=abc.def"), "abc.def");
+  assert.equal(student.tokenFromHash("#token=not-a-token"), "");
+  assert.equal(student.tokenFromHash(""), "");
+  assert.equal(student.tokenFromHash("#nothing=1"), "");
+});

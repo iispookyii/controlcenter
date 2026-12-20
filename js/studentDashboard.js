@@ -66,6 +66,16 @@
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
+  /* /student.html#token=… : the only place the token is allowed to appear */
+  function tokenFromHash(hash) {
+    const raw = String(hash || "").replace(/^#/, "");
+    if (!raw) return "";
+    try {
+      const value = new URLSearchParams(raw).get("token") || "";
+      return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value) ? value : "";
+    } catch (_) { return ""; }
+  }
+
   function statusLabel(value) {
     const key = String(value || "").toLowerCase();
     return STATUS[key] || (key ? key.replace(/_/g, " ") : "—");
@@ -156,16 +166,38 @@
   }
 
   /* ---------- markup ---------- */
-  function signInPanel(message) {
+  /* The reasons Google can send a student back with. Each one says what to do
+     next, in the student's words, and none of them is a dead end. */
+  const AUTH_ERRORS = {
+    no_record: "That Google account has no Exam or Membership application yet. Ask the office to save your application first — then sign in again.",
+    unverified: "Google could not confirm that this address is yours. Please try again with the Google account you use for the office.",
+    denied: "Sign-in was cancelled before it finished. You can try again any time.",
+    failed: "The sign-in did not finish. Please try again.",
+    not_configured: "Sign-in with Google is not available in this deployment yet. Use the claim code from the office.",
+    unavailable: "The application records could not be read just now. Please try again in a moment."
+  };
+
+  function signInPanel(message, options) {
+    const opts = options || {};
+    const google = opts.google !== false;
+    const code = opts.claimCode !== false;
     return `<section class="appx-panel student-auth">
-      <div class="appx-panel-head"><div><h2>Sign in</h2><p>Use the e-mail on your application and the claim code the office gave you. There is no password.</p></div><span class="appx-pill">STUDENT</span></div>
+      <div class="appx-panel-head"><div><h2>Sign in</h2><p>${google
+        ? "Use the Google account whose e-mail is on your application. There is no password to remember."
+        : "Use the e-mail on your application and the claim code the office gave you. There is no password."}</p></div><span class="appx-pill">STUDENT</span></div>
       ${message ? `<div class="student-alert warning">${escapeHtml(message)}</div>` : ""}
-      <form class="student-form" data-form="signin" autocomplete="on">
+      ${google ? `<div class="student-google">
+        <a class="appx-btn primary student-google-btn" href="/api/google/student?next=/student.html">Sign in with Google</a>
+        <p class="student-hint">Only an account that already has an Exam or Membership application can sign in. If yours is not there yet, ask the office to save it first.</p>
+      </div>` : ""}
+      ${code ? `<form class="student-form student-code-form" data-form="signin" autocomplete="on">
         <label>E-mail on your application<input type="email" name="email" placeholder="you@example.invalid" autocomplete="username" required></label>
         <label>Claim code<input name="code" placeholder="ABCD-EFGH" autocomplete="one-time-code" required></label>
-        <button class="appx-btn primary" type="submit">Sign in</button>
+        <button class="appx-btn ${google ? "secondary" : "primary"}" type="submit">Sign in with the claim code</button>
       </form>
-      <p class="student-hint">The code comes from the ACTI office with your saved application. If it is lost, ask the office for a new one.</p>
+      <p class="student-hint">${google
+        ? "No Google account, or the office gave you a claim code? Use it here; the code comes with your saved application."
+        : "The code comes from the ACTI office with your saved application. If it is lost, ask the office for a new one."}</p>` : ""}
     </section>`;
   }
 
@@ -369,7 +401,9 @@
         <a class="appx-text-btn" href="dashboard.html">Staff sign-in</a>
       </header>
       ${sample ? `<div class="student-alert warning"><b>Sample data.</b> This page is showing fictional records so the layout can be reviewed; sign-in and the real records are switched off here.</div>` : ""}
-      ${session ? signedInPanel(session, message, { ...(options || {}), consentText: session.consentText }) : signInPanel(message && message.text)}
+      ${session
+        ? signedInPanel(session, message, { ...(options || {}), consentText: session.consentText })
+        : signInPanel(message && message.text, options && options.signIn)}
       <footer class="student-foot">Prototype only. This page reads the ACTI application records API; it is not connected to production enrollment, payments or Google services.</footer>
     </div>`;
   }
@@ -414,9 +448,28 @@
     const request_ = opts.request || request;
     let state = opts.session || readSession();
     let message = null;
+    let signIn = { google: true, claimCode: true };
+
+    /* Google hands the token back in the fragment, so it never reaches a server
+       log or another page through the Referer header. */
+    const fromHash = tokenFromHash(typeof location === "undefined" ? "" : String(location.hash || ""));
+    if (fromHash) {
+      state = { token: fromHash, email: "", expiresAt: null, applications: [] };
+      writeSession(state);
+      message = { ok: true, text: "Signed in with Google. Loading your application…" };
+      if (typeof history !== "undefined" && history.replaceState && typeof location !== "undefined") {
+        try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
+      }
+    }
+    const authError = (() => {
+      try {
+        return typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("auth_error") || "";
+      } catch (_) { return ""; }
+    })();
+    if (authError) message = { ok: false, text: AUTH_ERRORS[authError] || AUTH_ERRORS.failed };
 
     const draw = () => {
-      el.innerHTML = page(state, message, state ? { consentText: state.consentText } : null);
+      el.innerHTML = page(state, message, state ? { consentText: state.consentText } : { signIn });
       bind();
     };
 
@@ -572,8 +625,21 @@
       });
     }
 
+    /* which buttons exist is the server's answer, never a guess */
+    const loadSignIn = async () => {
+      try {
+        const flags = await request_("/api/applications/session");
+        if (flags && typeof flags === "object") {
+          signIn = { google: flags.googleSignIn !== false, claimCode: flags.claimCode !== false };
+        }
+      } catch (_) { /* keep both: the server will still refuse what is off */ }
+      draw();
+    };
+
     draw();
-    return { redraw: draw, state: () => state };
+    if (!state || !state.token) loadSignIn();
+    else refresh().then(() => { message = null; draw(); }).catch(() => {});
+    return { redraw: draw, state: () => state, signIn: () => signIn };
   }
 
   const exported = {
@@ -582,7 +648,7 @@
     MAX_FILE_BYTES, historyList,
     statusLabel, statusClass, formatDate, formatMoment, fullName, escapeHtml,
     failureText, request, readSession, writeSession, buildPdf, downloadPdf, mount,
-    SAMPLE, isSample, STORE_KEY
+    SAMPLE, isSample, STORE_KEY, AUTH_ERRORS, tokenFromHash
   };
 
   if (typeof module === "object" && module.exports) module.exports = exported;

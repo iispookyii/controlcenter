@@ -19,7 +19,7 @@ process.chdir(WORK_DIR);
 const FILES = [
   "api/_supabase.js", "api/_store.js", "api/_lib.js", "api/applications.js"
 ].map(p => path.join(ROOT, p));
-const ENV_KEYS = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE", "EXAM_MEMBERSHIP_API", "VERCEL_ENV", "STUDENT_SESSION_SECRET", "APPLICATIONS_DRIVE_FOLDER_ID"];
+const ENV_KEYS = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_TABLE", "EXAM_MEMBERSHIP_API", "VERCEL_ENV", "STUDENT_SESSION_SECRET", "APPLICATIONS_DRIVE_FOLDER_ID", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "CRON_SECRET", "APPLICATIONS_SIGNATURE_FOLDER_ID", "APPLICATIONS_PHOTO_FOLDER_ID", "APPLICATIONS_PAYMENT_FOLDER_ID"];
 
 const OWNER = "s0";      // actinst.admin@gmail.com — Super Admin
 const EXAM_ADMIN = "s1"; // admin with Exam Applications only
@@ -853,4 +853,34 @@ test("the consent sentence covers the signature only, and is the approved one", 
   /* the staff preview form shows the same words */
   const applications = fs.readFileSync(path.join(ROOT, "js/applications.js"), "utf8");
   assert.ok(applications.includes(api.CONSENT_TEXT), "the demo form and the API share one sentence");
+});
+
+test("the student page asks the server which sign-in it may offer", async () => {
+  const m = await setup();
+  /* off by default: no session secret, so no Google sign-in and no claim code */
+  const off = await call(m.handler, "GET", "/api/applications/session", null);
+  assert.equal(off.status, 200);
+  assert.equal(off.body.googleSignIn, false);
+  assert.equal(off.body.claimCode, false);
+
+  /* the claim code alone needs the session secret; Google needs the client too */
+  process.env.STUDENT_SESSION_SECRET = "test-secret-that-is-long-enough";
+  const codeOnly = await call(m.handler, "GET", "/api/applications/session", null);
+  assert.equal(codeOnly.body.claimCode, true);
+  assert.equal(codeOnly.body.googleSignIn, false);
+
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "client-id";
+  process.env.GOOGLE_OAUTH_CLIENT_SECRET = "client-secret";
+  process.env.CRON_SECRET = "state-secret";
+  const both = await call(m.handler, "GET", "/api/applications/session", null);
+  assert.equal(both.body.googleSignIn, true);
+  assert.equal(both.body.claimCode, true);
+
+  /* nothing in the answer is a secret */
+  assert.doesNotMatch(JSON.stringify(both.body), /client-secret|state-secret|test-secret/);
+
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+  delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  delete process.env.CRON_SECRET;
+  delete process.env.STUDENT_SESSION_SECRET;
 });

@@ -114,13 +114,14 @@ What the screens still do not do: create a record as a student, attach a PDF, or
 | Profile reuse from the Exam record | n/a | **done** — “Reuse exam profile” on a membership record copies the ten student fields (`PATCH … { reuseProfile: true }`); an empty field is filled, a filled one is left alone and reported back | nothing — approved |
 | Certificate number | n/a | **read from the Phase 2 results batch** when one covers that program and batch; the body value is used only when no batch exists, and `resultSource` says which | the real certificate format, if it is not `CFMA-2026-0007` |
 | Result comes from Phase 2 | roster import only | **done** — a membership record is created only when the saved `blogger_existing_results` batch has that student as `PASSED`; anything else is refused with 409, and a missing batch is recorded as `unverified` | nothing — approved |
-| Bulk actions on the lists | search and status filter exist; no multi-select, no bulk approve or export | same | whether the volume needs it |
+| Bulk actions on the lists | search and status filter exist, and **Save all** saves a whole imported batch; no multi-select, no bulk approve or export | same | whether bulk approve is needed |
+| Student sign-in | **Google sign-in is the default** (`/api/google/student`, identity scopes only, same registered callback); the claim code stays as the fallback. No application, no sign-in | same | nothing |
 
 ## The student portal (`/student`)
 
 A student opens **`/student`** (Vercel rewrites it to `student.html`) and sees one screen, not the staff dashboard:
 
-- **Sign in** with the e-mail on the application and the claim code from the office; the token lives in `sessionStorage`, so closing the tab ends it.
+- **Sign in with Google** — the account whose address is on the application. A student whose address is on no record is turned away with the sentence that says to ask the office first. The claim code from the office stays underneath as the fallback (a student without a Google account, or a deployment without the OAuth client). The token lives in `sessionStorage`, so closing the tab ends it.
 - **Their application**: program and batch, the status in words, the verified result or exam date marked `LOCKED`, the certificate number for Membership, and **Download my application (PDF)** — the same writer and the same layout the staff side uses.
 - **Name correction**: a form while it is still allowed, "waiting for the office" while a request is pending, and a plain "this application is closed" once approved or rejected. The server enforces all three; the page only reflects them.
 - **Your details**: the ten fields the student owns (`homeAddress, dateOfBirth, gender, civilStatus, school, schoolAddress, course, yearGraduated, contact, shippingAddress`), filled in from what the office already has, then the **documents** — a signature and a 2×2 photo for an exam, the proof of payment for a membership — and finally the **consent box with the exact sentence that is stored**. One button sends it; the status becomes `submitted` because the student acted, and the office still decides. The page draws the sentence and the field list from the API answer (`consentText`, `studentFields`), so the words on screen and the words on the record can never drift apart.
@@ -132,9 +133,26 @@ Three things it deliberately does not do: it never shows another student's recor
 
 The file that renders it is `js/studentDashboard.js`; every part is a function that returns a string (`page`, `recordCard`, `detailsForm`, `documentState`, `correctionForm`, `historyList`), which is how `tests/student-dashboard.test.js` reads the screen without a browser. `DETAIL_FIELDS` is checked against the server's `STUDENT_EDITABLE` in that test, so a field cannot be added to one side only.
 
-## Student sign-in, without a password
+## Student sign-in
 
-The student side does not invent a login and does not need an e-mail to be sent:
+### With Google (the default)
+
+`GET /api/google/student?next=/student.html` sends the student to Google with `scope=openid email profile` and `prompt=select_account` — the identity scopes only, never the Drive/Gmail ones — and the callback is the **same registered URI** the staff sign-in uses, so the Google Cloud client needs no second redirect URI. The signed `state` carries `purpose: "student"` and a nonce that must come back as the `cc_oauth_state` cookie, so a sign-in that was not started in that browser is refused.
+
+On the way back the server asks the office's records, not the student:
+
+| Google says | Records say | What happens |
+| --- | --- | --- |
+| verified address | that address has an exam or membership application | a student session is issued and handed back in `/student.html#token=…` (the fragment never reaches a server log or another page) |
+| verified address | no application at all | `/student.html?auth_error=no_record` — "ask the office to save your application first" |
+| address not confirmed by Google | anything | `?auth_error=unverified` |
+| the student cancelled | anything | `?auth_error=denied` |
+
+Every one of those reasons is a sentence the page shows (`AUTH_ERRORS` in `js/studentDashboard.js`), and the tests pin that each has one. A token from Google and a token from a claim code are the **same token** — the same routes, the same limits, the same `403`/`404` answers.
+
+It needs `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `CRON_SECRET` (the state signature) and `STUDENT_SESSION_SECRET`; without them `/api/google/student` answers a page that says so, and the code form still works. `GET /api/applications/session` tells the page which buttons to draw (`googleSignIn`, `claimCode`).
+
+### With a claim code (the fallback)
 
 1. When staff save a record, the server makes a **claim code** (`ABCD-EFGH`, no letters or digits that are easy to misread) and shows it **once**, in the answer that created the record. The record keeps only a salted hash, and no response ever contains it again.
 2. The student opens the Student view, types the e-mail on the application and the code, and gets a signed token that ends after 8 hours. The panel says `PROTOTYPE AUTH` until that moment, then `SIGNED IN`.
@@ -142,7 +160,13 @@ The student side does not invent a login and does not need an e-mail to be sent:
 4. Guesses are counted per e-mail: 8 wrong codes close sign-in for an hour (`429`), and the counter lives outside the record so a wrong e-mail cannot lock a real student out.
 5. Staff can issue a fresh code with `PATCH { reissueClaimCode: true }`; the old slip stops working at that moment and the history records the reissue.
 
-It stays off until `STUDENT_SESSION_SECRET` (16+ characters) is set: no code is issued, `/api/applications/session` answers `503`, and the staff screens are unaffected. That is a prototype limitation to state plainly — there is no password reset, no rate limit beyond the counter above, and no e-mail delivery; a production version should add the delivery and a real audit of the office hand-off.
+The code path stays off until `STUDENT_SESSION_SECRET` (16+ characters) is set: no code is issued and `POST /api/applications/session` answers `503`. There is no password to reset and no e-mail delivery — with Google on, nothing has to be delivered at all.
+
+### Saving a batch, and the 200-record list
+
+- **Save record** saves one row; **Save all N rows** saves the whole imported batch in one click and reports `saved / skipped / failed` per row. A row that already has a record comes back `409` and is counted as skipped, so a second click cannot duplicate anything, and a row the import flagged (`rowError`) is never sent.
+- Bulk save is refused unless `GET /api/applications/session` says student Google sign-in is on: a bulk save never prints claim codes (they are shown one at a time), so the fallback path would leave students with no way in.
+- `GET /api/applications?type=…` returns **200 records per answer by default** (`?limit=` up to 500) together with `count` (how many this answer carries) and `total` (how many are saved). Nothing is capped on save — the cap is only how many the list carries. The saved-records panel says `200 SAVED OF 312` and "showing 200 of 312" when that happens, so a full list is never mistaken for the whole table.
 
 ## The PDF of a saved record
 

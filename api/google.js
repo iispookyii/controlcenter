@@ -3,6 +3,7 @@
 
      GET /api/google/connect?key=<CRON_SECRET>     -> Google's consent screen
      GET /api/google/callback?code=...&state=...   -> shows the refresh token once
+     GET /api/google/student                       -> a student signs in with Google
 
    The refresh token lets this system act as management@actinst.com without a
    Workspace admin: it sends the Student Concerns notices (gmail.send) and, for
@@ -189,6 +190,107 @@ function connect(req, res, url) {
   return res.end();
 }
 
+/* ---------- GET /api/google/student ----------
+   A student signs in with their own Google account instead of a claim code.
+   Nothing is written and no e-mail is sent: the address on the Google account
+   is looked up in the application records, and only an address that already has
+   an exam or membership application gets a student session. Anybody else is
+   turned away with a page that says so. */
+const STUDENT_PAGE = "/student.html";
+
+function safeStudentNext(value) {
+  const path = String(value || "");
+  return /^\/student(?:\.html)?(?:[?#].*)?$/i.test(path) ? path : STUDENT_PAGE;
+}
+
+function studentStart(req, res, url) {
+  const student = require("./_student");
+  const clientId = String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
+  const clientSecret = String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
+  if (!clientId || !clientSecret || !student.configured() || !secret()) {
+    return page(res, 503, "Google sign-in is not configured",
+      `<p>Student sign-in with Google needs <code>GOOGLE_OAUTH_CLIENT_ID</code>,
+          <code>GOOGLE_OAUTH_CLIENT_SECRET</code>, <code>STUDENT_SESSION_SECRET</code>
+          (16+ characters) and <code>CRON_SECRET</code> in this deployment.</p>
+       <p>Until then, the claim code from the office still works.</p>
+       <p><a href="${STUDENT_PAGE}">Back to the student portal</a></p>`);
+  }
+
+  const redirect = redirectUri(req);
+  const nonce = crypto.randomBytes(32).toString("hex");
+  const state = signState({ n: nonce, t: Date.now(), r: redirect, purpose: "student", next: safeStudentNext(url.searchParams.get("next")) });
+  const auth = new URL(AUTH_URL);
+  auth.search = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirect,
+    response_type: "code",
+    scope: "openid email profile",
+    prompt: "select_account",
+    state
+  }).toString();
+
+  const secure = redirect.startsWith("https:");
+  res.setHeader("Set-Cookie", `cc_oauth_state=${encodeURIComponent(nonce)}; Path=/api/google/callback; Max-Age=900; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`);
+  if (url.searchParams.get("dry") === "1") {
+    return json(res, 200, { ok: true, redirectUri: redirect, scope: "openid email profile", authUrl: auth.toString() });
+  }
+  res.statusCode = 302;
+  res.setHeader("Location", auth.toString());
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  return res.end();
+}
+
+/* The Google account is proven; now the office's records decide. A session is
+   handed out only when this address already has an application. */
+async function completeStudentLogin(res, payload, code) {
+  const student = require("./_student");
+  const clientId = String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim();
+  const clientSecret = String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
+  const back = (query) => {
+    res.statusCode = 302;
+    res.setHeader("Location", `${safeStudentNext(payload.next)}${query}`);
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Set-Cookie", clearOauthStateCookie(String(payload.r).startsWith("https:")));
+    return res.end();
+  };
+
+  if (!clientId || !clientSecret || !student.configured()) return back("?auth_error=not_configured");
+
+  const exchanged = await fetchJson(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code", code, client_id: clientId,
+      client_secret: clientSecret, redirect_uri: payload.r
+    }).toString()
+  });
+  const token = exchanged.data;
+  if (!exchanged.ok || !token.access_token) return back("?auth_error=failed");
+
+  const profile = await fetchJson(`${API_BASE}/oauth2/v2/userinfo`, {
+    headers: { Authorization: `Bearer ${token.access_token}` }
+  });
+  const identity = profile.data || {};
+  const email = String(identity.email || "").trim().toLowerCase();
+  if (!profile.ok || identity.verified_email !== true || !email) return back("?auth_error=unverified");
+
+  /* the school address is the one on the application; a Google alias that is
+     not on a record is turned away, which is exactly the rule the office asked
+     for: no application, no sign-in */
+  let records;
+  try { records = await store.list("applications"); }
+  catch (_) { return back("?auth_error=unavailable"); }
+  const mine = (Array.isArray(records) ? records : []).filter(row =>
+    row && String(row.email || "").trim().toLowerCase() === email);
+  if (!mine.length) return back("?auth_error=no_record");
+
+  const session = student.signSession(email);
+  await logAudit({ email }, "student_login", email, `Google sign-in · ${mine.length} application(s)`);
+  return back(`#token=${encodeURIComponent(session.token)}`);
+}
+
 function safeLoginNext(value) {
   const path = String(value || "");
   return /^\/dashboard\.html(?:#\/[a-z0-9_-]+)?$/i.test(path) ? path : "/dashboard.html";
@@ -302,9 +404,16 @@ async function callback(req, res, url) {
        <p>Start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code>.</p>`);
   }
 
-  if (payload.purpose === "login") {
+  if (payload.purpose === "login" || payload.purpose === "student") {
     const secure = String(payload.r).startsWith("https:");
     if (!same(oauthStateCookie(req), payload.n)) {
+      if (payload.purpose === "student") {
+        res.statusCode = 302;
+        res.setHeader("Location", `${safeStudentNext(payload.next)}?auth_error=failed`);
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("Referrer-Policy", "no-referrer");
+        return res.end();
+      }
       res.setHeader("Set-Cookie", clearOauthStateCookie(secure));
       return page(res, 400, "Sign-in could not be verified", "<p>This Google sign-in was not started in this browser. Please begin again.</p>");
     }
@@ -312,6 +421,13 @@ async function callback(req, res, url) {
   }
 
   if (denied) {
+    if (payload.purpose === "student") {
+      res.statusCode = 302;
+      res.setHeader("Location", `${safeStudentNext(payload.next)}?auth_error=denied`);
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      return res.end();
+    }
     if (payload.purpose === "login") {
       res.statusCode = 302;
       res.setHeader("Location", `/index.html?auth_error=${encodeURIComponent(denied === "access_denied" ? "denied" : "failed")}`);
@@ -330,6 +446,7 @@ async function callback(req, res, url) {
       `<p>Start again from <code>/api/google/connect?key=&lt;CRON_SECRET&gt;</code>.</p>`);
   }
 
+  if (payload.purpose === "student") return await completeStudentLogin(res, payload, code);
   if (payload.purpose === "login") return await completeGoogleLogin(res, payload, code);
 
   const exchanged = await fetchJson(TOKEN_URL, {
@@ -446,6 +563,7 @@ module.exports = async (req, res) => {
   const path = url.pathname.replace(/\/+$/, "");
   try {
     if (path === "/api/google/connect") return connect(req, res, url);
+    if (path === "/api/google/student") return studentStart(req, res, url);
     if (path === "/api/google/callback") return await callback(req, res, url);
   } catch (_) {
     // never echo the error: a failure here can carry the code or the token

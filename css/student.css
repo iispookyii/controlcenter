@@ -203,3 +203,24 @@
 }
 .student-doc.sent { background: #eefaf3; border-color: #c9ecdc; color: #14603c; }
 .student-doc.missing { background: #fdf6ea; border-color: #f4e2c0; color: #7a5416; }
+
+/* Sign in: one Google button, then the claim code underneath as the fallback.
+   Both are links or forms this page owns; nothing loads from a CDN, so the
+   button is styled here rather than borrowed from Google. */
+.student-google { display: flex; flex-direction: column; gap: 2px; }
+.student-google-btn { align-self: flex-start; text-decoration: none; }
+.student-google-btn::before {
+  content: "G";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: #fff;
+  color: #0e8fa2;
+  font-weight: 700;
+  font-size: 12px;
+}
+.student-code-form { margin-top: 16px; padding-top: 14px; border-top: 1px dashed #d5e3e8; }

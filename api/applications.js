@@ -206,7 +206,9 @@ async function list(req, res, url) {
   const rows = await store.list("applications");
   const mine = rows.filter(row => row && row.type === type);
   const records = mine.slice(0, limit).map(publicRecord);
-  return json(res, 200, { ok: true, type, count: records.length, total: mine.length, applications: records });
+  /* total is everything saved; count is what this answer carries. A caller that
+     sees count < total knows to narrow the filter (or ask for a bigger limit). */
+  return json(res, 200, { ok: true, type, count: records.length, total: mine.length, limit, applications: records });
 }
 
 async function show(req, res, id) {
@@ -847,6 +849,22 @@ module.exports = async (req, res) => {
 
   const url = new URL(req.url || "/", "http://localhost");
   const method = req.method;
+
+  /* What the student page may offer: Google sign-in needs the OAuth client, the
+     session secret and the state secret; the claim code needs the session secret
+     alone. Nothing here is a secret — it is only which button to draw. */
+  if (method === "GET" && url.pathname === "/api/applications/session") {
+    const google = Boolean(
+      String(process.env.GOOGLE_OAUTH_CLIENT_ID || "").trim() &&
+      String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim() &&
+      String(process.env.CRON_SECRET || process.env.CONCERNS_CRON_SECRET || "").trim()
+    );
+    return json(res, 200, {
+      ok: true,
+      googleSignIn: google && student.configured(),
+      claimCode: student.configured()
+    });
+  }
   const idMatch = url.pathname.match(/^\/api\/applications\/([^/]+)$/);
   const pdfMatch = url.pathname.match(/^\/api\/applications\/([^/]+)\/pdf$/);
 

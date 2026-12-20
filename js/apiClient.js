@@ -222,8 +222,16 @@ export class ApiClient {
   /* ---------- Exam & Membership application records ----------
      The route answers 501 while EXAM_MEMBERSHIP_API is unset; the screens show
      that as "switched off" and keep working on demo data. */
-  async applications(type) {
-    return apiFetch("/api/applications?type=" + encodeURIComponent(type));
+  /* limit is the page size the server allows (200 by default, 500 at most) */
+  async applications(type, limit) {
+    const size = Number(limit) > 0 ? "&limit=" + encodeURIComponent(String(Math.floor(Number(limit)))) : "";
+    return apiFetch("/api/applications?type=" + encodeURIComponent(type) + size);
+  }
+
+  /* which sign-in the student page may offer, and whether bulk saving would
+     leave students without a way in */
+  async applicationSignIn() {
+    return apiFetch("/api/applications/session");
   }
 
   async application(id) {

@@ -18,7 +18,7 @@ const ENV_KEYS = [
   "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_OAUTH_REDIRECT_URI", "CRON_SECRET", "CONCERNS_CRON_SECRET",
   "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "CONCERNS_FROM_NAME", "CONCERNS_REPLY_TO",
   "BLOGGER_OAUTH_CLIENT_ID", "BLOGGER_OAUTH_CLIENT_SECRET", "BLOGGER_OAUTH_REFRESH_TOKEN",
-  "VERCEL", "VERCEL_ENV"
+  "VERCEL", "VERCEL_ENV", "STUDENT_SESSION_SECRET", "EXAM_MEMBERSHIP_API"
 ];
 
 const SENDER = "management@actinst.com";
@@ -957,4 +957,113 @@ test("a Preview branch host uses its own callback, and only a known host is acce
   const stranger = await get(auth, "/api/auth/google/start", { "x-forwarded-host": "controlcenter-git-arena-deadbeef-controlcenter-iispookyii.vercel.app" });
   assert.equal(stranger.statusCode, 400);
   assert.match(stranger.body, /not configured for Google OAuth/);
+});
+
+test("a student signs in with Google only when an application already carries that e-mail", async () => {
+  const { route } = load({
+    ...GOOGLE_ENV, CRON_SECRET: "signin-secret",
+    STUDENT_SESSION_SECRET: "student-secret-that-is-long-enough",
+    EXAM_MEMBERSHIP_API: "on",
+    GOOGLE_OAUTH_REDIRECT_URI: "https://controlcenter.acti.ph/api/google/callback"
+  });
+  const store = require(path.join(ROOT, "api/_store.js"));
+  const saved = { list: store.list };
+  const rows = {
+    applications: [
+      { id: "app_1", type: "exam", email: "maria@example.invalid", status: "submitted", program: "CFMA", batch: "CFMA BATCH 42" }
+    ]
+  };
+  store.list = async name => (rows[name] || []);
+  const studentState = nonce => signedState("signin-secret", {
+    n: nonce, t: Date.now(), r: "https://controlcenter.acti.ph/api/google/callback",
+    purpose: "student", next: "/student.html"
+  });
+  const asAccount = email => {
+    respond = (req, entry) => (req.url === "/oauth2/v2/userinfo"
+      ? { body: { email, verified_email: true, name: "Student" } }
+      : googleDefault(req, entry));
+  };
+
+  try {
+    /* 1. the start link: the registered callback, a signed state, and the
+          identity scopes — never the Drive/Gmail ones */
+    const start = await get(route, "/api/google/student?next=/student.html");
+    assert.equal(start.statusCode, 302);
+    const authUrl = new URL(start.headers.location);
+    assert.equal(authUrl.origin, "https://accounts.google.com");
+    assert.equal(authUrl.searchParams.get("client_id"), OAUTH.GOOGLE_OAUTH_CLIENT_ID);
+    assert.equal(authUrl.searchParams.get("redirect_uri"), "https://controlcenter.acti.ph/api/google/callback");
+    assert.equal(authUrl.searchParams.get("scope"), "openid email profile");
+    assert.equal(authUrl.searchParams.get("prompt"), "select_account");
+    const payload = JSON.parse(Buffer.from(authUrl.searchParams.get("state").split(".")[0], "base64url").toString("utf8"));
+    assert.equal(payload.purpose, "student");
+    assert.equal(payload.next, "/student.html");
+    assert.match(start.headers["set-cookie"], /cc_oauth_state=/);
+    assert.match(start.headers["set-cookie"], /HttpOnly; SameSite=Lax; Secure/);
+
+    /* 2. an address with no application is turned away, with a reason, and no
+          token is handed out */
+    asAccount("stranger@gmail.com");
+    const refused = await get(route, `/api/google/callback?code=CODE&state=${encodeURIComponent(studentState("d".repeat(64)))}`, { cookie: oauthCookie("d".repeat(64)) });
+    assert.equal(refused.statusCode, 302);
+    assert.equal(refused.headers.location, "/student.html?auth_error=no_record");
+    assert.doesNotMatch(refused.headers.location, /token/);
+
+    /* 3. an address on a record gets a student session in the fragment */
+    asAccount("maria@example.invalid");
+    const accepted = await get(route, `/api/google/callback?code=CODE&state=${encodeURIComponent(studentState("e".repeat(64)))}`, { cookie: oauthCookie("e".repeat(64)) });
+    assert.equal(accepted.statusCode, 302);
+    assert.match(accepted.headers.location, /^\/student\.html#token=/);
+    assert.equal(accepted.headers["referrer-policy"], "no-referrer");
+    const token = decodeURIComponent(accepted.headers.location.split("#token=")[1]);
+    assert.match(token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+
+    /* the token is the same one the claim code issues, so it reaches /me */
+    const apps = require(path.join(ROOT, "api/applications.js"));
+    const call = (url, headers) => {
+      const req = { method: "GET", url, headers };
+      const res = makeRes();
+      return apps(req, res).then(() => res);
+    };
+    const mine = await call("/api/applications/me", { authorization: `Bearer ${token}` });
+    assert.equal(mine.statusCode, 200);
+    assert.equal(JSON.parse(mine.body).email, "maria@example.invalid");
+    assert.equal(JSON.parse(mine.body).applications.length, 1);
+    const anonymous = await call("/api/applications/me", {});
+    assert.equal(anonymous.statusCode, 401);
+
+    /* 4. a sign-in that did not start in this browser is refused */
+    const stray = await get(route, `/api/google/callback?code=CODE&state=${encodeURIComponent(studentState("f".repeat(64)))}`);
+    assert.equal(stray.statusCode, 302);
+    assert.equal(stray.headers.location, "/student.html?auth_error=failed");
+
+    /* 5. a Google account whose address is not confirmed is refused */
+    respond = (req, entry) => (req.url === "/oauth2/v2/userinfo"
+      ? { body: { email: "maria@example.invalid", verified_email: false } }
+      : googleDefault(req, entry));
+    const unverified = await get(route, `/api/google/callback?code=CODE&state=${encodeURIComponent(studentState("g".repeat(64)))}`, { cookie: oauthCookie("g".repeat(64)) });
+    assert.equal(unverified.headers.location, "/student.html?auth_error=unverified");
+
+    /* 6. cancelled on Google's screen is not an error page */
+    const denied = await get(route, `/api/google/callback?error=access_denied&state=${encodeURIComponent(studentState("h".repeat(64)))}`, { cookie: oauthCookie("h".repeat(64)) });
+    assert.equal(denied.statusCode, 302);
+    assert.equal(denied.headers.location, "/student.html?auth_error=denied");
+  } finally {
+    Object.assign(store, saved);
+  }
+});
+
+test("student Google sign-in says plainly when it is not configured", async () => {
+  const { route } = load({ CRON_SECRET: "signin-secret" });
+  const res = await get(route, "/api/google/student");
+  assert.equal(res.statusCode, 503);
+  assert.match(res.body, /GOOGLE_OAUTH_CLIENT_ID/);
+  assert.match(res.body, /claim code/);
+  /* and the callback cannot be used to mint a session either */
+  const state = signedState("signin-secret", {
+    n: "i".repeat(64), t: Date.now(), r: "https://controlcenter.acti.ph/api/google/callback",
+    purpose: "student", next: "/student.html"
+  });
+  const cb = await get(route, `/api/google/callback?code=CODE&state=${encodeURIComponent(state)}`, { cookie: oauthCookie("i".repeat(64)) });
+  assert.equal(cb.headers.location, "/student.html?auth_error=not_configured");
 });
