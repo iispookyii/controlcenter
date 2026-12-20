@@ -39,7 +39,7 @@
 - Eligibility, email, program and batch are system-controlled and not student-editable.
 - Applicant names are the only editable profile fields in the student preview.
 - No 2x2 photo is requested by the exam application. The submitted signature is a separate field.
-- Consent to reuse the signature on a Membership ID if the student passes is shown on the PDF preview and recorded only in the eventual application record. Photo-publication consent remains a separate decision.
+- Consent covers the **signature only**: it may be used on a Membership ID if the student passes. The 2×2 photo is not part of that sentence and is never published; the record keeps the sentence word for word, with the time and the e-mail.
 - Submitted applications become read-only. Admin can reopen only a `Needs correction` application; correction note is shown in the portal and does not send an email in this scope.
 - One confirmation email per successful submission is the current email scope. No status, correction, approval or rejection emails are sent by the prototype.
 - One PDF per current application submission is shown in the preview. Corrections should retain an auditable revision, while the Sheet should link to the current PDF rather than create confusing duplicate rows/files.
@@ -105,9 +105,9 @@ What the screens still do not do: create a record as a student, attach a PDF, or
 | Missing | Exam | Membership | Needs |
 | --- | --- | --- | --- |
 | The student submits the application themselves | **done** — `/student` shows the ten fields, the consent tick and the submit button; they call `PATCH … { submission: { consent, details } }` | same | nothing — the field list is settled |
-| Signature is captured | **done** — the student sends it from `/student` as PDF/JPG/PNG up to 1 MB; it lands in the **SIGNATURES** Drive subfolder and only the file record is kept on the application | n/a | nothing — a picture or a scan both work |
+| Signature is captured | **done** — the student sends it from `/student` as PDF/JPG/PNG up to 1 MB; it lands in the **SIGNATURES** Drive subfolder and only the file record is kept on the application. It is the only document the consent covers | n/a | nothing — a picture or a scan both work |
 | 2×2 photo | **done** — same upload, into the **2X2 PHOTOS** subfolder | n/a | nothing |
-| Consent / declaration is recorded | **done** — the sentence shown in the form is stored verbatim with the record, plus `consent.at` and `consent.by`, and a submission without the tick is refused | same wording | confirm the sentence is the official one |
+| Consent / declaration is recorded | **done and approved** — the sentence is *“I agree that the signature I submit may be used on my Membership ID if I pass.”* It covers the signature only (no photo-publication clause), is stored verbatim with `consent.at` and `consent.by`, and a submission without the tick is refused | same wording | nothing |
 | Fees, OR number, payment proof | n/a | the student may send a **proof of payment** into the **PROOF OF PAYMENT** subfolder; the ₱350 is stated as covering the certificate/ID and the courier. No amount is calculated or collected | whether the office confirms each payment |
 | Official Membership form wording and final field list | n/a | still the sample wording | your copy of the official form |
 | Invite is sent | n/a | `invite_ready` is only a status — no e-mail, no link | the deferred e-mail decision, or a printable slip |
