@@ -360,7 +360,7 @@
         <div><span>${membership ? "Verified result" : "Exam date"}</span><b>${escapeHtml(locked)} <em class="student-lock">LOCKED</em></b></div>
         <div><span>Submitted</span><b>${escapeHtml(formatMoment(record.createdAt || record.updatedAt))}</b></div>
         ${record.certificateNumber ? `<div><span>Certificate number</span><b>${escapeHtml(record.certificateNumber)}</b></div>` : ""}
-        ${record.awarding ? `<div class="student-award"><span>Awarded by</span><b>${record.awarding.seal ? `<img class="appx-institute-seal" src="${escapeHtml(record.awarding.seal)}" alt="" width="18" height="18" loading="lazy">` : ""}${escapeHtml(record.awarding.instituteName || record.awarding.institute || "")}</b></div>` : ""}
+        ${record.awarding ? `<div class="student-award"><span>Awarded by</span><b>${record.awarding.seal ? `<img class="appx-institute-seal" src="/${escapeHtml(record.awarding.seal)}" alt="" width="18" height="18" loading="lazy">` : ""}${escapeHtml(record.awarding.instituteName || record.awarding.institute || "")}</b></div>` : ""}
       </div>
       ${sample
         ? `<div class="student-alert info">Sample layout — this is not your record and the buttons are turned off here.</div>`

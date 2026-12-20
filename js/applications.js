@@ -559,7 +559,7 @@
   function awardingSeal(record) {
     const award = record && record.awarding;
     if (!award || !award.seal) return "";
-    return `<img class="appx-institute-seal" src="${esc(award.seal)}" alt="${esc(award.institute || "")} seal" width="20" height="20" loading="lazy">`;
+    return `<img class="appx-institute-seal" src="/${esc(award.seal)}" alt="${esc(award.institute || "")} seal" width="20" height="20" loading="lazy">`;
   }
 
   function awardingLine(record) {
@@ -615,7 +615,7 @@
       : `<div class="appx-sheet-final">This record is final at <b>${esc(String((record && record.status) || "").replace(/_/g, " "))}</b>; it cannot move again.</div>`;
     return `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>SAVED RECORD · SERVER COPY</small><h2>${esc(name)}</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet appx-sheet">
       <div class="appx-sheet-head">
-        <img src="assets/acti-logo.png" alt="ACTI seal" class="appx-sheet-logo" width="54" height="54">
+        <img src="/assets/acti-logo.png" alt="ACTI seal" class="appx-sheet-logo" width="54" height="54">
         <div class="appx-sheet-id">
           <span class="appx-pdf-brand">ACTI · Control Center</span>
           <h1>${esc(String((record && record.type) || "").toUpperCase())} APPLICATION</h1>
@@ -1095,7 +1095,7 @@
       <div class="appx-page">
         <div class="appx-prototype-banner"><strong>TEST PROTOTYPE</strong><span>Demo data only. Uploads are read in this browser and are not saved to ACTI Drive, Sheets, database, Canva or email.</span></div>
         <section class="appx-hero">
-          <div class="appx-hero-id"><img src="assets/acti-logo.png" alt="ACTI seal" width="54" height="54" class="appx-hero-seal"><div><div class="appx-eyebrow">Separate student portal · exam workflow</div><h1>Exam Applications</h1><p>Exam roster is imported per program and batch. Eligibility is locked; only name corrections are editable in the student form.</p></div></div>
+          <div class="appx-hero-id"><img src="/assets/acti-logo.png" alt="ACTI seal" width="54" height="54" class="appx-hero-seal"><div><div class="appx-eyebrow">Separate student portal · exam workflow</div><h1>Exam Applications</h1><p>Exam roster is imported per program and batch. Eligibility is locked; only name corrections are editable in the student form.</p></div></div>
           <span class="appx-pill">${isStudentView ? "STUDENT PREVIEW" : "EXAM ADMIN"}</span>
         </section>
         <div class="appx-view-switch" role="tablist" aria-label="Exam app preview mode"><button data-view="admin" class="${isStudentView ? "" : "active"}">Admin dashboard</button><button data-view="student" class="${isStudentView ? "active" : ""}">Student view</button></div>
@@ -1160,7 +1160,7 @@
   ];
 
   function instituteStrip() {
-    return `<div class="appx-institutes"><span class="appx-institutes-label">Awarding institutes</span><div class="appx-institutes-row">${INSTITUTE_STRIP.map(inst => `<span class="appx-institutes-item" title="${esc(inst.name)}"><img src="${esc(inst.seal)}" alt="" width="26" height="26" loading="lazy"><b>${esc(inst.key)}</b></span>`).join("")}</div></div>`;
+    return `<div class="appx-institutes"><span class="appx-institutes-label">Awarding institutes</span><div class="appx-institutes-row">${INSTITUTE_STRIP.map(inst => `<span class="appx-institutes-item" title="${esc(inst.name)}"><img src="/${esc(inst.seal)}" alt="" width="26" height="26" loading="lazy"><b>${esc(inst.key)}</b></span>`).join("")}</div></div>`;
   }
 
   /* The saved records, counted by status: the same numbers the queue carries,
@@ -1187,7 +1187,7 @@
     const visiblePassers = filterRows(rows, listFilter.membership.q, listFilter.membership.status);
     el.innerHTML = `<div class="appx-page"><div class="appx-prototype-banner"><strong>TEST PROTOTYPE</strong><span>Membership is separate from Exam. The provided email is seeded only as a fictional Phase 2 passer for this preview.</span></div>
       <section class="appx-hero appx-hero-membership">
-        <div class="appx-hero-id"><img src="assets/acti-logo.png" alt="ACTI seal" width="54" height="54" class="appx-hero-seal"><div><div class="appx-eyebrow">Separate student portal · membership workflow</div><h1>Membership Applications</h1><p>Membership eligibility comes from saved official results in Blogger Phase 2. It is locked and not editable by students.</p></div></div>
+        <div class="appx-hero-id"><img src="/assets/acti-logo.png" alt="ACTI seal" width="54" height="54" class="appx-hero-seal"><div><div class="appx-eyebrow">Separate student portal · membership workflow</div><h1>Membership Applications</h1><p>Membership eligibility comes from saved official results in Blogger Phase 2. It is locked and not editable by students.</p></div></div>
         <span class="appx-pill membership">${isStudentView ? "STUDENT PREVIEW" : "MEMBERSHIP ADMIN"}</span>
       </section>
       ${isStudentView ? "" : instituteStrip()}

@@ -69,7 +69,6 @@
       window.ACTIApplications.historySheet(RECORD)
         .replace(/^[\s\S]*?<div class="appx-pdf-sheet appx-sheet">/, "")
         .replace(/<\/div>\s*<div class="appx-modal-actions">[\s\S]*$/, "")
-        .replace('src="assets/acti-logo.png"', 'src="../assets/acti-logo.png"')
     }</div><div class="preview-sheet-actions"><button class="appx-btn secondary">Close</button><button class="appx-btn primary">Print / Save as PDF</button></div></div>`;
 
     document.getElementById("uploadHost").innerHTML = `

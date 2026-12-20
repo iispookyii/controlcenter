@@ -1112,7 +1112,7 @@ test("the institute strip on Membership is the server's own table", () => {
   const server = awarding.list();
   assert.equal((root.innerHTML.match(/class="appx-institutes-item"/g) || []).length, server.length, "one entry per institute");
   for (const inst of server) {
-    assert.ok(root.innerHTML.includes(`src="${inst.seal}"`), `${inst.seal} is drawn`);
+    assert.ok(root.innerHTML.includes(`src="/${inst.seal}"`), `${inst.seal} is drawn`);
     assert.ok(root.innerHTML.includes(`<b>${inst.key}</b>`), `${inst.key} is named`);
     assert.ok(fs.existsSync(path.join(__dirname, "..", inst.seal)), `${inst.seal} exists`);
   }
