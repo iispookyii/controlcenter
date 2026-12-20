@@ -96,7 +96,7 @@ Sa loob ng prototype, ang **"View sample exam PDF"** / **"View sample Membership
 | Item | Ano ang nangyari |
 | --- | --- |
 | A · Records API | Bagong `api/applications.js`: `GET` list (+`limit`, `total`), `GET :id`, `POST`, `PATCH`; naka-off hangga't walang `EXAM_MEMBERSHIP_API=on` (501 kung off), hiwalay ang permission ng exam at membership, may validation, 409 sa doble, at status transitions na hindi pwedeng lundagin. Nakakabit na sa admin screens: `js/apiClient.js` + `refreshSaved()` + panel na nagsasabi kung “switched off”, “walang saved record”, o “saved records”. Nakakabit na: `js/apiClient.js` (4 methods), `mountWithRecords()` sa dashboard, at panel na nagsasabi ng totoo (switched off / wala pang saved / saved). May **write path** na rin mula sa screens: “Save record” sa roster/passer row (POST) at Needs correction / Approve / Reject / Reopen / Mark resubmitted (PATCH, may note kada row), at History sheet mula sa `GET :id`. 9 tests sa `tests/applications-api.test.js`, 7 sa `tests/applications.test.js`. |
-| B · Membership name correction (mock) | May "Name correction" form sa Student view at "Name corrections" table sa queue na may Approve/Reject; `proposeCorrection()` / `decideCorrection()` ang lohika. Locked pa rin ang result; browser-only pa, walang email. 2 tests. |
+| B · Membership name correction | May "Name correction" form sa Student view at "Name corrections" table sa queue na may Approve/Reject; `proposeCorrection()` / `decideCorrection()` ang offline na lohika. **Tapos na ang backend:** `PATCH { nameCorrection }` at `PATCH { decideCorrection }` sa `api/applications.js`, nakasulat sa history, at lumalabas sa saved-records table bilang PENDING → APPROVED/REJECTED. Locked pa rin ang result; walang email. 5 tests sa dalawang file. |
 | C · Draft PR | Buksan sa `main` bilang **draft** — walang merge. |
 | D · Preview OAuth callback | Naidagdag ang branch host sa `api/auth.js` allowlist + test; ang manual na Google Cloud at Vercel na hakbang ay nasa `docs/oauth-preview-callback.md`. Walang binago sa Google project, client, o production env. |
 
@@ -195,9 +195,9 @@ node --test tests/*.test.js              →  733 tests, 733 pass, 0 fail  (53.6
 Pagkatapos ng trabaho sa branch ng session:
 
 ```
-node --test tests/applications.test.js     →  18 tests, 18 pass, 0 fail
-node --test tests/applications-api.test.js →   9 tests,  9 pass, 0 fail
-node --test tests/*.test.js                →  756 tests, 756 pass, 0 fail
+node --test tests/applications.test.js     →  21 tests, 21 pass, 0 fail
+node --test tests/applications-api.test.js →  10 tests, 10 pass, 0 fail
+node --test tests/*.test.js                →  760 tests, 760 pass, 0 fail
 ```
 
 Class coverage — bago (`arena/59535664-controlcenter`):

@@ -526,3 +526,123 @@ test("the actions only appear when the records API is reachable", async () => {
 
   applications.setRecordApi(null);
 });
+
+test("a correction is asked and decided through the records API", async () => {
+  const calls = [];
+  const client = {
+    applications: type => Promise.resolve({ ok: true, type, applications: [] }),
+    askApplicationCorrection(id, values) {
+      calls.push({ kind: "ask", id, values });
+      if (values.lastName === "DUP") { const e = new Error("A correction is already waiting for a decision"); e.status = 409; return Promise.reject(e); }
+      return Promise.resolve({ ok: true, application: { id, nameCorrection: { ...values, status: "pending" } } });
+    },
+    decideApplicationCorrection(id, decision, note) {
+      calls.push({ kind: "decide", id, decision, note });
+      return Promise.resolve({ ok: true, application: { id, nameCorrection: { status: decision === "approve" ? "approved" : "rejected" } } });
+    }
+  };
+  applications.setRecordApi(client);
+
+  const asked = await applications.askCorrectionRecord("app_1", { firstName: "A", lastName: "B", reason: "typo" });
+  assert.equal(asked.ok, true);
+  assert.deepEqual(calls.at(-1), { kind: "ask", id: "app_1", values: { firstName: "A", lastName: "B", reason: "typo" } });
+
+  const duplicate = await applications.askCorrectionRecord("app_1", { firstName: "A", lastName: "DUP" });
+  assert.equal(duplicate.ok, false);
+  assert.equal(duplicate.status, 409);
+
+  const decided = await applications.decideCorrectionRecord("app_1", "approve", "checked the ID");
+  assert.equal(decided.ok, true);
+  assert.deepEqual(calls.at(-1), { kind: "decide", id: "app_1", decision: "approve", note: "checked the ID" });
+
+  applications.setRecordApi(null);
+  const off = await applications.askCorrectionRecord("app_1", { firstName: "A", lastName: "B" });
+  assert.equal(off.ok, false);
+  assert.match(off.error, /switched off/);
+});
+
+test("a saved membership record shows the correction waiting and the staff decision", async () => {
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+  const pending = {
+    id: "app_m1", type: "membership", email: "actinst.admin@gmail.com", program: "CFMA",
+    batch: "CFMA BATCH 42", firstName: "ACTI", lastName: "ADMIN DEMO", status: "invite_ready",
+    nameCorrection: { firstName: "ACTI", middleName: "", lastName: "ADMIN DEMOS", reason: "extra letter", status: "pending" }
+  };
+  const root = stubRoot();
+  await applications.mountWithRecords("membership", root, {
+    applications: type => Promise.resolve({ ok: true, type, applications: type === "membership" ? [pending] : [] })
+  });
+  assert.match(root.innerHTML, /Name correction<\/th>/);
+  assert.match(root.innerHTML, /PENDING/);
+  assert.match(root.innerHTML, /data-action="saved-correction" data-id="app_m1" data-decision="approve"/);
+  assert.match(root.innerHTML, /data-decision="reject"/);
+  assert.match(root.innerHTML, /ADMIN DEMOS/);
+
+  /* after the decision the badge changes and the buttons are gone */
+  const decided = stubRoot();
+  await applications.mountWithRecords("membership", decided, {
+    applications: type => Promise.resolve({ ok: true, type, applications: type === "membership" ? [{ ...pending, lastName: "ADMIN DEMOS", nameCorrection: { ...pending.nameCorrection, status: "approved" } }] : [] })
+  });
+  assert.match(decided.innerHTML, /APPROVED/);
+  assert.doesNotMatch(decided.innerHTML, /data-action="saved-correction"/);
+
+  applications.setRecordApi(null);
+});
+
+test("the student preview writes the correction to the saved record when the API is on", async () => {
+  function stubRoot() {
+    const handlers = [];
+    const values = { firstName: "ACTI", middleName: "", lastName: "ADMIN DEMOS", reason: "extra letter" };
+    const buttons = { "[data-view]": ["admin", "student"], "[data-tab]": ["passers", "membershipApps", "membershipPdf"] };
+    const actions = ["propose-correction", "correction-approve", "correction-reject"];
+    return {
+      innerHTML: "",
+      querySelector() { return null; },
+      querySelectorAll(selector) {
+        if (buttons[selector]) {
+          const attribute = selector === "[data-view]" ? "data-view" : "data-tab";
+          return buttons[selector].map(view => ({
+            getAttribute(name) { return name === attribute ? view : null; },
+            addEventListener(event, callback) { if (event === "click") handlers.push({ kind: view, callback }); }
+          }));
+        }
+        if (selector === "[data-correction]") return Object.keys(values).map(key => ({ getAttribute: () => key, value: values[key] }));
+        if (selector === "[data-action]") {
+          return actions.map(action => ({
+            getAttribute(name) { return name === "data-action" ? action : name === "data-email" ? "actinst.admin@gmail.com" : null; },
+            addEventListener(event, callback) { if (event === "click") handlers.push({ kind: action, callback }); }
+          }));
+        }
+        return [];
+      },
+      click(kind) { handlers.findLast(item => item.kind === kind).callback(); }
+    };
+  }
+
+  applications.setDemoEmail("actinst.admin@gmail.com");
+  const written = [];
+  const client = {
+    applications: type => Promise.resolve({
+      ok: true, type,
+      applications: type === "membership"
+        ? [{ id: "app_m1", type: "membership", email: "actinst.admin@gmail.com", program: "CFMA", batch: "CFMA BATCH 42", firstName: "ACTI", lastName: "ADMIN DEMO", status: "invite_ready" }]
+        : []
+    }),
+    askApplicationCorrection(id, values) { written.push({ id, values }); return Promise.resolve({ ok: true, application: { id } }); }
+  };
+
+  const root = stubRoot();
+  await applications.mountWithRecords("membership", root, client);
+  root.click("student");
+  root.click("propose-correction");
+
+  assert.equal(written.length, 1, "the request reached the API");
+  assert.equal(written[0].id, "app_m1");
+  assert.equal(written[0].values.lastName, "ADMIN DEMOS");
+  assert.equal(written[0].values.reason, "extra letter");
+
+  applications.setRecordApi(null);
+  applications.setDemoEmail("actinst.admin@gmail.com");
+});

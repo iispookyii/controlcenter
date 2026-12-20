@@ -376,6 +376,30 @@
     }
   }
 
+  async function askCorrectionRecord(id, values) {
+    if (!recordApi || typeof recordApi.askApplicationCorrection !== "function") {
+      return { ok: false, error: "The records API is switched off; the request stays in this browser." };
+    }
+    try {
+      const res = await recordApi.askApplicationCorrection(id, values);
+      return { ok: true, application: (res && res.application) || null };
+    } catch (error) {
+      return { ok: false, error: recordFailure(error), status: error && error.status };
+    }
+  }
+
+  async function decideCorrectionRecord(id, decision, note) {
+    if (!recordApi || typeof recordApi.decideApplicationCorrection !== "function") {
+      return { ok: false, error: "The records API is switched off in this deployment (EXAM_MEMBERSHIP_API)." };
+    }
+    try {
+      const res = await recordApi.decideApplicationCorrection(id, decision, note);
+      return { ok: true, application: (res && res.application) || null };
+    } catch (error) {
+      return { ok: false, error: recordFailure(error), status: error && error.status };
+    }
+  }
+
   /* the roster row, in the shape the API accepts */
   function applicationPayload(type, row) {
     if (!row) return null;
@@ -457,8 +481,17 @@
     if (!rows.length) {
       return `<div class="appx-empty appx-saved"><div class="appx-empty-icon">▤</div><b>No ${label.toLowerCase()} record saved yet</b><span>The API is on, but no application has been written to it. The demo rows above are not saved anywhere.</span></div>`;
     }
-    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small></td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span></td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
-    return `<div class="appx-saved"><div class="appx-panel-head"><div><h2>Saved ${label.toLowerCase()} records</h2><p>Read from <code>/api/applications</code> — the server copy, not the demo rows. A note typed beside a record travels with the change.</p></div><span class="appx-pill">${rows.length} SAVED</span></div><div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Status</th><th>Move</th><th>Updated</th></tr></thead><tbody>${rows.map(line).join("")}</tbody></table></div><div id="savedRecordsMessage" aria-live="polite"></div></div>`;
+    const correctionCell = row => {
+      const correction = row.nameCorrection;
+      if (!correction) return `<span class="appx-muted">—</span>`;
+      const name = esc([correction.firstName, correction.middleName, correction.lastName].filter(Boolean).join(" "));
+      if (correction.status === "pending") {
+        return `<span class="appx-status warning">PENDING</span><small>${name}</small><div class="appx-actions"><button class="appx-btn secondary" data-action="saved-correction" data-id="${esc(row.id)}" data-decision="approve">Approve</button><button class="appx-btn secondary" data-action="saved-correction" data-id="${esc(row.id)}" data-decision="reject">Reject</button></div>`;
+      }
+      return `<span class="appx-status ${correction.status === "approved" ? "success" : ""}">${esc(String(correction.status).toUpperCase())}</span><small>${name}</small>`;
+    };
+    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small></td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span></td><td>${correctionCell(row)}</td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
+    return `<div class="appx-saved"><div class="appx-panel-head"><div><h2>Saved ${label.toLowerCase()} records</h2><p>Read from <code>/api/applications</code> — the server copy, not the demo rows. A note typed beside a record travels with the change.</p></div><span class="appx-pill">${rows.length} SAVED</span></div><div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Status</th><th>Name correction</th><th>Move</th><th>Updated</th></tr></thead><tbody>${rows.map(line).join("")}</tbody></table></div><div id="savedRecordsMessage" aria-live="polite"></div></div>`;
   }
 
   function sampleMembershipPreview() {
@@ -635,6 +668,14 @@
         await mountWithRecords("exam", el, recordApi);
         showSavedMessage(el, result, `Moved ${id} to ${String(next).replace(/_/g, " ")}.`);
       }
+      if (action === "saved-correction") {
+        const id = button.getAttribute("data-id");
+        const decision = button.getAttribute("data-decision");
+        const noteInput = el.querySelector && el.querySelector(`[data-note="${id}"]`);
+        const result = await decideCorrectionRecord(id, decision, noteInput ? String(noteInput.value || "").trim() : "");
+        await mountWithRecords("exam", el, recordApi);
+        showSavedMessage(el, result, `Name correction ${decision === "approve" ? "approved" : "rejected"} on ${id}.`);
+      }
       if (action === "saved-history") {
         const record = await readApplication(button.getAttribute("data-id"));
         if (record) {
@@ -676,12 +717,24 @@
         const values = {};
         el.querySelectorAll("[data-correction]").forEach(input => { values[input.getAttribute("data-correction")] = input.value; });
         const result = proposeCorrection(passer, values);
+        const message = el.querySelector && el.querySelector("#membershipCorrectionMessage");
         if (!result.ok) {
-          const message = el.querySelector("#membershipCorrectionMessage");
           if (message) message.innerHTML = `<div class="appx-alert warning">${esc(result.error)}</div>`;
           return;
         }
-        renderMembership(el);
+        /* With the records API on, the same request is written to the saved
+           record so the staff decision can be made from the table below. */
+        const record = saved.state === "on"
+          ? saved.membership.find(item => String(item.email || "").toLowerCase() === String(passer.email || "").toLowerCase())
+          : null;
+        const written = record ? await askCorrectionRecord(record.id, result.correction) : null;
+        await mountWithRecords("membership", el, recordApi);
+        const box = el.querySelector && el.querySelector("#membershipCorrectionMessage");
+        if (box && written) {
+          box.innerHTML = written.ok
+            ? `<div class="appx-alert success">Saved for staff review through the records API (${esc(record.id)}).</div>`
+            : `<div class="appx-alert warning">${esc(written.error)}</div>`;
+        }
       }
       if (action === "save-application") {
         const email = String(button.getAttribute("data-email") || "").toLowerCase();
@@ -697,6 +750,14 @@
         const result = await changeApplicationStatus(id, next, noteInput ? String(noteInput.value || "").trim() : "");
         await mountWithRecords("membership", el, recordApi);
         showSavedMessage(el, result, `Moved ${id} to ${String(next).replace(/_/g, " ")}.`);
+      }
+      if (action === "saved-correction") {
+        const id = button.getAttribute("data-id");
+        const decision = button.getAttribute("data-decision");
+        const noteInput = el.querySelector && el.querySelector(`[data-note="${id}"]`);
+        const result = await decideCorrectionRecord(id, decision, noteInput ? String(noteInput.value || "").trim() : "");
+        await mountWithRecords("membership", el, recordApi);
+        showSavedMessage(el, result, `Name correction ${decision === "approve" ? "approved" : "rejected"} on ${id}.`);
       }
       if (action === "saved-history") {
         const record = await readApplication(button.getAttribute("data-id"));
@@ -783,5 +844,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, applicationPayload, historySheet, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
 });

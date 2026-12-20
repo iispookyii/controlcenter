@@ -234,6 +234,20 @@ export class ApiClient {
     return apiFetch("/api/applications", { method: "POST", body: JSON.stringify(payload) });
   }
 
+  async askApplicationCorrection(id, values) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ nameCorrection: values })
+    });
+  }
+
+  async decideApplicationCorrection(id, decision, note) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ decideCorrection: decision, note: note || "" })
+    });
+  }
+
   async setApplicationStatus(id, status, options = {}) {
     return apiFetch("/api/applications/" + encodeURIComponent(id), {
       method: "PATCH",

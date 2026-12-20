@@ -271,3 +271,66 @@ test("one record can be read on its own, and the list is capped", async () => {
   assert.equal(membershipList.body.total, 1);
   assert.ok(membershipList.body.applications.every(row => row.type === "membership"));
 });
+
+test("a name correction is asked, then approved or rejected, without touching the verified result", async () => {
+  const m = await setup();
+  const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "passer@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+    firstName: "SAMPLE", middleName: "B", lastName: "PASER", certificateNumber: "CFMA-001"
+  });
+  const id = created.body.application.id;
+
+  /* asking */
+  const asked = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, {
+    nameCorrection: { firstName: "SAMPLE", middleName: "B", lastName: "PASER", reason: "wrong spelling" }
+  });
+  assert.equal(asked.status, 400, "the same name is refused");
+
+  const request = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, {
+    nameCorrection: { firstName: "SAMPLE", middleName: "B", lastName: "PEREZ", reason: "wrong spelling" }
+  });
+  assert.equal(request.status, 200);
+  assert.equal(request.body.application.nameCorrection.status, "pending");
+  assert.equal(request.body.application.lastName, "PASER", "asking changes nothing yet");
+  assert.equal(request.body.application.status, "invite_ready", "asking does not move the status");
+  assert.equal(request.body.application.history.length, 1);
+
+  /* only one at a time */
+  assert.equal((await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, {
+    nameCorrection: { firstName: "Anna", lastName: "Reyes" }
+  })).status, 409);
+
+  /* deciding without a name is not allowed */
+  assert.equal((await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { decideCorrection: "approve", nameCorrection: { firstName: "" } })).status, 400);
+
+  const approved = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { decideCorrection: "approve" });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.application.lastName, "PEREZ", "the proposed name is applied");
+  assert.equal(approved.body.application.nameCorrection.status, "approved");
+  assert.equal(approved.body.application.result, "PASSED", "the verified result is untouched");
+  assert.equal(approved.body.application.certificateNumber, "CFMA-001");
+
+  /* nothing is waiting any more */
+  assert.equal((await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { decideCorrection: "reject" })).status, 400);
+
+  /* a rejected request keeps the name on file */
+  const second = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "second@example.invalid", program: "CFMA", batch: "CFMA BATCH 42", firstName: "A", lastName: "B"
+  });
+  const secondId = second.body.application.id;
+  await call(m.handler, "PATCH", `/api/applications/${secondId}`, OWNER, { nameCorrection: { firstName: "C", lastName: "D", reason: "test" } });
+  const rejected = await call(m.handler, "PATCH", `/api/applications/${secondId}`, OWNER, { decideCorrection: "reject", note: "no proof" });
+  assert.equal(rejected.status, 200);
+  assert.equal(rejected.body.application.firstName, "A");
+  assert.equal(rejected.body.application.nameCorrection.status, "rejected");
+  assert.match(rejected.body.application.history.at(-1).note, /rejected: no proof/);
+
+  /* an approved application cannot take a new request */
+  const finalRecord = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "exam", email: "done@example.invalid", program: "NCB", batch: "NCB BATCH 99", firstName: "X", lastName: "Y"
+  });
+  const finalId = finalRecord.body.application.id;
+  await call(m.handler, "PATCH", `/api/applications/${finalId}`, OWNER, { status: "approved" });
+  assert.equal((await call(m.handler, "PATCH", `/api/applications/${finalId}`, OWNER, { nameCorrection: { firstName: "Z", lastName: "W" } })).status, 400);
+  assert.equal((await call(m.handler, "PATCH", `/api/applications/${finalId}`, OWNER, {})).status, 400);
+});

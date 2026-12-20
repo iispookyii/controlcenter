@@ -56,7 +56,8 @@
 - The Student view has a **Name correction** form: first, middle and last name plus a short reason. The verified result, program, batch and certificate number stay locked and are shown beside the proposal.
 - One request at a time. A request that repeats the name already on file is refused before it reaches staff.
 - The staff side is the **Membership queue → Name corrections** table: proposed name, verified result, state, **Approve** / **Reject**. Approving applies the proposed names to the membership record only; the Phase 2 result never changes.
-- Prototype behaviour: the request lives in the browser for the length of the visit, and no e-mail is sent. `js/applications.js` calls `proposeCorrection()` / `decideCorrection()`, which the API below can back later without changing the screen.
+- Prototype behaviour without the API: the request lives in the browser for the length of the visit, and no e-mail is sent (`proposeCorrection()` / `decideCorrection()`).
+- With the records API on (`EXAM_MEMBERSHIP_API=on`), the same request is written to the saved record (`PATCH { nameCorrection }`) when a membership record for that address exists, and the staff decision in the saved-records table uses `PATCH { decideCorrection: "approve" | "reject" }`. The saved row then shows **PENDING** with Approve / Reject, and **APPROVED** / **REJECTED** afterwards. The verified result, program, batch and certificate number never change.
 
 ## Records API (skeleton, switched off)
 
@@ -67,13 +68,14 @@
 | `GET` | `/api/applications?type=exam\|membership&limit=` | the records of one type, newest first. `limit` defaults to 200 and never exceeds 500; the answer carries `count` (returned) and `total` (all of that type) |
 | `GET` | `/api/applications/:id` | one record, with its history |
 | `POST` | `/api/applications` | saves one application (type, e-mail, program, batch, names, optional profile fields) |
-| `PATCH` | `/api/applications/:id` | one status change, with the note and the history kept |
+| `PATCH` | `/api/applications/:id` | one change, with the note and the history kept: `{ status }` (one allowed step), `{ nameCorrection: {firstName, middleName, lastName, reason} }` (ask), or `{ decideCorrection: "approve"\|"reject" }` (staff decision) |
 
 - **Switched off by default.** Without `EXAM_MEMBERSHIP_API=on` the route answers `501` and stores nothing, so deploying this branch cannot start collecting student data by accident.
 - Permission follows the module: `examapplications` for exam records, `membershipapplications` for membership records. Staff accounts are refused; an Exam-only admin cannot open the Membership records.
 - What the browser may not choose: `status` (the workflow sets it), and any field that is not on the list. A second application for the same student, program and batch is refused with `409`.
 - Statuses move only along the agreed path: `submitted → needs_correction | approved | rejected`, `needs_correction → reopened`, `reopened → submitted`. `approved` and `rejected` are final.
 - Approving a membership with a pending name correction can apply the proposed names (`approveNames: true`); the result stays `PASSED`.
+- A correction is refused when the name is the one already on file (`400`), when one is already waiting (`409`), or when the application is `approved`/`rejected` (`400`). Each ask and each decision is written to the record's history with the staff address.
 - Still not implemented: student authentication, PDF creation/storage, the confirmation e-mail, and anything Canva. Data is stored as the `applications` collection, which needs no schema change (`cc_records`).
 
 **How the screens use it.** `js/apiClient.js` has `applications(type)`, `application(id)`, `createApplication(payload)` and `setApplicationStatus(id, status, options)`. When the dashboard opens Exam Applications or Membership Applications, `js/app.js` draws the page first and then reads both types once (`refreshSaved()`). The panel at the bottom of the admin view always says which copy you are looking at:

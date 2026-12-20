@@ -169,6 +169,25 @@ async function create(req, res) {
   return json(res, 201, { ok: true, application: saved });
 }
 
+/* A membership name correction travels two ways:
+     PATCH { nameCorrection: {firstName, middleName, lastName, reason} }  -> a pending request
+     PATCH { decideCorrection: "approve" | "reject" }                     -> the staff decision
+   The verified result, program, batch and certificate number never change; only
+   the name on the membership record moves, and only when a request is approved. */
+function readCorrection(body) {
+  const source = body && typeof body.nameCorrection === "object" ? body.nameCorrection : null;
+  if (!source) return null;
+  const correction = {};
+  for (const field of PERSON_FIELDS) correction[field] = text(source[field], 80);
+  if (!correction.firstName || !correction.lastName) return { error: "A correction needs a first name and a last name" };
+  correction.reason = text(source.reason, 300);
+  return { correction };
+}
+
+function sameNames(a, b) {
+  return PERSON_FIELDS.every(field => String(a[field] || "") === String(b[field] || ""));
+}
+
 async function patch(req, res, id) {
   let body;
   try { body = await readJson(req); }
@@ -177,33 +196,84 @@ async function patch(req, res, id) {
   const record = await store.get("applications", id);
   if (!record) return json(res, 404, { ok: false, error: "Application not found" });
 
-  const next = text(body.status, 40).toLowerCase();
-  const allowed = TRANSITIONS[record.status] || [];
-  if (!next) return json(res, 400, { ok: false, error: "status is required" });
-  if (!allowed.includes(next)) {
-    return json(res, 400, {
-      ok: false,
-      error: `A ${record.status} application cannot become ${next}`,
-      allowed
-    });
-  }
-
   const note = text(body.note, 500);
+  const by = req.user ? req.user.email : "unknown";
+  const at = new Date().toISOString();
   const history = Array.isArray(record.history) ? record.history.slice(-19) : [];
-  history.push({ at: new Date().toISOString(), from: record.status, to: next, note, by: req.user ? req.user.email : "unknown" });
+  const updates = { updatedAt: at };
+  let action = "";
 
-  const updates = { status: next, history, updatedAt: new Date().toISOString() };
-  if (note) updates.note = note;
-  /* the names a student proposed are applied only when staff approve them */
-  if (next === "approved" && body.approveNames && record.nameCorrection) {
-    for (const field of PERSON_FIELDS) {
-      if (record.nameCorrection[field]) updates[field] = record.nameCorrection[field];
-    }
-    updates.nameCorrection = { ...record.nameCorrection, status: "approved", decidedAt: new Date().toISOString() };
+  const next = text(body.status, 40).toLowerCase();
+  const asked = readCorrection(body);
+  const decision = text(body.decideCorrection, 20).toLowerCase();
+
+  if (!next && !asked && !decision) {
+    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection or a decideCorrection" });
   }
 
+  /* ---- a status change ---- */
+  if (next) {
+    const allowed = TRANSITIONS[record.status] || [];
+    if (!allowed.includes(next)) {
+      return json(res, 400, {
+        ok: false,
+        error: `A ${record.status} application cannot become ${next}`,
+        allowed
+      });
+    }
+    updates.status = next;
+    history.push({ at, from: record.status, to: next, note, by });
+    action = "application_status";
+    if (note) updates.note = note;
+    /* the names a student proposed are applied only when staff approve them */
+    if (next === "approved" && body.approveNames && record.nameCorrection) {
+      for (const field of PERSON_FIELDS) {
+        if (record.nameCorrection[field]) updates[field] = record.nameCorrection[field];
+      }
+      updates.nameCorrection = { ...record.nameCorrection, status: "approved", decidedAt: at };
+    }
+  }
+
+  /* ---- asking for a correction ---- */
+  if (asked) {
+    if (asked.error) return json(res, 400, { ok: false, error: asked.error });
+    if (["approved", "rejected"].includes(record.status)) {
+      return json(res, 400, { ok: false, error: `A ${record.status} application cannot take a name correction` });
+    }
+    if (record.nameCorrection && record.nameCorrection.status === "pending") {
+      return json(res, 409, { ok: false, error: "A correction is already waiting for a decision" });
+    }
+    if (sameNames(asked.correction, record)) {
+      return json(res, 400, { ok: false, error: "That is already the name on the record" });
+    }
+    updates.nameCorrection = { ...asked.correction, status: "pending", at, askedBy: by };
+    if (!next) {
+      history.push({ at, from: record.status, to: record.status, note: `name correction asked: ${asked.correction.firstName} ${asked.correction.lastName}`, by });
+      action = "application_correction_asked";
+    }
+  }
+
+  /* ---- the staff decision ---- */
+  if (decision) {
+    if (!["approve", "reject"].includes(decision)) {
+      return json(res, 400, { ok: false, error: "decideCorrection must be approve or reject" });
+    }
+    if (!record.nameCorrection || record.nameCorrection.status !== "pending") {
+      return json(res, 400, { ok: false, error: "There is no name correction waiting" });
+    }
+    if (decision === "approve") {
+      for (const field of PERSON_FIELDS) {
+        if (record.nameCorrection[field]) updates[field] = record.nameCorrection[field];
+      }
+    }
+    updates.nameCorrection = { ...record.nameCorrection, status: decision === "approve" ? "approved" : "rejected", decidedAt: at, decidedBy: by };
+    history.push({ at, from: record.status, to: record.status, note: `name correction ${decision === "approve" ? "approved" : "rejected"}${note ? `: ${note}` : ""}`, by });
+    action = "application_correction_decided";
+  }
+
+  updates.history = history;
   const saved = await store.update("applications", id, updates);
-  await logAudit(req.user, "application_status", record.email, `${record.status} -> ${next}`);
+  await logAudit(req.user, action, record.email, `${record.status}${updates.status ? ` -> ${updates.status}` : ""}`);
   return json(res, 200, { ok: true, application: saved });
 }
 
