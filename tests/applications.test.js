@@ -646,3 +646,58 @@ test("the student preview writes the correction to the saved record when the API
   applications.setRecordApi(null);
   applications.setDemoEmail("actinst.admin@gmail.com");
 });
+
+test("a saved record becomes a real PDF file, and its name says which record it is", () => {
+  const bytes = applications.buildApplicationPdf({
+    id: "app_11", type: "exam", status: "submitted", email: "ana@example.invalid",
+    program: "NCB", batch: "NCB BATCH 99", firstName: "Ana", middleName: "B", lastName: "Cruz",
+    eligibility: "National Certified Bookkeeper", examDate: "2027-02-15",
+    homeAddress: "12 Sample St", school: "Sample College", course: "BSA", yearGraduated: "2020",
+    contact: "09000000000",
+    history: [{ at: "2026-12-20T09:00:00.000Z", from: "submitted", to: "needs_correction", note: "middle name", by: "staff@acti.ph" }]
+  });
+  assert.ok(bytes instanceof Uint8Array);
+  const text = Buffer.from(bytes).toString("latin1");
+  assert.equal(text.slice(0, 8), "%PDF-1.4");
+  assert.match(text, /EXAM APPLICATION/);
+  assert.match(text, /Ana B Cruz/);
+  assert.match(text, /ana@example\.invalid/);
+  assert.match(text, /15 February 2027/);
+  assert.match(text, /middle name/);
+  assert.match(text, /not an official ACTI form/);
+  assert.ok(bytes.length > 1500 && bytes.length < 60000, `a page-sized file (${bytes.length} bytes)`);
+
+  const membership = Buffer.from(applications.buildApplicationPdf({
+    id: "app_12", type: "membership", status: "invite_ready", email: "p@example.invalid",
+    program: "CFMA", batch: "CFMA BATCH 42", firstName: "P", lastName: "Q",
+    result: "PASSED", certificateNumber: "CFMA-001",
+    nameCorrection: { firstName: "P", lastName: "Q", reason: "extra letter", status: "approved" }
+  })).toString("latin1");
+  assert.match(membership, /MEMBERSHIP APPLICATION/);
+  assert.match(membership, /CFMA-001/);
+  assert.match(membership, /Name correction/);
+  assert.match(membership, /APPROVED/);
+  assert.match(membership, /Saved and not moved yet\./);
+
+  assert.equal(applications.pdfFileName({ type: "exam", id: "app_11" }), "ACTI-EXAM-app_11.pdf");
+  assert.equal(applications.pdfFileName({ type: "membership", id: "app/../12" }), "ACTI-MEMBERSHIP-app12.pdf");
+  assert.equal(applications.pdfFileName(null), "ACTI-APPLICATION-record.pdf");
+
+  /* the download helper returns the bytes when there is no browser */
+  assert.deepEqual(applications.downloadApplicationPdf({ id: "app_13", type: "exam", firstName: "A", lastName: "B" }), applications.buildApplicationPdf({ id: "app_13", type: "exam", firstName: "A", lastName: "B" }));
+});
+
+test("the saved table offers the PDF of each record", async () => {
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+  const root = stubRoot();
+  await applications.mountWithRecords("exam", root, {
+    applications: type => Promise.resolve({
+      ok: true, type,
+      applications: type === "exam" ? [{ id: "app_21", type: "exam", email: "a@example.invalid", program: "NCB", batch: "NCB BATCH 99", firstName: "A", lastName: "B", status: "submitted" }] : []
+    })
+  });
+  assert.match(root.innerHTML, /data-action="saved-pdf" data-id="app_21"/);
+  applications.setRecordApi(null);
+});

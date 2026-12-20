@@ -91,6 +91,12 @@ Sa loob ng prototype, ang **"View sample exam PDF"** / **"View sample Membership
 | `preview/exam-membership.html`, `preview/server.py`, `assets/fonts/*` | Dinala kasama; walang binago sa behavior. |
 
 
+### 3.0c C2 · PDF ng isang record (bagong gawain pagkatapos ng A–D)
+
+| Item | Ano ang nangyari |
+| --- | --- |
+| PDF | `buildApplicationPdf()` / `downloadApplicationPdf()` / `pdfFileName()` sa `js/applications.js`, gamit ang `js/pdf.js` (walang bagong dependency). Nasa saved-records table ang **PDF** button; `ACTI-<TYPE>-<id>.pdf` ang pangalan; may applicant table, name-correction state, certification text, history at footer. Walang upload — browser lang. 2 tests. |
+
 ### 3.0b Susunod na batch (A–D)
 
 | Item | Ano ang nangyari |
@@ -195,9 +201,9 @@ node --test tests/*.test.js              →  733 tests, 733 pass, 0 fail  (53.6
 Pagkatapos ng trabaho sa branch ng session:
 
 ```
-node --test tests/applications.test.js     →  21 tests, 21 pass, 0 fail
+node --test tests/applications.test.js     →  23 tests, 23 pass, 0 fail
 node --test tests/applications-api.test.js →  10 tests, 10 pass, 0 fail
-node --test tests/*.test.js                →  760 tests, 760 pass, 0 fail
+node --test tests/*.test.js                →  762 tests, 762 pass, 0 fail
 ```
 
 Class coverage — bago (`arena/59535664-controlcenter`):

@@ -95,6 +95,14 @@
 
 What the screens still do not do: create a record as a student, attach a PDF, or send any e-mail. The demo rows, the CSV/XLSX import and the PDF samples never leave the browser.
 
+## The PDF of a saved record
+
+- Every saved record in the table has a **PDF** button. The file is written in the browser by `js/pdf.js` (the same dependency-free writer the Concerns report uses) and saved as `ACTI-EXAM-app_…​.pdf` or `ACTI-MEMBERSHIP-app_…​.pdf` — one file per record, named after the record, so two records never overwrite each other.
+- Its content: the title, program and batch, three cards (status, verified result or exam date, record id), the applicant table, the name-correction state when there is one, the certification/consent text, the full history, and a footer saying it is a prototype record.
+- The type is Helvetica — a core PDF font — so the file opens anywhere. Poppins is only in the browser screens and the e-mails; embedding Poppins in the file is a later decision, not a bug.
+- **Nothing is uploaded.** The bytes never leave the browser and the record keeps no link to a file, because file storage (Drive or a bucket) is still an open decision. When it is decided, the link goes on the record and this button writes it there.
+- `buildApplicationPdf(record)` and `downloadApplicationPdf(record)` are the two entry points, and the tests read the produced bytes (header, names, dates, history) rather than trusting the screen.
+
 ## Canva
 
 - Direct Canva editing is not connected. A future workflow should generate a draft from approved application data, show a preview, and require staff approval before export/publication.

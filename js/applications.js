@@ -8,6 +8,11 @@
 })(typeof window !== "undefined" ? window : globalThis, function () {
   "use strict";
 
+  /* js/pdf.js is a plain script on the dashboard; under Node (the tests) it is
+     read straight from the file next door. */
+  let bundledPdfWriter = null;
+  try { if (typeof require === "function") bundledPdfWriter = require("./pdf.js"); } catch (_) { bundledPdfWriter = null; }
+
   const EXAM_HEADERS = [
     "Email Address", "Certification Programs", "First Name", "Middle Name", "Last Name",
     "Eligibility", "Home Address", "Date of Birth", "Gender", "Civil Status", "School",
@@ -429,7 +434,7 @@
   function savedActionButtons(row) {
     const steps = NEXT_STEPS[row.status] || [];
     if (!steps.length) return `<span class="appx-muted">final</span>`;
-    return `<div class="appx-actions">${steps.map(([next, label]) => `<button class="appx-btn secondary" data-action="saved-status" data-id="${esc(row.id)}" data-next="${esc(next)}">${esc(label)}</button>`).join("")}<button class="appx-text-btn" data-action="saved-history" data-id="${esc(row.id)}">History</button></div>`;
+    return `<div class="appx-actions">${steps.map(([next, label]) => `<button class="appx-btn secondary" data-action="saved-status" data-id="${esc(row.id)}" data-next="${esc(next)}">${esc(label)}</button>`).join("")}<button class="appx-text-btn" data-action="saved-pdf" data-id="${esc(row.id)}">PDF</button><button class="appx-text-btn" data-action="saved-history" data-id="${esc(row.id)}">History</button></div>`;
   }
 
   /* one record, as the paper-like sheet the staff reads */
@@ -437,6 +442,124 @@
     const rows = Array.isArray(record && record.history) ? record.history : [];
     const lines = rows.map(entry => `<tr><td>${esc(entry.at || "")}</td><td>${esc(String(entry.from || "").replace(/_/g, " "))} → ${esc(String(entry.to || "").replace(/_/g, " "))}</td><td>${esc(entry.note || "—")}<small>${esc(entry.by || "")}</small></td></tr>`).join("");
     return `<div class="appx-modal" role="dialog" aria-modal="true"><header><div><small>SAVED RECORD · SERVER COPY</small><h2>${esc([record.firstName, record.middleName, record.lastName].filter(Boolean).join(" ") || "Application")}</h2></div><button aria-label="Close" class="appx-close">×</button></header><div class="appx-pdf-sheet"><div class="appx-pdf-brand">ACTI · APPLICATION RECORD</div><h1>${esc((record.type || "").toUpperCase())} APPLICATION</h1><div class="appx-pdf-meta"><span>Record: ${esc(record.id)}</span><span>Status: ${esc(String(record.status || "").replace(/_/g, " "))}</span><span>${esc(record.program || "")} · ${esc(record.batch || "")}</span></div><div class="appx-pdf-grid"><span>E-mail</span><b>${esc(record.email || "—")}</b><span>Verified result</span><b>${esc(record.result || (record.type === "membership" ? "PASSED" : "—"))}</b><span>Certificate no.</span><b>${esc(record.certificateNumber || "—")}</b><span>Exam date</span><b>${esc(record.examDate || "—")}</b><span>Note</span><b>${esc(record.note || "—")}</b></div><h3>History</h3>${rows.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>When</th><th>Change</th><th>Note</th></tr></thead><tbody>${lines}</tbody></table></div>` : `<div class="appx-empty"><b>No change yet</b><span>The record was saved and has not moved.</span></div>`}<footer>Saved by the Control Center API · prototype record</footer></div><div class="appx-modal-actions"><button class="appx-btn secondary appx-close">Close</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
+  }
+
+  /* ---------- the PDF of one record ----------
+     js/pdf.js (MiniPDF) is loaded before this file on the dashboard, and is
+     required directly by the tests. The type is Helvetica: a core PDF font, so
+     the file opens anywhere without embedding Poppins. */
+  const PDF_TEAL = [0.055, 0.565, 0.635];
+  const PDF_GRAY = [0.38, 0.47, 0.51];
+
+  function pdfWriter() {
+    if (bundledPdfWriter) return bundledPdfWriter;
+    if (typeof MiniPDF !== "undefined" && MiniPDF) return MiniPDF;
+    if (typeof window !== "undefined" && window.MiniPDF) return window.MiniPDF;
+    return null;
+  }
+
+  function pdfFileName(record) {
+    const type = String((record && record.type) || "application").toUpperCase();
+    const id = String((record && record.id) || "").replace(/[^A-Za-z0-9_-]/g, "") || "record";
+    return `ACTI-${type}-${id}.pdf`;
+  }
+
+  function buildApplicationPdf(record) {
+    const Writer = pdfWriter();
+    if (!Writer) throw new Error("The PDF writer (js/pdf.js) is not loaded on this page.");
+    const row = record || {};
+    const membership = row.type === "membership";
+    const title = membership ? "MEMBERSHIP APPLICATION" : "EXAM APPLICATION";
+    const name = [row.firstName, row.middleName, row.lastName].filter(Boolean).join(" ") || "Applicant";
+    const doc = new Writer({
+      width: 595.28, height: 841.89, margin: 48,
+      title: `ACTI ${title} · ${name}`,
+      author: "ACTI Control Center",
+      subject: `${row.program || ""} ${row.batch || ""}`.trim()
+    });
+    const body = doc.pageWidth - doc.margin * 2;
+    doc.footerText = "ACTI Control Center · prototype record · not an official ACTI form";
+
+    doc.text("ACTI · APPLICATION RECORD", doc.margin, doc.y, { size: 7.5, bold: true, color: PDF_TEAL });
+    doc.y += 13;
+    doc.heading(title, { size: 16, spaceBefore: 0, keep: 10 });
+    doc.paragraph(`${row.program || "—"} · ${row.batch || "—"}`, doc.margin, undefined, body, { size: 9, color: PDF_GRAY });
+    doc.y += 4;
+    doc.cards([
+      { label: "Status", value: String(row.status || "—").replace(/_/g, " ") },
+      { label: membership ? "Verified result" : "Exam date", value: membership ? (row.result || "PASSED") : (formatIsoDate(row.examDate) || "—") },
+      { label: "Record", value: row.id || "—" }
+    ], { width: body });
+
+    const rows = [];
+    const push = (label, value) => { const text = String(value == null ? "" : value).trim(); if (text) rows.push([label, text]); };
+    push("Name", name);
+    push("E-mail", row.email);
+    if (membership) push("Certificate no.", row.certificateNumber);
+    else push("Eligibility / professional title", row.eligibility);
+    push("Date of birth", formatIsoDate(row.dateOfBirth));
+    push("Gender · civil status", [row.gender, row.civilStatus].filter(Boolean).join(" · "));
+    push("Mobile number", row.contact);
+    push("Home address", row.homeAddress);
+    push("Shipping address", row.shippingAddress);
+    push("University / college", row.school);
+    push("School address", row.schoolAddress);
+    push("Course · year graduated", [row.course, row.yearGraduated].filter(Boolean).join(" · "));
+    push("Note", row.note);
+
+    doc.heading("Applicant", { size: 9.5, color: PDF_TEAL });
+    doc.table({
+      columns: [{ title: "Field", width: 168 }, { title: "Value" }],
+      rows, x: doc.margin, width: body, fontSize: 8.5, padding: 5
+    });
+
+    if (row.nameCorrection) {
+      const correction = row.nameCorrection;
+      doc.heading("Name correction", { size: 9.5, color: PDF_TEAL });
+      doc.paragraph(
+        `${[correction.firstName, correction.middleName, correction.lastName].filter(Boolean).join(" ")} · ${String(correction.status || "").toUpperCase()}${correction.reason ? ` · “${correction.reason}”` : ""}`,
+        doc.margin, undefined, body, { size: 8.5 }
+      );
+    }
+
+    doc.heading(membership ? "Declaration" : "Certification & consent", { size: 9.5, color: PDF_TEAL });
+    doc.paragraph(
+      membership
+        ? "The verified result, program, batch and certificate number above come from the official Phase 2 result and are locked. Only the name on the membership record may be corrected, and only by the staff."
+        : "I hereby certify that the information and statements in this application, including supporting documents submitted, are true and correct to the best of my knowledge. A signature submitted with this application may be used on my Membership ID if I pass; this is not consent to publish my photo.",
+      doc.margin, undefined, body, { size: 8.5 }
+    );
+
+    const history = Array.isArray(row.history) ? row.history : [];
+    doc.heading("History", { size: 9.5, color: PDF_TEAL });
+    doc.table({
+      columns: [{ title: "When", width: 118 }, { title: "Change", width: 132 }, { title: "Note · by" }],
+      rows: history.map(entry => [
+        String(entry.at || "").replace("T", " ").slice(0, 16),
+        `${String(entry.from || "").replace(/_/g, " ")} -> ${String(entry.to || "").replace(/_/g, " ")}`,
+        `${entry.note || "—"}${entry.by ? ` · ${entry.by}` : ""}`
+      ]),
+      emptyText: "Saved and not moved yet.",
+      x: doc.margin, width: body, fontSize: 8, padding: 5, maxLines: 4
+    });
+
+    return doc.output();
+  }
+
+  /* The browser download; in the tests the bytes are returned and nothing else
+     happens because there is no document. */
+  function downloadApplicationPdf(record) {
+    const bytes = buildApplicationPdf(record);
+    if (typeof document === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) return bytes;
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = pdfFileName(record);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 4000);
+    return bytes;
   }
 
   async function readApplication(id) {
@@ -676,6 +799,13 @@
         await mountWithRecords("exam", el, recordApi);
         showSavedMessage(el, result, `Name correction ${decision === "approve" ? "approved" : "rejected"} on ${id}.`);
       }
+      if (action === "saved-pdf") {
+        const record = await readApplication(button.getAttribute("data-id"));
+        if (record) {
+          const bytes = downloadApplicationPdf(record);
+          showSavedMessage(el, { ok: true }, `The PDF of ${record.id} was made in this browser (${bytes.length} bytes). Nothing was uploaded.`);
+        }
+      }
       if (action === "saved-history") {
         const record = await readApplication(button.getAttribute("data-id"));
         if (record) {
@@ -758,6 +888,13 @@
         const result = await decideCorrectionRecord(id, decision, noteInput ? String(noteInput.value || "").trim() : "");
         await mountWithRecords("membership", el, recordApi);
         showSavedMessage(el, result, `Name correction ${decision === "approve" ? "approved" : "rejected"} on ${id}.`);
+      }
+      if (action === "saved-pdf") {
+        const record = await readApplication(button.getAttribute("data-id"));
+        if (record) {
+          const bytes = downloadApplicationPdf(record);
+          showSavedMessage(el, { ok: true }, `The PDF of ${record.id} was made in this browser (${bytes.length} bytes). Nothing was uploaded.`);
+        }
       }
       if (action === "saved-history") {
         const record = await readApplication(button.getAttribute("data-id"));
@@ -844,5 +981,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
 });
