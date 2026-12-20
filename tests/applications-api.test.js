@@ -564,6 +564,16 @@ test("a student submits their own details, with the consent they ticked", async 
   const m = await setup();
   process.env.STUDENT_SESSION_SECRET = "test-secret-that-is-long-enough";
   try {
+    /* the form only opens once the office released the result, so a saved
+       Phase 2 batch comes first (see the closed-form test below) */
+    await m.store.create("blogger_existing_results", {
+      id: "batch-cfma-42",
+      scope: { program: "CFMA", batch: "CFMA BATCH 42" },
+      students: [
+        { line: 4, email: "maria@example.invalid", fullName: "Maria Santos", program: "CFMA", batch: "CFMA BATCH 42", result: "PASSED", certNumber: "CFMA-2026-0007", status: "ready" }
+      ]
+    });
+
     /* membership starts at invite_ready, so submitting is the student's move */
     const created = await call(m.handler, "POST", "/api/applications", OWNER, {
       type: "membership", email: "maria@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
@@ -578,6 +588,11 @@ test("a student submits their own details, with the consent they ticked", async 
     });
     assert.equal(signIn.status, 200);
     const token = signIn.body.token;
+
+    /* the receipt is already in Drive: the office's proof of payment */
+    await m.store.update("applications", record.id, {
+      files: { payment: { id: "drive_pay_1", name: "receipt.pdf", url: "https://drive.google.com/file/d/drive_pay_1/view", uploadedAt: new Date().toISOString() } }
+    });
 
     /* the tick-box is not enough on its own: the sentence is stored with it */
     assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${record.id}`, token, {
@@ -627,7 +642,7 @@ test("a student submits their own details, with the consent they ticked", async 
 
     /* and never somebody else's record, even with a valid token */
     const other = await call(m.handler, "POST", "/api/applications", OWNER, {
-      type: "membership", email: "other@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+      type: "exam", email: "other@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
       firstName: "O", lastName: "R"
     });
     assert.equal((await callToken(m.handler, "PATCH", `/api/applications/${other.body.application.id}`, token, {
@@ -920,4 +935,108 @@ test("one list answer carries a full batch, and leaves the per-record history ou
   /* membership keeps its own list */
   const membership = await call(m.handler, "GET", "/api/applications?type=membership", OWNER);
   assert.equal(membership.body.total, 0);
+});
+
+test("the awarding institute comes from the same table as the result e-mail, with a seal", () => {
+  const awarding = require(path.join(ROOT, "api/_awarding.js"));
+  const pairs = { NCB: "NCBI", CJB: "NCBI", CFMA: "IAT", CFRS: "IAT", CPS: "IAT", CFAS: "IAT", CTP: "IBPTP", CBLP: "IBPTP", CSA: "ACIAS", CIAS: "ACIAS", CAS: "CAIP" };
+  for (const [program, institute] of Object.entries(pairs)) {
+    const award = awarding.forProgram(program);
+    assert.ok(award, `${program} needs an awarding institute`);
+    assert.equal(award.institute, institute, `${program} is awarded by ${institute}`);
+    assert.match(award.instituteName, /Inc\.|Philippines/, "the full name is the one the letter uses");
+    assert.ok(award.seal, `${program} needs a seal`);
+    assert.ok(fs.existsSync(path.join(ROOT, award.seal)), `${award.seal} must be in the repository`);
+  }
+  /* a program this office does not award is not given one */
+  assert.equal(awarding.forProgram("XYZ"), null);
+  assert.equal(awarding.list().length, 5, "five institutes, one seal each");
+});
+
+test("the session answer carries the seals, and every record its awarding institute", async () => {
+  const m = await setup();
+  const session = await call(m.handler, "GET", "/api/applications/session", null, null);
+  assert.equal(session.status, 200);
+  assert.equal(session.body.awarding.length, 5);
+  assert.ok(session.body.awarding.every(row => row.key && row.seal && row.name));
+
+  const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "exam", email: "seal@example.invalid", program: "CJB", batch: "CJB BATCH 01", firstName: "S", lastName: "Eal"
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.application.awarding.institute, "NCBI");
+  assert.equal(created.body.application.awarding.seal, "assets/institutes/ncbi.png");
+
+  const listed = await call(m.handler, "GET", "/api/applications?type=exam", OWNER, null);
+  assert.equal(listed.body.applications[0].awarding.instituteName, "National Certified Bookkeepers Institute, Inc. (NCBI)");
+});
+
+test("a membership form stays closed until the result is released and the receipt is stored", async () => {
+  const m = await setup();
+  process.env.STUDENT_SESSION_SECRET = "test-secret-that-is-long-enough";
+  try {
+    /* no saved Phase 2 batch: the record exists, but the form must not open */
+    const loose = await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "membership", email: "loose@example.invalid", program: "CPS", batch: "CPS BATCH 21",
+      firstName: "L", lastName: "Oose"
+    });
+    assert.equal(loose.status, 201);
+    assert.equal(loose.body.application.resultSource.source, "unverified");
+
+    const signIn = await call(m.handler, "POST", "/api/applications/session", null, {
+      email: "loose@example.invalid", code: loose.body.claimCode
+    });
+    assert.equal(signIn.status, 200);
+    const token = signIn.body.token;
+
+    const closed = await callToken(m.handler, "PATCH", `/api/applications/${loose.body.application.id}`, token, {
+      submission: { consent: true, details: { contact: "09170000000" } }
+    });
+    assert.equal(closed.status, 409);
+    assert.match(closed.body.error, /has not been released yet/);
+    assert.equal((await m.store.get("applications", loose.body.application.id)).status, "invite_ready", "nothing was written");
+
+    /* the office releases it: a saved Phase 2 batch, then the receipt */
+    await m.store.create("blogger_existing_results", {
+      id: "batch-cps-21",
+      scope: { program: "CPS", batch: "CPS BATCH 21" },
+      students: [
+        { line: 3, email: "loose@example.invalid", fullName: "L Oose", program: "CPS", batch: "CPS BATCH 21", result: "PASSED", certNumber: "CPS-2026-0001", status: "ready" },
+        { line: 4, email: "released@example.invalid", fullName: "R Eleased", program: "CPS", batch: "CPS BATCH 21", result: "PASSED", certNumber: "CPS-2026-0002", status: "ready" },
+        { line: 5, email: "noreceipt@example.invalid", fullName: "N Oreceipt", program: "CPS", batch: "CPS BATCH 21", result: "PASSED", certNumber: "CPS-2026-0003", status: "ready" }
+      ]
+    });
+    const released = await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "membership", email: "released@example.invalid", program: "CPS", batch: "CPS BATCH 21",
+      firstName: "R", lastName: "Eleased"
+    });
+    /* made after the batch: the released result is what opens the form */
+    assert.equal(released.body.application.resultSource.source, "phase2");
+    assert.equal(released.body.application.certificateNumber, "CPS-2026-0002");
+
+    const noReceipt = await call(m.handler, "POST", "/api/applications", OWNER, {
+      type: "membership", email: "noreceipt@example.invalid", program: "CPS", batch: "CPS BATCH 21",
+      firstName: "N", lastName: "Oreceipt"
+    });
+    const token2 = (await call(m.handler, "POST", "/api/applications/session", null, {
+      email: "noreceipt@example.invalid", code: noReceipt.body.claimCode
+    })).body.token;
+    const refused = await callToken(m.handler, "PATCH", `/api/applications/${noReceipt.body.application.id}`, token2, {
+      submission: { consent: true, details: { contact: "09170000001" } }
+    });
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /proof of payment first/);
+
+    /* with the receipt stored, the same submission is accepted */
+    await m.store.update("applications", noReceipt.body.application.id, {
+      files: { payment: { id: "drive_pay_2", name: "receipt.pdf", uploadedAt: new Date().toISOString() } }
+    });
+    const accepted = await callToken(m.handler, "PATCH", `/api/applications/${noReceipt.body.application.id}`, token2, {
+      submission: { consent: true, details: { contact: "09170000001" } }
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.application.status, "submitted");
+  } finally {
+    delete process.env.STUDENT_SESSION_SECRET;
+  }
 });

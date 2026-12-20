@@ -22,6 +22,7 @@
 const store = require("./_store");
 const google = require("./_google");
 const student = require("./_student");
+const awarding = require("./_awarding.js");
 const { json, preflight, uid, readJson, requireAdmin, logAudit } = require("./_lib");
 
 /* Where a finished PDF is kept. Each module may have its own folder (the Drive
@@ -175,6 +176,9 @@ function buildRecord(body) {
 function publicRecord(row) {
   if (!row || typeof row !== "object") return row;
   const copy = { ...row };
+  /* Who awards this program's designation — the same table the result e-mails
+     read, so the seal on the page and the institute in the letter agree. */
+  copy.awarding = awarding.forProgram(row.program);
   delete copy.claimCodeHash;
   delete copy.claimSalt;
   delete copy.claimAttempts;
@@ -583,6 +587,27 @@ function readSubmission(body) {
 async function studentSubmission(res, record, body, session) {
   const asked = readSubmission(body);
   if (asked.error) return json(res, asked.locked ? 403 : 400, { ok: false, error: asked.error });
+  /* A membership form opens only when the office has released the result: a
+     result confirmed by a saved Phase 2 batch. Seeing a passing running grade
+     does not open it, and neither does a record the batch never covered. */
+  if (record.type === "membership") {
+    const source = record.resultSource && record.resultSource.source;
+    if (source !== "phase2") {
+      return json(res, 409, {
+        ok: false,
+        error: "Your exam result has not been released yet, so the membership form is still closed. A passing grade on its own does not open it; wait for the office's result letter."
+      });
+    }
+    /* The receipt is stored before the application is filed, so a submission
+       with no receipt on the record is refused here as well as on the page. */
+    const files = record.files || {};
+    if (!files.payment) {
+      return json(res, 409, {
+        ok: false,
+        error: "Attach the proof of payment first: the receipt is saved to the office's Drive before the application is filed."
+      });
+    }
+  }
   if (STUDENT_WAITS.includes(record.status)) {
     return json(res, 409, {
       ok: false,
@@ -877,7 +902,9 @@ module.exports = async (req, res) => {
     return json(res, 200, {
       ok: true,
       googleSignIn: google && student.configured(),
-      claimCode: student.configured()
+      claimCode: student.configured(),
+      /* The seals, so a page can draw one before it has a saved record. */
+      awarding: awarding.list()
     });
   }
   const idMatch = url.pathname.match(/^\/api\/applications\/([^/]+)$/);

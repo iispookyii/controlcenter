@@ -872,6 +872,46 @@ body.appx-standalone #applicationPrototype {
   border-bottom: 1px solid #cbd5e1;
 }
 
+/* the awarding institute: its own seal, beside the program it belongs to */
+.appx-institute {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 9.5px;
+  line-height: 1.3;
+  color: var(--appx-muted);
+}
+.appx-institute-seal {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(18, 48, 57, 0.16);
+}
+.appx-sheet-award {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 8px 12px;
+  background: #f2f9fa;
+  border: 1px solid #d9ecef;
+  border-radius: 8px;
+}
+.appx-sheet-award .appx-institute-seal { width: 32px; height: 32px; }
+.appx-sheet-award span { display: block; }
+.appx-sheet-award small {
+  display: block;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--appx-muted);
+}
+.appx-sheet-award b { font-size: 11px; font-weight: 600; }
+
 /* ---- the saved-record sheet: seal, sections, and the staff decision ---- */
 .appx-sheet-head {
   display: flex;
