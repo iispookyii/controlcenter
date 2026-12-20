@@ -276,7 +276,15 @@ wants them back):
 Your certificate and membership ID have been sent via {{courier}}.
 Tracking number: {{tracking}}
 You may track this package here: {{link}}
+{{courierHelp}}
 ```
+
+**The follow-up is the courier's, not the office's.** `{{courierHelp}}` is one
+ready sentence naming where the member takes the question: for J&T it says the
+parcel can be tracked at the link above or raised with their hotline
+`(02) 8911-1888`; LBC, 2GO and DHL get their own tracking page; any other courier
+gets "ask them directly". No phone number is printed that the courier does not
+publish itself, and the notice never asks the member to reply to the office.
 
 `{{link}}` is the official J&T page with the number in it —
 `https://www.jtexpress.ph/trajectoryQuery?orderNum=<number>` — and can be pointed
