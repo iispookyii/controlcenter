@@ -19,6 +19,7 @@ const {
   getSessionId,
   getSessionUser
 } = require("./_lib");
+const oauth = require("./_oauth");
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const OAUTH_SCOPES = "openid email profile";
@@ -50,7 +51,13 @@ function googleCallbackUri(req) {
       return parsed.pathname.replace(/\/+$/, "") === "/api/google/callback" ? fixed : "";
     } catch (_) { return ""; }
   }
-  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+  /* One client, one callback: every *.acti.ph address signs in through the
+     registered controlcenter.acti.ph callback, and the shared domain cookie
+     carries the result back. Nothing has to be added to Google Cloud for a new
+     ACTI subdomain. See api/_oauth.js. */
+  const canonical = oauth.canonicalCallback(req);
+  if (canonical) return canonical;
+  const host = oauth.hostOf(req);
   const allowed = new Set([
     "controlcenter.acti.ph",
     "controlcenter-iispookyii.vercel.app",
@@ -75,11 +82,13 @@ function startGoogle(req, res, requestUrl) {
   if (!redirect) return json(res, 400, { error: "This sign-in address is not configured for Google OAuth." });
   const now = Date.now();
   const nonce = crypto.randomBytes(32).toString("hex");
+  const domain = oauth.domainAttribute(req);
   const state = signState({
     n: nonce,
     t: now,
     r: redirect,
     purpose: "login",
+    origin: oauth.hostOf(req),
     next: safeNext(requestUrl.searchParams.get("next"))
   }, secret);
   const authUrl = new URL(AUTH_URL);
@@ -93,7 +102,15 @@ function startGoogle(req, res, requestUrl) {
     access_type: "online"
   }).toString();
   const secure = redirect.startsWith("https:") ? "; Secure" : "";
-  res.setHeader("Set-Cookie", `cc_oauth_state=${encodeURIComponent(nonce)}; Path=/api/google/callback; Max-Age=900; HttpOnly; SameSite=Lax${secure}`);
+  /* The nonce cookie must be readable on the callback host. When the visitor
+     starts on membership.acti.ph but Google returns to controlcenter.acti.ph,
+     only a .acti.ph cookie survives the trip; a host-only one would make every
+     such sign-in fail as "not started in this browser". The host-only variant
+     is cleared in the same response so exactly one nonce can exist. */
+  res.setHeader("Set-Cookie", [
+    `cc_oauth_state=; Path=/api/google/callback; Max-Age=0; HttpOnly; SameSite=Lax${secure}`,
+    `cc_oauth_state=${encodeURIComponent(nonce)}; Path=/api/google/callback; Max-Age=900; HttpOnly; SameSite=Lax${domain ? domain : ""}${secure}`
+  ]);
   res.statusCode = 302;
   res.setHeader("Location", authUrl.toString());
   res.setHeader("Cache-Control", "no-store");
@@ -129,7 +146,14 @@ module.exports = async (req, res) => {
         try { await store.remove("sessions", sid); } catch (_) { /* already gone */ }
       }
       const secure = cookieSecure(req) ? "; Secure" : "";
-      res.setHeader("Set-Cookie", `cc_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`);
+      /* Signing out must clear the shared .acti.ph cookie as well as a
+         host-only one left by an older build, or another ACTI address would
+         still consider the browser signed in. */
+      const domain = oauth.domainAttribute(req);
+      res.setHeader("Set-Cookie", [
+        `cc_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`,
+        `cc_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${domain ? domain : ""}${secure}`
+      ]);
       return json(res, 200, { ok: true });
     }
   } catch (e) {

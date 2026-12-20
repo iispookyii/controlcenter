@@ -137,3 +137,51 @@ back to the project-wide client and behaves exactly as it did before.
 - No new OAuth client, scope or test-user change.
 - Student sign-in does not exist and is not implied by any of this: the Student
   view in Exam/Membership is a staff-side preview with demo data.
+
+---
+
+## 3. One callback for every ACTI address (2026-12-20)
+
+`membership.acti.ph` and `examapp.acti.ph` are the same deployment as
+`controlcenter.acti.ph` under other names. Asking each name for its own callback
+meant a new Authorized redirect URI in Google Cloud every time, and until one was
+added the address answered:
+
+```
+{"error":"This sign-in address is not configured for Google OAuth."}
+```
+
+That is gone. `api/_oauth.js` now gives every `*.acti.ph` address **one**
+callback — `https://controlcenter.acti.ph/api/google/callback` — and writes the
+sign-in cookies (the nonce and `cc_sid`) for the shared domain `.acti.ph`, which
+the browser sends to every ACTI subdomain. The signed `state` carries the
+address the visitor started from, so after the round trip they are handed back to
+`https://membership.acti.ph/dashboard.html…`, already signed in. Students work
+the same way: their session travels in the URL fragment, so it needs no cookie at
+all.
+
+**What this changes on the Google side: none.** The only redirect URI that has
+to stay registered is the production callback above. The `examapp` and
+`membership` entries can stay or be removed — nothing asks for them any more.
+
+| Address | Callback sent to Google | Cookie domain |
+| --- | --- | --- |
+| `controlcenter.acti.ph` | `https://controlcenter.acti.ph/api/google/callback` | `.acti.ph` |
+| `membership.acti.ph` | the same one | `.acti.ph` |
+| `examapp.acti.ph` (or any future `*.acti.ph`) | the same one | `.acti.ph` |
+| Preview `…vercel.app` branch | its own `/api/google/callback` | host only (unchanged) |
+
+Preview hosts are not inside `.acti.ph`, so they keep the per-host callback of
+section 1: their own URI still has to be registered for branch sign-in.
+
+Two optional environment variables, both with the right defaults:
+`AUTH_CANONICAL_HOST` (`controlcenter.acti.ph`) and `AUTH_COOKIE_DOMAIN`
+(`.acti.ph`). `GOOGLE_OAUTH_REDIRECT_URI`, when it is set, still wins.
+
+**Signing out** clears both the shared cookie and any host-only one left by an
+older build, so one browser answers to one session.
+
+Tests: `tests/google-oauth.test.js` → "membership.acti.ph signs in through the
+one registered callback and the shared domain cookie", "a sign-in that finishes
+on the callback host hands the visitor back to their own address, signed in",
+"signing out on any ACTI address clears the shared session cookie".

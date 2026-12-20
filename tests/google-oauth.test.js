@@ -18,7 +18,8 @@ const ENV_KEYS = [
   "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_OAUTH_REDIRECT_URI", "CRON_SECRET", "CONCERNS_CRON_SECRET",
   "GOOGLE_TOKEN_URL", "GOOGLE_API_BASE", "CONCERNS_FROM_NAME", "CONCERNS_REPLY_TO",
   "BLOGGER_OAUTH_CLIENT_ID", "BLOGGER_OAUTH_CLIENT_SECRET", "BLOGGER_OAUTH_REFRESH_TOKEN",
-  "VERCEL", "VERCEL_ENV", "STUDENT_SESSION_SECRET", "EXAM_MEMBERSHIP_API"
+  "VERCEL", "VERCEL_ENV", "STUDENT_SESSION_SECRET", "EXAM_MEMBERSHIP_API",
+  "AUTH_CANONICAL_HOST", "AUTH_COOKIE_DOMAIN"
 ];
 
 const SENDER = "management@actinst.com";
@@ -180,9 +181,14 @@ test("Google sign-in start uses the registered callback, signed state, and a sam
   assert.equal(payload.purpose, "login");
   assert.equal(payload.r, "https://controlcenter.acti.ph/api/google/callback");
   assert.equal(payload.next, "/dashboard.html#/blogger");
-  assert.match(res.headers["set-cookie"], /cc_oauth_state=/);
-  assert.match(res.headers["set-cookie"], /Path=\/api\/google\/callback/);
-  assert.match(res.headers["set-cookie"], /HttpOnly; SameSite=Lax; Secure/);
+  assert.equal(payload.origin, "controlcenter.acti.ph");
+  const cookies = [].concat(res.headers["set-cookie"]);
+  assert.ok(cookies.some(cookie => /^cc_oauth_state=.+Max-Age=900/.test(cookie)), "the nonce is set");
+  assert.ok(cookies.some(cookie => /cc_oauth_state=.*Path=\/api\/google\/callback/.test(cookie)));
+  assert.ok(cookies.some(cookie => /cc_oauth_state=.+HttpOnly; SameSite=Lax; Domain=\.acti\.ph; Secure/.test(cookie)),
+    "the nonce is for the shared domain, so the callback on another ACTI address can read it");
+  assert.ok(cookies.some(cookie => /^cc_oauth_state=; Path=\/api\/google\/callback; Max-Age=0/.test(cookie)),
+    "a host-only nonce left by an older build is cleared");
 });
 
 test("Google callback creates a session only for an existing, verified super-admin; email-only login is rejected", async () => {
@@ -998,8 +1004,9 @@ test("a student signs in with Google only when an application already carries th
     const payload = JSON.parse(Buffer.from(authUrl.searchParams.get("state").split(".")[0], "base64url").toString("utf8"));
     assert.equal(payload.purpose, "student");
     assert.equal(payload.next, "/student.html");
-    assert.match(start.headers["set-cookie"], /cc_oauth_state=/);
-    assert.match(start.headers["set-cookie"], /HttpOnly; SameSite=Lax; Secure/);
+    const startCookies = [].concat(start.headers["set-cookie"]);
+    assert.ok(startCookies.some(cookie => /^cc_oauth_state=.+Max-Age=900/.test(cookie)));
+    assert.ok(startCookies.some(cookie => /HttpOnly; SameSite=Lax; Domain=\.acti\.ph; Secure/.test(cookie)));
 
     /* 2. an address with no application is turned away, with a reason, and no
           token is handed out */
@@ -1066,4 +1073,114 @@ test("student Google sign-in says plainly when it is not configured", async () =
   });
   const cb = await get(route, `/api/google/callback?code=CODE&state=${encodeURIComponent(state)}`, { cookie: oauthCookie("i".repeat(64)) });
   assert.equal(cb.headers.location, "/student.html?auth_error=not_configured");
+});
+
+/* ---------- one OAuth client, one callback, every ACTI address ---------- */
+
+const MEMBERSHIP = { host: "membership.acti.ph", "x-forwarded-host": "membership.acti.ph", "x-forwarded-proto": "https" };
+
+test("membership.acti.ph signs in through the one registered callback and the shared domain cookie", async () => {
+  const { auth, route } = load({
+    ...GOOGLE_ENV, CRON_SECRET: "signin-secret",
+    STUDENT_SESSION_SECRET: "student-secret-that-is-long-enough", EXAM_MEMBERSHIP_API: "on"
+  });
+
+  /* staff: no GOOGLE_OAUTH_REDIRECT_URI is set, which is exactly the state the
+     real deployment is in — the address must still be served */
+  const start = await get(auth, "/api/auth/google/start?next=%2Fdashboard.html", MEMBERSHIP);
+  assert.equal(start.statusCode, 302);
+  const authUrl = new URL(start.headers.location);
+  assert.equal(authUrl.searchParams.get("redirect_uri"), "https://controlcenter.acti.ph/api/google/callback",
+    "one registered callback serves every ACTI address");
+  const payload = JSON.parse(Buffer.from(authUrl.searchParams.get("state").split(".")[0], "base64url").toString("utf8"));
+  assert.equal(payload.origin, "membership.acti.ph", "the address the visitor came from is remembered in the signed state");
+  const cookies = [].concat(start.headers["set-cookie"]);
+  assert.ok(cookies.some(cookie => /cc_oauth_state=.+Domain=\.acti\.ph/.test(cookie)),
+    "the nonce must survive the trip to the callback host");
+
+  /* a student on the same address: the token comes back in the fragment, so it
+     only needs to come back to the same address */
+  const student = await get(route, "/api/google/student?next=/student.html", MEMBERSHIP);
+  assert.equal(student.statusCode, 302, "student sign-in is offered on the same address");
+  assert.equal(new URL(student.headers.location).searchParams.get("redirect_uri"), "https://controlcenter.acti.ph/api/google/callback");
+  const studentPayload = JSON.parse(Buffer.from(new URL(student.headers.location).searchParams.get("state").split(".")[0], "base64url").toString("utf8"));
+  assert.equal(studentPayload.origin, "membership.acti.ph");
+
+  /* an address that is not ACTI at all is still refused, not guessed */
+  const stranger = await get(auth, "/api/auth/google/start", { host: "evil.example", "x-forwarded-host": "evil.example" });
+  assert.equal(stranger.statusCode, 400);
+});
+
+test("a sign-in that finishes on the callback host hands the visitor back to their own address, signed in", async () => {
+  const { route } = load({ ...GOOGLE_ENV, CRON_SECRET: "signin-secret", VERCEL: "1", VERCEL_ENV: "production" });
+  const store = require(path.join(ROOT, "api/_store.js"));
+  const saved = { find: store.find, create: store.create, get: store.get, remove: store.remove };
+  const rows = {
+    users: [{ id: "u0", email: "actinst.admin@gmail.com", name: "ACTI Admin", role: "admin", status: "active" }],
+    admins: [{ id: "a0", email: "actinst.admin@gmail.com", name: "ACTI Admin", role: "admin", status: "active" }],
+    sessions: [], audit: []
+  };
+  store.find = async (name, predicate) => (rows[name] || []).find(predicate) || null;
+  store.create = async (name, item) => { (rows[name] || (rows[name] = [])).push(item); return item; };
+  store.get = async (name, id) => (rows[name] || []).find(item => String(item.id) === String(id)) || null;
+  store.remove = async (name, id) => {
+    const list = rows[name] || [];
+    const i = list.findIndex(item => String(item.id) === String(id));
+    return i < 0 ? null : list.splice(i, 1)[0];
+  };
+  try {
+    const nonce = "b".repeat(64);
+    const state = signedState("signin-secret", {
+      n: nonce, t: Date.now(), r: "https://controlcenter.acti.ph/api/google/callback",
+      purpose: "login", origin: "membership.acti.ph", next: "/dashboard.html#/membershipApps"
+    });
+    const res = await get(route, `/api/google/callback?code=CODE&state=${encodeURIComponent(state)}`, { cookie: oauthCookie(nonce) });
+    assert.equal(res.statusCode, 302);
+    assert.equal(res.headers.location, "https://membership.acti.ph/dashboard.html#/membershipApps",
+      "the visitor is handed back to the address they started from");
+    const cookies = [].concat(res.headers["set-cookie"]);
+    const session = cookies.find(cookie => /^cc_sid=[^;]/.test(cookie));
+    assert.ok(session, "a session cookie is issued");
+    assert.match(session, /Domain=\.acti\.ph/, "the session is readable on every ACTI address");
+    assert.ok(cookies.some(cookie => /^cc_sid=; Path=\/; Max-Age=0/.test(cookie)),
+      "a host-only cookie from an older build is cleared so one name answers to one session");
+    assert.ok(rows.sessions.length === 1);
+
+    /* the same session is accepted on the address that started the sign-in */
+    const sid = /^cc_sid=([^;]+)/.exec(session)[1];
+    const auth = require(path.join(ROOT, "api/auth.js"));
+    const session1 = await get(auth, "/api/auth/session", { ...MEMBERSHIP, cookie: `cc_sid=${sid}` });
+    assert.equal(session1.statusCode, 200);
+    assert.equal(JSON.parse(session1.body).user.email, "actinst.admin@gmail.com");
+
+    /* a preview branch host is not inside .acti.ph, so it keeps its own host */
+    const foreign = signedState("signin-secret", {
+      n: "e".repeat(64), t: Date.now(), r: "https://controlcenter.acti.ph/api/google/callback",
+      purpose: "login", origin: "controlcenter-git-arena-515fd9af-controlcenter-iispookyii.vercel.app", next: "/dashboard.html"
+    });
+    const foreignRes = await get(route, `/api/google/callback?code=CODE&state=${encodeURIComponent(foreign)}`, { cookie: oauthCookie("e".repeat(64)) });
+    assert.equal(foreignRes.headers.location, "/dashboard.html",
+      "a host whose cookie cannot follow the visitor stays on the callback host");
+  } finally {
+    Object.assign(store, saved);
+  }
+});
+
+test("signing out on any ACTI address clears the shared session cookie", async () => {
+  const { auth } = load({ ...GOOGLE_ENV, CRON_SECRET: "signin-secret", VERCEL: "1" });
+  const store = require(path.join(ROOT, "api/_store.js"));
+  const saved = { remove: store.remove };
+  const removed = [];
+  store.remove = async (name, id) => { removed.push(`${name}:${id}`); return null; };
+  try {
+    const res = makeRes();
+    await auth({ method: "POST", url: "/api/auth/logout", headers: { ...MEMBERSHIP, cookie: "cc_sid=abc" } }, res);
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(removed, ["sessions:abc"]);
+    const cookies = [].concat(res.headers["set-cookie"]);
+    assert.equal(cookies.length, 2, "the host-only cookie and the shared one are both expired");
+    assert.ok(cookies.some(cookie => /Domain=\.acti\.ph/.test(cookie) && /Max-Age=0/.test(cookie)));
+  } finally {
+    Object.assign(store, saved);
+  }
 });

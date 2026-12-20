@@ -32,6 +32,7 @@ const store = require("./_store");
 const {
   SUPER_ADMINS, json, uid, logAudit
 } = require("./_lib");
+const oauth = require("./_oauth");
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = String(process.env.GOOGLE_TOKEN_URL || "https://oauth2.googleapis.com/token").trim();
@@ -58,10 +59,15 @@ function same(a, b) {
 const esc = (value) => String(value === null || value === undefined ? "" : value)
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/* Must be exactly the URI registered for the OAuth client in Google Cloud */
+/* Must be exactly the URI registered for the OAuth client in Google Cloud.
+   Every *.acti.ph address uses the one registered callback and a .acti.ph
+   cookie, so membership.acti.ph, examapp.acti.ph and the rest need no extra
+   entry in Google Cloud. See api/_oauth.js. */
 function redirectUri(req) {
   const fixed = String(process.env.GOOGLE_OAUTH_REDIRECT_URI || "").trim();
   if (fixed) return fixed;
+  const canonical = oauth.canonicalCallback(req);
+  if (canonical) return canonical;
   const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
   let proto = String(req.headers["x-forwarded-proto"] || "https").split(",")[0].trim().toLowerCase();
   if (proto !== "https" && !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) proto = "https";
@@ -218,7 +224,10 @@ function studentStart(req, res, url) {
 
   const redirect = redirectUri(req);
   const nonce = crypto.randomBytes(32).toString("hex");
-  const state = signState({ n: nonce, t: Date.now(), r: redirect, purpose: "student", next: safeStudentNext(url.searchParams.get("next")) });
+  const state = signState({
+    n: nonce, t: Date.now(), r: redirect, purpose: "student",
+    origin: oauth.hostOf(req), next: safeStudentNext(url.searchParams.get("next"))
+  });
   const auth = new URL(AUTH_URL);
   auth.search = new URLSearchParams({
     client_id: clientId,
@@ -230,7 +239,11 @@ function studentStart(req, res, url) {
   }).toString();
 
   const secure = redirect.startsWith("https:");
-  res.setHeader("Set-Cookie", `cc_oauth_state=${encodeURIComponent(nonce)}; Path=/api/google/callback; Max-Age=900; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`);
+  const domain = oauth.domainAttribute(req);
+  res.setHeader("Set-Cookie", [
+    `cc_oauth_state=; Path=/api/google/callback; Max-Age=0; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`,
+    `cc_oauth_state=${encodeURIComponent(nonce)}; Path=/api/google/callback; Max-Age=900; HttpOnly; SameSite=Lax${domain}${secure ? "; Secure" : ""}`
+  ]);
   if (url.searchParams.get("dry") === "1") {
     return json(res, 200, { ok: true, redirectUri: redirect, scope: "openid email profile", authUrl: auth.toString() });
   }
@@ -249,10 +262,12 @@ async function completeStudentLogin(res, payload, code) {
   const clientSecret = String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
   const back = (query) => {
     res.statusCode = 302;
-    res.setHeader("Location", `${safeStudentNext(payload.next)}${query}`);
+    /* The student session travels in the URL fragment, so it does not need a
+       shared cookie: any ACTI address that started the sign-in gets it back. */
+    res.setHeader("Location", `${oauth.handBack(payload.r, payload.origin, safeStudentNext(payload.next), { sameSite: false })}${query}`);
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("Set-Cookie", clearOauthStateCookie(String(payload.r).startsWith("https:")));
+    res.setHeader("Set-Cookie", clearOauthStateCookies(String(payload.r).startsWith("https:")));
     return res.end();
   };
 
@@ -302,8 +317,14 @@ function oauthStateCookie(req) {
   try { return decodeURIComponent(match[1]); } catch (_) { return ""; }
 }
 
-function clearOauthStateCookie(secure) {
-  return `cc_oauth_state=; Path=/api/google/callback; Max-Age=0; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
+/* The nonce may live on the shared .acti.ph domain (a sign-in started on
+   membership.acti.ph) or on this host alone (an older build, or a Preview
+   branch). Both are cleared so no stale nonce can be mistaken for this one. */
+function clearOauthStateCookies(secure, req) {
+  const domain = req ? oauth.domainAttribute(req) : "";
+  const base = `cc_oauth_state=; Path=/api/google/callback; Max-Age=0; HttpOnly; SameSite=Lax`;
+  const attrs = secure ? "; Secure" : "";
+  return [`${base}${attrs}`, `${base}${domain}${attrs}`];
 }
 
 async function completeGoogleLogin(res, payload, code) {
@@ -377,11 +398,19 @@ async function completeGoogleLogin(res, payload, code) {
   await logAudit(user, "login", email, "Signed in with verified Google OAuth");
 
   const secure = /^(https)$/i.test(String(payload.r).split(":")[0]);
+  /* A sign-in started on membership.acti.ph finishes on the callback host, so
+     the session cookie is written for .acti.ph: the browser then sends it to
+     every ACTI address, and the visitor is handed back to the one they used.
+     The host-only cookie of an older build is cleared so two sessions cannot
+     answer the same name. */
+  const domain = oauth.insideDomain(oauth.hostFromUrl(payload.r), oauth.siteDomain()) ? `; Domain=${oauth.siteDomain()}` : "";
+  const attrs = `${domain}${secure ? "; Secure" : ""}`;
   res.setHeader("Set-Cookie", [
-    `cc_sid=${encodeURIComponent(session.id)}; Path=/; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`,
-    clearOauthStateCookie(secure)
+    `cc_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`,
+    `cc_sid=${encodeURIComponent(session.id)}; Path=/; HttpOnly; SameSite=Lax${attrs}`,
+    ...clearOauthStateCookies(secure)
   ]);
-  res.setHeader("Location", safeLoginNext(payload.next));
+  res.setHeader("Location", oauth.handBack(payload.r, payload.origin, safeLoginNext(payload.next)));
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.statusCode = 302;
@@ -409,15 +438,16 @@ async function callback(req, res, url) {
     if (!same(oauthStateCookie(req), payload.n)) {
       if (payload.purpose === "student") {
         res.statusCode = 302;
-        res.setHeader("Location", `${safeStudentNext(payload.next)}?auth_error=failed`);
+        res.setHeader("Location", `${oauth.handBack(payload.r, payload.origin, safeStudentNext(payload.next), { sameSite: false })}?auth_error=failed`);
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("Referrer-Policy", "no-referrer");
+        res.setHeader("Set-Cookie", clearOauthStateCookies(secure));
         return res.end();
       }
-      res.setHeader("Set-Cookie", clearOauthStateCookie(secure));
+      res.setHeader("Set-Cookie", clearOauthStateCookies(secure));
       return page(res, 400, "Sign-in could not be verified", "<p>This Google sign-in was not started in this browser. Please begin again.</p>");
     }
-    res.setHeader("Set-Cookie", clearOauthStateCookie(secure));
+    res.setHeader("Set-Cookie", clearOauthStateCookies(secure));
   }
 
   if (denied) {
