@@ -298,3 +298,106 @@ test("the membership Student view offers the correction form and the queue decid
   /* the demo passer is left as it was for the next test */
   applications.setDemoEmail("actinst.admin@gmail.com");
 });
+
+test("the screens say whether the saved records are readable, and stay on demo data when they are not", async () => {
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+  const examRoot = () => {
+    const root = stubRoot();
+    applications.renderExam(root);
+    return root;
+  };
+
+  /* no client at all: the standalone preview page */
+  applications.setRecordApi(null);
+  await applications.refreshSaved(true);
+  assert.equal(applications.savedState().state, "off");
+  const standalone = examRoot();
+  assert.match(standalone.innerHTML, /records API is switched off/);
+
+  /* the route answers 501 while EXAM_MEMBERSHIP_API is unset */
+  const switchedOff = { applications() { const error = new Error("switched off"); error.status = 501; return Promise.reject(error); } };
+  applications.setRecordApi(switchedOff);
+  await applications.refreshSaved(true);
+  assert.equal(applications.savedState().state, "off");
+
+  /* signed in, API on, nothing saved yet */
+  const empty = { applications: type => Promise.resolve({ ok: true, type, count: 0, applications: [] }) };
+  applications.setRecordApi(empty);
+  await applications.refreshSaved(true);
+  assert.equal(applications.savedState().state, "on");
+  const emptyRoot = examRoot();
+  assert.match(emptyRoot.innerHTML, /No exam record saved yet/);
+
+  /* signed in, API on, one exam record and one membership record */
+  const records = {
+    applications(type) {
+      const row = type === "exam"
+        ? { id: "app_1", type: "exam", email: "ana@example.invalid", program: "NCB", batch: "NCB BATCH 99", firstName: "Ana", lastName: "Cruz", status: "submitted", updatedAt: "2026-12-20T09:00:00.000Z" }
+        : { id: "app_2", type: "membership", email: "ben@example.invalid", program: "CFMA", batch: "CFMA BATCH 42", firstName: "Ben", lastName: "Reyes", status: "invite_ready" };
+      return Promise.resolve({ ok: true, type, count: 1, applications: [row] });
+    }
+  };
+  applications.setRecordApi(records);
+  await applications.refreshSaved(true);
+  assert.deepEqual(applications.savedState().counts, { exam: 1, membership: 1 });
+
+  const withRecord = examRoot();
+  assert.match(withRecord.innerHTML, /Saved exam records/);
+  assert.match(withRecord.innerHTML, /1 SAVED/);
+  assert.match(withRecord.innerHTML, /Ana Cruz/);
+  assert.match(withRecord.innerHTML, /app_1/);
+
+  const membershipRoot = stubRoot();
+  applications.renderMembership(membershipRoot);
+  assert.match(membershipRoot.innerHTML, /No membership record saved yet|Saved membership records/);
+
+  /* a failure that is not "switched off" is named, not hidden */
+  applications.setRecordApi({ applications() { return Promise.reject(new Error("Not signed in")); } });
+  await applications.refreshSaved(true);
+  assert.equal(applications.savedState().state, "error");
+  const failed = examRoot();
+  assert.match(failed.innerHTML, /Saved records could not be read: Not signed in/);
+
+  applications.setRecordApi(null);
+  await applications.refreshSaved(true);
+});
+
+test("the dashboard draws the page, reads the saved records, then draws again", async () => {
+  function stubRoot() {
+    return { innerHTML: "", querySelector() { return null; }, querySelectorAll() { return []; } };
+  }
+
+  const records = {
+    calls: 0,
+    applications(type) {
+      this.calls++;
+      const row = { id: "app_9", type, email: "ana@example.invalid", program: "NCB", batch: "NCB BATCH 99", firstName: "Ana", lastName: "Cruz", status: "submitted" };
+      return Promise.resolve({ ok: true, type, count: 1, applications: [row] });
+    }
+  };
+
+  const root = stubRoot();
+  const state = await applications.mountWithRecords("exam", root, records);
+  assert.equal(records.calls, 2, "both types are read once");
+  assert.equal(state.state, "on");
+  assert.equal(state.counts.exam, 1);
+  assert.match(root.innerHTML, /Saved exam records/);
+  assert.match(root.innerHTML, /Ana Cruz/);
+
+  const membershipRoot = stubRoot();
+  await applications.mountWithRecords("membership", membershipRoot, records);
+  assert.match(membershipRoot.innerHTML, /Saved membership records|No membership record saved yet/);
+
+  /* a deployment with the route switched off still draws the prototype */
+  const offRoot = stubRoot();
+  const off = await applications.mountWithRecords("exam", offRoot, {
+    applications() { const error = new Error("switched off"); error.status = 501; return Promise.reject(error); }
+  });
+  assert.equal(off.state, "off");
+  assert.match(offRoot.innerHTML, /records API is switched off/);
+  assert.match(offRoot.innerHTML, /Exam roster/);
+
+  applications.setRecordApi(null);
+});

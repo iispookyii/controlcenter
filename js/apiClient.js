@@ -14,7 +14,9 @@ async function apiFetch(path, opts = {}) {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       const detail = err.detail ? " — " + err.detail : "";
-      throw new Error((err.error || "Request failed") + detail);
+      const failure = new Error((err.error || "Request failed") + detail);
+      failure.status = res.status;
+      throw failure;
     }
     return await res.json();
   } catch (e) {
@@ -215,6 +217,28 @@ export class ApiClient {
   /* Blogger Automation: update pages, passwords, dates, pictures */
   async bloggerAction(payload) {
     return apiFetch("/api/blogger", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  /* ---------- Exam & Membership application records ----------
+     The route answers 501 while EXAM_MEMBERSHIP_API is unset; the screens show
+     that as "switched off" and keep working on demo data. */
+  async applications(type) {
+    return apiFetch("/api/applications?type=" + encodeURIComponent(type));
+  }
+
+  async application(id) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id));
+  }
+
+  async createApplication(payload) {
+    return apiFetch("/api/applications", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  async setApplicationStatus(id, status, options = {}) {
+    return apiFetch("/api/applications/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ status, ...options })
+    });
   }
 
   /* Student Concerns: the text of the automatic e-mails */

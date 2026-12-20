@@ -64,7 +64,8 @@
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/api/applications?type=exam\|membership` | the records of one type, newest first |
+| `GET` | `/api/applications?type=exam\|membership&limit=` | the records of one type, newest first. `limit` defaults to 200 and never exceeds 500; the answer carries `count` (returned) and `total` (all of that type) |
+| `GET` | `/api/applications/:id` | one record, with its history |
 | `POST` | `/api/applications` | saves one application (type, e-mail, program, batch, names, optional profile fields) |
 | `PATCH` | `/api/applications/:id` | one status change, with the note and the history kept |
 
@@ -74,6 +75,17 @@
 - Statuses move only along the agreed path: `submitted → needs_correction | approved | rejected`, `needs_correction → reopened`, `reopened → submitted`. `approved` and `rejected` are final.
 - Approving a membership with a pending name correction can apply the proposed names (`approveNames: true`); the result stays `PASSED`.
 - Still not implemented: student authentication, PDF creation/storage, the confirmation e-mail, and anything Canva. Data is stored as the `applications` collection, which needs no schema change (`cc_records`).
+
+**How the screens use it.** `js/apiClient.js` has `applications(type)`, `application(id)`, `createApplication(payload)` and `setApplicationStatus(id, status, options)`. When the dashboard opens Exam Applications or Membership Applications, `js/app.js` draws the page first and then reads both types once (`refreshSaved()`). The panel at the bottom of the admin view always says which copy you are looking at:
+
+| Panel says | Meaning |
+| --- | --- |
+| “the records API is switched off…” | no session on this page (the standalone preview) or the route answered `501` because `EXAM_MEMBERSHIP_API` is unset |
+| “No exam record saved yet” | the API is on and reachable, but nothing has been written to it |
+| “Saved exam records” with a `N SAVED` pill | the table is the server copy, not the demo rows |
+| “Saved records could not be read: …” | any other failure, with the message the server gave |
+
+Nothing is written from the screens yet: saving needs a student session, which is the next piece. The demo rows, the CSV/XLSX import and the PDF samples never leave the browser.
 
 ## Canva
 

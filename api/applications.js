@@ -117,16 +117,28 @@ function buildRecord(body) {
   return record;
 }
 
+function limitOf(url) {
+  const asked = Number(url.searchParams.get("limit"));
+  if (!Number.isFinite(asked) || asked <= 0) return 200;
+  return Math.min(Math.floor(asked), 500);
+}
+
 async function list(req, res, url) {
   const type = text(url.searchParams.get("type"), 20).toLowerCase();
   const spec = TYPES[type];
   if (!spec) return json(res, 400, { ok: false, error: "type must be exam or membership" });
 
+  const limit = limitOf(url);
   const rows = await store.list("applications");
-  const records = rows
-    .filter(row => row && row.type === type)
-    .map(row => ({ ...row }));
-  return json(res, 200, { ok: true, type, count: records.length, applications: records });
+  const mine = rows.filter(row => row && row.type === type);
+  const records = mine.slice(0, limit).map(row => ({ ...row }));
+  return json(res, 200, { ok: true, type, count: records.length, total: mine.length, applications: records });
+}
+
+async function show(req, res, id) {
+  const record = await store.get("applications", id);
+  if (!record) return json(res, 404, { ok: false, error: "Application not found" });
+  return json(res, 200, { ok: true, application: record });
 }
 
 async function create(req, res) {
@@ -239,6 +251,15 @@ module.exports = async (req, res) => {
       }
       req.body = body;
       return await create(req, res);
+    }
+
+    if (method === "GET" && idMatch) {
+      const record = await store.get("applications", idMatch[1]);
+      if (!record) return json(res, 404, { ok: false, error: "Application not found" });
+      if (!(await requireAdmin(req, TYPES[record.type] ? TYPES[record.type].module : "examapplications")).ok) {
+        return json(res, 403, { ok: false, error: "This account does not have access to that module" });
+      }
+      return await show(req, res, idMatch[1]);
     }
 
     if (method === "PATCH" && idMatch) {

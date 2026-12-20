@@ -636,6 +636,21 @@ function setActiveNav(key) {
   });
 }
 
+/* Exam / Membership prototype: draw the screen, then let the module read the
+   saved records and draw the panel that says which copy is on screen. While the
+   route is switched off (501) or the page has no session, the demo rows are what
+   is shown and the panel says so. */
+function renderApplicationsModule(area, content) {
+  const prototype = window.ACTIApplications;
+  if (typeof prototype.mountWithRecords === "function") {
+    Promise.resolve(prototype.mountWithRecords(area, content, api))
+      .catch(() => { /* the panel already reports what could not be read */ });
+    return;
+  }
+  if (area === "membership") prototype.renderMembership(content);
+  else prototype.renderExam(content);
+}
+
 function renderModule(key) {
   // Staff Enrollment is now the staff list inside File Leave
   if (key === "staff") { leaveActiveTab = "staff"; key = "leave"; }
@@ -685,8 +700,8 @@ function renderModule(key) {
   else if (key === "cashflow") renderCashFlow(content);
   else if (key === "payroll") renderPayroll(content);
   else if (key === "blogger") renderBlogger(content);
-  else if (key === "examapplications" && window.ACTIApplications) window.ACTIApplications.renderExam(content);
-  else if (key === "membershipapplications" && window.ACTIApplications) window.ACTIApplications.renderMembership(content);
+  else if (key === "examapplications" && window.ACTIApplications) renderApplicationsModule("exam", content);
+  else if (key === "membershipapplications" && window.ACTIApplications) renderApplicationsModule("membership", content);
   else if (key === "makecanvaposter" && window.ACTIApplications) window.ACTIApplications.renderCanva(content);
   else if (key === "leave") renderLeave(content);
   else if (key === "overtime") renderOvertime(content);

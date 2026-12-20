@@ -236,3 +236,38 @@ test("an approved membership applies the names the student proposed", async () =
   assert.equal(final.body.application.firstName, "Anna");
   assert.equal(final.body.application.nameCorrection.status, "approved");
 });
+
+test("one record can be read on its own, and the list is capped", async () => {
+  const m = await setup();
+  const created = await call(m.handler, "POST", "/api/applications", OWNER, EXAM);
+  const id = created.body.application.id;
+
+  const one = await call(m.handler, "GET", `/api/applications/${id}`, OWNER);
+  assert.equal(one.status, 200);
+  assert.equal(one.body.application.id, id);
+  assert.equal(one.body.application.email, "student@example.invalid");
+
+  assert.equal((await call(m.handler, "GET", "/api/applications/app_missing", OWNER)).status, 404);
+  assert.equal((await call(m.handler, "GET", `/api/applications/${id}`, null)).status, 401);
+
+  /* an Exam-only admin cannot read a membership record by id either */
+  const membership = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "passer@example.invalid", program: "CFMA", batch: "CFMA BATCH 42", firstName: "P", lastName: "Q"
+  });
+  assert.equal((await call(m.handler, "GET", `/api/applications/${membership.body.application.id}`, EXAM_ADMIN)).status, 403);
+
+  /* the cap keeps a long list small, and "total" still reports the real size */
+  for (let n = 0; n < 4; n++) {
+    await call(m.handler, "POST", "/api/applications", OWNER, { ...EXAM, email: `student${n}@example.invalid` });
+  }
+  const capped = await call(m.handler, "GET", "/api/applications?type=exam&limit=2", OWNER);
+  assert.equal(capped.status, 200);
+  assert.equal(capped.body.count, 2);
+  assert.equal(capped.body.total, 5);
+  assert.equal((await call(m.handler, "GET", "/api/applications?type=exam&limit=0", OWNER)).body.count, 5);
+
+  /* the two types never mix */
+  const membershipList = await call(m.handler, "GET", "/api/applications?type=membership", OWNER);
+  assert.equal(membershipList.body.total, 1);
+  assert.ok(membershipList.body.applications.every(row => row.type === "membership"));
+});

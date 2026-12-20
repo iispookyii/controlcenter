@@ -22,6 +22,10 @@
   ];
 
   let importedExamRows = [];
+  /* The server records (/api/applications). "off" means the route is switched
+     off or this page has no session; the screens then stay on demo data. */
+  let recordApi = null;
+  let saved = { exam: [], membership: [], state: "unknown", message: "" };
   let membershipPassers = sampleMembershipPreview();
   let activeTab = { exam: "roster", membership: "passers" };
   let viewMode = { exam: "admin", membership: "admin" };
@@ -304,6 +308,66 @@
     return membershipPassers.find(row => String(row.email || "").toLowerCase() === wanted) || null;
   }
 
+  function setRecordApi(client) { recordApi = client && typeof client.applications === "function" ? client : null; }
+
+  async function refreshSaved(force) {
+    if (!force && saved.state === "on") return saved;
+    if (!recordApi) {
+      saved = { exam: [], membership: [], state: "off", message: "" };
+      return saved;
+    }
+    try {
+      const [exam, membership] = await Promise.all([
+        recordApi.applications("exam"),
+        recordApi.applications("membership")
+      ]);
+      saved = {
+        exam: (exam && exam.applications) || [],
+        membership: (membership && membership.applications) || [],
+        state: "on",
+        message: ""
+      };
+    } catch (error) {
+      const switchedOff = error && error.status === 501;
+      saved = {
+        exam: [], membership: [],
+        state: switchedOff ? "off" : "error",
+        message: String((error && error.message) || error || "Unknown error")
+      };
+    }
+    return saved;
+  }
+
+  /* Draws the screen, reads the saved records once, then draws again so the
+     panel is current. The dashboard calls this; the standalone page does not. */
+  async function mountWithRecords(area, el, client) {
+    setRecordApi(client);
+    const draw = () => (area === "membership" ? renderMembership(el) : renderExam(el));
+    draw();
+    await refreshSaved(true);
+    draw();
+    return savedState();
+  }
+
+  function savedState() { return { state: saved.state, counts: { exam: saved.exam.length, membership: saved.membership.length }, message: saved.message }; }
+
+  function savedRecordsPanel(area) {
+    const rows = area === "membership" ? saved.membership : saved.exam;
+    const label = area === "membership" ? "Membership" : "Exam";
+    if (saved.state === "off") {
+      return `<div class="appx-note appx-saved"><b>Saved records:</b> the records API is switched off in this deployment (<code>EXAM_MEMBERSHIP_API</code>), or this page has no staff session. Everything on this page is demo data kept in the browser.</div>`;
+    }
+    if (saved.state === "error") {
+      return `<div class="appx-alert warning">Saved records could not be read: ${esc(saved.message)}</div>`;
+    }
+    if (saved.state !== "on") return "";
+    if (!rows.length) {
+      return `<div class="appx-empty appx-saved"><div class="appx-empty-icon">▤</div><b>No ${label.toLowerCase()} record saved yet</b><span>The API is on, but no application has been written to it. The demo rows above are not saved anywhere.</span></div>`;
+    }
+    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small></td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
+    return `<div class="appx-saved"><div class="appx-panel-head"><div><h2>Saved ${label.toLowerCase()} records</h2><p>Read from <code>/api/applications</code> — the server copy, not the demo rows.</p></div><span class="appx-pill">${rows.length} SAVED</span></div><div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Status</th><th>Updated</th></tr></thead><tbody>${rows.map(line).join("")}</tbody></table></div></div>`;
+  }
+
   function sampleMembershipPreview() {
     return PHASE2_DEMO_RESULTS.filter(row => row.result === "PASSED").map(row => ({ ...row, status: "Invite ready" }));
   }
@@ -322,6 +386,7 @@
         ${isStudentView ? examStudentPortal(record) : `<div class="appx-stats"><div><span>Roster entries</span><b>${rows.length}</b></div><div><span>No application</span><b>${rows.filter(r => (r.status || "No application") === "No application").length}</b></div><div><span>Pending review</span><b>${applicants.filter(r => r.status === "Pending review").length}</b></div><div><span>Needs correction</span><b>${applicants.filter(r => r.status === "Needs correction").length}</b></div></div>
         <div class="appx-tabs" role="tablist"><button data-tab="roster" class="${currentTab === "roster" ? "active" : ""}">Exam roster</button><button data-tab="applications" class="${currentTab === "applications" ? "active" : ""}">Applications & PDF</button></div>
         <section class="appx-panel">${currentTab === "roster" ? rosterPanel(rows) : applicationsPanel(applicants)}</section>`}
+        ${isStudentView ? "" : savedRecordsPanel("exam")}
         <div class="appx-note"><b>Preview only:</b> Student View is a staff-side look at the student portal, signed in as the demo email shown below. It does not create a separate student login or save a real enrollment.</div>
       </div>`;
     bindViewTabs(el, "exam");
@@ -373,6 +438,7 @@
       <section class="appx-panel">${activeTab.membership === "passers" ? `<div class="appx-panel-head"><div><h2>Import passers from Phase 2</h2><p>Only confirmed PASSED results are imported. This prototype starts with the provided email as a demo passer.</p></div><button class="appx-btn primary" data-action="phase2-import">Import Phase 2 passers (demo)</button></div>
         ${rows.length ? `<div class="appx-import-footer"><span>${rows.length} passers in demo memory · failed result excluded · not saved.</span><button class="appx-btn secondary" data-action="clear-membership">Clear demo import</button></div>` : `<div class="appx-empty"><div class="appx-empty-icon">⇣</div><b>No passers imported yet</b><span>Use “Import Phase 2 passers” to test the handoff. Failed and duplicate results are excluded.</span></div>`}
         ${rows.length ? membershipTable(rows) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${rows.length ? membershipTable(rows) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
+      ${isStudentView ? "" : savedRecordsPanel("membership")}
       <div class="appx-note"><b>Preview only:</b> the provided email is not actually registered or written to Phase 2. This test does not send email or save data to Drive/Sheets/database.</div></div>`;
     bindViewTabs(el, "membership");
     if (!isStudentView) bindTabs(el, "membership");
@@ -576,5 +642,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
 });
