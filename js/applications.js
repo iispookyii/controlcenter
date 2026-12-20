@@ -268,11 +268,92 @@
     return true;
   }
 
+  /* ---------- reading a file a browser produced ----------
+     "Excel" from a bookmarklet is usually not a workbook at all: it is an HTML
+     table saved with an .xls name, which Excel opens happily. A real .xls (the
+     old binary format) cannot be read here. The J&T export and the roster are
+     both read through this one door, by content rather than by the name. */
+  const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+  function decodeEntities(value) {
+    return String(value || "").replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole, body) => {
+      if (body.charAt(0) === "#") {
+        const code = body.charAt(1).toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : whole;
+      }
+      const named = ENTITIES[body.toLowerCase()];
+      return named === undefined ? whole : named;
+    });
+  }
+  function cellText(html) {
+    return decodeEntities(String(html || "")
+      .replace(/<br\s*\/?>/gi, " ")
+      .replace(/<[^>]*>/g, ""))
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  function htmlTableRows(text) {
+    /* a plain HTML table, as an .xls the courier portal exports */
+    const rows = [];
+    const rowPattern = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    let row;
+    while ((row = rowPattern.exec(text))) {
+      const cells = [];
+      const cellPattern = /<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+      let cell;
+      while ((cell = cellPattern.exec(row[1]))) cells.push(cellText(cell[2]));
+      if (cells.length) rows.push(cells);
+    }
+    return rows;
+  }
+  function spreadsheetMlRows(text) {
+    /* Excel 2003 XML: <Row><Cell><Data>value</Data></Cell></Row> */
+    const rows = [];
+    const rowPattern = /<Row\b[^>]*>([\s\S]*?)<\/Row>/gi;
+    let row;
+    while ((row = rowPattern.exec(text))) {
+      const cells = [];
+      const cellPattern = /<Cell\b[^>]*>([\s\S]*?)<\/Cell>/gi;
+      let cell;
+      while ((cell = cellPattern.exec(row[1]))) {
+        const data = /<Data\b[^>]*>([\s\S]*?)<\/Data>/i.exec(cell[1]);
+        cells.push(cellText(data ? data[1] : cell[1]));
+      }
+      if (cells.length) rows.push(cells);
+    }
+    return rows;
+  }
+  function parseLooseTable(text) {
+    const input = String(text || "").replace(/^\uFEFF/, "");
+    if (/<table\b|<tr\b/i.test(input)) {
+      const rows = htmlTableRows(input);
+      if (rows.length) return rows;
+    }
+    if (/<worksheet\b|<ss:worksheet\b/i.test(input)) {
+      const rows = spreadsheetMlRows(input);
+      if (rows.length) return rows;
+    }
+    /* Excel writes "sep=," above a comma-separated file it saved as text */
+    const body = input.replace(/^\s*sep=([;,\t])\r?\n/i, "");
+    const firstLine = body.split(/\r?\n/, 1)[0] || "";
+    if ((body.match(/\t/g) || []).length > (body.match(/,/g) || []).length || (firstLine.includes("\t") && !firstLine.includes(","))) {
+      return body.split(/\r?\n/).filter(line => line.trim()).map(line => line.split("\t").map(cell => cell.trim()));
+    }
+    return parseCsv(body);
+  }
   async function readTabularFile(file) {
     const name = String(file && file.name || "").toLowerCase();
-    if (name.endsWith(".csv")) return parseCsv(await file.text());
     if (name.endsWith(".xlsx")) return parseXlsx(await file.arrayBuffer());
-    throw new Error("Upload an .xlsx or .csv file.");
+    if (name.endsWith(".xls")) {
+      const buffer = await file.arrayBuffer();
+      const head = new Uint8Array(buffer, 0, Math.min(8, buffer.byteLength || 0));
+      /* D0 CF 11 E0 — the old binary workbook, which no browser-side parser here reads */
+      if (head[0] === 0xD0 && head[1] === 0xCF && head[2] === 0x11 && head[3] === 0xE0) {
+        throw new Error("That is an old binary Excel workbook (.xls). Open it in Excel and choose Save As → .xlsx or .csv, then upload it again.");
+      }
+      return parseLooseTable(new TextDecoder().decode(buffer));
+    }
+    if (name.endsWith(".csv") || name.endsWith(".tsv") || name.endsWith(".txt")) return parseLooseTable(await file.text());
+    throw new Error("Upload the export as .xlsx, .xls, .csv or .tsv — the file the J&T portal downloads is fine as it is.");
   }
 
   function mapExamRoster(rows) {
@@ -621,7 +702,15 @@
 
   function mapCourierRows(rows) {
     if (!rows || rows.length < 2) throw new Error("The export needs a header row and at least one parcel.");
-    const headers = rows[0].map(normalizeHeader);
+    /* The courier portal sometimes exports a title or a printed-at line above the
+       headings. The header row is the first row that names a parcel column. */
+    const looksLikeHeader = row => {
+      const cells = row.map(normalizeHeader);
+      return cells.some(cell => ["trackingno", "trackingnumber", "barcode", "recipientname", "consigneename"].includes(cell));
+    };
+    const headerIndex = rows.slice(0, 8).findIndex(looksLikeHeader);
+    if (headerIndex < 0) throw new Error("No heading row with Tracking No or Recipient Name was found in this file.");
+    const headers = rows[headerIndex].map(normalizeHeader);
     const columns = {};
     for (const [key, names] of Object.entries(COURIER_HEADERS)) columns[key] = headers.findIndex(header => names.includes(header));
     /* J&T prints the number in the barcode column as well, so either one is
@@ -631,7 +720,7 @@
     if (missing.length) {
       throw new Error(`The export has no ${missing.map(key => (key === "trackingNumber" ? "Tracking No" : "Recipient Name")).join(" or ")} column. Upload the J&T export as it was downloaded.`);
     }
-    return rows.slice(1)
+    return rows.slice(headerIndex + 1)
       .filter(row => row.some(value => String(value || "").trim()))
       .map(row => {
         const item = {};
@@ -1721,5 +1810,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, bulkSaveApplications, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter, mapCourierRows, matchCourierRows, nameTokens, shippingBlock, SHIP_COURIERS };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, bulkSaveApplications, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter, mapCourierRows, matchCourierRows, nameTokens, shippingBlock, SHIP_COURIERS, readTabularFile, parseLooseTable };
 });

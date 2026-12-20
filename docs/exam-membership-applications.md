@@ -234,9 +234,22 @@ courier, the number and both dates are kept on the record and repeated in its
 history.
 
 **The J&T export.** Membership queue → *Courier export* → **Upload** takes the
-`.xlsx`/`.csv` the courier portal hands out, with its own headings: `Barcode`,
-`Tracking No`, `Sender`, `Recipient Name`, `Recipient Phone`, `Recipient
-Address`. Each row is matched to an approved or shipped membership by the
+file the courier portal (or the "J&T Capture" bookmarklet) hands out, with its
+own headings: `Barcode`, `Tracking No`, `Sender`, `Recipient Name`, `Recipient
+Phone`, `Recipient Address`.
+
+The file is read by its **content**, not its name, because an export called
+`.xls` is almost always an HTML table saved under that name:
+
+| What it is | What happens |
+| --- | --- |
+| `.xlsx` | read as a workbook |
+| `.xls` holding an HTML table, or Excel 2003 XML | the table is read |
+| `.csv`, `.tsv`, `.txt`, or text with a `sep=,` line | read as separated values |
+| a real binary `.xls` (`D0 CF 11 E0`) | refused, with the fix: *Save As → .xlsx or .csv* |
+
+A title row above the headings is skipped: the header row is the first row that
+names a parcel column. Each row is matched to an approved or shipped membership by the
 recipient's **whole name** — every token, in any order, so `CRUZ, ANA MARIA`
 finds `Ana Maria Cruz` — and the recipient address is shown beside the match so a
 wrong parcel is visible before anything is written.
