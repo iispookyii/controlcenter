@@ -80,7 +80,7 @@
 - Statuses move only along the agreed path: `submitted → needs_correction | approved | rejected`, `needs_correction → reopened`, `reopened → submitted`. `approved` and `rejected` are final.
 - Approving a membership with a pending name correction can apply the proposed names (`approveNames: true`); the result stays `PASSED`.
 - A correction is refused when the name is the one already on file (`400`), when one is already waiting (`409`), or when the application is `approved`/`rejected` (`400`). Each ask and each decision is written to the record's history with the staff address.
-- Still not implemented: student authentication, PDF creation/storage, the confirmation e-mail, and anything Canva. Data is stored as the `applications` collection, which needs no schema change (`cc_records`).
+- Still not implemented: the confirmation e-mail (deliberately deferred; the student portal replaces it), file storage until `APPLICATIONS_DRIVE_FOLDER_ID` is set, fees/payment fields, the 2×2 photo, and anything Canva. Data is stored as the `applications` collection, which needs no schema change (`cc_records`).
 
 **How the screens use it.** `js/apiClient.js` has `applications(type)`, `application(id)`, `createApplication(payload)` and `setApplicationStatus(id, status, options)`. When the dashboard opens Exam Applications or Membership Applications, `js/app.js` draws the page first and then reads both types once (`refreshSaved()`). The panel at the bottom of the admin view always says which copy you are looking at:
 
@@ -98,6 +98,21 @@
 - **History** opens the saved record as a sheet: fields, locked result, and every change with its note, time and staff address.
 
 What the screens still do not do: create a record as a student, attach a PDF, or send any e-mail. The demo rows, the CSV/XLSX import and the PDF samples never leave the browser.
+
+## What is still open (as of this branch)
+
+| Missing | Exam | Membership | Needs |
+| --- | --- | --- | --- |
+| The student submits the application themselves | staff still click **Save record**; there is no student `POST` | same | a decision: allow `POST` from a student session (it can reuse the claim code) |
+| Signature is captured | demo only — the file never leaves the browser, the PDF prints a placeholder | n/a | where signatures are stored (Drive) and whether a picture is acceptable |
+| 2×2 photo | mentioned in the form, not implemented | n/a | a decision on upload + storage |
+| Consent / declaration is recorded | the checkbox is not saved, no timestamp | same wording question | consent text + whether to store it with the record |
+| Fees, OR number, payment proof | n/a | **not invented** — no field exists | the actual fee and the payment rule |
+| Official Membership form wording and final field list | n/a | still the sample wording | your copy of the official form |
+| Invite is sent | n/a | `invite_ready` is only a status — no e-mail, no link | the deferred e-mail decision, or a printable slip |
+| Profile reuse from the Exam record | n/a | proposed, not implemented | confirm which fields may be copied |
+| Certificate number | n/a | free text; no format, no uniqueness check | the real format |
+| Result comes from Phase 2 | roster import only | `result` is set to `PASSED` on create | whether to verify against the Phase 2 sheet |
 
 ## The student portal (`/student`)
 
