@@ -27,21 +27,22 @@ saved — a merge or a redeploy, not a page reload.
    (not *Testing*). `openid email profile` are non-sensitive scopes, so no Google
    verification is required, but a *Testing* app only admits its listed test users.
 2. **Credentials → the ACTI Control Center Web client → Authorized redirect URIs**
-   must contain, exactly:
+   needs exactly one URI for the real domains:
 
    - `https://controlcenter.acti.ph/api/google/callback`
-   - `https://examapp.acti.ph/api/google/callback`
-   - `https://membership.acti.ph/api/google/callback`
-   - plus the preview URL of the branch, for testing
+   - plus the preview URL of the branch, only if staff sign in on a Preview host
 
-   Staff sign-in and student sign-in use **one** callback, so one registered URI
-   covers both. A missing URI shows up as `redirect_uri_mismatch` on Google's page.
+3. **One callback serves every ACTI address** (since 2026-12-20). `examapp.acti.ph`
+   and `membership.acti.ph` send Google this same callback and share the sign-in
+   cookie on the domain `.acti.ph`; the signed state hands the visitor back to the
+   address they started from. They no longer need their own entries, and a new
+   `*.acti.ph` name needs no Google Cloud change at all. A missing URI still shows
+   up as `redirect_uri_mismatch`. See `docs/oauth-preview-callback.md` §3.
 
-3. **The redirect URI is per host now.** The Production `GOOGLE_OAUTH_REDIRECT_URI`
-   variable was removed on 2026-12-20 so a student who starts on
-   `examapp.acti.ph` comes back to `examapp.acti.ph` — which is why every host above
-   has to be registered. A change to an environment variable only reaches the
-   running site after a **redeploy**.
+4. **The consent screen must be published.** While the app is in *Testing*, only
+   the listed test users can sign in — everyone else is refused on Google's side
+   before the app is ever reached. A change to an environment variable only
+   reaches the running site after a **redeploy**.
 
 ## 3. Drive (one-time, office)
 
