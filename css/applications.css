@@ -308,6 +308,56 @@ body.appx-standalone #applicationPrototype {
 }
 .appx-text-btn:hover { color: var(--appx-teal-deep); }
 
+/* ---------- search and status filter ---------- */
+
+.appx-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 12px 0 14px;
+  padding: 12px;
+  border: 1px solid var(--appx-line-2);
+  border-radius: 11px;
+  background: var(--appx-surface-2, #f7f9fa);
+}
+.appx-filter-search,
+.appx-filter-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--appx-muted, #5b6b74);
+}
+.appx-filter-search { flex: 1 1 240px; }
+.appx-filter-search input,
+.appx-filter-status select {
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: inherit;
+  padding: 7px 9px;
+  border: 1px solid var(--appx-line-2);
+  border-radius: 8px;
+  background: #fff;
+}
+.appx-filter-search input:focus,
+.appx-filter-status select:focus { outline: 2px solid var(--appx-teal, #12857f); outline-offset: 1px; }
+.appx-filter-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--appx-muted, #5b6b74);
+  padding-bottom: 8px;
+}
+.appx-filter-empty {
+  flex: 1 1 100%;
+  font-size: 11.5px;
+  color: var(--appx-muted, #5b6b74);
+}
+
 /* ---------- tables ---------- */
 
 .appx-table-wrap {

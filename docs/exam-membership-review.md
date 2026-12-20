@@ -251,10 +251,11 @@ node --test tests/*.test.js              →  733 tests, 733 pass, 0 fail  (53.6
 Pagkatapos ng trabaho sa branch ng session:
 
 ```
-node --test tests/applications.test.js      →  26 tests, 26 pass, 0 fail
+node --test tests/applications.test.js      →  27 tests, 27 pass, 0 fail
 node --test tests/applications-api.test.js  →  13 tests, 13 pass, 0 fail
 node --test tests/student-dashboard.test.js →  13 tests, 13 pass, 0 fail
-node --test tests/*.test.js                 →  781 tests, 781 pass, 0 fail
+node --test tests/concerns-routes.test.js   →   3 tests,  3 pass, 0 fail
+node --test tests/*.test.js                 →  785 tests, 785 pass, 0 fail
 ```
 
 Class coverage — bago (`arena/59535664-controlcenter`):

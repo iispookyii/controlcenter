@@ -23,6 +23,7 @@
 - The roster import converts Excel date serial numbers back to dates, shows the problem under the student name of a row the import could not accept, and the stats, application list, student view and PDF samples all read from the imported roster (the demo rows only stand in when nothing has been imported).
 - The workbook is read from the tab that carries the roster headings, so a cover or instructions tab in front does not break the import; `TRUE`/`FALSE` cells and error cells are handled, and a browser that cannot decompress the workbook is told to save the tab as CSV instead.
 - The three prototype menus carry a `prototype` tag in the Admin & Permissions matrix, so nobody mistakes them for a finished module while permissions are being set.
+- Both staff lists have a search box and a status filter above the table: the search reads name, e-mail, program, batch, eligibility, certificate number, exam date and status, and it is case-insensitive and trimmed. Each module keeps its own filter, so an Exam search never hides a Membership passer. The bar shows how many rows are shown out of the total and offers **Clear** once a filter is set. There is no bulk action yet — see the table below.
 
 ## PDF review notes
 
@@ -113,6 +114,7 @@ What the screens still do not do: create a record as a student, attach a PDF, or
 | Profile reuse from the Exam record | n/a | proposed, not implemented | confirm which fields may be copied |
 | Certificate number | n/a | free text; no format, no uniqueness check | the real format |
 | Result comes from Phase 2 | roster import only | `result` is set to `PASSED` on create | whether to verify against the Phase 2 sheet |
+| Bulk actions on the lists | search and status filter exist; no multi-select, no bulk approve or export | same | whether the volume needs it |
 
 ## The student portal (`/student`)
 

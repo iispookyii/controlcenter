@@ -866,3 +866,79 @@ test("the claim code comes back once, on the answer that created the record", as
   assert.equal((await applications.saveApplication("exam", {})).claimCode, "");
   applications.setRecordApi(null);
 });
+
+test("the staff lists can be searched and filtered by status", () => {
+  const rows = applications.mapExamRoster([
+    applications.EXAM_HEADERS,
+    ["one@example.invalid", "NCB", "Ana", "", "Reyes", "NCB", "Home", "1998-04-18", "Not specified", "Not specified", "College", "School", "Course", "2020", "09000000001", "Shipping", "NCB BATCH 99", "2027-02-15"],
+    ["two@example.invalid", "CFMA", "Ben", "", "Cruz", "CMA", "Home", "1998-04-18", "Not specified", "Not specified", "College", "School", "Course", "2020", "09000000002", "Shipping", "CFMA BATCH 42", "2027-02-15"]
+  ].map(row => row.slice()));
+
+  /* The pure part: what a search looks at, and what the status list offers. */
+  assert.deepEqual(applications.filterRows(rows, "", "").length, 2);
+  assert.deepEqual(applications.filterRows(rows, "ana", "").map(r => r.email), ["one@example.invalid"]);
+  assert.deepEqual(applications.filterRows(rows, "2027", "").length, 2);      // a batch or a date is searchable
+  assert.deepEqual(applications.filterRows(rows, "  CFMA ", "").length, 1);   // trimmed, case-insensitive
+  assert.deepEqual(applications.filterRows(rows, "", "nobody"), []);
+  /* An imported row that has no application yet is shown as "Eligible", so that
+     is what the status filter has to offer and match. */
+  assert.deepEqual(applications.filterRows(rows, "", "Eligible").length, 2);
+  assert.deepEqual(applications.statusOptions(rows), ["Eligible"]);
+
+  /* The same filter drives the two exam panels, so one search never has to be typed twice. */
+  applications.setListFilter("exam", { q: "", status: "" });
+  assert.deepEqual(applications.listFilter.exam, { q: "", status: "" });
+
+  /* A previous test may have left either page in Student view, so each stub can
+     switch back to the admin dashboard the way the real buttons do. */
+  function staffRoot() {
+    const listeners = [];
+    return {
+      innerHTML: "",
+      querySelector: () => null,
+      querySelectorAll(selector) {
+        if (selector !== "[data-view]") return [];
+        return [{
+          addEventListener(event, callback) { if (event === "click") listeners.push(callback); },
+          getAttribute: () => "admin"
+        }];
+      },
+      showAdmin() { listeners.at(-1)(); }
+    };
+  }
+
+  /* The roster on screen may be the imported one or the demo one, so these
+     checks read the count off the bar instead of assuming a length. */
+  applications.setListFilter("exam", { q: "", status: "" });
+  const root = staffRoot();
+  applications.renderExam(root);
+  root.showAdmin();
+  assert.match(root.innerHTML, /data-filter-q="exam"/);
+  assert.match(root.innerHTML, /data-filter-status="exam"/);
+  const count = /data-filter-count="exam">(\d+) of (\d+)/.exec(root.innerHTML);
+  assert.ok(count, "the filter bar shows how many rows are shown");
+  assert.ok(Number(count[2]) >= 1);
+  assert.equal(count[1], count[2], "nothing is filtered out to begin with");
+
+  applications.setListFilter("exam", { q: "no-such-student-anywhere" });
+  applications.renderExam(root);
+  assert.match(root.innerHTML, /0 of \d+/);
+  assert.match(root.innerHTML, /No row matches this search/);
+  assert.match(root.innerHTML, /data-action="filter-clear"/);
+
+  applications.setListFilter("exam", { q: "" });
+  applications.renderExam(root);
+  assert.doesNotMatch(root.innerHTML, /No row matches this search/);
+
+  /* Membership keeps its own filter, so an exam search never hides a passer. */
+  applications.setListFilter("exam", { q: "ncb" });
+  const membershipRoot = staffRoot();
+  applications.renderMembership(membershipRoot);
+  membershipRoot.showAdmin();
+  assert.match(membershipRoot.innerHTML, /data-filter-q="membership"/);
+  assert.match(membershipRoot.innerHTML, /actinst\.admin@gmail\.com/);
+  assert.equal(applications.listFilter.membership.q, "");
+
+  applications.setListFilter("exam", { q: "", status: "" });
+  applications.setListFilter("membership", { q: "", status: "" });
+});

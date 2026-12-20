@@ -36,6 +36,36 @@
   let viewMode = { exam: "admin", membership: "admin" };
   let formDraft = { firstName: "ACTI", middleName: "", lastName: "ADMIN DEMO", consent: false };
 
+  /* Search and status filter for the staff lists. Kept in module state so that
+     switching a tab does not silently drop what the staff was looking for. */
+  let listFilter = { exam: { q: "", status: "" }, membership: { q: "", status: "" } };
+
+  function rowStatus(row) { return String((row && row.status) || "Eligible"); }
+
+  function filterRows(rows, query, status) {
+    const list = Array.isArray(rows) ? rows : [];
+    const want = String(status || "").trim();
+    const needle = String(query || "").trim().toLowerCase();
+    return list.filter(row => {
+      if (want && rowStatus(row) !== want) return false;
+      if (!needle) return true;
+      return [row.firstName, row.middleName, row.lastName, row.email, row.program,
+        row.batch, row.eligibility, row.certificateNumber, row.examDate, rowStatus(row)]
+        .filter(Boolean).join(" ").toLowerCase().includes(needle);
+    });
+  }
+
+  function statusOptions(rows) {
+    return [...new Set((Array.isArray(rows) ? rows : []).map(rowStatus).filter(Boolean))].sort();
+  }
+
+  function setListFilter(area, patch) {
+    const key = area === "membership" ? "membership" : "exam";
+    const next = Object.assign({}, listFilter[key], patch || {});
+    listFilter[key] = { q: String(next.q || ""), status: String(next.status || "") };
+    return listFilter[key];
+  }
+
   const demoRoster = [
     { email: DEMO_STUDENT.email, program: "CFMA", firstName: DEMO_STUDENT.firstName, middleName: DEMO_STUDENT.middleName, lastName: DEMO_STUDENT.lastName, eligibility: "Certified Management Accountant", homeAddress: "Demo Home Address", dateOfBirth: "1998-04-18", gender: "Not specified", civilStatus: "Not specified", school: "Sample College", schoolAddress: "Demo School Address", course: "Sample Course", yearGraduated: "2020", contact: "09000000001", shippingAddress: "Demo Shipping Address", batch: "CFMA BATCH 42", examDate: "2027-02-15", status: "No application" },
     { email: "student.two@example.invalid", program: "NCB", firstName: "SAMPLE", middleName: "B", lastName: "STUDENT TWO", eligibility: "National Certified Bookkeeper", homeAddress: "Example Home Address", dateOfBirth: "1997-09-05", gender: "Not specified", civilStatus: "Not specified", school: "Example University", schoolAddress: "Example School Address", course: "Sample Course", yearGraduated: "2019", contact: "09000000002", shippingAddress: "Example Shipping Address", batch: "NCB BATCH 99", examDate: "2027-02-15", status: "Pending review" },
@@ -804,6 +834,31 @@
     return PHASE2_DEMO_RESULTS.filter(row => row.result === "PASSED").map(row => ({ ...row, status: "Invite ready" }));
   }
 
+  function filterBar(area, rows, shown) {
+    const state = listFilter[area];
+    const options = statusOptions(rows)
+      .map(name => `<option value="${esc(name)}"${state.status === name ? " selected" : ""}>${esc(name)}</option>`)
+      .join("");
+    return `<div class="appx-filter">
+      <label class="appx-filter-search"><span>Search</span><input type="search" data-filter-q="${area}" value="${esc(state.q)}" placeholder="Name, email, program or batch"></label>
+      <label class="appx-filter-status"><span>Status</span><select data-filter-status="${area}"><option value="">All statuses</option>${options}</select></label>
+      <span class="appx-filter-count" data-filter-count="${area}">${shown.length} of ${rows.length}</span>
+      ${(state.q || state.status) ? `<button class="appx-text-btn" data-action="filter-clear" data-area="${area}">Clear</button>` : ""}
+      ${shown.length ? "" : `<span class="appx-filter-empty">No row matches this search.</span>`}
+    </div>`;
+  }
+
+  /* The lists are plain HTML strings, so a search re-renders the page. The caret
+     is put back afterwards, otherwise typing would jump to the end every key. */
+  function restoreSearchCaret(el, area, caret) {
+    const field = el.querySelector && el.querySelector(`[data-filter-q="${area}"]`);
+    if (!field) return;
+    if (typeof field.focus === "function") field.focus();
+    if (caret != null && typeof field.setSelectionRange === "function") {
+      try { field.setSelectionRange(caret, caret); } catch (_) { /* type=search in some engines */ }
+    }
+  }
+
   function renderExam(el) {
     const rows = activeRoster();
     const applicants = rows.filter(hasApplication);
@@ -834,16 +889,20 @@
   }
 
   function rosterPanel(rows) {
+    const visible = filterRows(rows, listFilter.exam.q, listFilter.exam.status);
     return `<div class="appx-panel-head"><div><h2>Upload exam list</h2><p>Import a separate list for each program and batch. Eligibility values are displayed, never edited here.</p></div><div class="appx-actions"><button class="appx-btn secondary" data-action="template-exam">Download CSV template</button><label class="appx-btn primary" for="examRosterFile">Choose Excel / CSV</label><input id="examRosterFile" type="file" accept=".xlsx,.csv" hidden></div></div>
       <div class="appx-upload-hint">Required columns: Email Address, Certification Programs, First Name, Last Name, Eligibility, Exam Batch. Add approved form details (address, birth date, gender, civil status, school, school address, course, year graduated, contact, shipping address and exam date) to prefill the application. No 2×2 photo is collected.</div>
       <div id="examImportMessage" aria-live="polite"></div>
-      <div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Email</th><th>Program / batch</th><th>Eligibility <span class="lock-tag">LOCKED</span></th><th>Exam date</th><th>Status</th><th>Records API</th></tr></thead><tbody>${rows.map(r => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong>${r.rowError ? `<small class="appx-row-error">${esc(r.rowError)}</small>` : ""}</td><td>${esc(r.email)}</td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${esc(r.eligibility)}</td><td>${esc(r.examDate || "—")}</td><td><span class="appx-status ${statusClass(r.status || "Eligible")}">${esc(r.status || "Eligible")}</span></td><td>${saved.state === "on" ? `<button class="appx-text-btn" data-action="save-application" data-email="${esc(r.email)}">Save record</button>` : `<span class="appx-muted">API off</span>`}</td></tr>`).join("")}</tbody></table></div>
+      ${filterBar("exam", rows, visible)}
+      <div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Email</th><th>Program / batch</th><th>Eligibility <span class="lock-tag">LOCKED</span></th><th>Exam date</th><th>Status</th><th>Records API</th></tr></thead><tbody>${visible.map(r => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong>${r.rowError ? `<small class="appx-row-error">${esc(r.rowError)}</small>` : ""}</td><td>${esc(r.email)}</td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${esc(r.eligibility)}</td><td>${esc(r.examDate || "—")}</td><td><span class="appx-status ${statusClass(r.status || "Eligible")}">${esc(r.status || "Eligible")}</span></td><td>${saved.state === "on" ? `<button class="appx-text-btn" data-action="save-application" data-email="${esc(r.email)}">Save record</button>` : `<span class="appx-muted">API off</span>`}</td></tr>`).join("")}</tbody></table></div>
       ${importedExamRows.length ? `<div class="appx-import-footer"><span>${importedExamRows.length} row(s) parsed for this test; no save to server.</span><button class="appx-btn secondary" data-action="clear-import">Clear preview</button></div>` : ""}`;
   }
 
   function applicationsPanel(rows) {
+    const visible = filterRows(rows, listFilter.exam.q, listFilter.exam.status);
     return `<div class="appx-panel-head"><div><h2>Application monitoring</h2><p>One application record per eligible student, program and batch. PDF preview uses fictional data.</p></div><button class="appx-btn secondary" data-action="pdf-preview">Open sample PDF preview</button></div>
-      ${rows.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Submitted</th><th>Status</th><th>PDF</th></tr></thead><tbody>${rows.map((r, i) => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong><small>${esc(r.email)}</small></td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${i ? "Demo · 2026-12-18" : "—"}</td><td><span class="appx-status ${statusClass(r.status)}">${esc(r.status)}</span>${r.status === "Needs correction" ? `<small>Admin correction note is shown in portal; no email in this scope.</small>` : ""}</td><td><button class="appx-text-btn" data-action="pdf-preview">View PDF</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="appx-empty"><div class="appx-empty-icon">◻</div><b>No submission yet</b><span>Every student on this roster is still at “No application”. A submitted application appears here with its PDF.</span></div>`}
+      ${filterBar("exam", rows, visible)}
+      ${visible.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Submitted</th><th>Status</th><th>PDF</th></tr></thead><tbody>${visible.map((r, i) => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong><small>${esc(r.email)}</small></td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${i ? "Demo · 2026-12-18" : "—"}</td><td><span class="appx-status ${statusClass(r.status)}">${esc(r.status)}</span>${r.status === "Needs correction" ? `<small>Admin correction note is shown in portal; no email in this scope.</small>` : ""}</td><td><button class="appx-text-btn" data-action="pdf-preview">View PDF</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="appx-empty"><div class="appx-empty-icon">◻</div><b>No submission yet</b><span>Every student on this roster is still at “No application”. A submitted application appears here with its PDF.</span></div>`}
       <div class="appx-locked-callout"><b>Review rule</b><span>Pending and approved applications are read-only for students. The admin can reopen only a Needs correction application. Eligibility, email, program and batch remain system-locked.</span></div>`;
   }
 
@@ -862,14 +921,15 @@
     const rows = membershipPassers.length ? membershipPassers : [];
     const isStudentView = viewMode.membership === "student";
     const demoPasser = rows.find(row => row.email.toLowerCase() === DEMO_STUDENT.email.toLowerCase());
+    const visiblePassers = filterRows(rows, listFilter.membership.q, listFilter.membership.status);
     el.innerHTML = `<div class="appx-page"><div class="appx-prototype-banner"><strong>TEST PROTOTYPE</strong><span>Membership is separate from Exam. The provided email is seeded only as a fictional Phase 2 passer for this preview.</span></div>
       <div class="appx-heading"><div><div class="appx-eyebrow">Separate student portal · membership workflow</div><h1>Membership Applications</h1><p>Membership eligibility comes from saved official results in Blogger Phase 2. It is locked and not editable by students.</p></div><span class="appx-pill membership">${isStudentView ? "STUDENT PREVIEW" : "MEMBERSHIP ADMIN"}</span></div>
       <div class="appx-view-switch" role="tablist" aria-label="Membership app preview mode"><button data-view="admin" class="${isStudentView ? "" : "active"}">Admin dashboard</button><button data-view="student" class="${isStudentView ? "active" : ""}">Student view</button></div>
       ${isStudentView ? membershipStudentPortal(demoPasser) : `<div class="appx-stats"><div><span>Passers imported</span><b>${rows.length}</b></div><div><span>Invites ready</span><b>${rows.filter(r => r.status === "Invite ready").length}</b></div><div><span>Applications submitted</span><b>0</b></div><div><span>Needs review</span><b>0</b></div></div>
       <div class="appx-tabs"><button data-tab="passers" class="${activeTab.membership === "passers" ? "active" : ""}">Passers from Phase 2</button><button data-tab="membershipApps" class="${activeTab.membership === "membershipApps" ? "active" : ""}">Membership queue</button><button data-tab="membershipPdf" class="${activeTab.membership === "membershipPdf" ? "active" : ""}">PDF sample</button></div>
-      <section class="appx-panel">${activeTab.membership === "passers" ? `<div class="appx-panel-head"><div><h2>Import passers from Phase 2</h2><p>Only confirmed PASSED results are imported. This prototype starts with the provided email as a demo passer.</p></div><button class="appx-btn primary" data-action="phase2-import">Import Phase 2 passers (demo)</button></div>
+      <section class="appx-panel">${activeTab.membership === "membershipPdf" ? "" : filterBar("membership", rows, visiblePassers)}${activeTab.membership === "passers" ? `<div class="appx-panel-head"><div><h2>Import passers from Phase 2</h2><p>Only confirmed PASSED results are imported. This prototype starts with the provided email as a demo passer.</p></div><button class="appx-btn primary" data-action="phase2-import">Import Phase 2 passers (demo)</button></div>
         ${rows.length ? `<div class="appx-import-footer"><span>${rows.length} passers in demo memory · failed result excluded · not saved.</span><button class="appx-btn secondary" data-action="clear-membership">Clear demo import</button></div>` : `<div class="appx-empty"><div class="appx-empty-icon">⇣</div><b>No passers imported yet</b><span>Use “Import Phase 2 passers” to test the handoff. Failed and duplicate results are excluded.</span></div>`}
-        ${rows.length ? membershipTable(rows) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${rows.length ? membershipTable(rows) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
+        ${rows.length ? membershipTable(visiblePassers) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${rows.length ? membershipTable(visiblePassers) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
       ${isStudentView ? "" : savedRecordsPanel("membership")}
       <div class="appx-note"><b>Preview only:</b> the provided email is not actually registered or written to Phase 2. This test does not send email or save data to Drive/Sheets/database.</div></div>`;
     bindViewTabs(el, "membership");
@@ -943,6 +1003,16 @@
     }));
   }
   function bindExamActions(el) {
+    el.querySelectorAll("[data-filter-q]").forEach(input => input.addEventListener("input", () => {
+      const caret = typeof input.selectionStart === "number" ? input.selectionStart : null;
+      setListFilter("exam", { q: input.value });
+      renderExam(el);
+      restoreSearchCaret(el, "exam", caret);
+    }));
+    el.querySelectorAll("[data-filter-status]").forEach(select => select.addEventListener("change", () => {
+      setListFilter("exam", { status: select.value });
+      renderExam(el);
+    }));
     const file = el.querySelector("#examRosterFile");
     if (file) file.addEventListener("change", async () => {
       const message = el.querySelector("#examImportMessage");
@@ -957,6 +1027,7 @@
     el.querySelectorAll("[data-action]").forEach(button => button.addEventListener("click", async () => {
       const action = button.getAttribute("data-action");
       if (action === "template-exam") downloadCsvTemplate();
+      if (action === "filter-clear") { setListFilter("exam", { q: "", status: "" }); renderExam(el); }
       if (action === "clear-import") { setExamRoster([]); renderExam(el); }
       if (action === "pdf-preview") showPdfPreview();
       if (action === "save-application") {
@@ -1026,9 +1097,20 @@
     }));
   }
   function bindMembershipActions(el) {
+    el.querySelectorAll("[data-filter-q]").forEach(input => input.addEventListener("input", () => {
+      const caret = typeof input.selectionStart === "number" ? input.selectionStart : null;
+      setListFilter("membership", { q: input.value });
+      renderMembership(el);
+      restoreSearchCaret(el, "membership", caret);
+    }));
+    el.querySelectorAll("[data-filter-status]").forEach(select => select.addEventListener("change", () => {
+      setListFilter("membership", { status: select.value });
+      renderMembership(el);
+    }));
     el.querySelectorAll("[data-action]").forEach(button => button.addEventListener("click", async () => {
       const action = button.getAttribute("data-action");
       if (action === "phase2-import") { membershipPassers = sampleMembershipPreview(); renderMembership(el); }
+      if (action === "filter-clear") { setListFilter("membership", { q: "", status: "" }); renderMembership(el); }
       if (action === "clear-membership") { membershipPassers = []; renderMembership(el); }
       if (action === "membership-pdf-preview") showMembershipPdfPreview();
       if (action === "propose-correction") {
@@ -1176,5 +1258,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter };
 });
