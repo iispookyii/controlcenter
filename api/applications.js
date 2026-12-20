@@ -71,22 +71,36 @@ const TYPES = {
   membership: {
     module: "membershipapplications",
     locked: ["email", "program", "batch", "result"],
-    statuses: ["invite_ready", "submitted", "needs_correction", "reopened", "approved", "rejected"],
+    statuses: ["invite_ready", "submitted", "needs_correction", "reopened", "approved", "shipped", "rejected"],
     initial: "invite_ready"
   }
 };
 
 /* submitted -> needs_correction / approved / rejected; needs_correction ->
-   reopened; reopened -> submitted. Anything else is refused, so a record can
-   never jump back from approved to submitted. */
+   reopened; reopened -> submitted; approved -> shipped (a membership card that
+   has left the office). Anything else is refused, so a record can never jump
+   back from shipped to submitted. */
 const TRANSITIONS = {
   submitted: ["needs_correction", "approved", "rejected"],
   needs_correction: ["reopened"],
   reopened: ["submitted"],
   invite_ready: ["submitted", "needs_correction", "rejected"],
-  approved: [],
+  approved: ["shipped"],
+  shipped: [],
   rejected: []
 };
+
+/* Only a membership record travels: an exam application has no card to hand to
+   a courier, so "shipped" is never offered there. */
+function nextStatuses(record) {
+  const allowed = TRANSITIONS[(record && record.status) || ""] || [];
+  return record && record.type === "membership" ? allowed.slice() : allowed.filter(status => status !== "shipped");
+}
+
+/* How a membership card travels: the courier that took it and the number the
+   institute or the student can be given. "Emailed" is a note, not a send — this
+   module never sends e-mail, so staff record that the tracking went out. */
+const COURIERS = ["J&T", "LBC", "Lalamove", "2GO", "DHL", "Philpost", "Pickup", "Other"];
 
 /* The exact sentence the student agrees to when they submit their own details.
    The text is stored with the record, so changing the wording later cannot
@@ -323,6 +337,23 @@ async function create(req, res) {
      PATCH { decideCorrection: "approve" | "reject" }                     -> the staff decision
    The verified result, program, batch and certificate number never change; only
    the name on the membership record moves, and only when a request is approved. */
+/* {courier, trackingNumber, emailedAt} from a PATCH body, or null when the
+   caller said nothing about shipping. Nothing is invented: an empty block is an
+   error the caller sees. */
+function readShipping(body) {
+  const raw = body && body.shipping;
+  if (!raw) return null;
+  if (typeof raw !== "object") return { error: "shipping must be an object" };
+  const courier = text(raw.courier, 40);
+  const trackingNumber = text(raw.trackingNumber, 60);
+  const emailedAt = raw.trackingEmailed === true || raw.emailedAt === true;
+  if (!courier && !trackingNumber && !emailedAt) return null;
+  if (courier && !COURIERS.some(name => name.toLowerCase() === courier.toLowerCase())) {
+    return { error: `Unknown courier “${courier}”`, couriers: COURIERS };
+  }
+  return { values: { courier, trackingNumber, emailedAt } };
+}
+
 function readCorrection(body) {
   const source = body && typeof body.nameCorrection === "object" ? body.nameCorrection : null;
   if (!source) return null;
@@ -355,9 +386,10 @@ async function patch(req, res, id) {
   const next = text(body.status, 40).toLowerCase();
   const asked = readCorrection(body);
   const decision = text(body.decideCorrection, 20).toLowerCase();
+  const shipping = readShipping(body);
 
-  if (!next && !asked && !decision && !body.reissueClaimCode && body.reuseProfile !== true) {
-    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection, a decideCorrection, reissueClaimCode or reuseProfile" });
+  if (!next && !asked && !decision && !body.reissueClaimCode && body.reuseProfile !== true && !shipping) {
+    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection, a decideCorrection, reissueClaimCode, reuseProfile or shipping" });
   }
 
   /* ---- reuse the profile the student already filled in for the exam ----
@@ -391,9 +423,57 @@ async function patch(req, res, id) {
     return json(res, 200, { ok: true, application: publicRecord(saved), copied: Object.keys(copied), kept });
   }
 
+  /* ---- the card leaves the office ----
+     Only an approved membership travels. The courier and the tracking number are
+     kept on the record (and in its history) instead of in a spreadsheet beside
+     it, so whoever answers the student's question can see where the card is. */
+  if (shipping) {
+    if (shipping.error) return json(res, 400, { ok: false, error: shipping.error });
+    if (record.type !== "membership") {
+      return json(res, 400, { ok: false, error: "Only a membership card is shipped" });
+    }
+    if (!["approved", "shipped"].includes(record.status)) {
+      return json(res, 409, {
+        ok: false,
+        error: `A ${record.status} membership is not approved yet, so there is nothing to ship`
+      });
+    }
+    const before = record.shipping && typeof record.shipping === "object" ? record.shipping : {};
+    const merged = { ...before };
+    for (const field of ["courier", "trackingNumber"]) {
+      if (shipping.values[field]) merged[field] = shipping.values[field];
+    }
+    if (!merged.trackingNumber && !merged.courier) {
+      return json(res, 400, { ok: false, error: "Give the courier or the tracking number" });
+    }
+    if (shipping.values.emailedAt) {
+      merged.emailedAt = at;
+      merged.emailedBy = by;
+    }
+    if (!merged.shippedAt) {
+      merged.shippedAt = at;
+      merged.shippedBy = by;
+    }
+    updates.shipping = merged;
+    if (record.status === "approved") {
+      updates.status = "shipped";
+      history.push({
+        at, from: record.status, to: "shipped", by,
+        note: [merged.courier, merged.trackingNumber].filter(Boolean).join(" · ") + (note ? ` — ${note}` : "")
+      });
+      action = "application_shipped";
+    } else if (shipping.values.emailedAt) {
+      history.push({ at, from: record.status, to: record.status, note: `tracking sent: ${[merged.courier, merged.trackingNumber].filter(Boolean).join(" · ")}`, by });
+      action = "application_tracking_sent";
+    } else {
+      history.push({ at, from: record.status, to: record.status, note: `courier details updated: ${[merged.courier, merged.trackingNumber].filter(Boolean).join(" · ")}`, by });
+      action = "application_shipping_updated";
+    }
+  }
+
   /* ---- a status change ---- */
   if (next) {
-    const allowed = TRANSITIONS[record.status] || [];
+    const allowed = nextStatuses(record);
     if (!allowed.includes(next)) {
       return json(res, 400, {
         ok: false,
@@ -401,9 +481,15 @@ async function patch(req, res, id) {
         allowed
       });
     }
+    if (next === "shipped" && !updates.shipping) {
+      return json(res, 400, {
+        ok: false,
+        error: "Marking a card shipped needs the courier or the tracking number — send shipping together with the status"
+      });
+    }
     updates.status = next;
     history.push({ at, from: record.status, to: next, note, by });
-    action = "application_status";
+    action = action || "application_status";
     if (note) updates.note = note;
     /* the names a student proposed are applied only when staff approve them */
     if (next === "approved" && body.approveNames && record.nameCorrection) {
@@ -997,6 +1083,8 @@ module.exports = async (req, res) => {
 
 module.exports.TYPES = TYPES;
 module.exports.TRANSITIONS = TRANSITIONS;
+module.exports.nextStatuses = nextStatuses;
+module.exports.COURIERS = COURIERS;
 module.exports.enabled = enabled;
 module.exports.publicRecord = publicRecord;
 module.exports.student = student;

@@ -32,6 +32,9 @@
   let recordApi = null;
   let saved = { exam: [], membership: [], totals: { exam: 0, membership: 0 }, state: "unknown", message: "" };
   let membershipPassers = sampleMembershipPreview();
+  /* The courier export, parsed but not yet written: a preview the staff reads
+     before a single tracking number lands on a record. */
+  let jtPreview = [];
   let activeTab = { exam: "roster", membership: "passers" };
   let viewMode = { exam: "admin", membership: "admin" };
   let formDraft = { firstName: "ACTI", middleName: "", lastName: "ADMIN DEMO", consent: false };
@@ -446,12 +449,12 @@
     return { ok: failed.length === 0, saved: savedRows, skipped, failed };
   }
 
-  async function changeApplicationStatus(id, next, note) {
+  async function changeApplicationStatus(id, next, note, extra) {
     if (!recordApi || typeof recordApi.setApplicationStatus !== "function") {
       return { ok: false, error: "The records API is switched off in this deployment (EXAM_MEMBERSHIP_API)." };
     }
     try {
-      const res = await recordApi.setApplicationStatus(id, next, note ? { note } : {});
+      const res = await recordApi.setApplicationStatus(id, next || "", Object.assign({}, extra || {}, note ? { note } : {}));
       return { ok: true, application: (res && res.application) || null };
     } catch (error) {
       return { ok: false, error: recordFailure(error), status: error && error.status };
@@ -601,6 +604,118 @@
     invite_ready: "Mark started"
   };
 
+  /* ---------- the courier export ----------
+     The J&T export has one row per parcel: Barcode, Tracking No, Sender, Recipient
+     Name, Recipient Phone, Recipient Address. A row is matched to a membership by
+     the recipient's whole name — every token, in any order — so "CRUZ, ANA MARIA"
+     finds "Ana Maria Cruz" and nothing is guessed. A row that matches no record, or
+     more than one, is listed and left alone. */
+  const COURIER_HEADERS = {
+    barcode: ["barcode"],
+    trackingNumber: ["trackingno", "trackingnumber", "tracking", "waybill", "waybillno", "awb"],
+    sender: ["sender", "sendername", "shipper"],
+    recipientName: ["recipientname", "consigneename", "receivername", "receiver", "recipient"],
+    recipientPhone: ["recipientphone", "recipientcontact", "receiverphone", "phone", "contactnumber"],
+    recipientAddress: ["recipientaddress", "receiveraddress", "deliveryaddress", "address"]
+  };
+
+  function mapCourierRows(rows) {
+    if (!rows || rows.length < 2) throw new Error("The export needs a header row and at least one parcel.");
+    const headers = rows[0].map(normalizeHeader);
+    const columns = {};
+    for (const [key, names] of Object.entries(COURIER_HEADERS)) columns[key] = headers.findIndex(header => names.includes(header));
+    /* J&T prints the number in the barcode column as well, so either one is
+       enough to identify the parcel. */
+    const missing = ["trackingNumber", "recipientName"]
+      .filter(key => columns[key] < 0 && !(key === "trackingNumber" && columns.barcode >= 0));
+    if (missing.length) {
+      throw new Error(`The export has no ${missing.map(key => (key === "trackingNumber" ? "Tracking No" : "Recipient Name")).join(" or ")} column. Upload the J&T export as it was downloaded.`);
+    }
+    return rows.slice(1)
+      .filter(row => row.some(value => String(value || "").trim()))
+      .map(row => {
+        const item = {};
+        for (const [key, index] of Object.entries(columns)) item[key] = index < 0 ? "" : String(row[index] || "").trim();
+        if (!item.trackingNumber) item.trackingNumber = item.barcode;
+        return item;
+      })
+      .filter(item => item.trackingNumber);
+  }
+
+  function nameTokens(value) {
+    return String(value || "").toUpperCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^A-Z\s]/g, " ").split(/\s+/).filter(token => token.length > 1);
+  }
+
+  function sameName(left, right) {
+    const a = nameTokens(left).sort().join(" ");
+    const b = nameTokens(right).sort().join(" ");
+    return Boolean(a) && a === b;
+  }
+
+  function matchCourierRows(parsed) {
+    const records = (saved.membership || []).filter(row => ["approved", "shipped"].includes(String(row.status || "")));
+    return parsed.map(row => {
+      const full = record => [record.firstName, record.middleName, record.lastName].filter(Boolean).join(" ");
+      const hits = records.filter(record => sameName(row.recipientName, full(record)));
+      const match = hits.length === 1 ? hits[0] : null;
+      return {
+        ...row,
+        recordId: match ? match.id : "",
+        recordName: match ? full(match) : "",
+        recordProgram: match ? `${match.program || ""}${match.batch ? ` · ${match.batch}` : ""}` : "",
+        recordStatus: match ? String(match.status || "") : "",
+        why: match ? "" : hits.length ? "more than one membership carries that name" : "no approved membership with that name"
+      };
+    });
+  }
+
+  function postagePanel() {
+    if (saved.state !== "on") return "";
+    const matched = jtPreview.filter(row => row.recordId);
+    const unmatched = jtPreview.filter(row => !row.recordId);
+    return `<div class="appx-postage">
+      <div class="appx-panel-head"><div><h2>Courier export</h2><p>Upload the J&amp;T export for the parcels that left the office. One row per parcel: Barcode, Tracking No, Sender, Recipient Name, Recipient Phone, Recipient Address.</p></div><div class="appx-actions"><label class="appx-btn primary" for="jtFile">Upload</label><input id="jtFile" type="file" accept=".xlsx,.csv" hidden></div></div>
+      <div class="appx-upload-hint">A row is matched by the recipient's whole name. Nothing is written until you press the button below, and only an approved or shipped membership is touched.</div>
+      <div id="jtMessage" aria-live="polite"></div>
+      ${jtPreview.length ? `<div class="appx-import-footer"><span>${jtPreview.length} parcel(s) read · ${matched.length} matched · ${unmatched.length} left alone.</span><button class="appx-btn primary" data-action="jt-write"${matched.length ? "" : " disabled"}>Write ${matched.length} tracking number(s)</button><button class="appx-btn secondary" data-action="jt-clear">Clear</button></div>
+      <div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Recipient</th><th>Tracking no.</th><th>Membership</th><th>Address on the export</th><th>Match</th></tr></thead><tbody>${jtPreview.map(row => `<tr><td><strong>${esc(row.recipientName || "—")}</strong><small>${esc(row.recipientPhone || "")}</small></td><td>${esc(row.trackingNumber || "—")}${row.barcode && row.barcode !== row.trackingNumber ? `<small>barcode ${esc(row.barcode)}</small>` : ""}</td><td>${row.recordId ? `${esc(row.recordName)}<small>${esc(row.recordProgram)} · ${esc(row.recordStatus)}</small>` : "—"}</td><td><small>${esc(row.recipientAddress || "—")}</small></td><td><span class="appx-status ${row.recordId ? "success" : "warning"}">${row.recordId ? "MATCHED" : "NOT WRITTEN"}</span>${row.why ? `<small>${esc(row.why)}</small>` : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    </div>`;
+  }
+
+  /* A membership card leaves the office through a courier. The courier and the
+     tracking number are kept on the record, so "where is my ID?" is answered from
+     the record and not from a spreadsheet beside it. This module never sends
+     e-mail: "tracking sent" is the office's own note that it went out. */
+  const SHIP_COURIERS = ["J&T", "LBC", "Lalamove", "2GO", "DHL", "Philpost", "Pickup", "Other"];
+
+  function shippingBlock(record) {
+    const status = String((record && record.status) || "");
+    if (status !== "approved" && status !== "shipped") return "";
+    const ship = record && record.shipping && typeof record.shipping === "object" ? record.shipping : {};
+    const lines = [
+      ["Courier", ship.courier],
+      ["Tracking no.", ship.trackingNumber],
+      ["Handed over", ship.shippedAt ? String(ship.shippedAt).slice(0, 10) : ""],
+      ["Tracking sent", ship.emailedAt ? `${String(ship.emailedAt).slice(0, 10)}${ship.emailedBy ? ` · ${ship.emailedBy}` : ""}` : ""]
+    ].filter(pair => pair[1]);
+    return `<div class="appx-sheet-ship">
+      <h3 class="appx-sheet-section">${status === "shipped" ? "Postage" : "Hand the card to a courier"}</h3>
+      ${lines.length
+        ? `<dl class="appx-sheet-ship-list">${lines.map(pair => `<div><dt>${esc(pair[0])}</dt><dd>${esc(pair[1])}</dd></div>`).join("")}</dl>`
+        : `<p class="appx-muted">${status === "shipped" ? "No courier details were recorded on this record yet." : "The card is printed and ready. Record the courier and the tracking number here so the student can be answered without opening a spreadsheet."}</p>`}
+      <div class="appx-sheet-ship-form">
+        <label>Courier<select data-ship-courier>${["", ...SHIP_COURIERS].map(name => `<option value="${esc(name)}"${ship.courier === name ? " selected" : ""}>${esc(name || "Choose a courier")}</option>`).join("")}</select></label>
+        <label>Tracking no.<input data-ship-tracking value="${esc(ship.trackingNumber || "")}" placeholder="e.g. JT0012345678" autocomplete="off"></label>
+        <label class="appx-sheet-ship-check"><input type="checkbox" data-ship-emailed${ship.emailedAt ? " checked" : ""}> Tracking already given to the student</label>
+      </div>
+      <div class="appx-sheet-ship-actions">
+        <button class="appx-btn primary" data-sheet-ship>${status === "shipped" ? "Save courier details" : "Mark shipped"}</button>
+        <small>The tick only records that the tracking went out — this module sends no e-mail.</small>
+      </div>
+    </div>`;
+  }
+
   function historySheet(record) {
     const rows = Array.isArray(record && record.history) ? record.history : [];
     const lines = rows.map(entry => `<tr><td>${esc(entry.at || "")}</td><td>${esc(String(entry.from || "").replace(/_/g, " "))} → ${esc(String(entry.to || "").replace(/_/g, " "))}</td><td>${esc(entry.note || "—")}<small>${esc(entry.by || "")}</small></td></tr>`).join("");
@@ -654,6 +769,7 @@
         ["Note", record.note]
       ])}
       <h3 class="appx-sheet-section">History</h3>${rows.length ? `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>When</th><th>Change</th><th>Note</th></tr></thead><tbody>${lines}</tbody></table></div>` : `<div class="appx-empty"><b>No change yet</b><span>The record was saved and has not moved.</span></div>`}
+      ${membership ? shippingBlock(record) : ""}
       ${decisions}
       <footer>Saved by the Control Center API · prototype record, not an official ACTI form</footer></div>
     <div class="appx-modal-actions"><div id="sheetMessage" aria-live="polite" class="appx-sheet-message"></div><button class="appx-btn secondary appx-close">Close</button><button class="appx-btn primary appx-print">Print / Save as PDF</button></div></div>`;
@@ -672,6 +788,38 @@
       const box = modal.querySelector("#sheetMessage");
       if (box) box.innerHTML = html;
     };
+    const shipButton = modal.querySelector("[data-sheet-ship]");
+    if (shipButton) shipButton.addEventListener("click", async () => {
+      const value = selector => {
+        const field = modal.querySelector(selector);
+        return field ? String(field.value || "").trim() : "";
+      };
+      const courier = value("[data-ship-courier]");
+      const trackingNumber = value("[data-ship-tracking]");
+      const emailed = Boolean(modal.querySelector("[data-ship-emailed]") && modal.querySelector("[data-ship-emailed]").checked);
+      if (!courier && !trackingNumber) {
+        say(`<div class="appx-alert warning">Choose the courier or write the tracking number first.</div>`);
+        return;
+      }
+      shipButton.disabled = true;
+      /* An approved card moves to "shipped" by the same call; a record that is
+         already shipped only has its details corrected. */
+      const result = await changeApplicationStatus(id, record.status === "approved" ? "shipped" : "", "", {
+        shipping: { courier, trackingNumber, trackingEmailed: emailed }
+      });
+      if (!result.ok) {
+        say(`<div class="appx-alert warning">${esc(result.error)}</div>`);
+        shipButton.disabled = false;
+        return;
+      }
+      modal.remove();
+      document.body.classList.remove("appx-modal-open");
+      await mountWithRecords(area, el, recordApi);
+      showSavedMessage(el, result, record.status === "approved"
+        ? `${record.email || "The card"} is on its way${trackingNumber ? ` · ${trackingNumber}` : ""}.`
+        : `Courier details updated for ${record.email || "the record"}.`);
+    });
+
     Array.prototype.forEach.call(modal.querySelectorAll("[data-sheet-next]") || [], button => {
       button.addEventListener("click", async () => {
         const next = button.getAttribute("data-sheet-next");
@@ -1169,15 +1317,18 @@
     { key: "invite_ready", label: "Invite ready", tone: "" },
     { key: "submitted", label: "Submitted", tone: "pending" },
     { key: "needs_correction", label: "Needs correction", tone: "warning" },
-    { key: "approved", label: "Approved", tone: "success" },
+    { key: "approved", label: "Approved · print & ship", tone: "success" },
+    { key: "shipped", label: "Shipped", tone: "success", membershipOnly: true },
+    { key: "tracking", label: "Tracking emailed", tone: "success", membershipOnly: true, of: row => Boolean(row && row.shipping && row.shipping.emailedAt) },
     { key: "rejected", label: "Rejected", tone: "warning" }
   ];
 
   function savedStatusCards(area) {
     const rows = area === "membership" ? saved.membership : saved.exam;
     if (saved.state !== "on" || !rows.length) return "";
-    const count = key => rows.filter(row => row.status === key).length;
-    return `<div class="appx-status-cards">${SAVED_STATUS_CARDS.map(card => `<div class="appx-status-card ${card.tone}"><span>${esc(card.label)}</span><b>${count(card.key)}</b></div>`).join("")}<div class="appx-status-card total"><span>All saved</span><b>${rows.length}</b></div></div>`;
+    const cards = SAVED_STATUS_CARDS.filter(card => !card.membershipOnly || area === "membership");
+    const count = card => card.of ? rows.filter(card.of).length : rows.filter(row => row.status === card.key).length;
+    return `<div class="appx-status-cards">${cards.map(card => `<div class="appx-status-card ${card.tone}"><span>${esc(card.label)}</span><b>${count(card)}</b></div>`).join("")}<div class="appx-status-card total"><span>All saved</span><b>${rows.length}</b></div></div>`;
   }
 
   function renderMembership(el) {
@@ -1193,10 +1344,10 @@
       ${isStudentView ? "" : instituteStrip()}
       <div class="appx-view-switch" role="tablist" aria-label="Membership app preview mode"><button data-view="admin" class="${isStudentView ? "" : "active"}">Admin dashboard</button><button data-view="student" class="${isStudentView ? "active" : ""}">Student view</button></div>
       ${isStudentView ? membershipStudentPortal(demoPasser) : `<div class="appx-stats"><div><span>Passers imported</span><b>${rows.length}</b></div><div><span>Invites ready</span><b>${rows.filter(r => r.status === "Invite ready").length}</b></div><div><span>Applications submitted</span><b>0</b></div><div><span>Needs review</span><b>0</b></div></div>
-      <div class="appx-tabs"><button data-tab="passers" class="${activeTab.membership === "passers" ? "active" : ""}">Passers from Phase 2</button><button data-tab="membershipApps" class="${activeTab.membership === "membershipApps" ? "active" : ""}">Membership queue</button><button data-tab="membershipPdf" class="${activeTab.membership === "membershipPdf" ? "active" : ""}">PDF sample</button></div>
+      <div class="appx-tabs"><button data-tab="passers" class="${activeTab.membership === "passers" ? "active" : ""}">Not yet applied · Passed</button><button data-tab="membershipApps" class="${activeTab.membership === "membershipApps" ? "active" : ""}">Membership queue</button><button data-tab="membershipPdf" class="${activeTab.membership === "membershipPdf" ? "active" : ""}">PDF sample</button></div>
       <section class="appx-panel">${activeTab.membership === "membershipPdf" ? "" : filterBar("membership", rows, visiblePassers)}${activeTab.membership === "passers" ? `${saved.state === "on" ? `<div class="appx-form-actions"><button class="appx-btn primary" data-action="save-all" data-type="membership">Save all ${rows.length} passer(s)</button><span class="appx-muted">Only a PASSED Phase 2 result can become a membership record; the certificate number comes from the batch.</span></div>` : ""}<div class="appx-panel-head"><div><h2>Import passers from Phase 2</h2><p>Only confirmed PASSED results are imported. This prototype starts with the provided email as a demo passer.</p></div><button class="appx-btn primary" data-action="phase2-import">Import Phase 2 passers (demo)</button></div>
         ${rows.length ? `<div class="appx-import-footer"><span>${rows.length} passers in demo memory · failed result excluded · not saved.</span><button class="appx-btn secondary" data-action="clear-membership">Clear demo import</button></div>` : `<div class="appx-empty"><div class="appx-empty-icon">⇣</div><b>No passers imported yet</b><span>Use “Import Phase 2 passers” to test the handoff. Failed and duplicate results are excluded.</span></div>`}
-        ${rows.length ? membershipTable(visiblePassers) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${rows.length ? membershipTable(visiblePassers) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
+        ${rows.length ? membershipTable(visiblePassers) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${postagePanel()}${rows.length ? membershipTable(visiblePassers) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
       ${isStudentView ? "" : savedStatusCards("membership")}
       ${isStudentView ? "" : savedRecordsPanel("membership")}
       <div class="appx-note"><b>Preview only:</b> the provided email is not actually registered or written to Phase 2. This test does not send email or save data to Drive/Sheets/database.</div></div>`;
@@ -1256,7 +1407,7 @@
 
   function statusClass(value) {
     const s = String(value || "").toLowerCase();
-    return s.includes("approved") || s.includes("invite ready") || s.includes("eligible") ? "success" : s.includes("correction") || s.includes("reject") ? "warning" : "pending";
+    return s.includes("approved") || s.includes("ship") || s.includes("invite ready") || s.includes("eligible") ? "success" : s.includes("correction") || s.includes("reject") ? "warning" : "pending";
   }
   function bindViewTabs(el, area) {
     el.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => {
@@ -1365,6 +1516,20 @@
     }));
   }
   function bindMembershipActions(el) {
+    const jtFile = el.querySelector("#jtFile");
+    if (jtFile) jtFile.addEventListener("change", async () => {
+      const message = el.querySelector("#jtMessage");
+      try {
+        const parsed = mapCourierRows(await readTabularFile(jtFile.files[0]));
+        jtPreview = matchCourierRows(parsed);
+        renderMembership(el);
+        const box = el.querySelector("#jtMessage");
+        if (box) {
+          const matched = jtPreview.filter(row => row.recordId).length;
+          box.innerHTML = `<div class="appx-alert ${matched ? "success" : "warning"}">${jtPreview.length} parcel(s) read from the export · ${matched} matched a membership. Nothing is written yet.</div>`;
+        }
+      } catch (error) { if (message) message.innerHTML = `<div class="appx-alert warning">${esc(error.message)}</div>`; }
+    });
     el.querySelectorAll("[data-filter-q]").forEach(input => input.addEventListener("input", () => {
       const caret = typeof input.selectionStart === "number" ? input.selectionStart : null;
       setListFilter("membership", { q: input.value });
@@ -1378,6 +1543,28 @@
     el.querySelectorAll("[data-action]").forEach(button => button.addEventListener("click", async () => {
       const action = button.getAttribute("data-action");
       if (action === "phase2-import") { membershipPassers = sampleMembershipPreview(); renderMembership(el); }
+      if (action === "jt-clear") { jtPreview = []; renderMembership(el); }
+      if (action === "jt-write") {
+        const targets = jtPreview.filter(row => row.recordId);
+        if (!targets.length) return;
+        button.disabled = true;
+        const written = [];
+        const refused = [];
+        for (const row of targets) {
+          const result = await changeApplicationStatus(row.recordId, "", "", {
+            shipping: { courier: "J&T", trackingNumber: row.trackingNumber }
+          });
+          if (result.ok) written.push(row);
+          else refused.push(`${row.recipientName || row.trackingNumber}: ${result.error}`);
+        }
+        const left = jtPreview.filter(row => !row.recordId).length;
+        jtPreview = [];
+        await mountWithRecords("membership", el, recordApi);
+        const box = el.querySelector && el.querySelector("#jtMessage");
+        if (box) {
+          box.innerHTML = `<div class="appx-alert ${refused.length ? "warning" : "success"}">${written.length} membership(s) marked shipped with their J&amp;T tracking number.${left ? ` ${left} parcel(s) matched nobody and were left alone.` : ""}${refused.length ? ` ${esc(refused.join(" · "))}` : ""} No e-mail was sent: tick “Tracking already given” on the record when it goes out.</div>`;
+        }
+      }
       if (action === "filter-clear") { setListFilter("membership", { q: "", status: "" }); renderMembership(el); }
       if (action === "clear-membership") { membershipPassers = []; renderMembership(el); }
       if (action === "membership-pdf-preview") showMembershipPdfPreview();
@@ -1534,5 +1721,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, bulkSaveApplications, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, bulkSaveApplications, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter, mapCourierRows, matchCourierRows, nameTokens, shippingBlock, SHIP_COURIERS };
 });
