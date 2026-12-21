@@ -1324,3 +1324,15 @@ body.appx-standalone #applicationPrototype {
 }
 .appx-doc.sent { background: #eefaf3; border-color: #c9ecdc; color: #14603c; }
 .appx-doc.missing { background: #fdf6ea; border-color: #f4e2c0; color: #7a5416; }
+
+/* ---------- where a batch came from ---------- */
+
+.appx-batch-source {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  letter-spacing: 0.01em;
+  color: #6b8891;
+}
+
+.appx-batch-source.warn { color: #b4530a; font-weight: 600; }
