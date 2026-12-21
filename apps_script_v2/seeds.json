@@ -1,0 +1,677 @@
+{
+ "SCHOOLS": [
+  [
+   "ADAMSON UNIVERSITY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "ADVENTIST INTERNATIONAL INSTITUTE OF ADVANCED STUDIES",
+   "Silang, Cavite"
+  ],
+  [
+   "ADVENTIST UNIVERSITY OF THE PHILIPPINES",
+   "Silang, Cavite"
+  ],
+  [
+   "AKLAN STATE UNIVERSITY",
+   "Banga, Aklan"
+  ],
+  [
+   "ALDERSGATE COLLEGE",
+   "Solano, Nueva Vizcaya"
+  ],
+  [
+   "AMA COMPUTER COLLEGE, SANTIAGO",
+   "Santiago City, Isabela"
+  ],
+  [
+   "AMA COMPUTER COLLEGE, TUGUEGARAO",
+   "Tuguegarao City, Cagayan"
+  ],
+  [
+   "AMA COMPUTER UNIVERSITY",
+   "Quezon City, Metro Manila"
+  ],
+  [
+   "AMSTERDAM UNIVERSITY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "ANGELES UNIVERSITY FOUNDATION",
+   "Angeles City, Pampanga"
+  ],
+  [
+   "ARELLANO UNIVERSITY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "ATENEO DE MANILA UNIVERSITY",
+   "Quezon City, Metro Manila"
+  ],
+  [
+   "ATENEO DE NAGA UNIVERSITY",
+   "Naga City, Camarines Sur"
+  ],
+  [
+   "ATENEO DE ZAMBOANGA UNIVERSITY",
+   "Zamboanga City, Zamboanga del Sur"
+  ],
+  [
+   "AURORA STATE COLLEGE OF TECHNOLOGY",
+   "Baler, Aurora"
+  ],
+  [
+   "BALIUAG UNIVERSITY",
+   "Baliuag, Bulacan"
+  ],
+  [
+   "BATAAN PENINSULA STATE UNIVERSITY",
+   "Balanga, Bataan"
+  ],
+  [
+   "BATANGAS STATE UNIVERSITY",
+   "Batangas City, Batangas"
+  ],
+  [
+   "BICOL UNIVERSITY",
+   "Legazpi City, Albay"
+  ],
+  [
+   "BUKIDNON STATE UNIVERSITY",
+   "Malaybalay, Bukidnon"
+  ],
+  [
+   "BULACAN AGRICULTURAL STATE COLLEGE",
+   "San Ildefonso, Bulacan"
+  ],
+  [
+   "BULACAN STATE UNIVERSITY",
+   "Malolos, Bulacan"
+  ],
+  [
+   "CAGAYAN STATE UNIVERSITY",
+   "Tuguegarao City, Cagayan"
+  ],
+  [
+   "CAMARINES SUR POLYTECHNIC COLLEGES",
+   "Nabua, Camarines Sur"
+  ],
+  [
+   "CAPIZ STATE UNIVERSITY",
+   "Roxas City, Capiz"
+  ],
+  [
+   "CATANDUANES STATE UNIVERSITY",
+   "Virac, Catanduanes"
+  ],
+  [
+   "CAVITE STATE UNIVERSITY",
+   "Indang, Cavite"
+  ],
+  [
+   "CENTRAL BICOL STATE UNIVERSITY OF AGRICULTURE",
+   "Pili, Camarines Sur"
+  ],
+  [
+   "CENTRAL LUZON STATE UNIVERSITY",
+   "Science City of Munoz, Nueva Ecija"
+  ],
+  [
+   "CENTRAL MINDANAO UNIVERSITY",
+   "Maramag, Bukidnon"
+  ],
+  [
+   "CENTRAL PHILIPPINE UNIVERSITY",
+   "Iloilo City, Iloilo"
+  ],
+  [
+   "COLEGIO DE SAN JUAN DE LETRAN",
+   "Manila, Metro Manila"
+  ],
+  [
+   "COLEGIO DE SAN JUAN DE LETRAN-CALAMBA",
+   "Calamba, Laguna"
+  ],
+  [
+   "COLUMBAN COLLEGE",
+   "Olongapo, Zambales"
+  ],
+  [
+   "DE LA SALLE UNIVERSITY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "DE LA SALLE UNIVERSITY - DASMARIÑAS",
+   "Dasmariñas, Cavite"
+  ],
+  [
+   "DIVINE WORD COLLEGE OF LAOAG",
+   "Laoag, Ilocos Norte"
+  ],
+  [
+   "DIVINE WORD COLLEGE OF VIGAN",
+   "Vigan, Ilocos Sur"
+  ],
+  [
+   "DON MARIANO MARCOS MEMORIAL STATE UNIVERSITY",
+   "Bacnotan, La Union"
+  ],
+  [
+   "DR. YANGA'S COLLEGES INC.",
+   "Bocaue, Bulacan"
+  ],
+  [
+   "EULOGIO AMANG RODRIGUEZ INSTITUTE OF SCIENCE AND TECHNOLOGY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "FAR EASTERN UNIVERSITY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "FAR EASTERN UNIVERSITY - NICANOR REYES MEDICAL FOUNDATION",
+   "Quezon City, Metro Manila"
+  ],
+  [
+   "FILAMER CHRISTIAN UNIVERSITY",
+   "Roxas City, Capiz"
+  ],
+  [
+   "GORDON COLLEGE",
+   "Olongapo, Zambales"
+  ],
+  [
+   "GREGORIO ARANETA UNIVERSITY FOUNDATION",
+   "Malabon, Metro Manila"
+  ],
+  [
+   "GUIMARAS STATE COLLEGE",
+   "Buenavista, Guimaras"
+  ],
+  [
+   "HOLY ANGEL UNIVERSITY",
+   "Angeles City, Pampanga"
+  ],
+  [
+   "HOLY NAME UNIVERSITY",
+   "Tagbilaran, Bohol"
+  ],
+  [
+   "ILOILO SCIENCE AND TECHNOLOGY UNIVERSITY",
+   "Iloilo City, Iloilo"
+  ],
+  [
+   "INFANT JESUS MONTESSORI SCHOOL-COLLEGE DEPARTMENT",
+   "Santiago City, Isabela"
+  ],
+  [
+   "INTERNATIONAL SCHOOL OF ASIA AND THE PACIFIC",
+   "Penablanca, Cagayan"
+  ],
+  [
+   "ISABELA STATE UNIVERSITY",
+   "Echague, Isabela"
+  ],
+  [
+   "JOSE RIZAL UNIVERSITY",
+   "Mandaluyong, Metro Manila"
+  ],
+  [
+   "KALINGA-APAYAO STATE COLLEGE",
+   "Tabuk, Kalinga"
+  ],
+  [
+   "LA CONSOLACION COLLEGE",
+   "Manila, Metro Manila"
+  ],
+  [
+   "LA CONSOLACION COLLEGE - BACOLOD",
+   "Bacolod, Negros Occidental"
+  ],
+  [
+   "LA SALLE UNIVERSITY",
+   "Ozamiz, Misamis Occidental"
+  ],
+  [
+   "LAGUNA STATE POLYTECHNIC UNIVERSITY",
+   "Santa Cruz, Laguna"
+  ],
+  [
+   "LEYTE NORMAL UNIVERSITY",
+   "Tacloban, Leyte"
+  ],
+  [
+   "LIPA CITY COLLEGES",
+   "Lipa, Batangas"
+  ],
+  [
+   "LYCEUM OF THE PHILIPPINES UNIVERSITY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "LYCEUM-NORTHWESTERN UNIVERSITY",
+   "Dagupan, Pangasinan"
+  ],
+  [
+   "MARIANO MARCOS STATE UNIVERSITY",
+   "Batac, Ilocos Norte"
+  ],
+  [
+   "MARINDUQUE STATE COLLEGE",
+   "Boac, Marinduque"
+  ],
+  [
+   "MATER DEI COLLEGE",
+   "Tubigon, Bohol"
+  ],
+  [
+   "METROPOLITAN MEDICAL CENTER COLLEGE OF ARTS AND SCIENCES",
+   "Manila, Metro Manila"
+  ],
+  [
+   "MINDANAO STATE UNIVERSITY",
+   "Marawi, Lanao del Sur"
+  ],
+  [
+   "MINDANAO STATE UNIVERSITY - ILIGAN INSTITUTE OF TECHNOLOGY",
+   "Iligan, Lanao del Norte"
+  ],
+  [
+   "MINDORO STATE COLLEGE OF AGRICULTURE AND TECHNOLOGY",
+   "Victoria, Oriental Mindoro"
+  ],
+  [
+   "NATIONAL TEACHERS COLLEGE",
+   "Manila, Metro Manila"
+  ],
+  [
+   "NAVOTAS POLYTECHNIC UNIVERSITY",
+   "Navotas, Metro Manila"
+  ],
+  [
+   "NEGROS ORIENTAL STATE UNIVERSITY",
+   "Dumaguete, Negros Oriental"
+  ],
+  [
+   "NEW ERA UNIVERSITY",
+   "Quezon City, Metro Manila"
+  ],
+  [
+   "NOTRE DAME UNIVERSITY",
+   "Cotabato, Maguindanao"
+  ],
+  [
+   "NUEVA ECIJA UNIVERSITY OF SCIENCE AND TECHNOLOGY",
+   "Cabanatuan, Nueva Ecija"
+  ],
+  [
+   "NUEVA VIZCAYA STATE UNIVERSITY",
+   "Bayombong, Nueva Vizcaya"
+  ],
+  [
+   "OUR LADY OF FATIMA UNIVERSITY",
+   "Valenzuela, Metro Manila"
+  ],
+  [
+   "PALAWAN STATE UNIVERSITY",
+   "Puerto Princesa, Palawan"
+  ],
+  [
+   "PAMANTASAN NG CABUYAO",
+   "Cabuyao, Laguna"
+  ],
+  [
+   "PAMANTASAN NG LUNGSOD NG MAYNILA",
+   "Manila, Metro Manila"
+  ],
+  [
+   "PAMANTASAN NG LUNGSOD NG MUNTINLUPA",
+   "Muntinlupa, Metro Manila"
+  ],
+  [
+   "PANGASINAN STATE UNIVERSITY",
+   "Lingayen, Pangasinan"
+  ],
+  [
+   "PHILIPPINE CHRISTIAN UNIVERSITY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "PHILIPPINE COLLEGE OF SCIENCE AND TECHNOLOGY",
+   "Calasiao, Pangasinan"
+  ],
+  [
+   "PHILIPPINE NORMAL UNIVERSITY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "PHILIPPINE SCHOOL OF BUSINESS ADMINISTRATION",
+   "Manila, Metro Manila"
+  ],
+  [
+   "PHILIPPINE WOMEN UNIVERSITY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "POLYTECHNIC UNIVERSITY OF THE PHILIPPINES",
+   "Manila, Metro Manila"
+  ],
+  [
+   "QUIRINO STATE UNIVERSITY",
+   "Cabarroguis, Quirino"
+  ],
+  [
+   "RIZAL TECHNOLOGICAL UNIVERSITY",
+   "Mandaluyong, Metro Manila"
+  ],
+  [
+   "ROMBLON STATE UNIVERSITY",
+   "Odiongan, Romblon"
+  ],
+  [
+   "SAINT LOUIS UNIVERSITY",
+   "Baguio City, Benguet"
+  ],
+  [
+   "SAINT MARY UNIVERSITY",
+   "Bayombong, Nueva Vizcaya"
+  ],
+  [
+   "SAINT MICHAEL COLLEGE OF CARAGA",
+   "Bislig, Surigao del Sur"
+  ],
+  [
+   "SAMAR STATE UNIVERSITY",
+   "Catbalogan, Samar"
+  ],
+  [
+   "SAN BEDA UNIVERSITY",
+   "Manila, Metro Manila"
+  ],
+  [
+   "SAN PABLO COLLEGES",
+   "San Pablo, Laguna"
+  ],
+  [
+   "SANTIAGO CITY COLLEGES",
+   "Santiago City, Isabela"
+  ],
+  [
+   "SILLIMAN UNIVERSITY",
+   "Dumaguete, Negros Oriental"
+  ],
+  [
+   "SOUTHERN LUZON STATE UNIVERSITY",
+   "Lucban, Quezon"
+  ],
+  [
+   "ST. PAUL SCHOOL OF PROFESSIONAL STUDIES",
+   "Palo, Leyte"
+  ],
+  [
+   "TARLAC STATE UNIVERSITY",
+   "Tarlac, Tarlac"
+  ],
+  [
+   "TECHNOLOGICAL INSTITUTE OF THE PHILIPPINES",
+   "Quezon City, Metro Manila"
+  ],
+  [
+   "TECHNOLOGICAL UNIVERSITY OF THE PHILIPPINES",
+   "Manila, Metro Manila"
+  ],
+  [
+   "TOMAS CLAUDIO COLLEGES",
+   "Morong, Rizal"
+  ],
+  [
+   "UNIVERSITY OF ANTIQUE",
+   "Sibalom, Antique"
+  ],
+  [
+   "UNIVERSITY OF BATANGAS",
+   "Batangas City, Batangas"
+  ],
+  [
+   "UNIVERSITY OF BOHOL",
+   "Tagbilaran, Bohol"
+  ],
+  [
+   "UNIVERSITY OF CAGAYAN VALLEY",
+   "Tuguegarao City, Cagayan"
+  ],
+  [
+   "UNIVERSITY OF CALOOCAN CITY",
+   "Caloocan, Metro Manila"
+  ],
+  [
+   "UNIVERSITY OF MAKATI",
+   "Makati, Metro Manila"
+  ],
+  [
+   "UNIVERSITY OF MANILA",
+   "Manila, Metro Manila"
+  ],
+  [
+   "UNIVERSITY OF NORTHERN PHILIPPINES",
+   "Vigan, Ilocos Sur"
+  ],
+  [
+   "UNIVERSITY OF PERPETUAL HELP SYSTEM",
+   "Las Piñas, Metro Manila"
+  ],
+  [
+   "UNIVERSITY OF PHILIPPINE COLLEGE OF MEDICINE",
+   "Manila, Metro Manila"
+  ],
+  [
+   "UNIVERSITY OF THE PHILIPPINES",
+   "Quezon City, Metro Manila"
+  ],
+  [
+   "UNIVERSITY OF THE PHILIPPINES MANILA",
+   "Manila, Metro Manila"
+  ],
+  [
+   "UNIVERSITY OF THE PHILIPPINES VISAYAS",
+   "Miag-ao, Iloilo"
+  ],
+  [
+   "UNIVERSITY OF THE PHILIPPINES LOS BAÑOS",
+   "Los Baños, Laguna"
+  ],
+  [
+   "UNIVERSITY OF THE PHILIPPINES OPEN UNIVERSITY",
+   "Los Baños, Laguna"
+  ],
+  [
+   "UNIVERSITY OF SAN CARLOS",
+   "Cebu City, Cebu"
+  ],
+  [
+   "UNIVERSITY OF SANTO TOMAS",
+   "Manila, Metro Manila"
+  ],
+  [
+   "UNIVERSITY OF SOUTHEASTERN PHILIPPINES",
+   "Davao, Davao del Sur"
+  ],
+  [
+   "UNIVERSITY OF SOUTHERN PHILIPPINES FOUNDATION",
+   "Cebu City, Cebu"
+  ],
+  [
+   "UNIVERSITY OF ST. LA SALLE",
+   "Bacolod, Negros Occidental"
+  ],
+  [
+   "UNIVERSITY OF THE CORDILLERAS",
+   "Baguio City, Benguet"
+  ],
+  [
+   "UNIVERSITY OF THE EAST",
+   "Manila, Metro Manila"
+  ],
+  [
+   "UNIVERSITY OF THE PHILIPPINES BAGUIO",
+   "Baguio City, Benguet"
+  ],
+  [
+   "UNIVERSITY OF THE PHILIPPINES CEBU",
+   "Cebu City, Cebu"
+  ],
+  [
+   "UNIVERSITY OF THE VISAYAS",
+   "Cebu City, Cebu"
+  ],
+  [
+   "WEST VISAYAS STATE UNIVERSITY",
+   "Iloilo City, Iloilo"
+  ],
+  [
+   "WESTERN MINDANAO STATE UNIVERSITY",
+   "Zamboanga City, Zamboanga del Sur"
+  ],
+  [
+   "WESTERN PHILIPPINES UNIVERSITY",
+   "Puerto Princesa, Palawan"
+  ],
+  [
+   "WESLEYAN UNIVERSITY PHILIPPINES",
+   "Cabanatuan, Nueva Ecija"
+  ],
+  [
+   "XAVIER UNIVERSITY - ATENEO DE CAGAYAN",
+   "Cagayan de Oro, Misamis Oriental"
+  ]
+ ],
+ "COURSES": [
+  "B.S. IN ACCOUNTANCY",
+  "B.S. IN ACCOUNTING INFORMATION SYSTEMS",
+  "B.S. IN ACCOUNTING TECHNOLOGY",
+  "B.S. IN MANAGEMENT ACCOUNTING",
+  "B.S. IN BUSINESS ADMINISTRATION",
+  "BSBA - FINANCIAL MANAGEMENT",
+  "BSBA - HUMAN RESOURCE MANAGEMENT",
+  "BSBA - MARKETING MANAGEMENT",
+  "BSBA - OPERATIONS MANAGEMENT",
+  "BSBA - BUSINESS ECONOMICS",
+  "B.S. IN ENTREPRENEURSHIP",
+  "B.S. IN OFFICE ADMINISTRATION",
+  "B.S. IN REAL ESTATE MANAGEMENT",
+  "B.S. IN CUSTOMS ADMINISTRATION",
+  "B.S. IN INTERNAL AUDITING",
+  "B.S. IN ECONOMICS",
+  "B.S. IN LEGAL MANAGEMENT",
+  "BSBA - LOGISTICS AND SUPPLY CHAIN MANAGEMENT",
+  "BSBA - BUSINESS ANALYTICS",
+  "B.S. IN FINANCE",
+  "B.A. IN ANTHROPOLOGY",
+  "B.A. IN COMMUNICATION",
+  "B.A. IN DEVELOPMENT STUDIES",
+  "B.A. IN ECONOMICS",
+  "B.A. IN ENGLISH",
+  "B.A. IN HISTORY",
+  "B.A. IN INTERNATIONAL STUDIES",
+  "B.A. IN ISLAMIC STUDIES",
+  "B.A. IN JOURNALISM",
+  "B.A. IN PHILOSOPHY",
+  "B.A. IN POLITICAL SCIENCE",
+  "B.A. IN PSYCHOLOGY",
+  "B.A. IN SOCIOLOGY",
+  "BACHELOR OF PUBLIC ADMINISTRATION",
+  "BACHELOR OF PUBLIC ADMINISTRATION AND GOVERNANCE",
+  "B.S. IN SOCIAL WORK",
+  "B.S. IN COMMUNITY DEVELOPMENT",
+  "B.S. IN DEVELOPMENT COMMUNICATION",
+  "BACHELOR OF EARLY CHILDHOOD EDUCATION",
+  "BACHELOR OF ELEMENTARY EDUCATION",
+  "BACHELOR OF SECONDARY EDUCATION",
+  "BACHELOR OF SECONDARY EDUCATION MAJOR IN ENGLISH",
+  "BACHELOR OF SECONDARY EDUCATION MAJOR IN FILIPINO",
+  "BACHELOR OF SECONDARY EDUCATION MAJOR IN MATHEMATICS",
+  "BACHELOR OF SECONDARY EDUCATION MAJOR IN SCIENCE",
+  "BACHELOR OF SECONDARY EDUCATION MAJOR IN SOCIAL STUDIES",
+  "BACHELOR OF SPECIAL NEEDS EDUCATION",
+  "BACHELOR OF PHYSICAL EDUCATION",
+  "BACHELOR OF TECHNOLOGY AND LIVELIHOOD EDUCATION",
+  "BACHELOR OF TECHNICAL-VOCATIONAL TEACHER EDUCATION",
+  "BACHELOR OF LIBRARY AND INFORMATION SCIENCE",
+  "BACHELOR OF CULTURE AND ARTS EDUCATION",
+  "B.S. IN COMPUTER SCIENCE",
+  "B.S. IN INFORMATION TECHNOLOGY",
+  "B.S. IN INFORMATION SYSTEMS",
+  "B.S. IN COMPUTER ENGINEERING",
+  "B.S. IN ENTERTAINMENT AND MULTIMEDIA COMPUTING",
+  "B.S. IN DATA SCIENCE",
+  "B.S. IN CYBERSECURITY",
+  "B.S. IN COMPUTER TECHNOLOGY",
+  "B.S. IN CIVIL ENGINEERING",
+  "B.S. IN MECHANICAL ENGINEERING",
+  "B.S. IN ELECTRICAL ENGINEERING",
+  "B.S. IN ELECTRONICS ENGINEERING",
+  "B.S. IN CHEMICAL ENGINEERING",
+  "B.S. IN INDUSTRIAL ENGINEERING",
+  "B.S. IN SANITARY ENGINEERING",
+  "B.S. IN GEODETIC ENGINEERING",
+  "B.S. IN MINING ENGINEERING",
+  "B.S. IN AGRICULTURAL ENGINEERING",
+  "B.S. IN AGRICULTURAL AND BIOSYSTEM ENGINEERING",
+  "B.S. IN ARCHITECTURE",
+  "B.S. IN INTERIOR DESIGN",
+  "BACHELOR OF LANDSCAPE ARCHITECTURE",
+  "B.S. IN ENVIRONMENTAL PLANNING",
+  "B.S. IN AERONAUTICAL ENGINEERING",
+  "B.S. IN NAVAL ARCHITECTURE AND MARINE ENGINEERING",
+  "B.S. IN NURSING",
+  "B.S. IN MEDICAL TECHNOLOGY / MEDICAL LABORATORY SCIENCE",
+  "B.S. IN PHARMACY",
+  "B.S. IN PHYSICAL THERAPY",
+  "B.S. IN OCCUPATIONAL THERAPY",
+  "B.S. IN RADIOLOGIC TECHNOLOGY",
+  "B.S. IN RESPIRATORY THERAPY",
+  "B.S. IN NUTRITION AND DIETETICS",
+  "B.S. IN MIDWIFERY",
+  "B.S. IN PUBLIC HEALTH",
+  "B.S. IN SPEECH-LANGUAGE PATHOLOGY",
+  "DOCTOR OF MEDICINE",
+  "DOCTOR OF DENTAL MEDICINE",
+  "DOCTOR OF OPTOMETRY",
+  "DOCTOR OF VETERINARY MEDICINE",
+  "B.S. IN BIOLOGY",
+  "B.S. IN CHEMISTRY",
+  "B.S. IN PHYSICS",
+  "B.S. IN APPLIED PHYSICS",
+  "B.S. IN MATHEMATICS",
+  "B.S. IN APPLIED MATHEMATICS",
+  "B.S. IN STATISTICS",
+  "B.S. IN AGRICULTURE",
+  "B.S. IN AGRIBUSINESS",
+  "B.S. IN AGRICULTURAL TECHNOLOGY",
+  "B.S. IN AGROFORESTRY",
+  "B.S. IN FISHERIES",
+  "B.S. IN FORESTRY",
+  "B.S. IN ENVIRONMENTAL SCIENCE",
+  "B.S. IN MARINE BIOLOGY",
+  "B.S. IN FOOD TECHNOLOGY",
+  "B.S. IN GEOLOGY",
+  "B.S. IN HOSPITALITY MANAGEMENT",
+  "B.S. IN TOURISM MANAGEMENT",
+  "B.S. IN HOTEL AND RESTAURANT MANAGEMENT",
+  "B.S. IN TRAVEL MANAGEMENT",
+  "B.S. IN CULINARY MANAGEMENT",
+  "B.S. IN MARINE TRANSPORTATION",
+  "B.S. IN MARINE ENGINEERING",
+  "B.S. IN AVIATION",
+  "B.S. IN CRIMINOLOGY",
+  "B.S. IN FORENSIC SCIENCE",
+  "JURIS DOCTOR",
+  "BACHELOR OF FINE ARTS",
+  "BACHELOR OF MULTIMEDIA ARTS",
+  "B.A. IN MASS COMMUNICATION",
+  "B.S. IN COMMUNICATION",
+  "B.S. IN BROADCASTING",
+  "B.S. IN ADVERTISING",
+  "BACHELOR OF SPORTS SCIENCE"
+ ]
+}

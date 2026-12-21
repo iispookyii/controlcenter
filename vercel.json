@@ -54,6 +54,10 @@
       "dest": "/api/billing.js"
     },
     {
+      "src": "/api/blogger-v2",
+      "dest": "/api/blogger-v2.js"
+    },
+    {
       "src": "/api/blogger",
       "dest": "/api/blogger.js"
     },
@@ -84,6 +88,9 @@
   ],
   "functions": {
     "api/blogger.js": {
+      "maxDuration": 60
+    },
+    "api/blogger-v2.js": {
       "maxDuration": 60
     }
   },

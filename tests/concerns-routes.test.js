@@ -125,8 +125,10 @@ test("vercel.json sends all four paths to the one function, and the cap holds", 
   const functions = fs.readdirSync(path.join(ROOT, "api"))
     .filter(name => name.endsWith(".js") && !name.startsWith("_"));
   assert.deepEqual(functions.sort(), [
-    "admins.js", "applications.js", "auth.js", "billing.js", "blogger.js",
+    "admins.js", "applications.js", "auth.js", "billing.js", "blogger-v2.js", "blogger.js",
     "concerns.js", "data.js", "google.js", "sync.js"
   ]);
+  assert.equal(dest("/api/blogger-v2"), "/api/blogger-v2.js");
+  assert.equal(dest("/api/blogger"), "/api/blogger.js");
   assert.ok(functions.length <= 12, "the Hobby plan allows 12 serverless functions");
 });

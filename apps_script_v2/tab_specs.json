@@ -1,0 +1,342 @@
+[
+ {
+  "name": "START HERE",
+  "headers": [
+   "SECTION",
+   "TAB / MENU ITEM",
+   "ANO GAGAWIN DITO",
+   "IMPORTANT / SAFETY"
+  ]
+ },
+ {
+  "name": "SETTINGS",
+  "headers": [
+   "KEY",
+   "VALUE",
+   "NOTE"
+  ]
+ },
+ {
+  "name": "SOURCE",
+  "headers": [
+   "Timestamp",
+   "Email Address",
+   "Certification Programs",
+   "Diploma / TOR / COG/School ID",
+   "First Name",
+   "Middle Name",
+   "Last Name",
+   "Title (e.g., Certified Public Accountant, Licensed Professional Teacher, Civil Service Professional Passer, National Certified Bookkeeper, or None)\nNote: This will appear on your PUBMAT/poster. Please do not use abbreviations.",
+   "Course (Ex. B.S. IN ACCOUNTANCY, BSBA - FINANCIAL MANAGEMENT and others)",
+   "College/University",
+   "School Address",
+   "Year Graduated / College Year Level",
+   "Contact Number",
+   "Complete Shipping Address (include house/street number, city, province, and ZIP code for certificate delivery): \n\nPlease provide your exact and current residential address where you physically reside. Double-check all details before submitting to ensure successful delivery and avoid shipping delays.",
+   "2X2 ID Picture   Note: This photo will appear on your pubmat, poster, QR code, and ID. Please upload your best-quality photo, as it may not be possible to update it after submission.",
+   "Do you give your consent for us to post your name, course, school, eligibility, and photo on our Facebook page if you pass the exam?  ",
+   "Facebook Link",
+   "Amount Paid",
+   "CHECK PAYMENT",
+   "You may submit any of the following:\n  *The email confirmation you received from your bank or e-wallet showing successful payment;\n  *The text message confirmation from your bank or e-wallet confirming the transaction; or\n  *A screenshot or copy of your transaction history from your bank app or e-wallet showing the payment details.",
+   "Enter your Remaining Balance.\n(Type \"N/A\" if fully paid) Note: Please ensure outstanding balance is settled prior to the scheduled Final Examination.",
+   "CHECK BALANCE",
+   "Payment Type",
+   "Student Status\n\nFormer ACTI Passer – You may avail of a ₱1,000 discount* (except for QB & XERO first-time enrollments). Please message our page for verification.  ",
+   "I hereby solemnly certify, declare, and affirm, under penalty of law, administrative, civil, or institutional disciplinary action, that all information, documents, and data provided or uploaded herein are true, accurate, and correct to the best of my knowledge, and that the uploaded signature is my true, correct, and authentic signature, perfectly matching the specimen signature on my valid, government-issued identification.\n\nI fully understand, acknowledge, and accept that any falsification, misrepresentation, or material omission of any information or signature provided herein shall constitute ground for immediate administrative action, disqualification, or disciplinary sanctions by the Institution, without prejudice to any criminal or civil liabilities under applicable laws.\n\nFurthermore, the said uploaded signature will be utilized for the generation of  official membership ID upon passing the program. ",
+   "Payment Date",
+   "Reference Number",
+   "Time of Payment ",
+   "Column 26",
+   "Column 1"
+  ]
+ },
+ {
+  "name": "PROGRAM",
+  "headers": [
+   "FIRST NAME",
+   "LAST NAME",
+   "EMAIL ADDRESS",
+   "GROUPS",
+   "CERT NUMBER",
+   "MANUAL 2X2",
+   "MANUAL SIGNATURE"
+  ]
+ },
+ {
+  "name": "SCHEDULE",
+  "headers": [
+   "PROGRAM CODE",
+   "PROGRAM",
+   "BATCH",
+   "REGISTRATION UNTIL",
+   "REVIEW PERIOD",
+   "EXAM DATE",
+   "EXTENDED DATE",
+   "NOTE",
+   "EXTENDED BY"
+  ]
+ },
+ {
+  "name": "FOR POSTER",
+  "headers": [
+   "SOURCE EMAIL",
+   "FIRST NAME",
+   "MIDDLE NAME",
+   "LAST NAME",
+   "FULL NAME",
+   "ELIGIBILITY",
+   "COURSE",
+   "SCHOOL",
+   "ADDRESS",
+   "2X2",
+   "CONSENT",
+   "REMARKS",
+   "PROGRAM",
+   "BATCH",
+   "EXAM DATE",
+   "WEEK",
+   "RESULT"
+  ]
+ },
+ {
+  "name": "FOR POSTER (THIS WEEK)",
+  "headers": [
+   "SOURCE EMAIL",
+   "FIRST NAME",
+   "MIDDLE NAME",
+   "LAST NAME",
+   "FULL NAME",
+   "ELIGIBILITY",
+   "COURSE",
+   "SCHOOL",
+   "ADDRESS",
+   "2X2",
+   "CONSENT",
+   "REMARKS",
+   "PROGRAM",
+   "BATCH",
+   "EXAM DATE",
+   "WEEK"
+  ]
+ },
+ {
+  "name": "STUDENTS",
+  "headers": [
+   "EMAIL",
+   "FIRST NAME",
+   "MIDDLE NAME",
+   "LAST NAME",
+   "FULL NAME",
+   "PROGRAM",
+   "BATCH",
+   "EXAM DATE",
+   "ELIGIBILITY",
+   "COURSE",
+   "SCHOOL",
+   "ADDRESS",
+   "2X2",
+   "SIGNATURE",
+   "CONSENT",
+   "REMARKS",
+   "TITLE NAME",
+   "PAGE ID",
+   "PAGE STATUS",
+   "LIVE URL",
+   "QR LINK",
+   "QR FILE ID",
+   "QR STATUS",
+   "QR PAGE URL",
+   "RESULT",
+   "GRADE",
+   "CERT NO.",
+   "RESULT AT",
+   "NAME DIFFERENCE",
+   "EMAIL STATUS",
+   "EMAIL AT",
+   "POSTER LINK",
+   "LAST UPDATED"
+  ]
+ },
+ {
+  "name": "FOR BLOGGER",
+  "headers": [
+   "TITLE NAME",
+   "FULL NAME",
+   "PAGE STATUS",
+   "PAGE ID",
+   "LIVE URL",
+   "EMAIL",
+   "PROGRAM",
+   "RESULT"
+  ]
+ },
+ {
+  "name": "UPDATES IMPORT",
+  "headers": [
+   "NAME",
+   "NAME + TITLE",
+   "DRIVE LINK",
+   "CERT. NO.",
+   "GRADE",
+   "PASSWORDD",
+   "PAGE ID",
+   "remarks",
+   "PROGRAM"
+  ]
+ },
+ {
+  "name": "BLOG UPDATES",
+  "headers": [
+   "EMAIL",
+   "PROGRAM",
+   "FULL NAME",
+   "LAST NAME",
+   "IMGUR LINK",
+   "MEMBERSHIP NO",
+   "FINAL GRADE",
+   "PASSWORD",
+   "PAGE ID",
+   "PAGE STATUS",
+   "STATUS",
+   "UPDATED AT"
+  ]
+ },
+ {
+  "name": "RESULTS",
+  "headers": [
+   "EMAIL",
+   "FIRST NAME",
+   "MIDDLE NAME",
+   "LAST NAME",
+   "FULL NAME",
+   "GRADE",
+   "RESULT",
+   "EXAM DATE",
+   "PROGRAM",
+   "BATCH",
+   "CERT. NO.",
+   "POSTER LINK"
+  ]
+ },
+ {
+  "name": "RESULT LINKS",
+  "headers": [
+   "PROGRAM",
+   "BATCH",
+   "LINK",
+   "SAVED AT",
+   "SAVED BY",
+   "STUDENTS",
+   "PASSED",
+   "FAILED"
+  ]
+ },
+ {
+  "name": "BLOG DATES",
+  "headers": [
+   "PROGRAM",
+   "BATCH",
+   "SINCE (DATE OF MEMBERSHIP)",
+   "VALID UNTIL",
+   "NOTE",
+   "UPDATED BY",
+   "UPDATED AT",
+   "PAGES UPDATED"
+  ]
+ },
+ {
+  "name": "EMAIL TEMPLATE",
+  "headers": [
+   "RESULT",
+   "SUBJECT",
+   "BODY"
+  ]
+ },
+ {
+  "name": "EMAIL PROGRAMS",
+  "headers": [
+   "PROGRAM",
+   "PROGRAM NAME",
+   "EXAM NAME",
+   "DESIGNATION",
+   "INSTITUTE",
+   "FORMS LINK",
+   "MEMBERSHIP EMAIL",
+   "APPLICATION SUBJECT",
+   "FB GROUP LINK"
+  ]
+ },
+ {
+  "name": "EMAIL INSTITUTES",
+  "headers": [
+   "INSTITUTE",
+   "INSTITUTE NAME",
+   "BANK NAME",
+   "ACCOUNT NAME",
+   "ACCOUNT NUMBER"
+  ]
+ },
+ {
+  "name": "EMAIL LOG",
+  "headers": [
+   "TIMESTAMP",
+   "EMAIL",
+   "PROGRAM",
+   "RESULT",
+   "SUBJECT",
+   "STATUS",
+   "DETAIL"
+  ]
+ },
+ {
+  "name": "SCHOOLS",
+  "headers": [
+   "SCHOOL",
+   "ADDRESS"
+  ]
+ },
+ {
+  "name": "COURSES",
+  "headers": [
+   "COURSE"
+  ]
+ },
+ {
+  "name": "maps",
+  "headers": [
+   "KIND",
+   "RAW VALUE",
+   "SUGGESTED OFFICIAL",
+   "SCORE",
+   "STATUS",
+   "APPROVED VALUE"
+  ]
+ },
+ {
+  "name": "FOR ID LIST",
+  "headers": [
+   "FIRST NAME",
+   "MIDDLE NAME",
+   "LAST NAME",
+   "CERT. NO.",
+   "PROGRAM",
+   "BATCH",
+   "EXAM DATE",
+   "2X2 LINK",
+   "SIGNATURE",
+   "QR LINK",
+   "FULL NAME",
+   "STATUS"
+  ]
+ },
+ {
+  "name": "RUN LOG",
+  "headers": [
+   "TIMESTAMP",
+   "USER",
+   "ACTION",
+   "DETAILS"
+  ]
+ }
+]
