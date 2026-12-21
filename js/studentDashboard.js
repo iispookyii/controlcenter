@@ -275,6 +275,26 @@
     return `<input type="text" name="${field.name}" value="${escapeHtml(value)}"${field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : ""} maxlength="300" required>`;
   }
 
+  /* Where the member pays: the institute that awards the designation, never a
+     generic ACTI account. Shown only when the record carries that institute's
+     account; a program with no bank row shows nothing rather than a guess. */
+  function paymentPanel(record) {
+    if (!record || record.type !== "membership") return "";
+    const awarding = record.awarding || {};
+    const bank = awarding.bank || {};
+    if (!bank.accountNumber && !bank.accountName) return "";
+    const fee = Number(awarding.fee) || 0;
+    return `<div class="student-payment">
+      <h3>Where to pay${fee ? ` the ₱${fee}` : ""}</h3>
+      <p>The ₱${fee || ""}${fee ? " " : ""}covers the certificate, the membership ID and the courier. Pay the institute that awards your designation, then upload the receipt below.</p>
+      <dl>
+        <div><dt>Pay to</dt><dd>${escapeHtml(bank.accountName || awarding.instituteName || "")}</dd></div>
+        <div><dt>Bank</dt><dd>${escapeHtml(bank.bankName || "")}</dd></div>
+        <div><dt>Account no.</dt><dd><b>${escapeHtml(bank.accountNumber || "")}</b></dd></div>
+      </dl>
+    </div>`;
+  }
+
   /* The form that turns "invite ready" or a reopened record into "submitted".
      The consent sentence comes from the server, so the words the student ticks
      are exactly the words that are stored on the record. */
@@ -298,6 +318,7 @@
     return `${submitted ? `<div class="student-alert success">Your details were submitted on ${escapeHtml(formatMoment(record.consent.at))}. You can send them again if something changed.</div>` : ""}
       <form class="student-form student-details" data-form="submission" data-id="${escapeHtml(record.id)}">
         ${DETAIL_FIELDS.map(field => `<label${field.wide ? ' class="student-wide"' : ""}>${escapeHtml(field.label)}${fieldInput(field, record)}</label>`).join("")}
+        ${paymentPanel(record)}
         ${documentSpecs(record).map(spec => `<label class="student-wide student-file"><span class="student-file-head">${escapeHtml(spec.label)}</span><span class="student-file-control"><input class="student-file-input" type="file" name="file-${spec.kind}" accept="application/pdf,image/jpeg,image/png" data-file-name="${escapeHtml(spec.kind)}"><span class="student-file-btn" aria-hidden="true">Upload</span><span class="student-file-name" data-file-label="${escapeHtml(spec.kind)}">No file chosen</span></span><small>${escapeHtml(spec.hint)}</small></label>`).join("")}
         ${documentState(record)}
         <label class="student-wide student-consent"><input type="checkbox" name="consent" required> <span class="student-consent-text">${escapeHtml(consentText)}</span></label>
@@ -360,6 +381,7 @@
         <div><span>${membership ? "Verified result" : "Exam date"}</span><b>${escapeHtml(locked)} <em class="student-lock">LOCKED</em></b></div>
         <div><span>Submitted</span><b>${escapeHtml(formatMoment(record.createdAt || record.updatedAt))}</b></div>
         ${record.certificateNumber ? `<div><span>Certificate number</span><b>${escapeHtml(record.certificateNumber)}</b></div>` : ""}
+        ${record.membershipNumber ? `<div><span>Membership no.</span><b>${escapeHtml(record.membershipNumber)}</b></div>` : ""}
         ${record.awarding ? `<div class="student-award"><span>Awarded by</span><b>${record.awarding.seal ? `<img class="appx-institute-seal" src="/${escapeHtml(record.awarding.seal)}" alt="" width="18" height="18" loading="lazy">` : ""}${escapeHtml(record.awarding.instituteName || record.awarding.institute || "")}</b></div>` : ""}
       </div>
       ${sample
@@ -671,7 +693,7 @@
   }
 
   const exported = {
-    page, recordCard, signInPanel, signedInPanel, correctionForm, detailsForm, detailsSummary,
+    page, recordCard, signInPanel, signedInPanel, correctionForm, detailsForm, detailsSummary, paymentPanel,
     DETAIL_FIELDS, DETAIL_NAMES, DOCUMENTS, documentSpecs, documentState, readFileBase64,
     MAX_FILE_BYTES, historyList,
     statusLabel, statusClass, formatDate, formatMoment, fullName, escapeHtml,

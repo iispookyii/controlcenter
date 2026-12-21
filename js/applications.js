@@ -818,6 +818,7 @@
       ["Courier", ship.courier],
       ["Tracking no.", ship.trackingNumber],
       ["Handed over", ship.shippedAt ? String(ship.shippedAt).slice(0, 10) : ""],
+      ["Membership no.", record.membershipNumber],
       ["E-mailed", ship.emailedAt ? `${String(ship.emailedAt).slice(0, 10)} · ${record.email || ""}` : ""]
     ].filter(pair => pair[1]);
     const needsMail = status === "shipped" && Boolean(ship.trackingNumber) && !ship.emailedAt;
@@ -832,6 +833,7 @@
       <div class="appx-sheet-ship-form">
         <label>Courier<select data-ship-courier>${["", ...SHIP_COURIERS].map(name => `<option value="${esc(name)}"${ship.courier === name ? " selected" : ""}>${esc(name || "Choose a courier")}</option>`).join("")}</select></label>
         <label>Tracking no.<input data-ship-tracking value="${esc(ship.trackingNumber || "")}" placeholder="e.g. JT0012345678" autocomplete="off"></label>
+        <label>Membership no.<input data-ship-membership value="${esc(record.membershipNumber || "")}" placeholder="from the institute" autocomplete="off"></label>
       </div>
       <div class="appx-sheet-ship-actions">
         <button class="appx-btn primary" data-sheet-ship>${status === "shipped" ? "Save courier details" : "Mark shipped & e-mail the tracking"}</button>
@@ -929,17 +931,22 @@
     if (shipButton) shipButton.addEventListener("click", async () => {
       const courier = fieldValue("[data-ship-courier]");
       const trackingNumber = fieldValue("[data-ship-tracking]");
-      if (!courier && !trackingNumber) {
-        say(`<div class="appx-alert warning">Choose the courier or write the tracking number first.</div>`);
+      const membershipNumber = fieldValue("[data-ship-membership]");
+      const unchangedNumber = String(record.membershipNumber || "") === membershipNumber;
+      if (!courier && !trackingNumber && unchangedNumber) {
+        say(`<div class="appx-alert warning">Choose the courier, write the tracking number, or record the membership number.</div>`);
         return;
       }
       shipButton.disabled = true;
       /* An approved card moves to "shipped" by the same call — and the server
          e-mails the tracking once; a record already shipped only has its details
          corrected. */
-      const result = await changeApplicationStatus(id, record.status === "approved" ? "shipped" : "", "", {
-        shipping: { courier, trackingNumber }
-      });
+      /* Only what the staff actually changed is sent: an untouched box must not
+         overwrite what is on the record. */
+      const extra = {};
+      if (courier || trackingNumber) extra.shipping = { courier, trackingNumber };
+      if (!unchangedNumber && membershipNumber) extra.membershipNumber = membershipNumber;
+      const result = await changeApplicationStatus(id, record.status === "approved" && trackingNumber ? "shipped" : "", "", extra);
       if (!result.ok) {
         say(`<div class="appx-alert warning">${esc(result.error)}</div>`);
         shipButton.disabled = false;

@@ -463,8 +463,28 @@ async function patch(req, res, id) {
   const decision = text(body.decideCorrection, 20).toLowerCase();
   const shipping = readShipping(body);
 
-  if (!next && !asked && !decision && !body.reissueClaimCode && body.reuseProfile !== true && !shipping && body.sendTracking !== true) {
-    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection, a decideCorrection, reissueClaimCode, reuseProfile, shipping or sendTracking" });
+  const membershipNumber = text(body.membershipNumber, 40);
+
+  if (!next && !asked && !decision && !body.reissueClaimCode && body.reuseProfile !== true && !shipping && body.sendTracking !== true && !membershipNumber) {
+    return json(res, 400, { ok: false, error: "Send a status, a nameCorrection, a decideCorrection, reissueClaimCode, reuseProfile, shipping, sendTracking or membershipNumber" });
+  }
+
+  /* ---- the institute's own number for the member ----
+     Written on the card by the institute, so it is recorded on the record and
+     printed on the sheet; it does not exist before the card does. */
+  if (membershipNumber) {
+    if (record.type !== "membership") {
+      return json(res, 400, { ok: false, error: "Only a membership card carries a membership number" });
+    }
+    if (!["approved", "shipped"].includes(record.status)) {
+      return json(res, 409, {
+        ok: false,
+        error: `A ${record.status} membership has no card yet, so there is no number to record`
+      });
+    }
+    updates.membershipNumber = membershipNumber;
+    history.push({ at, from: record.status, to: record.status, note: `membership no. recorded: ${membershipNumber}`, by });
+    action = action || "application_membership_number";
   }
 
   /* ---- reuse the profile the student already filled in for the exam ----
