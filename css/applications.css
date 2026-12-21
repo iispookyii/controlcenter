@@ -426,6 +426,7 @@ body.appx-standalone #applicationPrototype {
 .appx-view-switch,
 .appx-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 5px;
   padding: 5px;
   width: max-content;

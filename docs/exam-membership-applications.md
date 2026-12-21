@@ -120,6 +120,37 @@ What the screens still do not do: create a record as a student, attach a PDF, or
 | The receipt is stored before the application is filed | n/a | **done** — the page sends the proof of payment first (one document per request, into the **PROOF OF PAYMENT** folder); it then files the application, and the API refuses a submission with no `payment` file on the record, so a Drive failure stops the application instead of losing the receipt | whether the office confirms the payment itself (still a staff decision) |
 | Student sign-in | **Google sign-in is the default** (`/api/google/student`, identity scopes only, same registered callback); the claim code stays as the fallback. No application, no sign-in | same | nothing |
 
+## The staff tabs
+
+The Membership page is one page with five tabs, in this order:
+
+| Tab | What it holds |
+| --- | --- |
+| **Applications** | the queue: the postage block, the tracking e-mail editor, the saved records and the name corrections. The page stands on this tab. |
+| **Not Yet Applied (Passed)** | the Phase 2 passers who have not made a membership record yet, and the import that brings them in. |
+| **Admins** | the people who may open the Control Center, read from `/api/admins`. |
+| **Activity log** | every status move, correction and courier detail the saved records carry, newest first. |
+| **PDF sample** | the fictional Membership PDF layout. |
+
+**Admins is read-only on purpose.** The list is the same one Admin Controls
+keeps — one row per e-mail, blocked admins marked **BLOCKED**, and the menus each
+admin may open. Adding, blocking and changing menus stay in Admin Controls, and
+the tab carries a **Open Admin Controls** button instead of a second copy of that
+form. A page without a staff session, or with the records API switched off, says
+**No staff list** instead of showing the demo rows as if they were people; a
+server that refuses (`Only an admin may read the admin list`) is quoted as it
+answered.
+
+**Activity log is built from the records, not kept twice.** Each saved record
+already carries its history (who moved it, from which state, to which, the note
+and who typed it); the tab merges the exam and membership records, sorts newest
+first and shows up to 200 lines, saying how many more are on the records
+themselves. Nothing is written by opening the tab, and with no records it says
+**No move recorded yet** rather than drawing an empty table.
+
+The exam page keeps its two tabs (Exam roster, Applications & PDF); this change
+is the Membership page only.
+
 ## The awarding institute
 
 Every record names the institute that awards its program's designation, and the

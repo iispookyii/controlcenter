@@ -1310,3 +1310,143 @@ test("a parcel with no tracking number is shown and left alone, never invented",
   assert.match(waiting, /Only the courier issues one/);
   assert.doesNotMatch(waiting, /data-sheet-mail/, "nothing is offered that would send an empty number");
 });
+
+test("the Membership page keeps five staff tabs in the office's order", () => {
+  function quietRoot() {
+    return { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  }
+  applications.setActiveTab("membership", "membershipApps");
+  const root = quietRoot();
+  applications.renderMembership(root);
+  const html = root.innerHTML;
+
+  const keys = ["membershipApps", "passers", "admins", "activity", "membershipPdf"];
+  const where = keys.map(key => html.indexOf(`data-tab="${key}"`));
+  assert.ok(where.every(at => at > 0), "every tab is on the page");
+  assert.deepEqual([...where].sort((a, b) => a - b), where, "the tabs are in the order the office listed");
+  assert.match(html, /data-tab="membershipApps" class="active">Applications</);
+  assert.match(html, />Not Yet Applied \(Passed\)</);
+  assert.match(html, /data-tab="admins"[^>]*>Admins</);
+  assert.match(html, /data-tab="activity"[^>]*>Activity log</);
+  assert.match(html, /data-tab="membershipPdf"[^>]*>PDF sample</);
+
+  /* the queue is what opens, and the layout sample is not printed under it */
+  assert.match(html, /Membership application queue/);
+  assert.doesNotMatch(html, /Membership Application · sample PDF/);
+});
+
+test("the Admins tab lists the people who may open the page, and nothing else", async () => {
+  const people = [
+    { id: "a1", name: "Ana Reyes", email: "ana@acti.ph", status: "active", role: "admin", permissions: ["voucher", "staff"], createdAt: "2026-01-05" },
+    { id: "a2", name: "Ben Cruz", email: "ben@acti.ph", status: "blocked", role: "admin" },
+    { id: "a3", name: "Ana again", email: "ANA@acti.ph", status: "active" }
+  ];
+  applications.setRecordApi({
+    applications: type => Promise.resolve({ ok: true, type, applications: [], total: 0 }),
+    listAdmins: () => Promise.resolve(people)
+  });
+  await applications.refreshSaved(true);
+  const office = await applications.refreshOffice(true);
+  assert.equal(office.state, "on");
+
+  const panel = applications.adminsPanel();
+  assert.match(panel, /ana@acti\.ph/);
+  assert.match(panel, /ben@acti\.ph/);
+  assert.equal((panel.match(/ana@acti\.ph/gi) || []).length, 1, "one row per e-mail, whatever the records say");
+  assert.match(panel, /BLOCKED/, "a blocked admin is visible as blocked");
+  assert.match(panel, /voucher, leave/, "the menus the admin may open are read from their row");
+  assert.match(panel, /All menus/);
+  assert.match(panel, /Open Admin Controls/, "changes belong in Admin Controls");
+  assert.match(panel, /Read-only here/);
+  assert.match(panel, /3 LISTED/);
+
+  /* the tab itself draws that panel and drops the search bar */
+  applications.setActiveTab("membership", "admins");
+  const root = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  applications.renderMembership(root);
+  assert.match(root.innerHTML, /ana@acti\.ph/);
+  assert.match(root.innerHTML, /data-action="open-admin-controls"/);
+  assert.doesNotMatch(root.innerHTML, /data-filter-q="membership"/, "no search box over a staff list");
+
+  /* a page that may not read the list says so instead of inventing one */
+  applications.setRecordApi({ applications: () => Promise.resolve({ applications: [] }) });
+  await applications.refreshSaved(true);
+  const refused = await applications.refreshOffice(true);
+  assert.equal(refused.state, "off");
+  assert.match(applications.adminsPanel(), /No staff list/);
+
+  applications.setRecordApi({
+    applications: () => Promise.resolve({ applications: [] }),
+    listAdmins: () => Promise.reject(new Error("Only an admin may read the admin list"))
+  });
+  await applications.refreshOffice(true);
+  assert.match(applications.adminsPanel(), /could not be read: Only an admin may read the admin list/);
+});
+
+test("the Activity log reads every move off the saved records, newest first", async () => {
+  const membership = {
+    id: "app_log_1", type: "membership", email: "log@example.invalid", firstName: "Liza", lastName: "Mendoza",
+    status: "shipped",
+    history: [
+      { at: "2026-03-01T09:00:00.000Z", from: "submitted", to: "approved", note: "documents complete", by: "ana@acti.ph" },
+      { at: "2026-03-04T15:30:00.000Z", from: "approved", to: "shipped", note: "membership no. recorded: NCBI-2026-0009 · J&T · JT123", by: "ben@acti.ph" }
+    ]
+  };
+  const exam = {
+    id: "app_log_2", type: "exam", email: "exam@example.invalid", firstName: "Marco", lastName: "Diaz",
+    status: "approved",
+    history: [{ at: "2026-03-02T10:00:00.000Z", from: "submitted", to: "approved", note: "paid", by: "ana@acti.ph" }]
+  };
+  applications.setRecordApi({
+    applications: type => Promise.resolve({ ok: true, type, applications: type === "membership" ? [membership] : [exam], total: 1 })
+  });
+  await applications.refreshSaved(true);
+
+  const log = applications.activityLogPanel();
+  assert.match(log, /documents complete/);
+  assert.match(log, /membership no\. recorded: NCBI-2026-0009/);
+  assert.match(log, /Liza Mendoza/);
+  assert.match(log, /Exam/);
+  assert.ok(log.indexOf("membership no. recorded") < log.indexOf("documents complete"), "the newest move is first");
+  /* newest first: March 4, then March 2, then March 1 */
+  assert.ok(log.indexOf("membership no. recorded") < log.indexOf("paid"), "March 4 comes before March 2");
+  assert.ok(log.indexOf("paid") < log.indexOf("documents complete"), "March 2 comes before March 1");
+  assert.match(log, /ben@acti\.ph/);
+  assert.match(log, /app_log_1/);
+
+  applications.setActiveTab("membership", "activity");
+  const root = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  applications.renderMembership(root);
+  assert.match(root.innerHTML, /Activity log/);
+  assert.match(root.innerHTML, /documents complete/);
+  assert.doesNotMatch(root.innerHTML, /data-filter-q="membership"/);
+
+  /* nothing saved: the tab says so rather than showing an empty table */
+  applications.setRecordApi({ applications: () => Promise.resolve({ ok: true, applications: [], total: 0 }) });
+  await applications.refreshSaved(true);
+  assert.match(applications.activityLogPanel(), /No move recorded yet/);
+  applications.setRecordApi(null);
+  await applications.refreshSaved(true);
+  assert.match(applications.activityLogPanel(), /records API is switched off/);
+});
+
+test("a page opened fresh stands on Applications, not on the layout sample", () => {
+  const fresh = delete require.cache[require.resolve("../js/applications.js")]
+    ? require("../js/applications.js") : require("../js/applications.js");
+  const root = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  fresh.renderMembership(root);
+  assert.match(root.innerHTML, /data-tab="membershipApps" class="active">Applications</);
+  assert.match(root.innerHTML, /Membership application queue/);
+  assert.doesNotMatch(root.innerHTML, /Membership Application · sample PDF/);
+});
+
+test("a page with no records client says so, instead of waiting forever", () => {
+  /* the standalone prototype hands the page no client at all */
+  applications.setRecordApi(null);
+  const admins = applications.adminsPanel();
+  assert.match(admins, /No staff list/);
+  assert.doesNotMatch(admins, /Reading the staff list/);
+  const log = applications.activityLogPanel();
+  assert.match(log, /records API is switched off/);
+  assert.doesNotMatch(log, /Reading the records/);
+});
