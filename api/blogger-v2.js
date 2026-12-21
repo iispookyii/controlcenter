@@ -26,6 +26,16 @@
 
 const { json, preflight, readJson, requireAdmin, logAudit } = require("./_lib");
 
+// Local Vercel actions in `api/_bv2_local.js` that write DIRECTLY to the V2 workbook
+// (`1xaW06...`) via Google Sheets API (no Apps Script `Code.gs` redeploy needed).
+const LOCAL_ACTION_NAMES = new Set([
+  "emailSetupRead", "emailTemplateSave", "emailProgramSave", "emailInstituteSave",
+  "previewExamList", "applyExamList", "reapplyExamList"
+]);
+const LOCAL_AUDIT_ACTIONS = new Set([
+  "emailTemplateSave", "emailProgramSave", "emailInstituteSave", "applyExamList", "reapplyExamList"
+]);
+
 const ALLOWED_ACTIONS = new Set([
   "options", "setupTabs", "loadRefs", "health", "syncSource", "refreshMaps",
   "previewPoster", "buildPoster", "buildThisWeek",
@@ -138,6 +148,33 @@ module.exports = async function handler(req, res) {
   }
 
   const action = String(body.action || "").trim();
+  if (LOCAL_ACTION_NAMES.has(action)) {
+    try {
+      const localMod = require("./_bv2_local");
+      const fn = localMod.LOCAL_ACTIONS[action];
+      const data = await fn(body);
+      if (data && data.ok !== false && LOCAL_AUDIT_ACTIONS.has(action)) {
+        try {
+          let detail = "";
+          if (action === "emailTemplateSave") detail = "PASSED & FAILED templates → V2 EMAIL TEMPLATE B/C";
+          else if (action === "emailProgramSave" && data.program) detail = "program=" + String(data.program.program || "").slice(0, 30);
+          else if (action === "emailInstituteSave" && data.institute) detail = "institute=" + String(data.institute.institute || "").slice(0, 30);
+          else if (data.summary) detail = "summary=" + JSON.stringify(data.summary).slice(0, 160);
+          await logAudit(auth.user, "blogger_v2_" + action, "blogger-v2", (detail || "local V2 sheet write") + " (CC tab → V2 Sheets direct)");
+        } catch (_) { /* audit logging must never fail a verified sheet save */ }
+      }
+      return json(res, 200, data && typeof data === "object" ? data : { ok: false, error: "No response from local action." });
+    } catch (eLocal) {
+      const isBadInput = eLocal && (eLocal.status === 400 || eLocal.status === 413);
+      return json(res, 200, {
+        ok: false,
+        mode: "done",
+        title: "Blogger Auto V2 — Action Failed (" + action + ")",
+        error: String(eLocal && eLocal.message ? eLocal.message : eLocal),
+        message: isBadInput ? "" : "Check that your connected Google account (`management@actinst.com`) has Editor access to the V2 workbook (`1xaW06...`). Nothing outside the V2 workbook is ever written."
+      });
+    }
+  }
   if (!ALLOWED_ACTIONS.has(action)) {
     return json(res, 400, { ok: false, error: "Action `" + action + "` is not on the `Blogger Auto V2` allowlist. Refresh Control Center or paste the updated `Code.gs` into Apps Script." });
   }

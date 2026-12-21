@@ -189,8 +189,13 @@ function parseHtmlFragment(container, html) {
   const tokenRe = /<!--[\s\S]*?-->|<\/[a-zA-Z][\w:-]*\s*>|<[a-zA-Z][^>]*>/g;
   let m;
   const created = [];
+  let lastPos = 0;
   while ((m = tokenRe.exec(html)) !== null) {
     const tok = m[0];
+    if (stack.length > 1 && stack[stack.length - 1].tagName === "TEXTAREA" && m.index > lastPos) {
+      stack[stack.length - 1].value += decodeEntities(html.slice(lastPos, m.index));
+    }
+    lastPos = m.index + tok.length;
     if (tok.startsWith("<!--")) continue;
     if (tok.startsWith("</")) {
       const closeName = tok.slice(2, -1).trim().toLowerCase();
@@ -205,6 +210,7 @@ function parseHtmlFragment(container, html) {
     const tagMatch = tok.match(/^<([a-zA-Z][\w:-]*)/);
     const tagName = tagMatch[1].toLowerCase();
     const el = new FakeEl(tagName);
+    if (tagName === "TEXTAREA") el.value = "";
     const attrRe = /([a-zA-Z_:][a-zA-Z0-9_:.-]*)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
     const attrPart = tok.slice(tagMatch[0].length, tok.endsWith("/>") ? -2 : -1);
     let am;
@@ -1387,4 +1393,238 @@ test("Retired V1 `Blogger Automation` is hidden from left sidebar & Dashboard sh
   assert.ok(appSrc.includes("else if (key === \"blogger\") renderBlogger(content);"), "`#/blogger` direct URL route still works for emergency access (not deleted)");
   assert.ok(!appSrc.includes("onclick=\"appNavigate('blogger')\""), "No Dashboard quick-action button points to V1 Blogger Automation");
   assert.ok(appSrc.includes('onclick="appNavigate(\'bloggerv2\')">Blogger Auto V2</button>'), "Dashboard Quick Actions has a guarded `Blogger Auto V2` shortcut button");
+});
+
+// ============================================================================
+// NEW FEATURES: Step 1 Pre-Exam Examinee Upload (`setup`) + V2 Email Template Editor (`emails`)
+// All network still goes ONLY to relative `"/api/blogger-v2"` (never to Google/Supabase directly).
+// ============================================================================
+
+test("Setup `Upload Examinee List (Step 1 — Before Exam)` is the FIRST card with `#bv2ExamFileInput`; Results links to it via `goExamUpload`", async () => {
+  const t = loadApp({});
+  await t.mountFresh();
+
+  assert.equal(t.mainHtml().includes("bv2-note"), false, "setup stays Button-First clean idle");
+  const firstH3 = t.root.querySelector("#bv2MainArea").querySelector("h3");
+  assert.ok(firstH3 && /Upload Examinee List/.test(firstH3.textContent || t.mainHtml()), "First card on Setup is Upload Examinee List");
+  assert.ok(t.mainHtml().indexOf("Upload Examinee List (Step 1 — Before Exam)") < t.mainHtml().indexOf("Health &amp; Setup") || t.mainHtml().indexOf("Upload Examinee List (Step 1 — Before Exam)") < t.mainHtml().indexOf("Health & Setup"), "Step 1 card comes before Health & Setup");
+  assert.ok(t.root.querySelector("#bv2ExamFileInput"), "`#bv2ExamFileInput` file input rendered in Step 1 card");
+  assert.equal(t.outHtml("exPrev"), "", "exPrev outBox empty on idle");
+  assert.equal(t.outHtml("exApply"), "", "exApply outBox empty on idle");
+  assert.equal(t.countAction("previewExamList"), 0, "no exam preview runs on mount");
+
+  t.openView("results");
+  assert.ok(!t.mainHtml().includes("bv2-note") && !t.mainHtml().includes("bv2-panel-title"), "results idle clean");
+  assert.ok(/post-exam grades/i.test(t.mainHtml()), "Results tab clearly says upload here is post-exam grades");
+  const goBtn = t.root.querySelector('[data-bv2-special="goExamUpload"]');
+  assert.ok(goBtn, "`goExamUpload` button rendered on Results tab");
+  t.clickNode(goBtn);
+  await t.settle();
+
+  const activeTab = t.root.querySelector(".bv2-tab.active");
+  assert.equal(activeTab && activeTab.getAttribute("data-bv2-view"), "setup", "`goExamUpload` switches to `setup` tab");
+  assert.ok(t.root.querySelector("#bv2ExamFileInput"), "Step 1 file input visible after `goExamUpload`");
+  t.api.unmount();
+});
+
+test("Step 1 Examinee Upload Preview → Save flow: Preview required first, previewHash locked, input change blocks Save, `syncSource` triggers `reapplyExamList`", async () => {
+  const t = loadApp({
+    reply(p) {
+      if (p.action === "previewExamList") {
+        return {
+          ok: true, mode: "preview", done: true, previewHash: "abc123hashLOCK", sheetName: "CFAS-EXAMLIST",
+          sheets: ["PASSED", "CFAS-EXAMLIST"], canApply: true,
+          summary: { totalRows: 2, matchedInRegistration: 2, batchesFound: 1 },
+          columns: ["Student Name", "Program"], rows: [["MAXENE FLOR O. ABOBO", "CFAS"]], message: "Preview ok — zero writes"
+        };
+      }
+      if (p.action === "applyExamList") {
+        return { ok: true, mode: "done", done: true, summary: { totalSaved: 2, studentsAdded: 2 }, message: "Saved 2 examinees to V2" };
+      }
+      if (p.action === "reapplyExamList") return { ok: true, mode: "done", summary: { reappliedCount: 0 } };
+    }
+  });
+  t.context.FileReader = function () {
+    this.readAsDataURL = (file) => {
+      this.result = "data:application/octet-stream;base64," + (file.b64 || Buffer.from("dummy").toString("base64"));
+      if (this.onload) this.onload();
+    };
+  };
+  await t.mountFresh();
+
+  // Save before Preview is blocked locally (zero `applyExamList` API calls):
+  t.clickButton("data-bv2-run", "applyExamList");
+  await t.settle();
+  assert.equal(t.countAction("applyExamList"), 0, "Save before Preview does NOT call API");
+  assert.ok(t.openModals().length === 0, "No confirm modal when Save clicked before Preview");
+
+  // Pick file via `#bv2ExamFileInput` change event:
+  const fileInp = t.root.querySelector("#bv2ExamFileInput");
+  const rawCsv = "FIRST NAME,LAST NAME,EMAIL ADDRESS,GROUPS\nMAXENE FLOR O.,ABOBO,m@example.com,CFAS BATCH 02\n";
+  fileInp.files = [{ name: "CFAS-EXAMLIST.csv", size: rawCsv.length, b64: Buffer.from(rawCsv).toString("base64") }];
+  t.dispatchRoot("change", fileInp);
+  await t.settle();
+  assert.ok(t.root.querySelector("#bv2ExamFileBadge").innerHTML.includes("CFAS-EXAMLIST.csv"), "Chosen filename badge shown");
+
+  t.setField("examUpBatch", "");
+  t.setField("examUpDate", "2027-05-20");
+  t.clickButton("data-bv2-run", "previewExamList");
+  await t.settle();
+
+  assert.equal(t.countAction("previewExamList"), 1, "Preview sent once");
+  const pCall = t.lastAction("previewExamList");
+  assert.equal(pCall.file.filename, "CFAS-EXAMLIST.csv", "Preview sends `file.filename`");
+  assert.ok(typeof pCall.file.base64 === "string" && pCall.file.base64.length > 0, "Preview sends `file.base64`");
+  assert.equal(pCall.examDate, "2027-05-20", "Preview passes examDate");
+  assert.ok(t.outHtml("exPrev").length > 0, "Preview renders results into `exPrev` slot");
+
+  // Save with valid preview -> confirm modal -> `applyExamList` with exact `previewHash`:
+  t.clickButton("data-bv2-run", "applyExamList");
+  await t.settle();
+  assert.equal(t.openModals().length, 1, "Confirm modal opened after clicking Save with fresh Preview");
+  t.confirmModal();
+  await t.settle();
+  assert.equal(t.countAction("applyExamList"), 1, "`applyExamList` called once after confirm");
+  assert.equal(t.lastAction("applyExamList").previewHash, "abc123hashLOCK", "Apply passes exact `previewHash` from Preview");
+
+  // Change an input after Preview -> Save blocked locally again (no new `applyExamList` network call):
+  t.setField("examUpDate", "2027-05-21");
+  t.clickButton("data-bv2-run", "applyExamList");
+  await t.settle();
+  assert.equal(t.countAction("applyExamList"), 1, "Changing exam date invalidates Preview lock -> Save blocked");
+  assert.ok(/Preview Again|Inputs Changed|changed/i.test(t.outHtml("exApply")), "Explains why Preview Again is needed");
+
+  // Sync SOURCE & PROGRAM also reapplies uploaded GROUPS (step 1 batches survive `Sync`):
+  t.clickButton("data-bv2-run", "syncSource");
+  await t.settle();
+  assert.equal(t.countAction("syncSource"), 1);
+  assert.equal(t.countAction("reapplyExamList"), 1, "`syncSource` automatically calls `reapplyExamList` afterwards");
+
+  assert.ok(t.urlsCalled.every(u => u === "/api/blogger-v2"), "All requests go ONLY to `/api/blogger-v2`");
+  t.api.unmount();
+});
+
+test("Result Emails: clean idle until `Edit / Save Email Templates` clicked; loads from V2, warns on fake `[...]` tokens with 0 writes, saves valid templates/programs/institutes to `/api/blogger-v2`", async () => {
+  const setupReply = {
+    ok: true,
+    templates: { PASSED: { subject: "PASSED Subj from Sheet", body: "PASSED body for [Name] in [Program]" }, FAILED: { subject: "FAILED Subj from Sheet", body: "FAILED body for [Name]" } },
+    programs: [
+      { program: "CSA", programName: "Certified Accounting System Auditor", examName: "CSA Exam", designation: "CSA", institute: "NCBI", formsLink: "https://forms.gle/csa", membershipEmail: "csa@acti.ph", applicationSubject: "CSA Mem", fbGroupLink: "" },
+      { program: "CFAS", programName: "", examName: "", designation: "", institute: "", formsLink: "", membershipEmail: "", applicationSubject: "", fbGroupLink: "" }
+    ],
+    institutes: [
+      { institute: "NCBI", instituteName: "Real NCBI Institute", bankName: "BDO", accountName: "NCBI", accountNumber: "00123" },
+      { institute: "IAT", instituteName: "Real IAT Institute", bankName: "BPI", accountName: "IAT", accountNumber: "00456" }
+    ],
+    programReadiness: [
+      { program: "CFAS", programName: "Certified Fundamental Accounting Specialist", exists: true, readyForEmails: false, missingCount: 6, missingFields: ["Program Name", "Exam Name"], missingTokens: ["[Program Name]", "[Exam Name]"] },
+      { program: "QB&XA", programName: "QuickBooks ProAdvisor and Xero Advisor", exists: true, readyForEmails: false, missingCount: 6, missingFields: ["Program Name"], missingTokens: ["[Program Name]"] },
+      { program: "CSA", programName: "Certified Accounting System Auditor", exists: true, readyForEmails: true, missingCount: 0, missingFields: [], missingTokens: [] }
+    ],
+    placeholders: [
+      { name: "Name", token: "[Name]" }, { name: "First Name", token: "[First Name]" }, { name: "Grade", token: "[Grade]" },
+      { name: "Exam Date", token: "[Exam Date]" }, { name: "Result", token: "[Result]" }, { name: "Program", token: "[Program]" },
+      { name: "Program Name", token: "[Program Name]" }, { name: "Exam Name", token: "[Exam Name]" }, { name: "Designation", token: "[Designation]" },
+      { name: "Forms Link", token: "[Forms Link]" }, { name: "Membership Email", token: "[Membership Email]" },
+      { name: "Application Subject", token: "[Application Subject]" }, { name: "FB Group", token: "[FB Group]", optional: true },
+      { name: "Institute", token: "[Institute]" }, { name: "Institute Name", token: "[Institute Name]" },
+      { name: "Bank Name", token: "[Bank Name]" }, { name: "Account Name", token: "[Account Name]" }, { name: "Account Number", token: "[Account Number]" }
+    ]
+  };
+  const t = loadApp({
+    reply(p) {
+      if (p.action === "emailSetupRead") return setupReply;
+      if (p.action === "emailTemplateSave") return { ok: true, mode: "done", verified: true, templates: p.passed ? { PASSED: p.passed, FAILED: p.failed } : undefined, message: "Saved PASSED & FAILED!" };
+      if (p.action === "emailProgramSave") return { ok: true, mode: "done", program: p.program, message: "Program saved" };
+      if (p.action === "emailInstituteSave") return { ok: true, mode: "done", institute: p.institute, message: "Institute saved" };
+    }
+  });
+  await t.mountFresh();
+
+  t.openView("emails");
+  assert.ok(!t.mainHtml().includes("bv2-note") && !t.mainHtml().includes("bv2-panel-title"), "emails idle clean");
+  assert.ok(t.root.querySelector('[data-bv2-special="openEmailTpl"]'), "`Edit / Save Email Templates` button present");
+  assert.equal(t.root.querySelector("#bv2EmailTplBox"), null, "Email editor box NOT rendered on idle");
+  assert.equal(t.outHtml("emTpl"), "", "`emTpl` outBox empty on idle");
+  assert.equal(t.countAction("emailSetupRead"), 0, "no `emailSetupRead` call on mount");
+
+  // Open editor -> calls `emailSetupRead` -> shows editor with PASSED + FAILED templates and 18 chips:
+  t.clickButton("data-bv2-special", "openEmailTpl");
+  await t.settle();
+  assert.equal(t.countAction("emailSetupRead"), 1, "`emailSetupRead` fetched once");
+  assert.ok(t.root.querySelector("#bv2EmailTplBox"), "`#bv2EmailTplBox` rendered when editor open");
+  assert.equal(t.root.querySelector('[data-bv2-f="etPasSubj"]').value, "PASSED Subj from Sheet", "Live PASSED subject pre-filled from sheet");
+  assert.equal(t.root.querySelector('[data-bv2-f="etPasBody"]').value, "PASSED body for [Name] in [Program]", "Live PASSED body pre-filled from sheet");
+  assert.equal(t.root.querySelector('[data-bv2-f="etFailSubj"]').value, "FAILED Subj from Sheet", "Live FAILED subject pre-filled");
+  assert.equal(t.getInputsByAttr("data-bv2-email-chip").length, 18, "18 clickable placeholder chips rendered");
+
+  // Click inside PASSED Body textarea then click `[Grade]` chip -> token inserted:
+  const taPas = t.root.querySelector('[data-bv2-f="etPasBody"]');
+  t.dispatchRoot("click", taPas);
+  t.clickButton("data-bv2-email-chip", "[Grade]");
+  assert.ok(t.root.querySelector('[data-bv2-f="etPasBody"]').value.includes("[Grade]"), "Chip click inserted `[Grade]` into PASSED Body textarea");
+
+  // Fake tokens `[Fee Amount]` and `[Student Name]` -> local warning, ZERO `emailTemplateSave` calls:
+  t.setField("etFailBody", "Dear [Student Name], please pay [Fee Amount] soon.");
+  t.clickButton("data-bv2-special", "saveEmailTpl");
+  await t.settle();
+  assert.equal(t.countAction("emailTemplateSave"), 0, "Invalid tokens block `emailTemplateSave` network call");
+  assert.ok(t.openModals().length === 0, "No save confirm modal shown for invalid tokens");
+  assert.ok(/Student Name/.test(t.outHtml("emTpl")) && /\[Name\]/.test(t.outHtml("emTpl")), "Warns to use `[Name]` instead of `[Student Name]`");
+  assert.ok(/Fee Amount/.test(t.outHtml("emTpl")) && /P350|P1,000/.test(t.outHtml("emTpl")), "Explains no `[Fee Amount]` token exists and to write P350/P1,000 directly");
+
+  // Fix templates & save:
+  t.setField("etPasBody", "Dear [Name], you passed [Program] on [Exam Date]!");
+  t.setField("etFailBody", "Dear [Name], retake fee P350.");
+  t.clickButton("data-bv2-special", "saveEmailTpl");
+  await t.settle();
+  assert.equal(t.openModals().length, 1, "Confirm modal opens on valid Save Email Templates click");
+  t.confirmModal();
+  await t.settle();
+  assert.equal(t.countAction("emailTemplateSave"), 1);
+  const saveCall = t.lastAction("emailTemplateSave");
+  assert.equal(saveCall.passed.body, "Dear [Name], you passed [Program] on [Exam Date]!");
+  assert.equal(saveCall.failed.body, "Dear [Name], retake fee P350.");
+
+  // Programs sub-tab: shows CFAS & QB&XA readiness badges, never invents CFAS values, saves `EMAIL PROGRAMS`:
+  t.clickButton("data-email-tpl-tab", "programs");
+  await t.settle();
+  assert.ok(t.mainHtml().includes("CFAS") && t.mainHtml().includes("QB&amp;XA"), "Programs pane shows CFAS and QB&amp;XA readiness badges");
+  const epPnInput = t.root.querySelector('[data-bv2-f="epProgramName"]');
+  assert.equal(epPnInput.value, "", "CFAS programName input stays BLANK (never invented!)");
+  t.setField("epProgramName", "User Typed Real CFAS Name");
+  t.setField("epFormsLink", "https://forms.gle/user-real-cfas");
+  t.clickButton("data-bv2-special", "saveEmailProgram");
+  await t.settle();
+  assert.equal(t.countAction("emailProgramSave"), 1);
+  assert.equal(t.lastAction("emailProgramSave").program.program, "CFAS");
+  assert.equal(t.lastAction("emailProgramSave").program.programName, "User Typed Real CFAS Name");
+  assert.equal(t.lastAction("emailProgramSave").program.examName, "", "unfilled fields saved as typed (empty) — not auto-filled!");
+
+  // Institutes sub-tab: dropdown with `Add new` + 5 fields -> save institute:
+  t.clickButton("data-email-tpl-tab", "institutes");
+  await t.settle();
+  const instSel = t.root.querySelector("#bv2EtInstPick");
+  assert.ok(instSel && instSel.querySelector('option[value="__new__"]'), "Institutes dropdown has `Add new` (`__new__`) option");
+  t.setField("etInstPick", "__new__");
+  t.setField("eiInstitute", "NEWI");
+  t.setField("eiBankName", "Landbank");
+  t.setField("eiAccountNumber", "00098765");
+  t.clickButton("data-bv2-special", "saveEmailInstitute");
+  await t.settle();
+  assert.equal(t.countAction("emailInstituteSave"), 1);
+  assert.equal(t.lastAction("emailInstituteSave").institute.institute, "NEWI");
+  assert.equal(t.lastAction("emailInstituteSave").institute.accountNumber, "00098765");
+
+  // Switching away resets editor `open` back to clean Button-First idle:
+  t.openView("poster");
+  await t.settle();
+  t.openView("emails");
+  await t.settle();
+  assert.equal(t.root.querySelector("#bv2EmailTplBox"), null, "Switching tabs closes email editor -> Button-First idle preserved");
+  assert.ok(!t.mainHtml().includes("bv2-note"), "emails still clean idle after roundtrip");
+
+  assert.ok(t.urlsCalled.every(u => u === "/api/blogger-v2"), "Every fetch URL is ONLY `/api/blogger-v2`");
+  assert.ok(!t.calls.some(c => JSON.stringify(c).includes("supabase")), "No Supabase action calls from browser");
+  t.api.unmount();
 });
