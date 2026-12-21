@@ -132,10 +132,10 @@ function parseFrom16zf(m, p) {
     var tagPr = programCodeOf(colPrg >= 0 ? text(r[colPrg]) : "") || programCodeOf(text(r[8])) || "";
     if (!passNum && !grTxt && !imgL && nameA) tagPr = tagPr || wantProg;
     if (!nameA) {
-      if (passNum || grTxt) skippedNoName.push("Row " + (rIdx + 2) + " (cert `" + passNum + "` — blangko ang `NAME` column) — nai-skip!");
+      if (passNum || grTxt) skippedNoName.push("Row " + (rIdx + 2) + " (cert `" + passNum + "` — `NAME` column is blank) — skipped!");
       return;
     }
-    if (tagPr && tagPr !== wantProg) { skippedProgram.push(nameA + " (" + tagPr + " — hindi sa scope `" + wantProg + "`)"); return; }
+    if (tagPr && tagPr !== wantProg) { skippedProgram.push(nameA + " (" + tagPr + " — not in selected scope `" + wantProg + "`)"); return; }
     // Si Mary Joy sa `16ZF` ay `MARY JOY ESCALA` (A29) at walang cert mismatch (`26SA18D0310`), kaya kung tama ang cert → link sa kanyang row!
     var stMatch = null;
     if (passNum && byCert[passNum]) {
@@ -169,7 +169,7 @@ function parseFrom16zf(m, p) {
     var regVsSheet = [];
     if (stMatch) {
       var rf = stMatch.fullName, uF = cnRaw.fullName;
-      if (rf && uF && rf !== uF && !namesMatchCleanly(rf, uF)) regVsSheet.push("Registration/STUDENTS name (`" + rf + "`) ay iba sa `16ZF` name (`" + uF + "`)");
+      if (rf && uF && rf !== uF && !namesMatchCleanly(rf, uF)) regVsSheet.push("Registration/STUDENTS name (`" + rf + "`) differs from `16ZF` name (`" + uF + "`)");
       else if (rf && uF && rf !== uF) regVsSheet.push("Name spelling differs: STUDENTS=`" + rf + "` vs 16ZF=`" + uF + "`");
     }
 
@@ -242,9 +242,9 @@ function matchPhotosListGs(folderId, items) {
     items[Number(k)].photoFolderHow = m.matchedByRow[k].how;
   });
   Object.keys(m.ambiguousRows).slice(0, 8).forEach(function (k) {
-    notes.push("Ambiguous photo (HINDI pinili — i-fill mo na lang sa V2 `STUDENTS` col `2X2` o `UPDATES IMPORT`): " + items[Number(k)].fullName + " → " + m.ambiguousRows[k].slice(0, 3).join(" | "));
+    notes.push("Ambiguous photo match (NOT chosen — you can fill it manually in V2 `STUDENTS` col `2X2` or `UPDATES IMPORT`): " + items[Number(k)].fullName + " → " + m.ambiguousRows[k].slice(0, 3).join(" | "));
   });
-  if (skipNames.length) notes.push("May " + skipNames.length + " na `DONT POST` file/s sa folder na **sinigurong hindi pinili**: " + skipNames.slice(0, 5).join(", "));
+  if (skipNames.length) notes.push("Found " + skipNames.length + " `DONT POST` file(s) in the folder that were **strictly excluded from selection**: " + skipNames.slice(0, 5).join(", "));
   return { matchedCount: Object.keys(m.matchedByRow).length, ambCount: Object.keys(m.ambiguousRows).length, notes: notes };
 }
 
@@ -253,9 +253,9 @@ function matchPhotosListGs(folderId, items) {
 function evalBloggerUpdateOne(it, o, m) {
   var out = { fullName: it.fullName, sourceName: it.sourceLabelName || it.fullName, pageId: it.pageId || "", status: "", fields: [], notes: (it.notesExtra || []).slice(), row: it.refRow, email: it.email || it.stuEmail || "", program: it.program || "" };
   if (it.statusCol === "UPDATED" && o.skipUpdatedOnBuTab) { out.status = "SKIPPED (already UPDATED on V2 BLOG UPDATES)"; return out; }
-  if (!it.pageId) { out.status = "NO PAGE ID YET"; out.notes.push("Walang `PAGE ID` — pumunta muna sa Phase 2A `Sync Pages from Blogger` (para ma-link ang PAGE ID sa V2 `STUDENTS`) o i-type ang Page ID!"); return out; }
+  if (!it.pageId) { out.status = "NO PAGE ID YET"; out.notes.push("No `PAGE ID` on record — run Phase 2A `Sync Pages` (Sync Pages from Blogger) first so the page is linked in V2 `STUDENTS`, or use `16ZF` col G where present!"); return out; }
   if (it.stuResult && up(it.stuResult) === "FAILED" && !o.includeFailed) {
-    out.status = "SKIPPED (RESULT = FAILED)"; out.notes.push("Estudyante ay `FAILED` sa V2 `STUDENTS` — hindi pinapatungan ng passer details maliban kung explicit i-on ang includeFailed."); return out;
+    out.status = "SKIPPED (RESULT = FAILED)"; out.notes.push("Student is marked `FAILED` in V2 `STUDENTS` — passer details are not applied unless includeFailed is explicitly enabled."); return out;
   }
 
   // Default OFF ang registration `photoStu2x2` fallback sa `16ZF` source (hal. kay Mary Joy na blanko ang `16ZF` col C — hindi siya awtomatikong lalagyan ng reg 2X2 `1KUb...` nang walang explicit opt-in!). Kapag may `photoFolderId` (mula sa `photoFolderUrl` matching), iyon ang gagamitin kung walang `photoRaw`.
@@ -292,7 +292,7 @@ function evalBloggerUpdateOne(it, o, m) {
   var cleanT = text(it.fullName);
 
   if (!photo.url && !membershipNo && !finalGrade && !password && !wantCleanInner && !wantCleanTitle) {
-    out.status = "NO CHANGE"; out.notes.push("Walang bagong field na isusulat sa row na ito (walang photo, cert, grade, password, o clean name na kailangang i-apply).");
+    out.status = "NO CHANGE"; out.notes.push("Nothing to update on this row (no new photo, cert number, grade, password, or clean name that needs applying).");
     return out;
   }
 
@@ -320,7 +320,7 @@ function evalBloggerUpdateOne(it, o, m) {
   (next.fields || []).forEach(function (fl) { if (out.fields.indexOf(fl) < 0) out.fields.push(fl); });
   next.notes.forEach(function (n) { out.notes.push(n); });
   var innerBefore = readCellVal(String(page.content || ""), "NAME");
-  if (wantCleanInner && innerBefore !== cleanT) out.notes.push("Inner `NAME:` palitan: `" + innerBefore + "` → `" + cleanT + "`");
+  if (wantCleanInner && innerBefore !== cleanT) out.notes.push("Inner `NAME:` will change: `" + innerBefore + "` → `" + cleanT + "`");
 
   if (!next.changed && newTitle === curTitle) { out.status = "NO CHANGE"; return out; }
   if (o.dryRun !== false) { out.status = "WILL UPDATE"; return out; }
@@ -332,7 +332,7 @@ function evalBloggerUpdateOne(it, o, m) {
   var v = bGetPage(it.pageId, m);
   if (v.ok && v.data) {
     out.url = text(v.data.url) || origUrl;
-    if (text(v.data.url) !== origUrl) out.notes.push("⚠️ NOTE: `page.url` sa response ay naging `" + out.url + "` (datí `" + origUrl + "`) — sinalik ang URL ng Blogger!");
+    if (text(v.data.url) !== origUrl) out.notes.push("⚠️ WARNING: `page.url` in the response became `" + out.url + "` (was `" + origUrl + "`) — Blogger changed the URL!");
     var vf = readPageFields(String(v.data.content || ""));
     out.verifiedNow = { name: vf.name, memNo: vf.membershipNo, grade: vf.finalGrade, photo: vf.photo ? "set" : "—", logo: vf.logo ? (vf.logo.indexOf("5L3LOXc") >= 0 ? "5L3LOXc preserved ✓" : "logo changed!") : "—" };
     if (vf.name !== (wantCleanInner ? cleanT : innerBefore)) out.notes.push("After-PUT inner NAME read: `" + vf.name + "`");
@@ -349,7 +349,7 @@ function evalBloggerUpdateOne(it, o, m) {
       if (!cleanIdDigits(sObj.pageId) && cleanIdDigits(it.pageId)) sObj.pageId = cleanIdDigits(it.pageId);
       if (text(out.url)) sObj.liveUrl = text(out.url);
       sObj.updatedAt = nowStamp(); writeStudentRow(sObj);
-    } catch (eS) { out.notes.push("Note sa STUDENTS sync-back: " + eS.message); }
+    } catch (eS) { out.notes.push("Note on STUDENTS sync-back: " + eS.message); }
   }
   return out;
 }
@@ -361,7 +361,7 @@ function wantedPhotoGs(rawUrl, m) {
     // ang Google Form photo uploads na mga `drive.google.com/open?id=...` links naman ay hinuhuli na ni `driveFileId()` sa taas bilang `drive` kind!
     if (/imgur\.com|googleusercontent\.com|blogspot\.com/i.test(photo.url)) return { url: photo.url, note: "" };
     if (sOn(m, "ALLOW_OTHER_PHOTOS", false)) return { url: photo.url, note: "" };
-    return { url: "", note: "Non-Drive/non-imgur photo link (`" + photo.url.slice(0, 45) + "…`) — iniwan kaya hindi makitang laman ang image sa blog. (`ALLOW_OTHER_PHOTOS` sa SETTINGS ay pwedeng i-ON kung gusto.)" };
+    return { url: "", note: "Non-Drive/non-imgur photo link (`" + photo.url.slice(0, 45) + "…`) — left as-is so embedded image display on Blogger is not broken. (`ALLOW_OTHER_PHOTOS` in SETTINGS can be enabled if you choose.)" };
   }
   return { url: photo.url, note: "" };
 }
@@ -386,9 +386,9 @@ function actionBloggerUpdatesPlan(p) {
   var folderNotes = [];
   if (text(p.photoFolderUrl)) {
     var pfId = driveFolderIdOf(p.photoFolderUrl);
-    if (!pfId) return { ok: false, error: "Hindi nakilala ang `photoFolderUrl` bilang Drive folder ID (`" + p.photoFolderUrl + "`)." };
+    if (!pfId) return { ok: false, error: "Could not recognize `photoFolderUrl` as a Google Drive folder ID (`" + p.photoFolderUrl + "`)." };
     try { folderNotes = matchPhotosListGs(pfId, grp.items).notes || []; }
-    catch (ePh) { return { ok: false, error: "Hindi nabuksan ang photo folder para sa matching: " + ePh.message }; }
+    catch (ePh) { return { ok: false, error: "Could not open the photo folder for matching: " + ePh.message }; }
   }
 
   var o = {
@@ -399,8 +399,8 @@ function actionBloggerUpdatesPlan(p) {
   // Sa Apply: kung naka-save na ang preview settings sa lock, i-apply lamang kung hindi naka-changed ang source o scope:
   if (o.dryRun === false) {
     var lkChk = spGet("BV2_BU_LOCK");
-    if (!lkChk) return { ok: false, needsPreview: true, error: "Pumunta muna sa `Preview Blogger Updates` bago mag-Apply!" };
-    if (lkChk.src !== src) return { ok: false, needsPreview: true, error: 'Ibang source ang naka-Preview ("' + lkChk.src + '") kaysa sa Apply ("' + src + '"). Gumawa ng bagong Preview muna para sa source na `' + src + '`!' };
+    if (!lkChk) return { ok: false, needsPreview: true, error: "Run Preview Blogger Updates first before clicking Apply Blogger Updates!" };
+    if (lkChk.src !== src) return { ok: false, needsPreview: true, error: 'The Previewed source ("' + lkChk.src + '") is different from the Apply source ("' + src + '"). Run Preview Blogger Updates again for source `' + src + '` first!' };
     p.cleanInnerName = lkChk.cleanInnerName !== false;
     p.cleanTitle = lkChk.cleanTitle !== false;
     p.syncStudents = lkChk.syncStudents !== false;
@@ -416,7 +416,7 @@ function actionBloggerUpdatesPlan(p) {
   }
   // Apply: required lock mula sa prior Preview (`BV2_BU_LOCK` sa Script Properties) + lock check!
   var lock = spGet("BV2_BU_LOCK");
-  if (!lock) return { ok: false, needsPreview: true, error: "Kailangang gumawa muna ng `Preview Blogger Updates` bago ang `Apply Blogger Updates`! (Preview lock sa Apps Script ang nagtitiyak na walang mabilisang Apply na hindi mo nakita ang preview.)" };
+  if (!lock) return { ok: false, needsPreview: true, error: "You must run Preview Blogger Updates before Apply Blogger Updates! (The preview lock saved in Apps Script guarantees nothing is applied blindly without you seeing the preview first.)" };
   return runBloggerUpdChunk(p, m, src, grp, folderNotes, o, false);
 }
 
@@ -463,29 +463,29 @@ function runBloggerUpdChunk(p, m, src, grp, folderNotes, o, isPreview) {
     return [r.fullName, r.pageId || "(none)", r.status, r.fields.join("; "), r.notes.slice(0, 3).join(" | "), r.url || ""];
   });
   var msg = isPreview ?
-    "Preview lang — zero writes sa Blogger! May **" + c.will + "** pages na ma-u-update (field changes nakasulat sa column `fields`), " + c.unchanged + " already OK (`NO CHANGE`), at **" + c.skip + "** ang hindi magagalaw (hal. walang `PAGE ID` pa — `PAGE ID`s ng 27 rows sa `16ZF` ay blank sa `16ZF` kaya kailangang pumunta muna sa `Sync Pages` para makuha namin ang `PAGE ID` ng bawat isa mula sa `STUDENTS`! Hindi ko sinasulatan ang `PAGE ID` sa `16ZF` col G!)." : 
-    "Na-apply sa Blogger via `PUT ?publish=false` (body `{title, content}` lang — hindi ginamit ang `url` kaya hindi napalitan ang slug!) ang **" + c.updated + "** pages. `page.url` ay naka-verify via `getPage` pagkatapos! Sa lahat ng updates: **hindi hinawakan ang `SINCE`/`DATE OF MEMBERSHIP`/`VALID UNTIL` dates** (sa `Dates Update` menu lang iyon), **at logo (`5L3LOXc.png` sa `LOGO_URL` blank ay hindi ginagalaw)!**";
+    "Preview only — zero writes to Blogger! **" + c.will + "** pages will be updated (field changes are listed in column `fields`), " + c.unchanged + " are already OK (`NO CHANGE`), and **" + c.skip + "** were skipped (for example rows with no `PAGE ID` yet — if `PAGE ID` in `16ZF` col G is blank for those rows, run Phase 2A `Sync Pages` first so we can get each student's `PAGE ID` from V2 `STUDENTS`! We never write `PAGE ID` back into `16ZF` col G)." : 
+    "Applied to Blogger via `PUT ?publish=false` (body `{title, content}` only — `url` was never sent so the slug is unchanged!) on **" + c.updated + "** pages. `page.url` was verified via `getPage` afterwards! Across all updates: **`SINCE` / `DATE OF MEMBERSHIP` / `VALID UNTIL` dates were NOT touched** (only the **Blog Dates** tab changes those), **and the logo (`5L3LOXc.png` when `LOGO_URL` is blank) is never replaced!**";
 
   var mjItemMsg = (grp.items || []).filter(function (x) { return x.maryJoySpecial; })[0];
   if (mjItemMsg && isPreview) {
     var mjHasStMatch = mjItemMsg.stuRow > 1;
-    msg += "\n\n**Mary Joy (`16ZF` row 29 — `" + mjItemMsg.fullName + "` / PAGE ID `" + mjItemMsg.pageId + "`):** May choice ka sa radio buttons sa taas ng Control Center para sa pangalan: " +
-      (mjHasStMatch ? ("• **Default (Registration `STUDENTS` name)** = `" + mjItemMsg.fullName + "` (mula sa registration niya) · • **O `16ZF` name** = `" + mjItemMsg.sourceLabelName + "`. ") : "• Ang page (`7503347554170772155`) ay walang exact cert match sa `STUDENTS` kaya default na gagamitin ay ang `16ZF` name (`" + mjItemMsg.fullName + "`). ") +
-      "Ang laman ng inner `NAME:` ngayon sa page ay `" + "MAXENE FLOR O. ABOBO" + "` — kung naka-tick ang `Clean inner NAME` ay papalitan nito sa napiling pangalan. Ang `SINCE`/`VALID UNTIL` at logo (`5L3LOXc`) ay HINDI ginagalaw dito! Ang reg 2X2 photo niya (`photoStu2x2`) ay **HINDI** ilalagay maliban kung i-on mo ang checkbox na `Allow registration 2X2 fallback` o maglagay ng `photoFolderUrl`!";
+    msg += "\n\n**Mary Joy (`16ZF` row 29 — `" + mjItemMsg.fullName + "` / PAGE ID `" + mjItemMsg.pageId + "`):** You have two choices in the name-source radio buttons above in Control Center: " +
+      (mjHasStMatch ? ("• **Default (Clean Registration / STUDENTS name)** = `" + mjItemMsg.fullName + "` (from their registration) · • **Or use `16ZF` column A name** = `" + mjItemMsg.sourceLabelName + "`. ") : "• This page (`7503347554170772155`) has no exact cert match in `STUDENTS`, so the `16ZF` name (`" + mjItemMsg.fullName + "`) will be used. ") +
+      "Right now the inner `NAME:` on the page says `" + "MAXENE FLOR O. ABOBO" + "` — if `Clean inner NAME` is ticked, it will be replaced with the chosen student name. `SINCE`/`VALID UNTIL` and the logo (`5L3LOXc`) are never changed here! Her registration 2X2 photo (`photoStu2x2`) is **NOT** added unless you tick the `allowStuPhotoFallback` checkbox or provide a `photoFolderUrl`!";
   }
   if (src === "16ZF") {
-    msg += "\n\nSource: **`16ZF` (`NEW BLOGGER UPDATE`, tab `" + sVal(m, "UPDATES_SOURCE_TAB", "Sheet1") + "`) — 100% READ-ONLY!** Scope program = **`" + grp.wantProg + "`** (mula sa `ACTIVE_PROGRAM` sa SETTINGS / mo). Rows na may `NAME` na blangko (gaya ng row 30 `26CA60D0994` na CAS) ay **ni-skip**: " + grp.skippedNoName.length + ". Ibang program (hal. `CAS` sa ibang rows) na ni-skip: " + grp.skippedProgram.length + ".";
-    msg += "\n• `PAGE ID`s mula direkta sa `16ZF` col G: " + (grp.sourceStats.pageIdFrom16zf || 0) + " · `PAGE ID` na hinugot mula sa V2 `STUDENTS` (nagagamit lang — **hindi isinusulat sa `16ZF`!**): " + (grp.sourceStats.pageIdFromStudents || 0) + " · Walang `PAGE ID` na nahugot: " + (grp.sourceStats.missingPageId || 0);
+    msg += "\n\nSource: **`16ZF` (`NEW BLOGGER UPDATE`, tab `" + sVal(m, "UPDATES_SOURCE_TAB", "Sheet1") + "`) — 100% READ-ONLY!** Scope program = **`" + grp.wantProg + "`** (from `ACTIVE_PROGRAM` in SETTINGS or your dropdown). Rows with a blank `NAME` (e.g. row 30 `26CA60D0994` for CAS) were **skipped**: " + grp.skippedNoName.length + ". Rows skipped because they belong to another program (e.g. `CAS` on other rows): " + grp.skippedProgram.length + ".";
+    msg += "\n• `PAGE ID`s taken directly from `16ZF` col G: " + (grp.sourceStats.pageIdFrom16zf || 0) + " · `PAGE ID`s found from V2 `STUDENTS` (read-only use — **never written back to `16ZF`**): " + (grp.sourceStats.pageIdFromStudents || 0) + " · Missing `PAGE ID` (no match found): " + (grp.sourceStats.missingPageId || 0);
   }
   if (o.cleanInnerName !== false) {
-    msg += "\n• `Clean inner NAME:` ay **ON** (ginagawang `" + (grp.items[0] ? "clean student name" : "name") + "` ang laman ng `NAME:` row sa page — inaayos iyon ang pages na mali ang laman katulad ng page `mary-joy-escala-csa.html` na may nakasulat na `MAXENE FLOR O. ABOBO`!). Hindi siya nagpapalit ng `SINCE` o `VALID UNTIL` dates.";
+    msg += "\n• `Clean inner NAME:` is **ON** (sets the inner `NAME:` line on the page to the `" + (grp.items[0] ? "clean student name" : "name") + "` — fixing pages whose inner name is wrong, such as `mary-joy-escala-csa.html` containing `MAXENE FLOR O. ABOBO`!). It never changes `SINCE` or `VALID UNTIL` dates.";
   }
 
   var skipDetail = [];
   grp.skippedNoName.slice(0, 6).forEach(function (s) { skipDetail.push([s, "16ZF skipped row"]); });
   grp.skippedProgram.slice(0, 8).forEach(function (s) { skipDetail.push([s, "Other program on 16ZF (e.g. CAS) skipped by ACTIVE_PROGRAM scope"]); });
   if (!isPreview) {
-    logRow(p.by || "phase4", "APPLY BLOGGER UPDATES", "source=" + src + " — updated=" + c.updated + ", unchanged=" + c.unchanged + ", skipped=" + c.skip + ", errors=" + c.err + ". Dates hindi ginagalaw.");
+    logRow(p.by || "phase4", "APPLY BLOGGER UPDATES", "source=" + src + " — updated=" + c.updated + ", unchanged=" + c.unchanged + ", skipped=" + c.skip + ", errors=" + c.err + ". Dates not touched.");
     flushLogs();
   }
 
@@ -494,7 +494,7 @@ function runBloggerUpdChunk(p, m, src, grp, folderNotes, o, isPreview) {
     title: isPreview ? ("Preview Blogger Updates — DONE (source: " + src + ")") : ("Apply Blogger Updates — DONE (" + c.updated + " updated)"),
     summary: isPreview ? { willUpdate: c.will, alreadyNoChange: c.unchanged, cannotUpdateOrSkipped: c.skip, errorsInPreview: c.err, skippedBlankNameOn16zf: grp.skippedNoName.length, skippedOtherProgramOn16zf: grp.skippedProgram.length } : { updated: c.updated, unchanged: c.unchanged, skipped: c.skip, errors: c.err },
     message: msg,
-    columns: ["Student", "PAGE ID", "Status", "Fields that changed/will change", "Details & notes (incl. SINCE/VALID UNTIL na untouched)", "Live URL (`page.url` verified)"], rows: sample,
+    columns: ["Student", "PAGE ID", "Status", "Fields that changed/will change", "Details & notes (SINCE/VALID UNTIL never touched)", "Live URL (`page.url` verified)"], rows: sample,
     extraColumns: skipDetail.length ? ["Skipped row detail", "Reason"] : [], extraRows: skipDetail,
     links: [{ label: "Open V2 `STUDENTS` tab", url: v2TabUrl("STUDENTS") }].concat(src === "BLOG UPDATES" ? [{ label: "Open V2 `BLOG UPDATES` tab", url: v2TabUrl("BLOG UPDATES") }] : [])
   };

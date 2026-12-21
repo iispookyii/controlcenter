@@ -4,34 +4,34 @@
 // ======================================================================
 
 var SETTINGS_DEFAULTS = [
-  ["BLOG_ID", CFG.BLOG_ID_DEFAULT, "Blog ID ng acti-passers.com (text @)"],
-  ["BLOG_URL", CFG.BLOG_URL_DEFAULT, "Public base URL ng blog"],
-  ["INTAKE_SOURCE_ID", CFG.INTAKE_SOURCE_DEFAULT, "ACTI REGISTRATION (1Yzru0) — SOURCE tab READ-ONLY para sa registration details"],
-  ["INTAKE_TAB", "SOURCE", "Tab sa INTAKE_SOURCE_ID (30 cols; row 2 legend inii-skip dahil non-email)"],
-  ["INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT, "18Rk (READ-ONLY) — PROGRAM `GROUPS` batch mirror, FOR BLOGGER PAGE ID hints (walang PROGRAM tab sa 1Yzru0!); pwede palitan ng 1jEI ID"],
-  ["UPDATES_SOURCE_ID", CFG.UPDATES_SOURCE_DEFAULT, "16ZF NEW BLOGGER UPDATE — READ-ONLY para sa Phase 4 Blogger Updates pull"],
-  ["UPDATES_SOURCE_TAB", "Sheet1", "Tab sa 16ZF"],
-  ["QR_FOLDER_ID", CFG.QR_FOLDER_DEFAULT, "Drive folder kung saan LAHAT ise-save ang ginawang QR PNG (QR UPLOADING)"],
-  ["QR_SIZE", "600", "Laki ng QR PNG pixels (200–2000)"],
-  ["QR_SUBFOLDER_BY_BATCH", "YES", "YES = subfolder bawat batch sa loob ng QR_FOLDER_ID (hal. QR UPLOADING / CSA BATCH 18). NO = diretso sa root"],
-  ["QR_REPLACE_EXISTING", "OFF", "OFF = hindi ginagalaw ang QR kapag `QR PAGE URL` pareho pa rin sa current URL ng page sa Blogger"],
-  ["MEMBERSHIP_START", "October 15, 2026", "Initial SINCE para sa mga BAGONG pages lang kapag walang match sa BLOG DATES (hindi sa Phase 4!)"],
-  ["MEMBERSHIP_END", "October 15, 2028", "Initial VALID UNTIL para sa mga BAGONG pages lang (o SINCE + 2 yrs)"],
-  ["MEMBERSHIP_PASSWORD", "123123", "Initial password sa mga BAGONG pages kung walang CERT NO. pa"],
-  ["POSTER_WINDOW_DAYS", "10", "Window days para sa FOR POSTER (THIS WEEK)"],
-  ["EMAIL_SENDER_NAME", "ACTI Board of Examination", "Sender name sa result emails"],
-  ["EMAIL_REPLY_TO", "examresults@acti.ph", "Reply-To sa result emails"],
-  ["EMAIL_APPEND_PASSWORD", "OFF", "OFF default (ang template mismo ang nagpapaliwanag ng password formula)"],
-  ["LOGO_URL", "", "BLANGKO = HINDI papalitan ang logo ng mga existing pages (mananatiling 5L3LOXc.png sa CSA)!"],
-  ["PASSWORD_MODE", "PRESERVE", "PRESERVE (default): non-blank sheet PASSWORDD/PASSWORD ginagamit; blanko → huwag galawin ang password ng page. DEL_RULE = gumawa mula surname + last 3 cert. NEVER = hindi kailanman galawin."],
-  ["ACTIVE_PROGRAM", "CSA", "Default program code sa UI"],
-  ["ACTIVE_BATCH", "CSA BATCH 18", "Default GROUPS / batch sa UI"],
-  ["PAUSED", "NO", "YES = huminto agad ang lahat ng queue / batch apply runs"],
-  ["SCHEDULE_SOURCE_ID", "", "Opsyonal external SCHEDULE spreadsheet ID (read-only). V2 SCHEDULE tab mo ay laging piniprioritize at hindi binubura!"],
-  ["TEMPLATE_PAGE_ID", "", "Opsyonal Blogger template page ID para sa Create Pages. Blangko = built-in ACTI template"],
-  ["NEW_PAGE_LOGO_URL", "https://i.imgur.com/5L3LOXc.png", "Logo sa BAGONG pages lang (existing pages hindi ginagamitan nito)"],
-  ["PHOTO_WIDTH", "1200", "Width param ng lh3 Drive image link sa .student-image (`=w1200`)"],
-  ["PASSING_GRADE", "75", "Passing grade (75) kung magfa-fallback sa GRADE kapag blangko/unreadable ang RESULT"]
+  ["BLOG_ID", CFG.BLOG_ID_DEFAULT, "Blog ID of acti-passers.com (text @)"],
+  ["BLOG_URL", CFG.BLOG_URL_DEFAULT, "Public base URL of the blog"],
+  ["INTAKE_SOURCE_ID", CFG.INTAKE_SOURCE_DEFAULT, "ACTI REGISTRATION (1Yzru0) — SOURCE tab READ-ONLY for registration details"],
+  ["INTAKE_TAB", "SOURCE", "Tab in INTAKE_SOURCE_ID (30 cols; row 2 legend skipped because non-email)"],
+  ["INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT, "18Rk (READ-ONLY) — PROGRAM `GROUPS` batch mirror, FOR BLOGGER PAGE ID hints (1Yzru0 has no PROGRAM tab!); you can change to the 1jEI ID"],
+  ["UPDATES_SOURCE_ID", CFG.UPDATES_SOURCE_DEFAULT, "16ZF NEW BLOGGER UPDATE — READ-ONLY for the Phase 4 Blogger Updates pull"],
+  ["UPDATES_SOURCE_TAB", "Sheet1", "Tab in 16ZF"],
+  ["QR_FOLDER_ID", CFG.QR_FOLDER_DEFAULT, "Google Drive folder where ALL generated QR PNGs are saved (QR UPLOADING)"],
+  ["QR_SIZE", "600", "QR PNG size in pixels (200–2000)"],
+  ["QR_SUBFOLDER_BY_BATCH", "YES", "YES = per-batch subfolder inside QR_FOLDER_ID (e.g. QR UPLOADING / CSA BATCH 18). NO = directly in root"],
+  ["QR_REPLACE_EXISTING", "OFF", "OFF = existing QR is not touched when `QR PAGE URL` still matches the current page URL on Blogger"],
+  ["MEMBERSHIP_START", "October 15, 2026", "Initial SINCE for NEW pages only when there is no match in BLOG DATES (not used in Phase 4 Blogger Updates)"],
+  ["MEMBERSHIP_END", "October 15, 2028", "Initial VALID UNTIL for NEW pages only (or SINCE + 2 years)"],
+  ["MEMBERSHIP_PASSWORD", "123123", "Initial password for NEW pages only when the student has no CERT NO. yet"],
+  ["POSTER_WINDOW_DAYS", "10", "Window in days for FOR POSTER (THIS WEEK)"],
+  ["EMAIL_SENDER_NAME", "ACTI Board of Examination", "Sender display name on result emails"],
+  ["EMAIL_REPLY_TO", "examresults@acti.ph", "Reply-To address on result emails"],
+  ["EMAIL_APPEND_PASSWORD", "OFF", "OFF by default (the email template itself already explains the password formula)"],
+  ["LOGO_URL", "", "LEAVE BLANK = existing page logos are NEVER replaced (CSA logo 5L3LOXc.png stays as is)!"],
+  ["PASSWORD_MODE", "PRESERVE", "PRESERVE (default): non-blank sheet PASSWORDD/PASSWORD is used; blank -> do not touch page password. DEL_RULE = build from surname + last 3 of cert no. NEVER = never change password."],
+  ["ACTIVE_PROGRAM", "CSA", "Default program code shown in the UI"],
+  ["ACTIVE_BATCH", "CSA BATCH 18", "Default GROUPS / batch shown in the UI"],
+  ["PAUSED", "NO", "YES = immediately stop all queue / batch apply loops at the next chunk"],
+  ["SCHEDULE_SOURCE_ID", "", "Optional external SCHEDULE spreadsheet ID (read-only). Your V2 SCHEDULE tab is always prioritized and never cleared!"],
+  ["TEMPLATE_PAGE_ID", "", "Optional Blogger template page ID for Create Pages. Leave blank to use the built-in ACTI template"],
+  ["NEW_PAGE_LOGO_URL", "https://i.imgur.com/5L3LOXc.png", "Logo for NEW pages only (existing pages do not use this)"],
+  ["PHOTO_WIDTH", "1200", "Width parameter of lh3 Drive image link on .student-image (`=w1200`)"],
+  ["PASSING_GRADE", "75", "Passing grade (75) used only as fallback on GRADE when RESULT is blank/unreadable"]
 ];
 
 // Action 1: `setupTabs` — missing tabs/headers/SETTINGS keys lang, HINDI binubura ang laman!
@@ -80,12 +80,12 @@ function actionSetupTabs() {
   var sv = sSh.getRange(1, 1, Math.max(2, sSh.getLastRow()), 2).getDisplayValues();
   for (var j = 1; j < sv.length; j++) if (up(sv[j][0]) === "BLOG_ID") sSh.getRange(j + 1, 2).setNumberFormat("@").setValue(text(sv[j][1]));
   SpreadsheetApp.flush();
-  logRow("setup", "SETUP TABS & HEADERS", "Created " + created.length + " tabs; filled blank headers on " + hdrFixed.length + "; added " + keysAdded.length + " missing SETTINGS keys (walang laman na binura).");
+  logRow("setup", "SETUP TABS & HEADERS", "Created " + created.length + " tabs; filled blank headers on " + hdrFixed.length + "; added " + keysAdded.length + " missing SETTINGS keys (no existing values were deleted).");
   flushLogs();
   return {
     ok: true, mode: "done", title: "Setup Tabs & Headers — DONE",
     summary: { createdTabs: created.length, headersFilled: hdrFixed.length, settingsKeysAdded: keysAdded.length },
-    message: "Lahat ng V2 tabs/headers ay kumpleto (sinira wala, idinagdag lang kung kulang). Ang `SOURCE` at `PROGRAM` mirrors ay pinapalitan lang kapag pinindot mo ang `Sync SOURCE from ACTI Registration`.",
+    message: "All V2 tabs and headers are complete (nothing existing was damaged — only missing pieces were added). The `SOURCE` and `PROGRAM` mirrors are refreshed only when you click `Sync SOURCE & PROGRAM`.",
     details: { createdTabs: created, headersFilled: hdrFixed, addedSettingsKeys: keysAdded },
     links: [{ label: "Open ACTI BLOGGER V2 workbook", url: "https://docs.google.com/spreadsheets/d/" + CFG.V2_SS_ID + "/edit" }, { label: "Open V2 SETTINGS", url: v2TabUrl("SETTINGS") }]
   };
@@ -97,12 +97,12 @@ function actionLoadRefs() {
   var cRows = SEED_COURSES.map(function (c) { return [text(c)]; });
   var sUrl = writeV2Full("SCHOOLS", ["SCHOOL", "ADDRESS"], sRows, { clearWidth: 2, minClearRows: 150 });
   var cUrl = writeV2Full("COURSES", ["COURSE"], cRows, { clearWidth: 1, minClearRows: 140 });
-  logRow("setup", "LOAD SCHOOLS/COURSES REF", "Loaded " + sRows.length + " SCHOOLS at " + cRows.length + " COURSES sa V2 reference tabs (embedded verified seeds).");
+  logRow("setup", "LOAD SCHOOLS/COURSES REF", "Loaded " + sRows.length + " SCHOOLS and " + cRows.length + " COURSES into V2 reference tabs (embedded verified seeds).");
   flushLogs();
   return {
     ok: true, mode: "done", title: "Load SCHOOLS & COURSES — DONE",
     summary: { schools: sRows.length, courses: cRows.length },
-    message: sRows.length + " SCHOOLS (may location address sa col B tulad ng `Manila, Metro Manila`) at " + cRows.length + " COURSES ay naka-load sa loob ng V2! Gamit ito bilang canonical school/course list — at `maps` suggestions lang ang hindi match.",
+    message: sRows.length + " SCHOOLS (with location address in column B such as `Manila, Metro Manila`) and " + cRows.length + " COURSES are loaded inside V2! These are used as the canonical school/course reference lists, and `maps` suggestions are generated only for names that do not match them yet.",
     links: [{ label: "Open V2 SCHOOLS", url: sUrl }, { label: "Open V2 COURSES", url: cUrl }]
   };
 }
@@ -112,40 +112,40 @@ function actionHealth() {
   var m = settingsMap(), checks = [];
   function add(name, ok, detail, warnOnly) { checks.push({ label: name, ok: !!ok, warnOnly: !!warnOnly, detail: detail || "" }); }
   add("V2 Workbook lock (`" + CFG.V2_SS_ID + "`)", CFG.V2_SS_ID === "1xaW06oAS7CbrbIGk-Bkg6EWedyHK3m0l4GSwOUURWVY",
-    "Lahat ng writes ng script ay sa V2 workbook na ito lamang (`assertOwnTab` guard). Hindi gumagamit ng `getActiveSpreadsheet()` sa engine kaya gumagana sa Web App `doPost`!");
+    "All writes made by this script go ONLY to this V2 workbook (`assertOwnTab` guard). The engine never calls `getActiveSpreadsheet()` so it works cleanly in Web App `doPost` requests!");
 
   var ss = v2Book(), missT = [];
   TABS_SPEC.forEach(function (sp) { if (!ss.getSheetByName(sp.name)) missT.push(sp.name); });
   var wkSh = ss.getSheetByName("FOR POSTER (THIS WEEK)"), wkCols = 0;
   if (wkSh) { var wkHdr = wkSh.getRange(1, 1, 1, Math.max(17, wkSh.getLastColumn())).getDisplayValues()[0]; for (var c = 0; c < wkHdr.length; c++) if (normHead(wkHdr[c]) === normHead(specForTab("FOR POSTER (THIS WEEK)").headers[c] || "___")) wkCols++; }
-  add("23 tabs ng V2 + `FOR POSTER (THIS WEEK)` = 16 cols (A–P)", missT.length === 0 && wkCols === 16,
-    missT.length ? ("Kulang na tabs: " + missT.join(", ") + " — pindutin ang Setup Tabs & Headers.") : (wkCols !== 16 ? "Ang `FOR POSTER (THIS WEEK)` ay hindi 16-col — pindutin ang Setup." : "Lahat ng 23 tabs present; `FOR POSTER (THIS WEEK)` ay 16 cols A–P."));
+  add("23 V2 tabs + `FOR POSTER (THIS WEEK)` = 16 cols (A–P)", missT.length === 0 && wkCols === 16,
+    missT.length ? ("Missing tabs: " + missT.join(", ") + " — click Setup Tabs.") : (wkCols !== 16 ? "`FOR POSTER (THIS WEEK)` does not have 16 columns — click Setup Tabs." : "All 23 tabs are present; `FOR POSTER (THIS WEEK)` has 16 columns A–P."));
 
   var srcId = sVal(m, "INTAKE_SOURCE_ID", CFG.INTAKE_SOURCE_DEFAULT), tabSrc = sVal(m, "INTAKE_TAB", "SOURCE") || "SOURCE";
   try {
     var es = SpreadsheetApp.openById(srcId); // READ-ONLY `openById`!
     var hasT = !!es.getSheetByName(tabSrc);
-    add("ACTI REGISTRATION (`1Yzru0` SOURCE — READ-ONLY)", hasT, "Nabuksan read-only: `" + es.getName() + "` (`" + srcId + "`), tab `" + tabSrc + "`: " + (hasT ? "mayroon ✓" : "WALA ✗"), true);
-  } catch (e) { add("ACTI REGISTRATION (`1Yzru0` — read-only)", false, "Hindi ma-open ng `openById`: " + e.message + " — i-share sa account na nagsagawa ng script bilang **Viewer** (read-only lang kailangan!).", true); }
+    add("ACTI REGISTRATION (`1Yzru0` SOURCE — READ-ONLY)", hasT, "Opened read-only: `" + es.getName() + "` (`" + srcId + "`), tab `" + tabSrc + "`: " + (hasT ? "found ✓" : "MISSING ✗"), true);
+  } catch (e) { add("ACTI REGISTRATION (`1Yzru0` — read-only)", false, "Could not open via `openById`: " + e.message + " — share this spreadsheet as **Viewer** with the Google account running Apps Script (read-only access is all it needs!).", true); }
 
   var mId = sVal(m, "INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT);
   try {
     var em = SpreadsheetApp.openById(mId); // READ-ONLY
     add("INTAKE_MASTER (`" + mId.slice(0, 6) + "…` — `PROGRAM` GROUPS, read-only)", !!em.getSheetByName("PROGRAM"),
-      "`" + em.getName() + "` — tab `PROGRAM` (may `GROUPS` batch labels): " + (em.getSheetByName("PROGRAM") ? "mayroon ✓" : "wala ✗") + ". (Sa `1Yzru0` wala talagang `PROGRAM` tab, kaya `18Rk`/`1jEI` ang pinagmumulan ng batches.)", true);
+      "`" + em.getName() + "` — tab `PROGRAM` (`GROUPS` batch labels): " + (em.getSheetByName("PROGRAM") ? "found ✓" : "missing ✗") + ". (Note: `1Yzru0` has no `PROGRAM` tab, so batches come from `18Rk` or `1jEI`.)", true);
   } catch (e2) { add("INTAKE_MASTER (`PROGRAM` `GROUPS` source — read-only)", false, e2.message, true); }
 
   var uId = sVal(m, "UPDATES_SOURCE_ID", CFG.UPDATES_SOURCE_DEFAULT), uTab = sVal(m, "UPDATES_SOURCE_TAB", "Sheet1") || "Sheet1";
   try {
     var eu = SpreadsheetApp.openById(uId); // READ-ONLY
-    add("16ZF (`UPDATES_SOURCE_ID` — READ-ONLY)", !!eu.getSheetByName(uTab), "`" + eu.getName() + "` tab `" + uTab + "`: " + (eu.getSheetByName(uTab) ? "mayroon ✓" : "wala ✗"), true);
-  } catch (e3) { add("16ZF (`UPDATES_SOURCE_ID` — read-only)", false, e3.message + " — i-share bilang Viewer para sa 16ZF pull option.", true); }
+    add("16ZF (`UPDATES_SOURCE_ID` — READ-ONLY)", !!eu.getSheetByName(uTab), "`" + eu.getName() + "` tab `" + uTab + "`: " + (eu.getSheetByName(uTab) ? "found ✓" : "missing ✗"), true);
+  } catch (e3) { add("16ZF (`UPDATES_SOURCE_ID` — read-only)", false, e3.message + " — share `16ZF` as Viewer with the script account for the 16ZF source option.", true); }
 
   // Blogger checks via `GET` lang (`UrlFetchApp` na may `blogger` scope):
   try {
     var bid = blogIdString(m), gb = bGetBlog(m), adm = bGetAdminProbe(m);
     var bDetail = (gb.ok && gb.data ? "Blog: `" + text(gb.data.name) + "` (" + text(gb.data.url) + ") ID " + bid + ". " : ("getBlog failed HTTP " + gb.status + ": " + gb.message + ". ")) +
-      (adm.ok ? "Admin `pages.list` (`view=ADMIN`, LIVE+DRAFT) ay OK ✓ — may Blog Admin access ang account!" : "Admin `pages.list` failed (HTTP " + adm.status + "): " + adm.message + (adm.disabled ? " (Blogger API v3 ay kailangang i-ENABLE sa Google Cloud project ng script — tinutukoy namin ang link!)" : " — dapat Blog Admin ang account."));
+      (adm.ok ? "Admin `pages.list` (`view=ADMIN`, LIVE + DRAFT) is OK ✓ — this account has Blog Admin access!" : "Admin `pages.list` failed (HTTP " + adm.status + "): " + adm.message + (adm.disabled ? " (Blogger API v3 must be ENABLED in the Google Cloud project of this Apps Script — see the enable link above!)" : " — the script account must be a Blog Admin."));
     add("Blogger API v3 at Blog Admin access", gb.ok && adm.ok, bDetail);
   } catch (eB) { add("Blogger API check", false, String(eB.message || eB)); }
 
@@ -153,19 +153,19 @@ function actionHealth() {
   var qrId = sVal(m, "QR_FOLDER_ID", CFG.QR_FOLDER_DEFAULT);
   try {
     var qf = DriveApp.getFolderById(qrId);
-    add("Drive QR destination folder (`QR UPLOADING`)", true, "Nabuksan: `" + qf.getName() + "` (`" + qrId + "`) — LAHAT ng QR PNG nito ay dito maii-save! (`QR_SUBFOLDER_BY_BATCH` = `" + up(sVal(m, "QR_SUBFOLDER_BY_BATCH", "YES")) + "`: " + (up(sVal(m, "QR_SUBFOLDER_BY_BATCH", "YES")) !== "NO" ? "may subfolder per batch sa loob nito (gaya ng ibang batches sa `QR UPLOADING`)" : "diretso lahat sa root ng folder na ito") + ".) Dapat may Editor permission ang account.", true);
-  } catch (eQ) { add("Drive QR destination folder (`QR UPLOADING`)", false, "Hindi mabuksan ang folder: " + eQ.message + " — i-share bilang Editor o palitan ang `QR_FOLDER_ID` sa `SETTINGS`.", true); }
+      add("Drive QR destination folder (`QR UPLOADING`)", true, "Opened: `" + qf.getName() + "` (`" + qrId + "`) — all generated QR PNGs will be saved here! (`QR_SUBFOLDER_BY_BATCH` = `" + up(sVal(m, "QR_SUBFOLDER_BY_BATCH", "YES")) + "`: " + (up(sVal(m, "QR_SUBFOLDER_BY_BATCH", "YES")) !== "NO" ? "organized into per-batch subfolders inside it" : "all saved directly in the root of this folder") + ".) The script account needs Editor permission on it.", true);
+  } catch (eQ) { add("Drive QR destination folder (`QR UPLOADING`)", false, "Could not open the Drive folder: " + eQ.message + " — share it as Editor with the script account or change `QR_FOLDER_ID` in SETTINGS.", true); }
 
   var qMail = -1;
   try { qMail = MailApp.getRemainingDailyQuota(); } catch (eMail) {}
-  add("Gmail result-email daily quota (`MailApp`)", true, qMail >= 0 ? ("Natitirang recipients ngayong araw: **" + qMail + "** (binabasa ng `MailApp.getRemainingDailyQuota()` — hindi nagsesend).") : "Hindi nakuha ang quota — siguraduhing naka-paste ang `appsscript.json` na may `script.send_mail` scope.", true);
+  add("Email daily sending quota (`MailApp`)", true, qMail >= 0 ? ("Remaining recipients today: **" + qMail + "** (checked via `MailApp.getRemainingDailyQuota()` — no email was sent).") : "Could not read quota — make sure `appsscript.json` includes the `script.send_mail` scope.", true);
 
   var apiSecretSet = !!PropertiesService.getScriptProperties().getProperty("BV2_API_SECRET");
   add("Apps Script Web App `doPost` API secret (`BV2_API_SECRET`)", true,
-    apiSecretSet ? "Naka-set ang secret sa Script Properties — i-set din sa Vercel bilang `BLOGGER_V2_GAS_TOKEN` ang katumbas na value!" : "Paalala: Naka-set ba ang `BV2_API_SECRET` sa Script Properties at `BLOGGER_V2_GAS_TOKEN` sa Vercel? Kung hindi mo pa na-setup sa `script.google.com` deployment, check mo ang gabay!", true);
+    apiSecretSet ? "Secret is set in Script Properties — make sure the same value is saved as `BLOGGER_V2_GAS_TOKEN` in Vercel!" : "Reminder: Set `BV2_API_SECRET` in Apps Script Script Properties (by running `setupWebToken`) and set `BLOGGER_V2_GAS_TOKEN` in Vercel so Control Center can connect!", true);
 
-  add("Queue `PAUSED` switch sa V2 `SETTINGS`", true,
-    "`PAUSED` = **" + (isPaused() ? "YES (nakaka-pause — mga apply loops ay hihinto!)" : "NO (hindi naka-pause)") + "` · Logo policy (`LOGO_URL`): " + (sVal(m, "LOGO_URL", "") || "BLANK (existing page logos hindi ginagalaw — `5L3LOXc.png` mananatili!)") + " · Password mode: `" + up(sVal(m, "PASSWORD_MODE", "PRESERVE")) + "`.", true);
+  add("Queue `PAUSED` switch in V2 `SETTINGS`", true,
+    "`PAUSED` = **" + (isPaused() ? "YES (queues are paused — apply loops will stop!)" : "NO (queues are running)") + "`. Logo policy (`LOGO_URL`): " + (sVal(m, "LOGO_URL", "") || "BLANK (existing page logos are never replaced — `5L3LOXc.png` stays!)") + ". Password mode: `" + up(sVal(m, "PASSWORD_MODE", "PRESERVE")) + "`.", true);
 
   var allMustOk = true;
   checks.forEach(function (c) { if (!c.warnOnly && !c.ok) allMustOk = false; });
@@ -197,7 +197,7 @@ function actionSyncSource() {
     mirror.push(row);
   }
   var sUrl = writeV2Full("SOURCE", useH.length === 30 ? useH : h30, mirror, { clearWidth: 30 });
-  logRow("sync", "SYNC SOURCE (read-only ACTI REGISTRATION)", "Mirrored " + mirror.length + " SOURCE rows sa V2 mula sa " + srcId + " (`" + tabName + "`). Skipped " + skipped + " non-email/legend rows.");
+  logRow("sync", "SYNC SOURCE (read-only ACTI REGISTRATION)", "Mirrored " + mirror.length + " SOURCE rows into V2 from " + srcId + " (`" + tabName + "`). Skipped " + skipped + " non-email/legend rows.");
 
   var masterId = sVal(m, "INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT);
   var pCount = 0, gCounts = {}, pUrl = v2TabUrl("PROGRAM"), noteP = "";
@@ -213,7 +213,7 @@ function actionSyncSource() {
     });
     pCount = pRows.length;
     pUrl = writeV2Full("PROGRAM", pH, pRows, { clearWidth: 7, textCols: [4] }); // CERT NUMBER col E `@`
-  } catch (eP) { noteP = "Hindi na-mirror ang `PROGRAM` mula sa `INTAKE_MASTER_ID` (" + eP.message + "). Kung gamit mo ang `1jEI` o `18Rk`, palitan ang `INTAKE_MASTER_ID` sa V2 `SETTINGS` at siguraduhing Viewer ang account doon!"; }
+  } catch (eP) { noteP = "Could not mirror `PROGRAM` from `INTAKE_MASTER_ID` (" + eP.message + "). If you are using `1jEI` or `18Rk`, check `INTAKE_MASTER_ID` in V2 `SETTINGS` and make sure the script account has Viewer access to it!"; }
 
   // External SCHEDULE info (read-only lang — para malaman ng user na 0 rows ito ngayon):
   var schedInfo = "";
@@ -221,18 +221,18 @@ function actionSyncSource() {
     var sId = sVal(m, "SCHEDULE_SOURCE_ID", "") || masterId;
     var sExt = readExtValues(sId, "SCHEDULE", 9);
     var validS = sExt.rows.filter(function (r) { return text(r[0]) || text(r[5]) || text(r[6]); }).length;
-    schedInfo = "External `SCHEDULE` (" + sId.slice(0, 6) + "…) ay may **" + validS + "** rows." + (validS === 0 ? " HEADER LANG IYAN ngayon — mag-type ng totoong exam dates sa tab na **`SCHEDULE` ng V2 workbook** (9 cols: `PROGRAM CODE, PROGRAM, BATCH, REGISTRATION UNTIL, REVIEW PERIOD, EXAM DATE, EXTENDED DATE, NOTE, EXTENDED BY`) — hindi ito binubura ng Sync at ito ang piniprioritize ng V2!" : "");
-  } catch (eS) { schedInfo = "External `SCHEDULE` ay hindi nakuha (" + eS.message + ") — pwede kang mag-type ng exam dates sa V2 `SCHEDULE` tab!"; }
+    schedInfo = "External `SCHEDULE` (" + sId.slice(0, 6) + "…) has **" + validS + "** valid rows." + (validS === 0 ? " It currently has headers only — enter real exam dates on the **`SCHEDULE` tab of your V2 workbook** (9 columns: `PROGRAM CODE, PROGRAM, BATCH, REGISTRATION UNTIL, REVIEW PERIOD, EXAM DATE, EXTENDED DATE, NOTE, EXTENDED BY`). Sync never clears V2 `SCHEDULE`, and V2 `SCHEDULE` is always prioritized!" : "");
+  } catch (eS) { schedInfo = "External `SCHEDULE` could not be read (" + eS.message + ") — you can type exam dates directly into the V2 `SCHEDULE` tab!"; }
 
   flushLogs();
   return {
     ok: true, mode: "done", title: "Sync SOURCE from ACTI Registration — DONE",
     summary: { sourceRowsMirrored: mirror.length, skippedNonEmail: skipped, programRowsMirrored: pCount, groupsCount: Object.keys(gCounts).length },
-    message: "Ang `SOURCE` mirror sa V2 ay galing sa ACTI REGISTRATION (`" + srcId + "` tab `SOURCE` — READ-ONLY). Ang `PROGRAM` (`GROUPS` batches at `MANUAL 2X2`/`MANUAL SIGNATURE`) ay galing sa `INTAKE_MASTER_ID` (`" + masterId.slice(0, 6) + "…` — READ-ONLY rin, dahil `1Yzru0` ay walang `PROGRAM` tab!). Ang `V2 SCHEDULE` tab mo ay hindi ginalaw!" + (noteP ? "\n\nNote: " + noteP : "") + "\n\n" + schedInfo,
+    message: "The `SOURCE` mirror in V2 comes from ACTI REGISTRATION (`" + srcId + "` tab `SOURCE` — READ-ONLY). `PROGRAM` (`GROUPS` batches and `MANUAL 2X2`/`MANUAL SIGNATURE`) comes from `INTAKE_MASTER_ID` (`" + masterId.slice(0, 6) + "…` — also READ-ONLY, because `1Yzru0` has no `PROGRAM` tab!). Your V2 `SCHEDULE` tab was not changed!" + (noteP ? "\n\nNote: " + noteP : "") + "\n\n" + schedInfo,
     groupCounts: gCounts,
     links: [
       { label: "Open V2 SOURCE mirror", url: sUrl }, { label: "Open V2 PROGRAM mirror (`GROUPS`)", url: pUrl },
-      { label: "Open V2 SCHEDULE (mag-lagay ng exam dates dito!)", url: v2TabUrl("SCHEDULE") }
+      { label: "Open V2 SCHEDULE (enter exam dates here!)", url: v2TabUrl("SCHEDULE") }
     ]
   };
 }
@@ -318,13 +318,13 @@ function actionRefreshMaps(p) {
     st.sRev++;
   });
   writeV2Full("maps", specForTab("maps").headers, rows, { clearWidth: 6 });
-  logRow(p && p.by || "sync", "REFRESH MAPS", rows.length + " review rows sa `maps` (suggestions only — `APPROVED` lang ang ginagamit sa poster).");
+  logRow(p && p.by || "sync", "REFRESH MAPS", rows.length + " review rows in `maps` (suggestions only — only `APPROVED` rows are used on posters).");
   flushLogs();
   var sample = rows.slice(0, 80);
   return {
     ok: true, mode: "done", title: "Refresh MAPS Suggestions — DONE",
     summary: { reviewRows: rows.length, courseMatched: st.cMatch, schoolMatched: st.sMatch, approvedKept: st.approvedKept },
-    message: "Sa tab na `maps` ng V2 lang nandito ang mga HINDI match sa 136 SCHOOLS / 127 COURSES. Ang `SUGGESTED OFFICIAL` at `SCORE` ay TULONG LANG — hindi sila awtomatikong ipinalalagay sa `FOR POSTER`! Para gamitin: ilagay ang gusto mong official name sa column F (`APPROVED VALUE`) at gawing `APPROVED` ang `STATUS` (col E). Hindi bino-block ang school na wala sa 136 sa poster!",
+    message: "This tab `maps` in V2 lists raw school/course names that did not match the 136 SCHOOLS / 127 COURSES reference lists. `SUGGESTED OFFICIAL` and `SCORE` are **suggestions only** — they are never automatically applied to `FOR POSTER`! To use one: type or confirm the official name in column F (`APPROVED VALUE`) and set `STATUS` (col E) to `APPROVED`. Schools not in the 136 list are NOT blocked on posters!",
     columns: ["Kind", "Raw value in SOURCE", "Suggested (hint only)", "Score %", "Status", "Approved value"],
     rows: sample,
     links: [{ label: "Open V2 `maps` tab", url: v2TabUrl("maps") }, { label: "Open V2 SCHOOLS list", url: v2TabUrl("SCHOOLS") }, { label: "Open V2 COURSES list", url: v2TabUrl("COURSES") }]

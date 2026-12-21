@@ -46,7 +46,7 @@ function computeCertPlan(p, m) {
       photo: st.photo, signature: st.signature, qrLink: st.qrLink, examDate: st.examDate, email: st.email, differs: text(st.nameDiff) ? text(st.nameDiff).split(/\s*;\s*/).filter(Boolean) : []
     };
     // Keep certNumber col as text (`CERT. NO.` sa `.xlsx` ay `t="inlineStr"` para hindi maging scientific notation!):
-    if (certIsMissing) missing.push({ row: st.row, name: entry.name, reason: certN ? "CERT. NO. = FOR UPDATE" : "no CERT. NO. yet (blangko sa STUDENTS col AA)" });
+    if (certIsMissing) missing.push({ row: st.row, name: entry.name, reason: certN ? "CERT. NO. = FOR UPDATE" : "no CERT. NO. yet (blank in STUDENTS col AA)" });
     if (entry.differs.length) discrepancies.push({ row: st.row, name: entry.name, certNumber: entry.certNumber, differs: entry.differs });
     rows.push(entry);
   });
@@ -147,15 +147,15 @@ function scopeFileParts(p, planRows, m) {
 function actionCertCheck(p) {
   var m = settingsMap(), plan = computeCertPlan(p, m);
   var rowsP = plan.rows.slice(0, 100).map(function (r) {
-    return [r.name, r.certNumber || "(WALA!)", (r.membershipFirst + " | " + r.membershipMiddle + " | " + r.membershipLast).replace(/\|\s*\|\s*/g, "|").replace(/\s+\|$/, ""), r.program + " · " + r.batch, r.differs.length ? r.differs.join("; ") : "—"];
+    return [r.name, r.certNumber || "(MISSING!)", (r.membershipFirst + " | " + r.membershipMiddle + " | " + r.membershipLast).replace(/\|\s*\|\s*/g, "|").replace(/\s+\|$/, ""), r.program + " · " + r.batch, r.differs.length ? r.differs.join("; ") : "—"];
   });
   return {
-    ok: true, mode: "preview", title: "Check Certificate & ID List — Passers lang!",
+    ok: true, mode: "preview", title: "Cert Check — Passers only!",
     summary: { passersInScope: plan.rows.length, withCertNumber: plan.rows.filter(function (r) { return r.certNumber && !/FOR\s*UPDATE/i.test(r.certNumber); }).length, missingOrForUpdateCert: plan.missing.length, withNameDiffNotes: plan.discrepancies.length },
-    message: "Para sa mga **passers lang** (`RESULT = PASSED` o `GRADE ≥ " + (sNum(m, "PASSING_GRADE", 75)) + "%` na hindi naka-`FAILED`!). `CERT. NO.` mula sa col AA ng V2 `STUDENTS` (text `@`).\n\n" +
-      (plan.missing.length ? ("⚠️ **MAY " + plan.missing.length + " PASSER(S) NA WALANG `CERT NO.` O `FOR UPDATE` ANG LAMAN** — **HINDI nila palalabas sa `.xlsx` download ng script kapag kasama sa export** (ayaw kong may blangko o `FOR UPDATE` na laman sa certificate/ID ng iba!). Punan ang kanilang `CERT NO.` sa V2 `STUDENTS` (col AA) — o alisin muna sa checkbox sa Control Center ang mga estudyanteng hindi pa isasama.\n") : "✅ Lahat ng kasama sa export ay may kumpletong `CERT. NO.`!\n") +
-      (plan.discrepancies.length ? ("\n⚠️ May **" + plan.discrepancies.length + "** estudyante na may nakasulat sa `NAME DIFFERENCE` (col AC ng STUDENTS, mula sa pagkakaiba ng reg name vs result file name). Ang pangalan sa Certificate ay **registration name pa rin** (proper case, one M.I.) — kailangang i-tick mo ang `Confirm` checkbox sa export button para sa mga ito para hindi mapagkakamalang iba!") : "\nWalang pending `NAME DIFFERENCE` discrepancy sa scope na ito!"),
-    columns: ["Name sa Certificate (proper case, one M.I.)", "CERT. NO. (text)", "Membership ID 4 cols (FIRST | MIDDLE buo | LAST)", "Program · Batch", "NAME DIFFERENCE (col AC) — kung mayroon"], rows: rowsP,
+    message: "Scope is **passers only** (`RESULT = PASSED` or `GRADE ≥ " + (sNum(m, "PASSING_GRADE", 75)) + "%` and not marked `FAILED`). `CERT. NO.` is taken from col AA of V2 `STUDENTS` (`@` plain text).\n\n" +
+      (plan.missing.length ? ("⚠️ **" + plan.missing.length + " PASSER(S) IN SCOPE HAVE NO `CERT NO.` OR HAVE `FOR UPDATE`** — they start **unticked** so they do not get exported with a blank/for-update number (the script refuses to put `FOR UPDATE` or blank numbers on certificates!). Fill in their `CERT NO.` in V2 `STUDENTS` (col AA) — or leave them unticked below.\n") : "✅ All passers in scope already have a complete `CERT. NO.`!\n") +
+      (plan.discrepancies.length ? ("\n⚠️ **" + plan.discrepancies.length + "** student(s) have a `NAME DIFFERENCE` note (col AC of STUDENTS, from difference between registration name and result-file name). Names on the Certificate are always the **registration name** (proper case, one M.I.) — tick the **`Confirm name differences`** checkbox before downloading to include them.") : "\nNo pending `NAME DIFFERENCE` discrepancies in this scope!"),
+    columns: ["Name on Certificate (proper case, one M.I.)", "CERT. NO. (text)", "Membership (FIRST | MIDDLE | LAST)", "Program · Batch", "NAME DIFFERENCE (col AC)"], rows: rowsP,
     certPlanUi: {
       summary: { passers: plan.rows.length, missing: plan.missing.length, discrepancies: plan.discrepancies.length },
       missing: plan.missing, discrepancies: plan.discrepancies.slice(0, 60),
@@ -169,20 +169,20 @@ function actionCertCheck(p) {
 function actionCertExport(p) {
   var m = settingsMap(), kind = p.kind === "membership" ? "membership" : "certificate";
   var plan = computeCertPlan(p, m);
-  if (!plan.rows.length) return { ok: false, error: "Walang passer na makikita sa piniling Program/Batch! (Kailangan `RESULT` = `PASSED` o grade ≥ 75 sa `STUDENTS` at hindi mo naka-exclude.) Pindutin muna ang `Check Certificate & ID List`." };
+  if (!plan.rows.length) return { ok: false, error: "No passers found in the selected Program/Batch! (Requires `RESULT` = `PASSED` or grade ≥ 75 in `STUDENTS` and not excluded.) Click Run Cert Check first to see who qualifies." };
 
   // REFUSAL GUARD: bawal i-export kapag may kahit isa pa lang passer na kasama na walang CERT. NO. o `FOR UPDATE`!
   if (plan.missing.length) {
     return {
       ok: false, missingCertNumbers: true,
-      error: "REFUSED TO EXPORT: May **" + plan.missing.length + "** passer(s) sa piniling listahan na walang `CERT. NO.` o `FOR UPDATE` ang laman sa `STUDENTS` col `CERT NO.` (AA): **" + plan.missing.map(function (x) { return x.name + " (" + x.reason + ")"; }).join(", ") + "**. Ayaw kong maging blangko o `FOR UPDATE` ang lalagay sa napi-print na sertipiko o ID! Puwede mong punan iyon sa V2 `STUDENTS` col AA (`CERT NO.`) — o **i-untick lang sila** sa export checkboxes sa ibaba ng `Check Certificate & ID List` para export-in mo muna lang ang mga may numbers na.",
-      links: [{ label: "Punan ang `CERT NO.` sa V2 `STUDENTS` col AA", url: v2TabUrl("STUDENTS") }]
+      error: "EXPORT BLOCKED FOR SAFETY: **" + plan.missing.length + "** passer(s) included in your selection have a blank `CERT NO.` or `FOR UPDATE` in `STUDENTS` column `CERT NO.` (AA): **" + plan.missing.map(function (x) { return x.name + " (" + x.reason + ")"; }).join(", ") + "**. Certificates or IDs must never be exported with blank or `FOR UPDATE` numbers! Fill in their numbers in V2 `STUDENTS` col AA (`CERT NO.`) — or **leave them unticked** in the Cert Check list (click Run Cert Check again) so only passers with cert numbers are exported.",
+      links: [{ label: "Open V2 `STUDENTS` (fill in `CERT NO.` in col AA)", url: v2TabUrl("STUDENTS") }]
     };
   }
   if (plan.discrepancies.length && p.confirmNameDiff !== true) {
     return {
       ok: false, confirmDiffRequired: true,
-      error: "Para sa seguridad ng pangalan sa certificate/ID: may **" + plan.discrepancies.length + "** estudyanteng may pagkakaiba ang pangalan sa registration vs result file (nakalista sa `Check Certificate & ID List`). I-tick ang checkbox na **`Confirm name differences (use registration name on certificate)`** bago i-download. Ang registration name pa rin ang lalagay — hindi binabago!"
+      error: "To protect certificate/ID names: **" + plan.discrepancies.length + "** student(s) have a difference between their registration name and their result-file name (listed in Cert Check). Tick the **`Confirm name differences`** checkbox before downloading. Registration names are still used on the `.xlsx` — names are not overwritten!"
     };
   }
 
@@ -222,17 +222,17 @@ function actionCertExport(p) {
     writeV2Full("FOR ID LIST", specH, fixedRows, { clearWidth: 12, textCols: [3] });
   }
 
-  logRow(p.by || "cert", "EXPORT " + (kind === "membership" ? "MEMBERSHIP ID" : "CERTIFICATE") + " LIST", baseName + ".xlsx — " + plan.rows.length + " passers, `.xlsx` sheet `" + sheetTitle + "` at columns na naka-`inlineStr` text (`CERT. NO.` safe!).");
+  logRow(p.by || "cert", "EXPORT " + (kind === "membership" ? "MEMBERSHIP ID" : "CERTIFICATE") + " LIST", baseName + ".xlsx — " + plan.rows.length + " passers, `.xlsx` sheet `" + sheetTitle + "` with `inlineStr` plain-text columns (`CERT. NO.` safe!).");
   flushLogs();
 
   return {
     ok: true, isDownload: true,
     fileName: cleanBaseName, mimeType: CFG.XLSX_MIME, base64: Utilities.base64Encode(xlsxBlob.getBytes()),
     sheetName: sheetTitle, columnsInfo: header.join(", "), widthsInfo: widths.join(", "),
-    summary: { rowsExported: plan.rows.length, formatDetails: kind === "membership" ? "4 cols (FIRST NAME CAPS walang M.I. | buong MIDDLE NAME CAPS (`\"\"` kung N/A) | LAST NAME CAPS | CERT. NO. text), width [26,26,26,18]" : "2 cols (`NAME` proper case one M.I. | `CERT. NO.` text), width [36,18]" },
+    summary: { rowsExported: plan.rows.length, formatDetails: kind === "membership" ? "4 cols (FIRST NAME CAPS no M.I. | full MIDDLE NAME CAPS (`\"\"` if N/A) | LAST NAME CAPS | CERT. NO. text), width [26,26,26,18]" : "2 cols (`NAME` proper case one M.I. | `CERT. NO.` text), width [36,18]" },
     title: (kind === "membership" ? "Membership ID" : "Certificate") + " `.xlsx` — READY TO DOWNLOAD! (" + plan.rows.length + " rows)",
-    message: "Hindi magbubukas ng Google Sheet — direct download ang file na **`" + cleanBaseName + "`** sa iyong computer mula dito sa Control Center! Naka-format ito eksaktong gaya ng ginagamit ng CC: sheet **`" + sheetTitle + "`**, lahat ng `CERT. NO.` ay **text** (`t=\"inlineStr\"`, style `@` plain text para hindi mawala leading zero o maging float). " + (savedLink ? ("May backup copy din nito sa iyong Google Drive (folder `ACTI V2 ID & Cert Lists`) — link sa baba.") : "") + (p.fillForIdList ? " At na-fill din ang V2 tab na **`FOR ID LIST`** (12 columns kabilang ang `SIGNATURE` mula sa STUDENTS col N!)!" : ""),
-    links: [{ label: "Open V2 `FOR ID LIST` tab", url: v2TabUrl("FOR ID LIST") }].concat(savedLink ? [{ label: "Open saved copy sa Google Drive (`ACTI V2 ID & Cert Lists`)", url: savedLink }] : [])
+    message: "This does not open a Google Sheet — it downloads the file **`" + cleanBaseName + "`** directly to your computer from here in Control Center! Formatted to exact spec: sheet **`" + sheetTitle + "`**, and every `CERT. NO.` is **plain text** (`t=\"inlineStr\"`, `@` format so leading zeros are never lost or turned into decimals). " + (savedLink ? ("A private backup copy was also saved in your Google Drive folder `ACTI V2 ID & Cert Lists` — link below.") : "") + (p.fillForIdList ? " And the V2 tab **`FOR ID LIST`** was also filled (12 columns including `SIGNATURE` from STUDENTS col N!)!" : ""),
+    links: [{ label: "Open V2 `FOR ID LIST` tab", url: v2TabUrl("FOR ID LIST") }].concat(savedLink ? [{ label: "Open saved backup copy in Google Drive (`ACTI V2 ID & Cert Lists`)", url: savedLink }] : [])
   };
 }
 
@@ -244,23 +244,23 @@ function actionOpenRunLog() {
   var rowsOut = [];
   for (var i = vals.length - 1; i >= 0; i--) { if (text(vals[i][2]) || text(vals[i][3])) rowsOut.push([vals[i][0], vals[i][1], vals[i][2], vals[i][3]]); }
   return {
-    ok: true, title: "Open RUN LOG — pinakabagong " + rowsOut.length + " log entries sa V2",
+    ok: true, title: "Open RUN LOG — latest " + rowsOut.length + " log entries in V2",
     summary: { recentLogEntries: rowsOut.length },
-    message: "Ito ang pinakabagong mga ginawa ng V2 (`RUN LOG` tab sa loob ng `ACTI BLOGGER V2` workbook mo lang — hindi sinasama ang tab ng ibang sheet!). Gusto mo ring buksan sa full Google Sheet? May link sa ibaba.",
+    message: "Here are the latest V2 activity entries (`RUN LOG` tab inside your `ACTI BLOGGER V2` workbook only — no other spreadsheet's tabs are read!). Prefer viewing in full Google Sheets? Link below.",
     columns: ["Timestamp", "User", "Action", "Details"], rows: rowsOut.slice(0, 100),
-    links: [{ label: "Buksan ang buong V2 `RUN LOG` tab sa Google Sheet", url: v2TabUrl("RUN LOG") }]
+    links: [{ label: "Open the full V2 `RUN LOG` tab in Google Sheets", url: v2TabUrl("RUN LOG") }]
   };
 }
 
 function actionTogglePause(toPaused) {
   setSettingValue("PAUSED", toPaused ? "YES" : "NO");
-  logRow("safety", toPaused ? "PAUSE QUEUE" : "RESUME QUEUE", toPaused ? "`PAUSED` = YES — tumitigil agad ang mga queue & batch loops (QR, Create Pages, Sync Pages, Updates, Emails)." : "`PAUSED` = NO — maaari nang ipagpatuloy ang mga queues.");
+  logRow("safety", toPaused ? "PAUSE QUEUE" : "RESUME QUEUE", toPaused ? "`PAUSED` = YES — all queues and batch loops stop (QR, Create Pages, Sync Pages, Updates, Emails)." : "`PAUSED` = NO — queues can run again.");
   flushLogs();
   return {
     ok: true, mode: "done", paused: !!toPaused, title: toPaused ? "Queue PAUSED (`PAUSED = YES`)" : "Queue RESUMED (`PAUSED = NO`)",
     summary: { paused: !!toPaused },
-    message: toPaused ? "Naka-set ang `PAUSED = YES` sa V2 `SETTINGS`! Lahat ng batches ng script (`Create Pages`, `Create QR`, `Sync Pages`, `Apply Blogger Updates`, `Send Emails`, `Apply Dates`, `Phase 5`) ay sinusuri iyon sa bawat batch at hihinto kung `YES`!" : "`PAUSED = NO` na ulit sa `SETTINGS` — puwede mo nang pindutin ulit ang gusto mong mga buttons!",
-    links: [{ label: "Open V2 `SETTINGS` tab (`PAUSED` sa row 21)", url: v2TabUrl("SETTINGS") }]
+    message: toPaused ? "`PAUSED = YES` is now set in V2 `SETTINGS`! Every batch loop in the script (`Create Pages`, `Create QR`, `Sync Pages`, `Apply Blogger Updates`, `Send Emails`, `Apply Dates`, `Phase 5`) checks this at every chunk and stops when it is `YES`!" : "`PAUSED = NO` is back in `SETTINGS` — queues are active again, so you can run your buttons!",
+    links: [{ label: "Open V2 `SETTINGS` tab (`PAUSED` on row 21)", url: v2TabUrl("SETTINGS") }]
   };
 }
 
@@ -269,17 +269,17 @@ function actionGuardedTrash(p) {
   var m = settingsMap(), isPreview = p.dryRun !== false;
   if (isPreview) {
     var rawIds = String(p.pageIdsText || "").split(/[\s,;]+/).map(cleanIdDigits).filter(function (id, idx, arr) { return id && arr.indexOf(id) === idx; });
-    if (!rawIds.length) return { ok: false, error: "Walang ilang `PAGE ID` na nailagay sa box! Mag-paste ng Blogger Page IDs (mga numerong 18–19 digits — hindi URL o Blog ID)." };
+    if (!rawIds.length) return { ok: false, error: "No `PAGE ID`s entered in the box! Paste numeric Blogger Page IDs (18–19 digit numbers — not a page URL or the Blog ID)." };
 
     var cursor = p.cursor && typeof p.cursor === "object" ? p.cursor : { idx: 0, rows: [] }, idx = Number(cursor.idx || 0), acc = cursor.rows || [], t0 = Date.now();
     for (; idx < rawIds.length; idx++) {
       if (idx > Number(cursor.idx || 0) && Date.now() - t0 > CFG.WORK_BUDGET_MS - 3000) break;
       var id = rawIds[idx], g = bGetPage(id, m);
-      if (!g.ok || !g.data) { acc.push({ pageId: id, allowed: false, status: "NOT FOUND", title: "", inner: "", msg: "Hindi makuha sa blog na ito via `getPage` (HTTP " + g.status + "). Hindi gagalawin." }); continue; }
+      if (!g.ok || !g.data) { acc.push({ pageId: id, allowed: false, status: "NOT FOUND", title: "", inner: "", msg: "Could not retrieve this page ID on your blog via `getPage` (HTTP " + g.status + "). Will not be touched." }); continue; }
       var pg = g.data, st = up(pg.status || "LIVE"), innerN = readCellVal(String(pg.content || ""), "NAME");
       acc.push({
         pageId: id, allowed: st === "LIVE", status: st, title: text(pg.title), inner: innerN, url: text(pg.url),
-        msg: st === "LIVE" ? ("OK para i-Blogger Trash (`useTrash=true`) — recuperable sa Blogger Trash") : (st === "DRAFT" ? "SKIPPED — DRAFT pages ay hindi ginagalaw dito (dapat Live sa Guarded Trash para `useTrash` ok!)" : "SKIPPED — status `" + st + "` (hindi Live)")
+        msg: st === "LIVE" ? ("OK for Blogger Trash (`useTrash=true`) — recoverable in Blogger Trash") : (st === "DRAFT" ? "SKIPPED — DRAFT pages are never touched here (Guarded Trash moves LIVE pages to `useTrash` only!)" : "SKIPPED — status `" + st + "` (not LIVE)")
       });
     }
     if (idx < rawIds.length) {
@@ -288,18 +288,18 @@ function actionGuardedTrash(p) {
     var okList = acc.filter(function (r) { return r.allowed; });
     spSet("BV2_GUARD_TRASH", { ids: okList.map(function (r) { return r.pageId; }), ts: nowFull() });
     return {
-      ok: true, mode: "preview", done: true, title: "Guarded Trash — Preview (LIVE pages lang, via Blogger Trash)",
+      ok: true, mode: "preview", done: true, title: "Guarded Trash — Preview (LIVE pages only, via Blogger Trash)",
       summary: { lockedLiveTargets: okList.length, skippedDraftsOrNotFound: acc.length - okList.length },
-      message: "**`useTrash=true` sa LIVE pages lamang** (`GET` + `useTrash=true` sa Blogger — recoverable sa Blogger Trash sa loob ng ~30 araw!). HINDI gumagamit ng permanent delete sa LIVE, HINDI hinahawakan ang DRAFTs o mga in-upload mo lang sa URL na wala naman sa listahan mo.\n\nType **`TRASH " + okList.length + "`** sa confirmation box ng Control Center pag i-apply mo.",
-      columns: ["PAGE ID", "Blogger status", "Page title", "Inner `NAME:` sa page", "Plan", "Live URL"], rows: acc.slice(0, 80).map(function (r) { return [r.pageId, r.status, r.title, r.inner, r.msg, r.url || ""]; }),
+      message: "**`useTrash=true` on LIVE pages only** (`GET` + `useTrash=true` on Blogger — recoverable in Blogger Trash for ~30 days!). NEVER uses permanent delete on LIVE pages, NEVER touches `DRAFT` pages or pages not on your list.\n\nType **`TRASH " + okList.length + "`** in the confirmation box in Control Center when you Apply.",
+      columns: ["PAGE ID", "Blogger status", "Page title", "Inner `NAME:` on page", "Plan", "Live URL"], rows: acc.slice(0, 80).map(function (r) { return [r.pageId, r.status, r.title, r.inner, r.msg, r.url || ""]; }),
       lockCountForUi: okList.length, typedPhraseForUi: "TRASH " + okList.length
     };
   }
 
   var lockG = spGet("BV2_GUARD_TRASH");
-  if (!lockG || !lockG.ids) return { ok: false, needsPreview: true, error: "Magpa-Preview muna sa `Guarded Trash` (para ma-check ang mga PAGE IDs mo muna!)." };
+  if (!lockG || !lockG.ids) return { ok: false, needsPreview: true, error: "Run Preview Guarded Trash first (so your PAGE IDs are verified and locked before applying!)." };
   var n = lockG.ids.length, wantT = "TRASH " + n;
-  if (!p.cursor && text(p.typedConfirm || "") !== wantT) return { ok: false, needConfirmText: true, error: "Type eksaktong `" + wantT + "` para ilipat sa Blogger Trash ang " + n + " na naka-lock na LIVE PAGE IDs." };
+  if (!p.cursor && text(p.typedConfirm || "") !== wantT) return { ok: false, needConfirmText: true, error: "Type exactly `" + wantT + "` to move the " + n + " locked LIVE PAGE IDs to Blogger Trash." };
   var t0 = Date.now(), cur = p.cursor && typeof p.cursor === "object" ? p.cursor : { idx: 0, done: 0, skip: 0, errs: [] }, ix = Number(cur.idx || 0), arrG = lockG.ids;
   for (; ix < arrG.length; ix++) {
     if (ix > Number(cur.idx || 0) && Date.now() - t0 > CFG.WORK_BUDGET_MS - 3000) break;
@@ -313,7 +313,7 @@ function actionGuardedTrash(p) {
   spDel("BV2_GUARD_TRASH");
   logRow(p.by || "guard", "GUARDED TRASH PAGES", "Moved " + cur.done + " LIVE page(s) to Blogger Trash (`useTrash=true`). Zero hard-deletes, zero drafts touched.");
   flushLogs();
-  return { ok: true, done: true, mode: "done", title: "Guarded Trash — DONE (nasa Blogger Trash)", summary: { movedToBloggerTrash: cur.done, skippedBecauseNotLive: cur.skip }, message: "Nilipat sa Blogger Trash (`useTrash=true`) ang **" + cur.done + "** na LIVE page(s) mula sa eksaktong binigay mo at pinreview mo na PAGE IDs. Puwede mong i-restore sa Blogger dashboard → Pages → Trash! Walang draft na nagalaw.", links: [{ label: "Open V2 RUN LOG", url: v2TabUrl("RUN LOG") }] };
+  return { ok: true, done: true, mode: "done", title: "Guarded Trash — DONE (in Blogger Trash)", summary: { movedToBloggerTrash: cur.done, skippedBecauseNotLive: cur.skip }, message: "Moved **" + cur.done + "** LIVE page(s) to Blogger Trash (`useTrash=true`) from the exact PAGE IDs you supplied and previewed. You can restore them in Blogger Dashboard → Pages → Trash! No DRAFT pages were touched.", links: [{ label: "Open V2 RUN LOG", url: v2TabUrl("RUN LOG") }] };
 }
 
 // Para sa "View V2 Tabs" section sa ilalim ng UI (`Blogger Auto V2` data inspector — 100% READ-ONLY sa V2 workbook lang!):
@@ -321,7 +321,7 @@ function actionReadTabView(p) {
   var name = text(p.tab || "STUDENTS"), sp = specForTab(name);
   if (!sp || name === "START HERE") {
     // Support any of the 23 known spec tabs only (safe whitelist — hindi arbitrary sheet sa ibang ID!):
-    return { ok: false, error: "Ang tab na `" + name + "` ay hindi kasama sa 23 allowed V2 tabs ng script." };
+    return { ok: false, error: "The tab `" + name + "` is not among the allowed V2 tabs of this script." };
   }
   var tCols = (name === "STUDENTS") ? ST_TEXT_COLS : [];
   var g = readV2Table(name, sp.headers.length, tCols), allRows = [];
@@ -370,7 +370,7 @@ function actionOptions() {
     activeProgram: sVal(m, "ACTIVE_PROGRAM", "CSA"), activeBatch: sVal(m, "ACTIVE_BATCH", "CSA BATCH 18"), paused: isPaused(),
     logoUrl: sVal(m, "LOGO_URL", ""), passwordMode: up(sVal(m, "PASSWORD_MODE", "PRESERVE")) || "PRESERVE",
     programs: Object.keys(PROGRAM_NAMES).map(function (code) { return { code: code, name: PROGRAM_NAMES[code] }; }),
-    groups: groupsList, groupsFromMirror: groupsList.length, groupsSourceNote: groupsList.length ? "mula sa V2 `PROGRAM` mirror (`GROUPS` col D — `INTAKE_MASTER_ID` " + sVal(m, "INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT).slice(0, 6) + "…)" : "Wala pang rows sa V2 `PROGRAM` mirror — i-click ang `Sync SOURCE from ACTI Registration` para mag-mirror ng `GROUPS` (`18Rk` PROGRAM — `1Yzru0` ay walang `PROGRAM` tab)!",
+    groups: groupsList, groupsFromMirror: groupsList.length, groupsSourceNote: groupsList.length ? "from the V2 `PROGRAM` mirror (`GROUPS` col D — mirrored from `INTAKE_MASTER_ID` " + sVal(m, "INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT).slice(0, 6) + "…)" : "No rows yet in the V2 `PROGRAM` mirror — click `Sync SOURCE & PROGRAM (GROUPS) to V2 Mirrors` on the Setup tab first to load `GROUPS` (from `18Rk` PROGRAM — `1Yzru0` has no `PROGRAM` tab)!",
     scopesOnStudents: stB, emailProgramsSummary: epInfo
   };
 }

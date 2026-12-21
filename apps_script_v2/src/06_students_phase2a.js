@@ -200,22 +200,22 @@ function actionForBloggerList(p) {
     var rowsP = cRes.candidates.slice(0, 80).map(function (c) {
       var k = c.program + "|" + normBatch(c.batch) + "|" + lettersKey(c.fullName);
       var ex = stByKey[k];
-      return [c.fullName, titleNameOfSt(c), c.program, c.batch, c.srcEmail || c.email, ex && ex.pageId ? ex.pageId : "(wala pa — i-Sync Pages!)"];
+      return [c.fullName, titleNameOfSt(c), c.program, c.batch, c.srcEmail || c.email, ex && ex.pageId ? ex.pageId : "(none yet — run Sync Pages!)"];
     });
     spSet("BV2_FB_LOCK", { group: gVal, program: p.program || "", fromSource: p.fromSource === true, ts: nowFull() });
     return {
       ok: true, mode: "preview", previewKey: "forBlogger", scope: { group: gVal, program: p.program, fromSource: p.fromSource === true },
       title: "Build / Refresh FOR BLOGGER List — Preview (dry run)",
       summary: { candidates: cRes.candidates.length, alreadyHavePageIdOnStudents: withPage, missingSourceDetails: cRes.candidates.filter(function (c) { return !c.matchedSource; }).length },
-      message: "Dry run lamang — zero writes! Kapag pindutin mo ang **Apply Build**, imi-merge sa **V2 `STUDENTS` (33 cols)** at **V2 `FOR BLOGGER` (8 CC cols)** gamit ang clean name + program + batch (o `PAGE ID` una — hindi email lang!). Hindi binubura ang mga `PAGE ID`, `RESULT`, o QR details na nakasave na sa `STUDENTS`!",
-      columns: ["FULL NAME", "TITLE NAME", "PROGRAM", "BATCH (GROUPS)", "EMAIL", "Current `PAGE ID` sa V2 `STUDENTS`"], rows: rowsP,
+      message: "Dry run only — zero writes! When you click **Apply — Write to V2 STUDENTS & FOR BLOGGER**, rows are merged into **V2 `STUDENTS` (33 cols)** and **V2 `FOR BLOGGER` (8 cols)** using clean name + program + batch (matched by `PAGE ID` first, not email alone). Existing `PAGE ID`, `RESULT`, and QR details already saved in `STUDENTS` are never wiped!",
+      columns: ["FULL NAME", "TITLE NAME", "PROGRAM", "BATCH (GROUPS)", "EMAIL", "Current `PAGE ID` in V2 `STUDENTS`"], rows: rowsP,
       links: [{ label: "Open V2 STUDENTS tab", url: v2TabUrl("STUDENTS") }, { label: "Open V2 FOR BLOGGER tab", url: v2TabUrl("FOR BLOGGER") }]
     };
   }
   // Apply (`dryRun === false`) — Preview lock required para pareho ang pattern ng Preview → Apply:
   var fbLock = spGet("BV2_FB_LOCK");
   if (!fbLock && p.forceApply !== true) {
-    return { ok: false, needsPreview: true, error: "Mag-Preview muna (`Preview FOR BLOGGER List`) bago mag-Apply — para makita mo muna kung ilang rows ang lalagay sa `STUDENTS`!" };
+    return { ok: false, needsPreview: true, error: "Run Preview FOR BLOGGER List first before Apply — this lets you see how many rows will be written to `STUDENTS`!" };
   }
 
   // Apply (`dryRun === false`):
@@ -227,12 +227,12 @@ function actionForBloggerList(p) {
   });
   writeWholeStudentsList(list);
   mergeForBloggerFromStudents(touched);
-  logRow(p.by || "phase2a", "FOR BLOGGER LIST (Build)", "Merged " + touched.length + " students sa V2 `STUDENTS` (" + list.length + ") at `FOR BLOGGER`. Scope: " + cRes.scopeLabel + ".");
+  logRow(p.by || "phase2a", "FOR BLOGGER LIST (Build)", "Merged " + touched.length + " students into V2 `STUDENTS` (" + list.length + ") and `FOR BLOGGER`. Scope: " + cRes.scopeLabel + ".");
   flushLogs();
   return {
-    ok: true, mode: "done", title: "Build / Refresh FOR BLOGGER List — SAVED sa V2 ✓",
+    ok: true, mode: "done", title: "Build / Refresh FOR BLOGGER List — SAVED in V2 ✓",
     summary: { studentsUpdatedInScope: touched.length, totalOnStudents: list.length },
-    message: "Na-save sa **V2 `STUDENTS`** at **V2 `FOR BLOGGER`** lang (walang nilagyan sa labas ng V2!). Para hindi magdoble at para magamit agad ang `PAGE ID`s ng 27 existing pages ninyo, pindutin agad ang susunod na button sa baba: **`Sync Pages from Blogger`** (read-only `GET` sa Blogger!).",
+    message: "Saved only to **V2 `STUDENTS`** and **V2 `FOR BLOGGER`** (nothing outside V2 was written!). Next recommended step: click **`Sync Pages from Blogger`** below (read-only `GET` on Blogger!) so existing pages are linked and matched without creating duplicates.",
     links: [{ label: "Open V2 STUDENTS (33 cols)", url: v2TabUrl("STUDENTS") }, { label: "Open V2 FOR BLOGGER (8 cols)", url: v2TabUrl("FOR BLOGGER") }],
     suggestNextAction: "syncPages"
   };
@@ -305,7 +305,7 @@ function actionSyncPages(p) {
     var cleanName = titleCleanNameForPage(st);
     if (innerN && cleanName && !namesMatchCleanly(innerN, cleanName)) {
       st.nameDiff = appendNoteOnce(st.nameDiff, "Page inner NAME: reads '" + innerN + "' (expected '" + cleanName + "')");
-      if (cursor.notes.length < 12) cursor.notes.push("⚠️ INNER NAME MISMATCH — " + cleanName + " (Page ID " + st.pageId + "): sa loob ng page ay nakasulat na `" + innerN + "`! (Aayusin nito ng Phase 4 Blogger Updates kapag naka-on ang `Clean inner NAME` option.)");
+      if (cursor.notes.length < 12) cursor.notes.push("⚠️ INNER NAME MISMATCH — " + cleanName + " (Page ID " + st.pageId + "): the inner page body has `" + innerN + "`! (Blogger Updates can fix this when `Clean inner NAME` is ticked.)");
     }
     writeStudentRow(st); // V2 `STUDENTS` lang (`@` sa PAGE ID)!
     claimed[st.pageId] = studentKey(st);
@@ -322,7 +322,7 @@ function actionSyncPages(p) {
       if (st.row <= Number(cursor.lastRow || 0)) continue;
       if (Date.now() - t0 > budgetMs - 3000) {
         mergeForBloggerFromStudents(changedRows); flushLogs();
-        return syncChunkReturn(cursor, false, m, "Step 1: Matching sa `STUDENTS` PAGE ID at `FOR BLOGGER` hints (verification muna bago mag-sweep sa blog)...");
+        return syncChunkReturn(cursor, false, m, "Step 1: Matching `STUDENTS` PAGE IDs and `FOR BLOGGER` hints (verifying before sweeping the blog)...");
       }
       cursor.totals.checked++;
       var foundDone = false;
@@ -333,7 +333,7 @@ function actionSyncPages(p) {
         if (r0.ok && r0.data && (up(r0.data.status || "LIVE") === "LIVE" || up(r0.data.status) === "DRAFT")) {
           applyPageToSt(st, r0.data, true); foundDone = true;
         } else if (r0.status === 404) {
-          st.pageId = ""; st.pageStatus = "Page not found (404 sa Blogger)"; st.updatedAt = nowStamp();
+          st.pageId = ""; st.pageStatus = "Page not found (404 on Blogger)"; st.updatedAt = nowStamp();
           writeStudentRow(st);
         }
       }
@@ -364,7 +364,7 @@ function actionSyncPages(p) {
         if (verList.length === 1) { applyPageToSt(st, verList[0].pg, false); foundDone = true; }
         else if (verList.length > 1) {
           cursor.totals.ambig++;
-          if (cursor.notes.length < 12) cursor.notes.push("Ambiguous (hindi ni-link para hindi mapunta sa maling page): " + st.fullName + " → candidates: " + verList.map(function (v) { return v.pid + " (" + v.pg.title + ")"; }).join(" | "));
+          if (cursor.notes.length < 12) cursor.notes.push("Ambiguous (not linked, to avoid linking the wrong page): " + st.fullName + " → candidates: " + verList.map(function (v) { return v.pid + " (" + v.pg.title + ")"; }).join(" | "));
           cursor.lastRow = st.row;
           continue;
         }
@@ -392,7 +392,7 @@ function actionSyncPages(p) {
         var lp = bListPagesOnePage(cursor.pageToken || "", m); // `GET` `view=ADMIN&status=LIVE&status=DRAFT` `fetchBodies=false`
         pagesScanned++;
         if (!lp.ok) {
-          if (cursor.notes.length < 15) cursor.notes.push("Blogger `pages.list` sweep note (HTTP " + lp.status + "): " + lp.message + " — ginamit na lang ang na-verified na mga links mula sa `STUDENTS` at `FOR BLOGGER` hints.");
+          if (cursor.notes.length < 15) cursor.notes.push("Blogger `pages.list` sweep note (HTTP " + lp.status + "): " + lp.message + " — used the already verified links from `STUDENTS` and `FOR BLOGGER` hints.");
           cursor.stage = "finish"; break;
         }
         // Hanapin sa `lp.items` para sa estudyanteng wala pa ring `pageId` sa `stList`:
@@ -437,7 +437,7 @@ function actionSyncPages(p) {
         cursor.totals.stillNoPage = missingNow.length;
         for (var mi = 0; mi < Math.min(missingNow.length, 15); mi++) {
           var nmM = titleCleanNameForPage(missingNow[mi]) || missingNow[mi].fullName;
-          if (cursor.notes.length < 20) cursor.notes.push("Walang mahanap na page sa Blogger para sa " + nmM + " (" + nmM.length + " chars) — sila lang ang pwedeng pumunta sa `Create Pages`!");
+          if (cursor.notes.length < 20) cursor.notes.push("No matching page found on Blogger for " + nmM + " (" + nmM.length + " chars) — eligible for `Create Pages`!");
         }
       }
     }
@@ -450,15 +450,15 @@ function actionSyncPages(p) {
     var stFinal = readStudents().list, scopeFinal = stFinal.filter(inScope);
     var finalMiss = scopeFinal.filter(function (st) { return !cleanIdDigits(st.pageId); });
     return {
-      ok: true, mode: "done", done: true, title: "Sync Pages from Blogger — DONE (Blogger: `GET` read-only lang!)",
+      ok: true, mode: "done", done: true, title: "Sync Pages from Blogger — DONE (Blogger `GET` read-only only!)",
       summary: { checked: scopeFinal.length, withPageLinkedOnStudents: scopeFinal.length - finalMiss.length, stillWithoutPage: finalMiss.length, totalsFromRun: cursor.totals },
-      message: "Binasa lang namin ang Blogger gamit ang `GET` (`pages.list` `view=ADMIN` kasama ang `LIVE` at `DRAFT` + `getPage` verification) — **walang nilikha, ni-edit, o ni-delete na page sa Blogger!** Ang `PAGE ID` (`@` text), `PAGE STATUS` (`Published`/`Draft`), at `LIVE URL` ay naka-save sa **V2 `STUDENTS`** at **V2 `FOR BLOGGER`**. Walang sinulatan sa `18Rk`/`1jEI`.",
+      message: "We only read Blogger using `GET` (`pages.list` `view=ADMIN` covering `LIVE` and `DRAFT` plus `getPage` verification) — **no page was created, edited, or deleted on Blogger!** `PAGE ID` (`@` text format), `PAGE STATUS` (`Published`/`Draft`), and `LIVE URL` were saved in **V2 `STUDENTS`**, and `PAGE ID` in **V2 `FOR BLOGGER`**. Nothing in `18Rk`/`1jEI` was written.",
       notes: cursor.notes,
-      links: [{ label: "Open V2 STUDENTS (may PAGE ID)", url: v2TabUrl("STUDENTS") }, { label: "Open V2 FOR BLOGGER", url: v2TabUrl("FOR BLOGGER") }],
+      links: [{ label: "Open V2 STUDENTS (with PAGE ID)", url: v2TabUrl("STUDENTS") }, { label: "Open V2 FOR BLOGGER", url: v2TabUrl("FOR BLOGGER") }],
       suggestNextAction: finalMiss.length ? "previewCreatePages" : "previewQr"
     };
   }
-  return syncChunkReturn(cursor, false, m, "Sync Pages tumatakbo (Blogger GET read-only)...");
+  return syncChunkReturn(cursor, false, m, "Sync Pages running (Blogger GET read-only)...");
 }
 
 function syncChunkReturn(cursor, isDone, m, msg) {

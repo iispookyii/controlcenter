@@ -85,7 +85,7 @@ async function postToGas(gasUrl, payload, timeoutMs) {
     if ([301, 302, 303, 307, 308].includes(status) && loc) {
       const nextUrl = new URL(loc, currentUrl);
       if (nextUrl.protocol !== "https:" && nextUrl.protocol !== "http:") {
-        throw new Error("Nag-redirect ang Apps Script papunta sa hindi HTTP(S) na URL.");
+        throw new Error("Apps Script redirected to a non-HTTP(S) URL.");
       }
       currentUrl = nextUrl.toString();
       if (status === 307 || status === 308) {
@@ -102,7 +102,7 @@ async function postToGas(gasUrl, payload, timeoutMs) {
     const textBody = await res.text();
     return { status: status, text: textBody, finalUrl: currentUrl };
   }
-  throw new Error("Sobrang dami ng redirects mula sa Apps Script Web App URL (lampas sa 6 hops). Siguraduhing `/exec` URL ang nakalagay sa `BLOGGER_V2_GAS_URL`.");
+  throw new Error("Too many redirects from the Apps Script Web App URL (more than 6 hops). Make sure `BLOGGER_V2_GAS_URL` is set to your exact `/exec` URL.");
 }
 
 module.exports = async function handler(req, res) {
@@ -124,7 +124,7 @@ module.exports = async function handler(req, res) {
 
   const auth = await requireAdmin(req, "bloggerv2");
   if (!auth.ok) {
-    return json(res, auth.status || 403, { ok: false, error: auth.error || "Admin access required", message: auth.error || "Kailangan ng admin access sa Blogger module." });
+    return json(res, auth.status || 403, { ok: false, error: auth.error || "Admin access required", message: auth.error || "Admin access with Blogger permission is required." });
   }
 
   let body;
@@ -139,7 +139,7 @@ module.exports = async function handler(req, res) {
 
   const action = String(body.action || "").trim();
   if (!ALLOWED_ACTIONS.has(action)) {
-    return json(res, 400, { ok: false, error: "Action na `" + action + "` ay hindi kasama sa `Blogger Auto V2` allowlist. I-refresh ang Control Center o i-paste ang updated na `Code.gs`." });
+    return json(res, 400, { ok: false, error: "Action `" + action + "` is not on the `Blogger Auto V2` allowlist. Refresh Control Center or paste the updated `Code.gs` into Apps Script." });
   }
 
   const gasUrl = String(process.env.BLOGGER_V2_GAS_URL || "").trim();
@@ -148,14 +148,14 @@ module.exports = async function handler(req, res) {
     return json(res, 200, {
       ok: false,
       missingConfig: true,
-      error: "Kulang pa ang `BLOGGER_V2_GAS_URL` at/o `BLOGGER_V2_GAS_TOKEN` sa Vercel Environment Variables ng Control Center.",
+      error: "`BLOGGER_V2_GAS_URL` and/or `BLOGGER_V2_GAS_TOKEN` is missing from the Vercel Environment Variables of Control Center.",
       message:
-        "Para i-konekta ang Control Center sa **ACTI BLOGGER AUTO V2** Apps Script engine:\n\n" +
-        "1. **Ilagay ang `Code.gs` sa V2 Google Sheet:** Buksan mo ang [ACTI BLOGGER V2 sheet](https://docs.google.com/spreadsheets/d/1xaW06oAS7CbrbIGk-Bkg6EWedyHK3m0l4GSwOUURWVY/edit) → `Extensions` → `Apps Script` → palitan ang laman ng `Code.gs` ng nilalaman ng bagong `Code.gs` mula sa repo (`apps_script_v2/Code.gs` o `blogger-v2-deliverables/Code.gs`). Sa Project Settings ng Apps Script, i-tick ang `Show appsscript.json manifest file` at palitan din iyon ng laman ng `appsscript.json` mula sa `blogger-v2-deliverables/appsscript.json` (o `apps_script_v2/appsscript.json`).\n" +
-        "2. **Gumawa ng token:** Sa dropdown sa itaas ng Apps Script editor, piliin ang **`setupWebToken`** tapos pindutin ang **`▶ Run`** (i-authorize ang mga permissions — ito ang account na dapat Blog Admin sa `acti-passers.com`). Kopyahin ang secret token na lalabas.\n" +
-        "3. **Deploy bilang Web App:** `Deploy` → `New deployment` → type **`Web app`** → `Execute as` = **Me** → `Who has access` = **Anyone** → i-copy ang `/exec` URL (`https://script.google.com/macros/s/.../exec`).\n" +
-        "4. **Sa Vercel Project Settings → Environment Variables (Production at Preview):** magdagdag ng `BLOGGER_V2_GAS_URL` (`/exec` URL) at `BLOGGER_V2_GAS_TOKEN` (yung token mula sa `setupWebToken`), tapos **Redeploy** ang Vercel.\n\n" +
-        "✓ Laging mananatili ang mga ito sa server lang — hindi ipinakikita o ipinapasa sa browser ang secret token."
+        "Follow these 4 steps to connect Control Center to your **Blogger Auto V2** Apps Script engine:\n\n" +
+        "1. **Paste `Code.gs` into your V2 Google Sheet:** Open your V2 workbook (`1xaW06...` — link button is above) → `Extensions` → `Apps Script` → replace `Code.gs` with the contents of `blogger-v2-deliverables/Code.gs`. In Apps Script Project Settings, tick `Show \"appsscript.json\" manifest file` and replace its contents with `blogger-v2-deliverables/appsscript.json` too, then Save.\n" +
+        "2. **Generate the secret token:** In the function dropdown at the top of Apps Script, select **`setupWebToken`** and click **`▶ Run`** (authorize the permissions — run this from the account that is Blog Admin on `acti-passers.com`). Copy the token shown in the popup.\n" +
+        "3. **Deploy as a Web App:** `Deploy` → `New deployment` → type **`Web app`** → `Execute as` = **Me** → `Who has access` = **Anyone** → Deploy → copy the **`/exec` URL** (`https://script.google.com/macros/s/.../exec`).\n" +
+        "4. **In Vercel Project Settings → Environment Variables (for Production and Preview):** add `BLOGGER_V2_GAS_URL` (your `/exec` URL) and `BLOGGER_V2_GAS_TOKEN` (the token from `setupWebToken`), then click **Redeploy** in Vercel.\n\n" +
+        "✓ Both values stay strictly on the server — your secret token is never shown or sent to the browser."
     });
   }
 
@@ -180,11 +180,11 @@ module.exports = async function handler(req, res) {
         engineUnreachable: true,
         looksHtml: looksHtml,
         error: looksHtml
-          ? "Ang Apps Script URL ay nagpapakita ng Google sign-in / login page sa halip na magtrabaho!"
-          : "Hindi valid JSON ang nakuha mula sa Apps Script Web App (HTTP " + result.status + ").",
+          ? "The Apps Script URL opened a Google Sign-in page instead of running your script!"
+          : "The Apps Script Web App did not return valid JSON (HTTP " + result.status + ").",
         message: looksHtml
-          ? "Nag-redirect papunta sa Google **Sign-in page** ang `/exec` URL! Ibig sabihin nito ay hindi siya naka-set sa public Web App access.\n\nSa Apps Script editor: `Deploy` → `Manage deployments` → `✏️ Edit` → **Deployment type: `Web app`**, **`Execute as` = `Me`**, **`Who has access` = `Anyone`** (HINDI `Only myself` o `Anyone with Google account`!) → `Deploy` (New version) → kopyahin ang bagong **`/exec` URL** sa Vercel Env `BLOGGER_V2_GAS_URL`."
-          : ("Ang Apps Script endpoint ay bumalik ng non-JSON response (HTTP " + result.status + "). I-double check ang `BLOGGER_V2_GAS_URL` (dapat eksaktong `/exec` URL, hindi `/dev` at hindi Google Sheet URL) at tiyaking na-save at naka-deploy ang bagong `Code.gs`. Preview ng response: `" + result.text.slice(0, 260).replace(/`/g, "'") + "`")
+          ? "Your `/exec` URL redirected to a Google **Sign-in page**! That means the Web App is not set to public access.\n\nIn Apps Script: `Deploy` → `Manage deployments` → `✏️ Edit` → **Deployment type: `Web app`**, **`Execute as` = `Me`**, **`Who has access` = `Anyone`** (NOT `Only myself` and NOT `Anyone with Google account`!) → `Deploy` (New version) → paste the new **`/exec` URL** into Vercel environment variable `BLOGGER_V2_GAS_URL`."
+          : ("The Apps Script endpoint returned a non-JSON response (HTTP " + result.status + "). Double-check `BLOGGER_V2_GAS_URL` (it must be your exact `/exec` Web App URL — not `/dev` and not a Google Sheet URL) and make sure the new `Code.gs` is saved and deployed as a new version. Response preview: `" + result.text.slice(0, 260).replace(/`/g, "'") + "`")
       });
     }
 
@@ -203,11 +203,11 @@ module.exports = async function handler(req, res) {
       ok: false,
       timedOut: !!isTimeout,
       error: isTimeout
-        ? "Ang chunk na ito ay lumampas sa 52 segundo nang hindi nakapag-respond ang Apps Script (posible nang natapos niya sa background — baka kailangan mo lang mag-Refresh/Preview o buksan ang V2 `RUN LOG`)."
-        : "Hindi na-reach ng Control Center server ang Apps Script Web App URL (`fetch` network error: " + String(eFetch && eFetch.message || eFetch) + ").",
+        ? "This chunk took longer than 52 seconds without Apps Script responding (it may still finish safely in the background — refresh Preview or check the V2 `RUN LOG` tab to verify)."
+        : "The Control Center server could not reach your Apps Script Web App URL (`fetch` network error: " + String(eFetch && eFetch.message || eFetch) + ").",
       message: isTimeout
-        ? "Mabilis akong humihinto bago ma-timeout ng Vercel (60s limit). Siguraduhing bukas ang `ACTI BLOGGER V2` `RUN LOG` tab para makita mo kung natapos ba ang huling batch sa Apps Script. Puwede mong i-click ulit ang Preview o Apply — naka-protecto ang mga scripts laban sa duplicate creation/duplicate emails (`BV2_BLOG_IDX_CREATE` check at `EMAIL LOG` `SENT` guard)!"
-        : "I-check ang Vercel Environment Variables (`BLOGGER_V2_GAS_URL` = tamang Web App `/exec` URL at naka-Deploy as Web App) tapos subukan ulit."
+        ? "The bridge stopped early before Vercel's 60s limit. Check your V2 `RUN LOG` tab to see which batches finished in Apps Script. You can click Preview or Apply again — the engine protects against duplicate page creation and duplicate emails (`BV2_BLOG_IDX_CREATE` check and `EMAIL LOG` `SENT` guard)!"
+        : "Check your Vercel Environment Variables (`BLOGGER_V2_GAS_URL` = correct Web App `/exec` URL, deployed as a Web App) and try again."
     });
   }
 };

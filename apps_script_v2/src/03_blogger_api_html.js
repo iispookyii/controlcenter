@@ -5,7 +5,7 @@
 
 function blogIdString(m) {
   var s = m || settingsMap(), id = text(sVal(s, "BLOG_ID", CFG.BLOG_ID_DEFAULT));
-  if (!/^[1-9]\d*$/.test(id)) throw new Error('Invalid `BLOG_ID` sa SETTINGS: "' + id + '" (numerong Blog ID dapat, hindi Page ID).');
+  if (!/^[1-9]\d*$/.test(id)) throw new Error('Invalid `BLOG_ID` in SETTINGS: "' + id + '" (must be the numeric Blog ID, not a Page ID).');
   return id;
 }
 
@@ -20,7 +20,7 @@ function bloggerApi(method, path, bodyObj) {
   if (bodyObj !== undefined && bodyObj !== null) { opts.contentType = "application/json"; opts.payload = JSON.stringify(bodyObj); }
   var resp;
   try { resp = UrlFetchApp.fetch(url, opts); }
-  catch (e) { return { ok: false, status: 0, data: null, message: "Network/timeout sa Blogger call: " + String(e && e.message ? e.message : e), quota: false, disabled: false }; }
+  catch (e) { return { ok: false, status: 0, data: null, message: "Network/timeout on Blogger API call: " + String(e && e.message ? e.message : e), quota: false, disabled: false }; }
   var code = resp.getResponseCode(), txt = resp.getContentText() || "", data = null;
   try { data = txt.trim() ? JSON.parse(txt) : null; } catch (x) {}
   var msg = (data && data.error && data.error.message) ? String(data.error.message) : String(txt).replace(/\s+/g, " ").slice(0, 200);
@@ -28,7 +28,7 @@ function bloggerApi(method, path, bodyObj) {
   var low = txt.toLowerCase();
   var dis = /service_disabled|accessnotconfigured|has not been used in project|blogger api.*disabled|it is disabled/.test(low);
   var q = code === 429 || (code === 403 && /ratelimitexceeded|userratelimitexceeded|quotaexceeded|dailylimitexceeded|resource_exhausted/.test(low));
-  if (dis) msg += " [Blogger API v3 ay HINDI pa naka-Enable sa Cloud project ng Apps Script na ito! Buksan ang https://console.cloud.google.com/apis/library/blogger.googleapis.com → piliin ang Cloud project ng script → ENABLE.]";
+  if (dis) msg += " [Blogger API v3 is NOT enabled in the Google Cloud project of this Apps Script yet! Open https://console.cloud.google.com/apis/library/blogger.googleapis.com -> select the script's Cloud project -> click ENABLE.]";
   return { ok: code >= 200 && code < 300, status: code, data: data, message: msg, quota: q, disabled: dis };
 }
 function bPath(m) { return "/blogs/" + encodeURIComponent(blogIdString(m)); }
@@ -266,7 +266,7 @@ function replaceDetailsOnly(content, d, opts) {
   }
   var lg = applyLogoSafe(out, text(o.logoUrl), o.photoSrc); out = lg.content;
   if (lg.changed) fields.push("logo style");
-  if (lg.overwritten && !text(o.logoUrl)) notes.push("Logo on page is showing student photo — `LOGO_URL` sa SETTINGS ay blangko kaya hindi ko pinaltan ang `src`!");
+  if (lg.overwritten && !text(o.logoUrl)) notes.push("Logo on page is showing student photo — `LOGO_URL` in SETTINGS is blank, so I did not change the `src`!");
   return { content: out, fields: fields, notes: notes, changed: out !== String(content || "") };
 }
 

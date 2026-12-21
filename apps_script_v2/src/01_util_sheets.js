@@ -52,9 +52,9 @@ function nowFull() { return Utilities.formatDate(new Date(), CFG.TZ, "yyyy-MM-dd
 function v2Book() { return SpreadsheetApp.openById(CFG.V2_SS_ID); }
 
 function assertOwnTab(sh) {
-  if (!sh) throw new Error("Missing tab sa V2 workbook — pindutin muna ang Setup Tabs & Headers.");
+  if (!sh) throw new Error("Missing tab in the V2 workbook — click Setup Tabs first.");
   if (String(sh.getParent().getId()) !== String(CFG.V2_SS_ID)) {
-    throw new Error('SAFETY STOP: Sinubukang magsulat sa labas ng V2 workbook ("' + sh.getName() + '"). Blocked ng assertOwnTab.');
+    throw new Error('SAFETY STOP: Tried to write outside the V2 workbook ("' + sh.getName() + '"). Blocked by assertOwnTab.');
   }
   return sh;
 }
@@ -84,7 +84,7 @@ function readExtValues(ssId, tabName, widthCols, linkCols) {
   var sh = extSs.getSheetByName(tabName);
   if (!sh) {
     var tabs = extSs.getSheets().map(function (s) { return s.getName(); });
-    throw new Error('Walang tab na "' + tabName + '" sa external spreadsheet ' + ssId + ' (' + extSs.getName() + '). Tabs doon: ' + tabs.join(", "));
+    throw new Error('No tab named "' + tabName + '" in external spreadsheet ' + ssId + ' (' + extSs.getName() + '). Available tabs there: ' + tabs.join(", "));
   }
   var lastR = sh.getLastRow();
   var w = widthCols || Math.max(1, sh.getLastColumn());

@@ -1,16 +1,16 @@
 /* ==========================================================================
    CONTROL CENTER — Blogger Auto V2 (menu `#/blogger-v2`, module key `bloggerv2`)
    ----------------------------------------------------------------------------
-   • Si Control Center ay ang FRONT-END UI lang (tables, buttons, checkboxes,
-     progress bar, confirmation modals). Ang mismong engine ay ang Google Apps
-     Script `doPost` nasa workbook na `ACTI BLOGGER V2` (`1xaW06...`).
-   • Lahat ng tawag ng UI dito ay pupunta sa relative endpoint na `/api/blogger-v2`
-     (ang serverless proxy ng Control Center — hindi nagti-travel ang secret token
-     papunta sa browser, hindi nagco-connect ang browser nang direkta sa ibang host).
-   • Sa `mount(el, deps)` lamang binibuo ang 10 sub-panel forms (isang beses);
-     habang nag-ooperate ang user sa mga Preview/Apply buttons ay nilalagay lamang
-     ang mga resulta sa specific `<div id="bv2Out_...">` sa ilalim ng bawat card
-     upang HINDI mawala ang mga naka-type o naka-check sa mga inputs!
+   • Control Center is FRONT-END UI only (tables, buttons, checkboxes,
+     progress bar, confirmation modals). The engine itself is Google Apps
+     Script `doPost` in the `ACTI BLOGGER V2` workbook (`1xaW06...`).
+   • Every UI call here goes to the relative endpoint `/api/blogger-v2`
+     (the Control Center serverless proxy — the secret token never travels
+     to the browser, and the browser never connects directly to another host).
+   • The 10 sub-panel forms are built once on `mount(el, deps)` (and refreshed on tab switch);
+     while the user operates Preview/Apply buttons, results are placed only
+     into the specific `<div id="bv2Out_...">` box under each card
+     so typed inputs and checked boxes are NEVER lost!
    ========================================================================== */
 
 (function (global) {
@@ -39,13 +39,13 @@
   var TABS = [
     { key: "setup", label: "Setup & Sync" },
     { key: "poster", label: "Poster & This Week" },
-    { key: "phase2", label: "Phase 2 — Pages" },
+    { key: "phase2", label: "Phase 2 Pages" },
     { key: "qr", label: "QR Codes" },
     { key: "results", label: "Results" },
     { key: "emails", label: "Result Emails" },
     { key: "bu", label: "Blogger Updates" },
     { key: "dates", label: "Blog Dates" },
-    { key: "phase5", label: "Phase 5 — Trash" },
+    { key: "phase5", label: "Phase 5 Trash" },
     { key: "phase6", label: "Cert & ID Lists" }
   ];
   var VIEW_TABS = ["SETTINGS", "SOURCE", "PROGRAM", "SCHEDULE", "FOR POSTER", "FOR POSTER (THIS WEEK)", "STUDENTS", "FOR BLOGGER", "UPDATES IMPORT", "BLOG UPDATES", "RESULTS", "RESULT LINKS", "BLOG DATES", "EMAIL TEMPLATE", "EMAIL PROGRAMS", "EMAIL INSTITUTES", "EMAIL LOG", "SCHOOLS", "COURSES", "maps", "FOR ID LIST", "RUN LOG"];
@@ -139,7 +139,7 @@
     cols.forEach(function (c) { h += "<th>" + esc(c) + "</th>"; });
     h += "</tr></thead><tbody>";
     if (!rows.length) {
-      h += '<tr><td colspan="' + cols.length + '" style="text-align:center;color:#64748b;padding:16px;">Walang laman / zero matching rows para sa scope na ito.</td></tr>';
+      h += '<tr><td colspan="' + cols.length + '" style="text-align:center;color:#64748b;padding:16px;">No matching rows for this scope.</td></tr>';
     } else {
       rows.forEach(function (r) {
         r = Array.isArray(r) ? r : [r];
@@ -234,7 +234,7 @@
     }
 
     var h = '<div style="margin-top:12px;">';
-    if (meta.stoppedByUser) h += '<div class="bv2-banner bv2-banner-warn">🛑 Huminto ka sa pag-auto-continue sa huling chunk na natapos. Pwede mo ulit i-click ang button para mag-preview ulit o kung Apply loop ay gumamit muli ng bagong preview lock.</div>';
+    if (meta.stoppedByUser) h += '<div class="bv2-banner bv2-banner-warn">🛑 You stopped auto-continue after the last chunk finished. You can click the button again to Preview again (for Apply loops, run a fresh Preview to create a fresh lock).</div>';
     h += '<div class="bv2-banner ' + bClass + '">';
     h += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px;"><div class="bv2-res-head" style="margin:0;">' + esc(res.title || (meta.title || "Result")) + "</div>" + chip + "</div>";
     if (res.message) h += "<div>" + mdLite(res.message) + "</div>";
@@ -243,8 +243,8 @@
     h += "</div>";
 
     if (res.isDownload && res.base64) {
-      h += '<div class="bv2-actions" style="margin:6px 0 10px 0;"><button type="button" class="btn-bv2-main" data-bv2="redownload" data-slot="' + esc(meta.slot || "") + '">Download ulit: ' + esc(res.fileName || "list.xlsx") + '</button></div>';
-      h += '<div class="bv2-muted" style="margin-bottom:6px;">Direct <strong>.xlsx</strong> download sa iyong computer — <strong>hindi nagbubukas ng Google Sheet tab</strong>. Sheet: <strong>' + esc(res.sheetName || "") + "</strong> · columns: " + esc(res.columnsInfo || "") + (res.widthsInfo ? " · column widths: " + esc(res.widthsInfo) : "") + "</div>";
+      h += '<div class="bv2-actions" style="margin:6px 0 10px 0;"><button type="button" class="btn-bv2-main" data-bv2="redownload" data-slot="' + esc(meta.slot || "") + '">Download again: ' + esc(res.fileName || "list.xlsx") + '</button></div>';
+      h += '<div class="bv2-muted" style="margin-bottom:6px;">Direct <strong>.xlsx</strong> download to your computer — <strong>does not open a Google Sheet tab</strong>. Sheet: <strong>' + esc(res.sheetName || "") + "</strong> · columns: " + esc(res.columnsInfo || "") + (res.widthsInfo ? " · column widths: " + esc(res.widthsInfo) : "") + "</div>";
     }
 
     h += statsHtml(res.summary);
@@ -260,41 +260,41 @@
     // certCheck interactive checklist
     if (res.certPlanUi && Array.isArray(res.certPlanUi.passers)) {
       var cu = res.certPlanUi;
-      h += '<div class="bv2-tickbox"><div style="font-weight:600;font-size:0.78rem;margin-bottom:4px;">Pumili kung aling passers ang kasama sa `.xlsx` download (pumunta ang mga naka-untick sa `excludeRows`):</div>';
-      h += '<div class="bv2-muted">Ang mga passers na <strong>walang `CERT NO.` o may `FOR UPDATE`</strong> ay naka-untick by default para hindi harangin ang download ng ready na! Kung gusto mo silang isama, punan muna ang `CERT NO.` nila sa V2 `STUDENTS` col AA (ang engine mismo ay tatanggi kung may kasama na walang cert no.!). Ang mga naka-tick na may `NAME DIFFERENCE` ay kailangan ng Confirm checkbox bago mag-export.</div>';
-      h += '<div class="bv2-actions" style="margin:6px 0 2px 0;"><button type="button" class="btn-bv2-sec" data-bv2="certTickAllReady">Tick lahat ng may CERT NO.</button><button type="button" class="btn-bv2-sec" data-bv2="certTickNone">Untick lahat</button></div>';
+      h += '<div class="bv2-tickbox"><div style="font-weight:600;font-size:0.78rem;margin-bottom:4px;">Choose which passers are included in the `.xlsx` download (unticked rows go into `excludeRows`):</div>';
+      h += '<div class="bv2-muted">Passers with a <strong>missing `CERT NO.` or `FOR UPDATE`</strong> are unticked by default so they do not block downloading the ready ones! If you want to include them, fill in their `CERT NO.` in V2 `STUDENTS` column AA first (the engine refuses to export when an included passer has no cert number). Included passers with `NAME DIFFERENCE` require ticking the Confirm checkbox below before exporting.</div>';
+      h += '<div class="bv2-actions" style="margin:6px 0 2px 0;"><button type="button" class="btn-bv2-sec" data-bv2="certTickAllReady">Tick all with CERT NO.</button><button type="button" class="btn-bv2-sec" data-bv2="certTickNone">Untick all</button></div>';
       if (cu.passers.length) {
         h += '<div class="bv2-ticklist" id="bv2CertTicksBox">';
         cu.passers.forEach(function (p) {
           var checked = state.certTicks[p.row] ? " checked" : "";
           var badge = p.hasMissing
-            ? '<span class="bv2-badge bv2-badge-bad" style="margin-left:4px;">Walang CERT NO.</span>'
-            : '<span class="bv2-badge bv2-badge-ok" style="margin-left:4px;">' + esc(p.certNumber || "May CERT") + "</span>";
-          var db = p.hasDiff ? '<span class="bv2-badge bv2-badge-warn" style="margin-left:4px;">May NAME DIFF</span>' : "";
+            ? '<span class="bv2-badge bv2-badge-bad" style="margin-left:4px;">Missing CERT NO.</span>'
+            : '<span class="bv2-badge bv2-badge-ok" style="margin-left:4px;">' + esc(p.certNumber || "Has CERT") + "</span>";
+          var db = p.hasDiff ? '<span class="bv2-badge bv2-badge-warn" style="margin-left:4px;">NAME DIFF note</span>' : "";
           h += '<label class="bv2-tickrow"><input type="checkbox" data-bv2-certrow="' + Number(p.row) + '"' + checked + "><span><strong>" + esc(p.name) + "</strong> " + badge + db + "</span></label>";
         });
         h += "</div>";
       } else {
-        h += '<div class="bv2-note" style="margin-top:6px;">0 passers sa piniling scope.</div>';
+        h += '<div class="bv2-note" style="margin-top:6px;">0 passers in the selected scope.</div>';
       }
       h += '<div class="bv2-muted" id="bv2CertCountNote" style="margin-top:6px;font-weight:600;">' + certCountText() + "</div></div>";
       if (Array.isArray(cu.missing) && cu.missing.length) {
-        var missRows = cu.missing.slice(0, 30).map(function (m) { return [m.name || m.fullName || m, m.reason || m.detail || "Walang cert no."]; });
-        h += '<div class="bv2-banner bv2-banner-warn" style="margin-top:8px;">' + cu.missing.length + " passer(s) ang walang `CERT NO.` / `FOR UPDATE` sa scope:</div>" + tableHtml(["Student", "Dahilan"], missRows);
+        var missRows = cu.missing.slice(0, 30).map(function (m) { return [m.name || m.fullName || m, m.reason || m.detail || "No cert no."]; });
+        h += '<div class="bv2-banner bv2-banner-warn" style="margin-top:8px;">' + cu.missing.length + " passer(s) in scope are missing `CERT NO.` / `FOR UPDATE`:</div>" + tableHtml(["Student", "Reason"], missRows);
       }
     }
 
     // previewEmails: samples + per-student FAILED tick boxes
     if (Array.isArray(res.mailSamples) && res.mailSamples.length) {
-      h += '<div style="font-weight:600;font-size:0.78rem;margin:10px 0 6px 0;">📧 Sample email previews (galing mismo sa rendered template ng engine — walang sinend na email):</div>';
+      h += '<div style="font-weight:600;font-size:0.78rem;margin:10px 0 6px 0;">📧 Sample email previews (rendered directly from the engine template — no email was sent):</div>';
       res.mailSamples.forEach(function (m) {
         h += '<div class="bv2-mail-sample"><div class="bv2-mail-subj">' + esc(m.label || "Sample") + '</div><div class="bv2-mail-body">' + esc(m.body || "") + "</div></div>";
       });
     }
     if (res.mailHeldForUi && Array.isArray(res.mailHeldForUi.held)) {
       var held = res.mailHeldForUi.held;
-      h += '<div class="bv2-tickbox"><div style="font-weight:600;font-size:0.78rem;margin-bottom:4px;">⚠️ `FAILED` emails ay HELD by default — per-student lang ang pwede i-send!</div>';
-      h += '<div class="bv2-muted">Ang mga estudyanteng `PASSED` na handa nang mailakbay ay hindi kailangan ng tick. Dito sa listahan sa baba ay <strong>`FAILED` students lamang</strong> ang naka-lista (ang mga `BLOCKED` kulang sa `EMAIL PROGRAMS` details ay hindi kasama — hindi magagalaw sila kahit i-tick!). Tick mo LANG ang mismong estudyanteng gusto mong personally ipadalan.</div>';
+      h += '<div class="bv2-tickbox"><div style="font-weight:600;font-size:0.78rem;margin-bottom:4px;">⚠️ `FAILED` emails are HELD by default — only individually ticked students can be sent!</div>';
+      h += '<div class="bv2-muted">`PASSED` students that are ready to send do NOT need a tick. Only <strong>`FAILED` students</strong> are listed below (`BLOCKED` students missing `EMAIL PROGRAMS` details are not included — they will never be sent even if ticked). Tick ONLY the specific students you want to email personally.</div>';
       if (held.length) {
         h += '<div class="bv2-ticklist">';
         held.forEach(function (x) {
@@ -303,7 +303,7 @@
         });
         h += "</div>";
       } else {
-        h += '<div class="bv2-muted" style="margin-top:6px;">Walang `HELD` FAILED students sa scope na ito.</div>';
+        h += '<div class="bv2-muted" style="margin-top:6px;">No `HELD` FAILED students in this scope.</div>';
       }
       h += '<div id="bv2MailTickSummary" class="bv2-muted" style="margin-top:8px;font-weight:600;color:var(--teal-dark);">' + mailTickSummaryText() + "</div></div>";
     }
@@ -318,13 +318,13 @@
     if (typeof res.totalMatching === "number" && typeof res.totalRows === "number") {
       var pg = Number(res.page || 0), ps = Number(res.pageSize || 30);
       var fromN = res.totalMatching ? (pg * ps + 1) : 0, toN = Math.min(res.totalMatching, (pg + 1) * ps);
-      h += '<div class="bv2-actions" style="margin-top:10px;"><span class="bv2-muted">Page ' + (pg + 1) + " — showing " + fromN + "–" + toN + " of <strong>" + res.totalMatching + "</strong> matching (" + res.totalRows + " total non-blank rows sa `" + esc(res.tab || "") + "`)</span>";
+      h += '<div class="bv2-actions" style="margin-top:10px;"><span class="bv2-muted">Page ' + (pg + 1) + " — showing " + fromN + "–" + toN + " of <strong>" + res.totalMatching + "</strong> matching (" + res.totalRows + " total non-blank rows in `" + esc(res.tab || "") + "`)</span>";
       h += '<button type="button" class="btn-bv2-sec" data-bv2="tabPrev"' + (res.hasPrev ? "" : " disabled") + ">← Prev</button>";
       h += '<button type="button" class="btn-bv2-sec" data-bv2="tabNext"' + (res.hasNext ? "" : " disabled") + ">Next →</button></div>";
     }
 
     if (res.v2TabUrl) {
-      h += '<div class="bv2-linkbar"><a class="bv2-a-link" href="' + esc(res.v2TabUrl) + '" target="_blank" rel="noopener noreferrer">Open V2 `' + esc(res.tab || "tab") + "` sa Google Sheets ↗</a></div>";
+      h += '<div class="bv2-linkbar"><a class="bv2-a-link" href="' + esc(res.v2TabUrl) + '" target="_blank" rel="noopener noreferrer">Open V2 `' + esc(res.tab || "tab") + "` in Google Sheets ↗</a></div>";
     }
     h += linksHtml(res.links);
     h += "</div>";
@@ -339,7 +339,7 @@
   function mailTickSummaryText() {
     if (!state.mailHeld) return "";
     var b = Number(state.mailHeld.baseReadyCount || 0), t = mailTickCount();
-    return "Magse-send ang button ngayon ng: " + (b + t) + " email(s) (`SEND " + (b + t) + "` — " + b + " ready PASSED" + (t ? (" + " + t + " naka-tick na FAILED") : " + 0 ticked FAILED") + "). Failed na hindi naka-tick ay laging HINDI ipapadala.";
+    return "Send button will now send: " + (b + t) + " email(s) (`SEND " + (b + t) + "` — " + b + " ready PASSED" + (t ? (" + " + t + " ticked FAILED") : " + 0 ticked FAILED") + "). Unticked FAILED students are never sent.";
   }
   function certCountText() {
     if (!state.certUi || !Array.isArray(state.certUi.passers)) return "";
@@ -347,7 +347,7 @@
     state.certUi.passers.forEach(function (p) {
       if (state.certTicks[p.row]) inN++; else if (p.hasMissing) outMissing++;
     });
-    return "Kasama ngayon sa `.xlsx` export: " + inN + " passer(s) (naka-untick/excluded: " + (state.certUi.passers.length - inN) + ", kabilang ang " + outMissing + " walang CERT NO.).";
+    return "Currently included in `.xlsx` export: " + inN + " passer(s) (unticked / excluded: " + (state.certUi.passers.length - inN) + ", including " + outMissing + " without CERT NO.).";
   }
 
   // ---------- API caller & universal cursor-chunk chain runner ----------
@@ -356,7 +356,7 @@
     Object.keys(params || {}).forEach(function (k) { if (params[k] !== undefined) payload[k] = params[k]; });
     payload.action = action;
     if (typeof global.fetch !== "function") {
-      return Promise.resolve({ ok: false, error: "Browser mo ay walang `fetch` support." });
+      return Promise.resolve({ ok: false, error: "This browser does not support `fetch`." });
     }
     return global.fetch("/api/blogger-v2", {
       method: "POST",
@@ -367,11 +367,11 @@
       return r.text().then(function (txt) {
         try { return JSON.parse(txt); }
         catch (_) {
-          return { ok: false, error: "Server proxy HTTP " + r.status + " — hindi JSON ang binalik (" + txt.slice(0, 180).replace(/\s+/g, " ") + ")." };
+          return { ok: false, error: "Server proxy HTTP " + r.status + " — response was not JSON (" + txt.slice(0, 180).replace(/\s+/g, " ") + ")." };
         }
       });
     }).catch(function (e) {
-      return { ok: false, networkError: true, error: "Network error papunta sa `/api/blogger-v2`: " + String(e && e.message || e), message: "Hindi nakakonekta sa `/api/blogger-v2`. Siguraduhing naka-login ka sa Control Center at nasa online connection ka." };
+      return { ok: false, networkError: true, error: "Network error reaching `/api/blogger-v2`: " + String(e && e.message || e), message: "Could not connect to `/api/blogger-v2`. Make sure you are logged in to Control Center and online." };
     });
   }
 
@@ -385,8 +385,8 @@
     if (!state.busy) { box.className = "bv2-progress"; return; }
     box.className = "bv2-progress on";
     var lbl = byId("bv2ProgressLbl"), sub = byId("bv2ProgressSub");
-    if (lbl) lbl.innerHTML = '<span class="bv2-spin"></span><strong>' + esc(state.busyLabel || "Running") + "</strong> — on going (Apps Script GS engine)...";
-    if (sub) sub.textContent = state.progressText || "Kumokonekta...";
+    if (lbl) lbl.innerHTML = '<span class="bv2-spin"></span><strong>' + esc(state.busyLabel || "Running") + "</strong> — running on Apps Script engine...";
+    if (sub) sub.textContent = state.progressText || "Connecting...";
   }
 
   function storeResult(slot, res, meta, extraErr) {
@@ -444,7 +444,7 @@
     state.busy = true;
     state.cancelRun = false;
     state.busyLabel = cfg.label || cfg.action;
-    state.progressText = "Nagsisimula...";
+    state.progressText = "Starting...";
     paintProgress();
     updateActionButtonsState();
 
@@ -464,7 +464,7 @@
       return callGs(cfg.action, callParams).then(function (res) {
         if (!state.active) return;
         chunks++;
-        lastRes = res || { ok: false, error: "Walang response mula sa server." };
+        lastRes = res || { ok: false, error: "No response from the server." };
         if (!firstRes) firstRes = lastRes;
         if (slot === "preview" || cfg.keepLastProgressInSlot) {
           // Habang nag-chu-chunk sa Preview, ipakita agad ang interim status sa slot niya para may makita ang user:
@@ -529,7 +529,7 @@
         updateProgramChips();
         updateActionButtonsState();
       } else {
-        state.optsError = (res && (res.error || res.message)) || "Hindi makuha ang `options` mula sa Apps Script engine.";
+        state.optsError = (res && (res.error || res.message)) || "Could not load `options` from the Apps Script engine.";
         state.optsMissingConfig = !!(res && res.missingConfig);
         paintTopInfo();
       }
@@ -549,7 +549,7 @@
           "<h3>" + esc(opts.title || "Confirm") + "</h3>" +
           '<div class="bv2-modal-body">' + (opts.html || mdLite(opts.message || "")) +
             (needTxt
-              ? '<div class="bv2-banner bv2-banner-warn" style="margin-top:10px;margin-bottom:8px;">Type eksaktong: <strong style="font-size:0.95rem;font-family:monospace;">' + esc(needTxt) + "</strong></div>" +
+              ? '<div class="bv2-banner bv2-banner-warn" style="margin-top:10px;margin-bottom:8px;">Type exactly: <strong style="font-size:0.95rem;font-family:monospace;">' + esc(needTxt) + "</strong></div>" +
                 '<input type="text" class="bv2-input" id="bv2ModalType" placeholder="' + esc(needTxt) + '" autocomplete="off">'
               : "") +
           "</div>" +
@@ -640,13 +640,13 @@
     }
     vals = vals.filter(function (v, i, a) { return a.indexOf(v) === i; });
     return vals.map(function (g) {
-      var label = g === "ALL" ? "ALL batches in V2 STUDENTS" : (g === "" ? "(walang specific batch / all batches)" : String(g));
+      var label = g === "ALL" ? "ALL batches in V2 STUDENTS" : (g === "" ? "(all batches / no specific batch)" : String(g));
       return { value: g, label: label };
     });
   }
 
   function groupOptionsFor(f, withAll) {
-    return optHtml(f, f === "group" ? "Group / Batch" : "Group / Batch (Groups list mula sa V2 `PROGRAM` mirror)", groupOptions(withAll, false), true);
+    return optHtml(f, f === "group" ? "Group / Batch" : "Group / Batch (from V2 `PROGRAM` GROUPS mirror)", groupOptions(withAll, false), true);
   }
 
   function outBox(slot) {
@@ -696,7 +696,7 @@
     // Ang lahat ng batches ay mga string labels galing sa V2 `PROGRAM` mirror `GROUPS` col D (+ STUDENTS batches)
     var cfg = optsCfg || {};
     var vals = [];
-    if (cfg.withAll !== false) vals.push({ value: "ALL", label: "ALL batches (walang specific batch filter)" });
+    if (cfg.withAll !== false) vals.push({ value: "ALL", label: "ALL batches (no specific batch filter)" });
     if (state.opts && state.opts.activeBatch) vals.push({ value: state.opts.activeBatch, label: state.opts.activeBatch + " (ACTIVE_BATCH)" });
     if (state.opts) {
       (state.opts.groups || []).forEach(function (g) { vals.push({ value: String(g), label: String(g) }); });
@@ -715,31 +715,31 @@
 
   // ---------------- Panel 1 · Setup & Sync ----------------
   function panel_setup() {
-    var h = '<div class="bv2-panel-title">Setup, Health Check, Source Sync (read-only → V2), References, at `maps` suggestions</div>';
+    var h = '<div class="bv2-panel-title">Setup, Health Check, Source Sync (read-only → V2 only), Reference Lists, and maps Suggestions</div>';
 
-    h += cardOpen("A · Health Check & V2 Tabs / Reference Setup",
-      "Ang **Run Health Check** ay tatawag sa Apps Script `health` — puro read-only check (`openById` / `getDisplayValues`, Blogger `GET` lang, Drive folder info, at `MailApp` daily quota — **hindi ito nag-a-upload, nag-a-update ng pages, o nagsesend ng emails** sa mga source sheets!) kung nakaka-access ang V2 workbook, ang tatlong external sources (`SOURCE` sa `1Yzru0`, master `PROGRAM` sa `18Rk`, at `16ZF`), Blogger blog, at QR Drive folder. (Isang linya lang nito ang idinaragdag sa loob mismo ng V2 `RUN LOG` tab, gaya ng ibang actions.)\n\n• Ang `options` na laman sa taas ay awtomatikong i-re-refresh pagkatapos nito. Kung kulang ang reference tabs sa health check, i-click ang **Load 136 SCHOOLS & 127 COURSES** — sini-re-refresh nito ang V2 `SCHOOLS` at `COURSES` tabs gamit ang built-in verified reference lists (ang `maps` tab ninyo ay hindi nito ginalaw!).");
+    h += cardOpen("A · Health Check & V2 Tab / Reference Setup",
+      "**Run Health Check** calls the Apps Script `health` action — a read-only check (`openById` / `getDisplayValues`, Blogger `GET` only, Drive folder info, and `MailApp` daily quota). It **does not upload anything, update any page, or send any email**. It checks access to the V2 workbook, the three external sources (`SOURCE` in `1Yzru0`, master `PROGRAM` in `18Rk`, and `16ZF`), the Blogger blog, and the QR Drive folder (it only appends 1 line to the V2 `RUN LOG` tab, like other actions).\n\n• The top status bar refreshes automatically afterwards. If reference lists are missing or incomplete, click **Load 136 SCHOOLS & 127 COURSES** — this refreshes the V2 `SCHOOLS` and `COURSES` tabs from built-in verified reference lists (it does **not** change `maps`).");
     h += '<div class="bv2-actions">' +
       btn("Run Health Check", "health", "sHealth", "btn-bv2-main") +
-      btn("Setup Tabs (non-destructive — gumagawa lang ng kulang na tabs/headers)", "setupTabs", "sTabs", "btn-bv2-sec") +
+      btn("Setup Tabs (non-destructive — creates missing tabs/headers only)", "setupTabs", "sTabs", "btn-bv2-sec") +
       btn("Load 136 SCHOOLS & 127 COURSES", "loadRefs", "sRefs", "btn-bv2-main") +
       "</div>" +
       outBox("sHealth") + outBox("sTabs") + outBox("sRefs") + "</div></div>";
 
-    h += cardOpen("B · Sync SOURCE & PROGRAM `GROUPS` → V2 Mirrors (`syncSource`)",
-      "I-click ito bago magsimula ng mga bagong batch!\n\n• **External sources ay hindi sinasulatan — read-only sila lagi:**\n   - **V2 `SOURCE` tab (30 cols)** ay pumupunta mula sa **Intake `SOURCE` (`1Yzru0...` — ACTI Registration)**. Kung may rich-text links sa col O (`2X2` photo) o col Y (`SIGNATURE`), binabasa ng engine ang kanilang URL kaya hindi nawawala ang mga link! Awtomatiko nitong nilalaktawan ang row 2 legend o mga rows na walang valid email.\n   - **V2 `PROGRAM` tab (7 cols — may `GROUPS` sa col D!)** ay pumupunta mula sa **Master `18Rk...` tab `PROGRAM` (col D `GROUPS` column)** — `1Yzru0` kasi ay walang `PROGRAM` tab! Kaya mula sa V2 `PROGRAM` col D kumukuha ang Group dropdowns ng batch labels gaya ng `CSA BATCH 18`.\n• **Hindi ginagalaw ng Sync ang V2 `SCHEDULE` tab!** Kung 0 pa ang laman ng `SCHEDULE` (external `SCHEDULE` ngayon ay header lang), mag-type ng totoong exam dates sa V2 `SCHEDULE` tab (`PROGRAM CODE` `CSA`, `BATCH` `CSA BATCH 18`, `EXAM DATE` / `EXTENDED DATE`) — iyon ang ginagamit ng Phase 1 THIS WEEK poster.");
+    h += cardOpen("B · Sync SOURCE & PROGRAM GROUPS → V2 Mirrors (`syncSource`)",
+      "Run this before starting on a new batch!\n\n• **External source spreadsheets are never written to — they stay strictly read-only:**\n   - **V2 `SOURCE` tab (30 columns)** is mirrored from the **Intake `SOURCE` tab (`1Yzru0...` — ACTI Registration)**. If column O (`2X2` photo) or column Y (`SIGNATURE`) holds rich-text links, the engine reads their target URLs so links are not lost. It automatically skips legend rows (like row 2) or rows without a valid email.\n   - **V2 `PROGRAM` tab (7 columns, with `GROUPS` in column D)** is mirrored from **Master sheet `18Rk...` tab `PROGRAM` (column D `GROUPS`)** — `1Yzru0` does not have a `PROGRAM` tab. Group dropdowns read batch labels (such as `CSA BATCH 18`) from V2 `PROGRAM` column D.\n• **`Sync` never modifies the V2 `SCHEDULE` tab.** If `SCHEDULE` is still empty, type the real exam dates in V2 `SCHEDULE` (`PROGRAM CODE` like `CSA`, `BATCH` like `CSA BATCH 18`, and `EXAM DATE` / `EXTENDED DATE`) — Poster & This Week uses those dates!");
     h += '<div class="bv2-banner bv2-banner-gray" style="font-size:0.72rem;" id="bv2GroupsSourceBanner">' + esc(state.opts ? (state.opts.groupsSourceNote || "") : "Loading groups info...") + "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Sync SOURCE + PROGRAM (`GROUPS`) into V2 mirrors", "syncSource", "sSync", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="SCHEDULE">View V2 `SCHEDULE` ↓</button>' +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG DATES">View V2 `BLOG DATES` ↓</button>' +
+      btn("Sync SOURCE & PROGRAM (GROUPS) to V2 Mirrors", "syncSource", "sSync", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="SCHEDULE">View V2 SCHEDULE ↓</button>' +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG DATES">View V2 BLOG DATES ↓</button>' +
       "</div>" + outBox("sSync") + "</div></div>";
 
-    h += cardOpen("C · V2 `maps` Suggestions (`maps` tab — 6 columns, V2 lamang!)",
-      "Ang tab na ito ay lowercase na **`maps`** sa V2 workbook, may eksaktong 6 columns: `KIND` (`SCHOOL` o `COURSE`), `RAW VALUE`, `SUGGESTED OFFICIAL`, `SCORE`, `STATUS` (`REVIEW` o `APPROVED`), `APPROVED VALUE`.\n\n• Kapag pinindot mo ang **Refresh maps suggestions**, tinitingnan ng engine ang mga raw school/course names mula sa working source na hindi pa tugma sa 136 `SCHOOLS` / 127 `COURSES` at pinupunan niya ang `SUGGESTED OFFICIAL` + `SCORE` (pangalan lamang — walang student email o personal info!).\n• **Pinapanatili nito ang mga `APPROVED` rows mo dati** (`STATUS` at `APPROVED VALUE` naka-save!). Para gamitin sa Poster/Students ang isang mapping, baguhin ang row sa V2 `maps` tab (sa mismong Google Sheet — open links nasa baba o sa result link!) at ilagay ang **`STATUS` = `APPROVED`** at tamang `APPROVED VALUE`.");
+    h += cardOpen("C · V2 maps Suggestions (`maps` tab — 6 columns, V2 workbook only)",
+      "This is the lowercase **`maps`** tab in your V2 workbook, with 6 columns: `KIND` (`SCHOOL` or `COURSE`), `RAW VALUE`, `SUGGESTED OFFICIAL`, `SCORE`, `STATUS` (`REVIEW` or `APPROVED`), and `APPROVED VALUE`.\n\n• Clicking **Refresh Maps Suggestions** lets the engine collect raw school/course names from the working source that do not yet match the 136 `SCHOOLS` / 127 `COURSES`, then fills in `SUGGESTED OFFICIAL` and `SCORE` (school/course names only — no student emails or personal info).\n• **Your existing `APPROVED` rows are kept!** To use a mapping on Posters/Students, edit the row in the V2 `maps` tab in Google Sheets (use the link below) and set **`STATUS` = `APPROVED`** with the right `APPROVED VALUE`.");
     h += '<div class="bv2-actions">' +
-      btn("Refresh `maps` suggestions (saves REVIEW suggestions sa V2)", "refreshMaps", "sMaps", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="maps">View V2 `maps` table dito sa baba ↓</button>' +
+      btn("Refresh Maps Suggestions (saves REVIEW suggestions to V2)", "refreshMaps", "sMaps", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="maps">View V2 maps in the table below ↓</button>' +
       "</div>" + outBox("sMaps") + "</div></div>";
 
     return h;
@@ -747,32 +747,32 @@
 
   // ---------------- Panel 2 · Phase 1 Poster ----------------
   function panel_poster() {
-    var h = '<div class="bv2-panel-title">Phase 1 · FOR POSTER (17 cols A–Q, clean REMARKS — signature hindi kasama sa remarks) &amp; THIS WEEK (16 cols A–P)</div>';
+    var h = '<div class="bv2-panel-title">Phase 1 · FOR POSTER (17 columns A–Q, clean REMARKS — signature is not included) &amp; THIS WEEK (16 columns A–P)</div>';
 
-    h += cardOpen("1A · FOR POSTER — V2 `FOR POSTER` (17 columns, para sa Canva bulk-create)",
-      "Dalawang paraan ng pag-build ang nasa engine (`buildPosterCandidates` — pinipili sa checkbox kung `fromSource`):\n\n1. **From V2 `PROGRAM` `GROUPS` mirror (unchecked — recommended para sa isang batch!)**: tinitingnan ng engine ang lahat ng estudyante na may `GROUPS` batch label sa V2 `PROGRAM` mirror (col D mula sa master `PROGRAM`) na nasa napiling `group` (`" + esc(state.form.posterGroup || (state.opts && state.opts.activeBatch) || "CSA BATCH 18") + "` o `ALL` para sa lahat ng batches/programs!) at hinahanap ang kanilang `SOURCE` registration details (`photo` 2X2, consent, eligibility, course, school). Ang `program` code ng bawat row ay kinukuha mula sa mismong group label (hal. `CSA` mula sa `CSA BATCH 18`).\n2. **Direct from `SOURCE` by Program code (`fromSource` checked)**: pinipilit ng engine ang **iisang program code** na nasa `Program` dropdown sa baba (hal. `CSA` — hindi `ALL` dito!) mula sa `SOURCE` records (V2 `SOURCE` mirror kung meron, kundi read-only live intake `SOURCE`), at ang `group` label ng estudyante ay mula sa nakamatch na row niya sa V2 `PROGRAM` mirror.\n\n**Safe rules:** Ang `SCHEDULE` exam date (`EXTENDED DATE` o `EXAM DATE` mula sa V2 `SCHEDULE` o external read-only) ang ginagamit bilang `EXAM DATE` (col O) at `WEEK` (col P), `RESULT` sa col Q, `BATCH` sa col N, `PROGRAM` sa col M. Sa `REMARKS` (col L), mga flag lang gaya ng `MISSING: 2X2, CONSENT` / consent note — **walang signature URL o signature text na isinasama sa REMARKS**! Non-136 school ay warning count lang (`schoolNotIn136`), hindi bino-block.");
+    h += cardOpen("1A · FOR POSTER — V2 FOR POSTER (17 columns, for Canva bulk-create)",
+      "Two build modes are available (controlled by the `fromSource` checkbox below):\n\n1. **From the V2 `PROGRAM` `GROUPS` mirror (`fromSource` unchecked — recommended for batch-by-batch work):** looks at students in V2 `PROGRAM` (`GROUPS` column D from master `PROGRAM`) who belong to the selected Group (`" + esc(state.form.posterGroup || (state.opts && state.opts.activeBatch) || "CSA BATCH 18") + "` or `ALL` for all groups) and pulls their registration details from `SOURCE` (`2X2` photo, consent, eligibility, course, school). Each row's program code is taken from the group label (e.g., `CSA` from `CSA BATCH 18`).\n2. **Direct from `SOURCE` by Program code (`fromSource` checked):** pulls **one specific program code** chosen in the Program dropdown below (for example `CSA` — not `ALL` here) from `SOURCE` records (V2 `SOURCE` mirror if available, otherwise the live read-only intake `SOURCE`), with the batch label matched from V2 `PROGRAM`.\n\n**Safety rules:** Exam date comes from V2 `SCHEDULE` (`EXTENDED DATE` if set, otherwise `EXAM DATE`) for `EXAM DATE` (col O) and `WEEK` (col P), with `RESULT` in col Q, `BATCH` in col N, and `PROGRAM` in col M. `REMARKS` (col L) contains only clean flags such as `MISSING: 2X2, CONSENT` or consent notes — **never any signature URL or signature text**. A school not in the 136 list is a warning count only (`schoolNotIn136`), not a blocker.");
     h += '<div class="bv2-grid">' +
-      batchSelect("posterGroup", "Batch / Group label (`group` — sa `GROUPS` mode; pinapabayaan lang ito ng engine kapag `fromSource` checked)", { withAll: true }) +
-      specProgSelect("posterProgram", "Specific Program code (`program` — ginagamit kapag `From SOURCE` mode ang naka-check)", null) +
+      batchSelect("posterGroup", "Batch / Group label (`group` — used in GROUPS mode; ignored when `fromSource` is checked)", { withAll: true }) +
+      specProgSelect("posterProgram", "Program code (`program` — used when Build from SOURCE is checked)", null) +
       "</div>";
-    h += '<label class="bv2-check"><input type="checkbox" data-bv2-f="posterFromSource"' + (state.form.posterFromSource === true ? " checked" : "") + '><span><strong>`fromSource` — Build mula direkta sa `SOURCE` ng specific Program code sa itaas</strong> (kung hindi naka-check: build mula sa V2 `PROGRAM` `GROUPS` batch list gamit ang Group dropdown!)</span></label>';
+    h += '<label class="bv2-check"><input type="checkbox" data-bv2-f="posterFromSource"' + (state.form.posterFromSource === true ? " checked" : "") + '><span><strong>Build from SOURCE for one Program code (`fromSource`)</strong> — leave unchecked to build from the V2 `PROGRAM` GROUPS batch list</span></label>';
     h += '<div class="bv2-actions">' +
-      btn("Preview FOR POSTER (`previewPoster` — zero writes)", "previewPoster", "pPrev", "btn-bv2-main") +
-      btn("Build / Update FOR POSTER sa V2 (`buildPoster` — merge-safe 17 cols!)", "buildPoster", "pBuild", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR POSTER">View V2 `FOR POSTER` ↓</button>' +
+      btn("Preview FOR POSTER (zero writes)", "previewPoster", "pPrev", "btn-bv2-main") +
+      btn("Build / Update FOR POSTER in V2 (merge-safe, 17 cols)", "buildPoster", "pBuild", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR POSTER">View V2 FOR POSTER ↓</button>' +
       "</div>";
-    h += '<div class="bv2-muted" style="margin-top:6px;">Note: Ang `buildPoster` ay **merge-safe** sa V2 `FOR POSTER` — pinananatili nito ang mga rows na wala sa piniling scope, ang dating `RESULT` (col Q) at manual flags sa remarks, at pinapatok na clean ang mga bagong rows. Hindi ito kailangang hilingin ng preview lock sa engine, pero makikita mo ang result summary & preview rows dito agad.</div>';
+    h += '<div class="bv2-muted" style="margin-top:6px;">Note: Building FOR POSTER is **merge-safe** on V2 `FOR POSTER` — rows outside your selected scope stay untouched, and existing `RESULT` (col Q) and manual remarks flags are preserved while incoming rows are cleaned.</div>';
     h += outBox("pPrev") + outBox("pBuild") + "</div></div>";
 
-    h += cardOpen("1B · FOR POSTER (THIS WEEK) — V2 16-column sheet (A–P, walang `RESULT` col)",
-      "Pumupunta ito sa V2 **`FOR POSTER (THIS WEEK)`** tab (16 columns A–P — walang col `RESULT` para sa Canva template na iyon!). Pinipili niya ang mga estudyante na ang `SCHEDULE` exam date (`EXTENDED DATE` muna kung meron, kundi `EXAM DATE`) ay nasa window mula sa start date hanggang `days` araw matapos noon.\n\n**Paalala:** Isinusulat nito at nililinawan ng engine ang laman ng V2 `FOR POSTER (THIS WEEK)` (mga A2:P data rows lamang — headers A1:P1 stay!). At dahil galing ito sa **`SCHEDULE`** dates, kung walang nakalagay na exam dates sa V2 `SCHEDULE` ay **0** ang makikita dito at ipapakita sa iyo ng result kung anong upcoming rows ang huling nakita — maglagay muna ng exam dates sa V2 `SCHEDULE`!");
+    h += cardOpen("1B · FOR POSTER (THIS WEEK) — V2 16-column sheet (A–P, no RESULT column)",
+      "Writes to the V2 **`FOR POSTER (THIS WEEK)`** tab (16 columns A–P — no `RESULT` column for that Canva template). It selects students whose `SCHEDULE` exam date (`EXTENDED DATE` if set, otherwise `EXAM DATE`) falls in the window from your start date through `days` days after it.\n\n**Reminder:** This overwrites data rows **A2:P only** on V2 `FOR POSTER (THIS WEEK)` (headers A1:P1 stay in place). Because it relies on `SCHEDULE` dates, if V2 `SCHEDULE` has no exam dates yet you will get **0** rows here — add exam dates in V2 `SCHEDULE` first (use the View button below or the Tab Viewer at the bottom)!");
     h += '<div class="bv2-grid">' +
-      inp("twDays", "Window size sa araw (`days` — default 10)", "10", "number") +
-      inp("twFromDate", "Start date (`fromDate` — `YYYY-MM-DD` o blank = ngayong Manila date)", "", "text") +
+      inp("twDays", "Window size in days (`days` — default 10)", "10", "number") +
+      inp("twFromDate", "Start date (`fromDate` — `YYYY-MM-DD` or leave blank for today Manila date)", "", "text") +
       "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Build FOR POSTER (THIS WEEK) sa V2 (16 cols A–P)", "buildThisWeek", "pTw", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR POSTER (THIS WEEK)">View V2 `FOR POSTER (THIS WEEK)` ↓</button>' +
+      btn("Build FOR POSTER (THIS WEEK) in V2 (16 cols A–P)", "buildThisWeek", "pTw", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR POSTER (THIS WEEK)">View V2 FOR POSTER (THIS WEEK) ↓</button>' +
       "</div>" + outBox("pTw") + "</div></div>";
 
     return h;
@@ -780,46 +780,46 @@
 
   // ---------------- Panel 3 · Phase 2A Students & Pages ----------------
   function panel_phase2() {
-    var h = '<div class="bv2-panel-title">Phase 2A · Build STUDENTS + FOR BLOGGER, Sync PAGE IDs mula sa Blog, at Create Pages (DRAFT default)</div>';
+    var h = '<div class="bv2-panel-title">Phase 2A · Build STUDENTS + FOR BLOGGER, Sync Page IDs from Blog, and Create Pages (DRAFT by default)</div>';
 
-    h += cardOpen("2A.1 · Build / Refresh FOR BLOGGER List → V2 `STUDENTS` (33 cols) & V2 `FOR BLOGGER` (8 cols)",
-      "Dumudugtong ito ng candidate rows papunta sa **V2 `STUDENTS`** at **V2 `FOR BLOGGER`** (`TITLE NAME`, `FULL NAME`, `PAGE STATUS`, `PAGE ID`, `LIVE URL`, `EMAIL`...) — **walang external sheet na sinasulatan!**\n\n• Unchecked ang **`fromSource`** (default): ginagamit ang V2 `PROGRAM` `GROUPS` rows ng napiling `Group` (`posterGroup`-style na batch labels mula sa V2 `PROGRAM` mirror). Kung may `group = ALL` lahat ng batches ang kukunin.\n• Checked ang `fromSource`: kumukuha mula direkta sa `SOURCE` records ng specific `Program` code dropdown (hal. `CSA`).\n• **Ligtas ang mga dating data mo:** kapag nagmi-merge sa `STUDENTS`, pinananatili ng engine ang naka-save nang `PAGE ID`, `LIVE URL`, `QR`, `RESULT`, `GRADE`, `CERT NO.` at `SIGNATURE` ng mga existing rows! Hindi binubura ang mga old `STUDENTS` na wala sa bagong batch.");
+    h += cardOpen("2A.1 · Build / Refresh FOR BLOGGER List → V2 STUDENTS (33 cols) & V2 FOR BLOGGER (8 cols)",
+      "Writes candidate rows into **V2 `STUDENTS`** and **V2 `FOR BLOGGER`** (`TITLE NAME`, `FULL NAME`, `PAGE STATUS`, `PAGE ID`, `LIVE URL`, `EMAIL`, etc.) — **no external sheet is written to!**\n\n• **`fromSource` unchecked (default):** uses V2 `PROGRAM` `GROUPS` rows for the selected Group (batch labels from V2 `PROGRAM` mirror). With `group = ALL`, all batches are included.\n• **`fromSource` checked:** pulls from `SOURCE` rows for the specific Program code selected (for example `CSA`).\n• **Your existing data is protected:** when merging into `STUDENTS`, the engine keeps each existing row's saved `PAGE ID`, `LIVE URL`, `QR`, `RESULT`, `GRADE`, `CERT NO.`, and `SIGNATURE`. Older `STUDENTS` rows outside the new batch are not deleted.");
     h += '<div class="bv2-grid">' +
-      batchSelect("stGroup", "Group / Batch (`group` — default ACTIVE_BATCH mo; `ALL` = lahat ng groups sa `PROGRAM` mirror)", { withAll: true }) +
-      specProgSelect("stProgram", "Program code (`program` — ginagamit ng filter kapag `fromSource` checked)", null) +
+      batchSelect("stGroup", "Group / Batch (`group` — defaults to your ACTIVE_BATCH; ALL = all groups in the mirror)", { withAll: true }) +
+      specProgSelect("stProgram", "Program code (`program` — used as filter when `fromSource` is checked)", null) +
       "</div>";
-    h += '<label class="bv2-check"><input type="checkbox" data-bv2-f="stFromSource"' + (state.form.stFromSource === true ? " checked" : "") + '><span><strong>`fromSource`</strong> — gamitin ang `SOURCE` rows ng specific program code sa itaas imbes na sa `PROGRAM` `GROUPS` mirror</span></label>';
+    h += '<label class="bv2-check"><input type="checkbox" data-bv2-f="stFromSource"' + (state.form.stFromSource === true ? " checked" : "") + '><span><strong>Use SOURCE rows directly (`fromSource`)</strong> — pull from `SOURCE` for the selected program code above instead of the `PROGRAM` GROUPS mirror</span></label>';
     h += '<div class="bv2-actions">' +
-      btn("Preview FOR BLOGGER List (`previewForBloggerList`)", "previewForBloggerList", "stPrev", "btn-bv2-main") +
-      btn("Apply → Write to V2 STUDENTS & FOR BLOGGER", "applyForBloggerList", "stApply", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="STUDENTS">View V2 `STUDENTS` ↓</button>' +
+      btn("Preview FOR BLOGGER List (zero writes)", "previewForBloggerList", "stPrev", "btn-bv2-main") +
+      btn("Apply — Write to V2 STUDENTS & FOR BLOGGER", "applyForBloggerList", "stApply", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="STUDENTS">View V2 STUDENTS ↓</button>' +
       "</div>" + outBox("stPrev") + outBox("stApply") + "</div></div>";
 
-    h += cardOpen("2A.2 · Sync Pages from Blogger → V2 (`syncPages` — read-only sa Blogger `getPage`!)",
-      "Inaayos nito ang linking ng mga existing pages (halimbawa ang 56 CSA `Published` pages sa blog mo!) papunta sa **V2 `STUDENTS` at V2 `FOR BLOGGER`**.\n\n• Paano: binabasa ng engine ang mga hints mula sa V2 `FOR BLOGGER` at binubuklat ang blog pages via Blogger API (`GET` lang — **hindi gumagamit ng write sa Blogger, hindi mags-create ng pages dito**!), hinahanap ang kanya-kanyang `PAGE ID` (anti-ambiguity check — hindi ginagalaw ang may dalawa o higit pang tugma!), at nilalagay sa V2 `STUDENTS` ang `pageId` (`PAGE ID` column), `pageStatus` (`Published` / `Draft`), `liveUrl`, at `pageId` din sa V2 `FOR BLOGGER`.\n• May **chunking cursor** ito — habang maraming estudyante, awtomatikong magpapatuloy ang UI hanggang tapos (`Stop auto-continue` button sa progress bar kung gusto mong ihinto pagkatapos ng current chunk!).");
+    h += cardOpen("2A.2 · Sync Pages from Blogger → V2 (`syncPages` — read-only on Blogger)",
+      "Links existing pages on your blog into **V2 `STUDENTS`** and **V2 `FOR BLOGGER`**.\n\n• **How it works:** reads hints from V2 `FOR BLOGGER` and looks up pages on Blogger via `GET` (`pages.list` / `getPage` — **never creates or edits any page in this step**), finds each student's matching `PAGE ID` (with an anti-ambiguity check — students with 2 or more matching pages are not guessed), and writes `PAGE ID`, `PAGE STATUS` (`Published` / `Draft`), and `LIVE URL` into V2 `STUDENTS` plus `PAGE ID` in V2 `FOR BLOGGER`.\n• Runs in **cursor chunks** — the UI auto-continues until `done: true` (use the **Stop after this chunk** button on the progress bar at the top to pause cleanly after the current chunk).");
     h += '<div class="bv2-grid">' +
-      batchSelect("syncGroup", "Group / Batch scope (`group` — default `ALL` para makuha lahat ng pages sa STUDENTS)", { withAll: true }) +
-      specProgSelect("syncProgram", "Program filter (`program` — optional; `ALL` = lahat)", "ALL — all programs (no program filter)", "ALL") +
+      batchSelect("syncGroup", "Group / Batch scope (`group` — default ALL to sync pages across STUDENTS)", { withAll: true }) +
+      specProgSelect("syncProgram", "Program filter (`program` — optional; ALL = all programs)", "ALL programs (no program filter)", "ALL") +
       "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Sync Pages from Blogger → V2 STUDENTS & FOR BLOGGER", "syncPages", "stSync", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR BLOGGER">View V2 `FOR BLOGGER` (check PAGE IDs) ↓</button>' +
+      btn("Sync Pages from Blogger to V2 STUDENTS & FOR BLOGGER", "syncPages", "stSync", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR BLOGGER">View V2 FOR BLOGGER (check PAGE IDs) ↓</button>' +
       "</div>" + outBox("stSync") + "</div></div>";
 
-    h += cardOpen("2A.3 · Create New Blogger Pages — Preview first, then `DRAFT` (default) or `LIVE`",
-      "Bumubuo ng mga bagong Blogger pages para sa mga `STUDENTS` sa napiling `group` at optional `program` na **walang page pa**.\n\n• **Anti-duplicate guarantee ng engine:** bago gumawa, binubuo muna nito ang cached index ng buong blog mula sa Blogger `pages.list` (`LIVE` + `DRAFT` — chunk by chunk din sa cursor, stored sa Script Properties upang kasyahin)! Kapag may nahanap na page na tugma (`title`/clean name), isasama niya lang sa `alreadyHavePageSkip` at **pina-pag-link pabalik sa V2 `STUDENTS`** kung wala pa roon ang pageId — **hindi gagawan ng pangalawang page!**\n• `DRAFT` mode (`mode: \"DRAFT\"` default): naii-post bilang Draft (`isDraft: true`) at walang `FOR UPDATE` tag na bine-block o ginagawa! `LIVE` mode (`mode: \"LIVE\"`): `isDraft: false` agad — makikita sa public blog, at hindi isinasama ang mga rows na may `FOR UPDATE`.\n• **Logo sa mga BAGONG pages:** default ng engine ay `SETTINGS` key `NEW_PAGE_LOGO_URL` na laging default sa **`https://i.imgur.com/5L3LOXc.png`** (ang CSA logo mo!) — ang `LOGO_URL` rule na hindi ginagalaw ang logo ay para naman sa Phase 4 Blogger Updates.\n• **Consent & DONT POST holds:** Ang mga students na walang consent (`YES`) o walang source details ay `HELD` sa preview (makikita mo ang listahan ng HELD at dahilan!) maliban kung i-check mo ang `allowConsentOverride` sa baba — **PERO ANG `DONT POST` ay LAGING NAKA-HOLD KAHIT I-CHECK MO MAN IYAN!**\n• Sa `STUDENTS` col AA/kung saan naka-set ang `PAGE ID` at V2 `FOR BLOGGER` lang nagsusulat ng bagong page IDs — **hindi sinasulatan ng engine ang `16ZF` col G (`PAGE ID`) o anumang external sheet!**");
+    h += cardOpen("2A.3 · Create New Blogger Pages — Preview first, then DRAFT (default) or LIVE",
+      "Creates new Blogger pages for `STUDENTS` in the selected `group` and optional `program` who **do not have a page yet**.\n\n• **Anti-duplicate guarantee:** Before creating anything, the engine builds a cached index of the entire blog from Blogger `pages.list` (both `LIVE` and `DRAFT` pages, saved in Script Properties in chunks). Any student who already has a matching page goes into `alreadyHavePageSkip` (and gets linked back to V2 `STUDENTS` if `PAGE ID` was missing there) — **no duplicate page is made**.\n• **DRAFT mode (`isDraft: true` — default):** saves pages as Drafts on Blogger; not visible on the public blog yet. **`LIVE` mode (`isDraft: false`):** publishes immediately on the public blog, and skips rows tagged `FOR UPDATE`.\n• **Logo on NEW pages:** uses `NEW_PAGE_LOGO_URL` from V2 `SETTINGS` (default **`https://i.imgur.com/5L3LOXc.png`**). The `LOGO_URL` never-change rule belongs to Phase 4 Blogger Updates.\n• **Consent & DONT POST holds:** Students with missing consent (`YES`) or missing source details show up as `HELD` in the Preview with their reasons, unless you check `allowConsentOverride` below — **but `DONT POST` is ALWAYS HELD even if you tick it**.\n• New `PAGE ID`s are written only to V2 `STUDENTS` and V2 `FOR BLOGGER` — **`16ZF` column G and all other external sheets are never written to!**");
     h += '<div class="bv2-grid">' +
-      batchSelect("createGroup", "Target Group / Batch (`group` sa V2 STUDENTS — `ALL` o specific batch label)", { withAll: true }) +
-      specProgSelect("createProgram", "Program filter (`program` — `ALL` para sa lahat ng programs sa group na iyon)", "ALL programs (no program filter)", "ALL") +
+      batchSelect("createGroup", "Target Group / Batch (`group` in V2 STUDENTS — ALL or a specific batch label)", { withAll: true }) +
+      specProgSelect("createProgram", "Program filter (`program` — ALL for all programs in that group)", "ALL programs (no program filter)", "ALL") +
       "</div>";
     h += '<div class="bv2-radio-box">' +
-      '<label class="bv2-radio' + (state.form.createMode !== "LIVE" ? " active" : "") + '"><input type="radio" name="bv2_createMode" value="DRAFT" data-bv2-f="createMode"' + (state.form.createMode !== "LIVE" ? " checked" : "") + '><span><strong>DRAFT</strong> (`isDraft=true` — hindi lalabas sa publiko agad)</span></label>' +
-      '<label class="bv2-radio bv2-radio-live' + (state.form.createMode === "LIVE" ? " active" : "") + '"><input type="radio" name="bv2_createMode" value="LIVE" data-bv2-f="createMode"' + (state.form.createMode === "LIVE" ? " checked" : "") + '><span><strong>LIVE</strong> (`isDraft=false` — lalabas agad sa blog!)</span></label>' +
+      '<label class="bv2-radio' + (state.form.createMode !== "LIVE" ? " active" : "") + '"><input type="radio" name="bv2_createMode" value="DRAFT" data-bv2-f="createMode"' + (state.form.createMode !== "LIVE" ? " checked" : "") + '><span><strong>DRAFT</strong> (`isDraft=true` — stays private on Blogger for review)</span></label>' +
+      '<label class="bv2-radio bv2-radio-live' + (state.form.createMode === "LIVE" ? " active" : "") + '"><input type="radio" name="bv2_createMode" value="LIVE" data-bv2-f="createMode"' + (state.form.createMode === "LIVE" ? " checked" : "") + '><span><strong>LIVE</strong> (`isDraft=false` — published publicly right away!)</span></label>' +
       "</div>";
-    h += chk("allowConsentOverride", "**Optional only:** Allow consent override (`allowConsentOverride` — payagan ang mga rows na blank pa ang consent; mga naka-`DONT POST` ay hindi kailanman mapipilit nito!)");
+    h += chk("allowConsentOverride", "**Optional opt-in (`allowConsentOverride`):** allow rows whose consent is still blank — students marked `DONT POST` are never forced!");
     h += '<div class="bv2-actions">' +
-      btn("Preview Create Pages (verifies LIVE + DRAFT on blog — zero creation)", "previewCreatePages", "crPrev", "btn-bv2-main") +
-      btn("Create Pages Now (`mode` from your chosen Preview settings)", "createPages", "crApply", "btn-bv2-main") +
+      btn("Preview Create Pages (checks LIVE + DRAFT pages — creates nothing)", "previewCreatePages", "crPrev", "btn-bv2-main") +
+      btn("Create Pages Now (uses your last Preview mode & settings)", "createPages", "crApply", "btn-bv2-main") +
       "</div>";
     h += '<div class="bv2-muted" id="bv2CreateModeHint" style="margin-top:4px;"></div>';
     h += outBox("crPrev") + outBox("crApply") + "</div></div>";
@@ -829,15 +829,15 @@
 
   // ---------------- Panel 4 · Phase 3 QR ----------------
   function panel_qr() {
-    var h = '<div class="bv2-panel-title">Phase 3 · QR Codes — 600×600 PNG generation, naka-save SA iyong Drive folder (`QR UPLOADING`)</div>';
+    var h = '<div class="bv2-panel-title">Phase 3 · QR Codes — 600×600 PNG images saved in your Drive folder (`QR UPLOADING`)</div>';
 
-    h += cardOpen("Phase 3 · Create / Verify QR Codes sa Drive at ilink sa V2 `STUDENTS`",
-      "Ang QR codes ng V2 engine ay **600×600 pixel PNG** (target size mula sa `SETTINGS` `QR_SIZE` — default **600**) na gawa mismo ng pure-JS QR library na naka-bundle sa Apps Script `Code.gs` (walang external QR service kaya walang third-party failures!).\n\n• Sino ang tinatamaan: **lahat ng estudyante sa napiling `group` na may `PAGE ID` na** sa V2 `STUDENTS` at hindi `TRASHED` ang `PAGE STATUS` (**hindi lang passers — lahat ng may page!**). Ang mga walang page id ay binibilang at nilalaktawan.\n• Saan sine-save: sa **QR Drive folder `135kJ6uzuOXWnLm6hi2FHzJAFOoVI6CT5`** (`QR UPLOADING`) — o sa **per-batch subfolder** doon kung `QR_SUBFOLDER_BY_BATCH` = `YES` sa V2 `SETTINGS` (default `YES`!). Ang filename ng QR ay pangalan ng estudyante (`SURNAME.png` style at caption sa ilalim ng QR) at **ang URL ng totoong Blogger page** ang nakasulat sa QR code mismo (kinukuha via `getPage` sa Blogger!).\n• Nilalagay nito ang **upload link ng QR sa V2 `STUDENTS`** (`QR LINK` at internal `QR FILE ID`, `QR STATUS`) — hindi sa `16ZF` o ibang external sheet!\n• Kapag may existing QR na naka-save na (`qrFileId` na `SAVED` status), pinapanatili o dine-update in-place ang file (hindi nag-iipon ng mga kalat na duplicate files sa folder).");
-    h += '<div class="bv2-grid">' + batchSelect("qrGroup", "Group / Batch (`group` sa STUDENTS — `ALL` para sa lahat ng batches na may PAGE ID)", { withAll: true }) + "</div>";
+    h += cardOpen("Phase 3 · Generate / Save QR Codes to Drive and Link to V2 STUDENTS",
+      "V2 QR images are **600×600 pixel PNGs** (`QR_SIZE` in V2 `SETTINGS`, default **600**) generated inside the Apps Script engine using its built-in QR library — no third-party QR web service is needed.\n\n• **Who is included:** every student in V2 `STUDENTS` inside the selected `group` who **already has a `PAGE ID`** and whose `PAGE STATUS` is not `TRASHED` (**all students with pages, not just passers**). Students without a `PAGE ID` are counted and skipped.\n• **Where files are saved:** in **Drive folder `135kJ6uzuOXWnLm6hi2FHzJAFOoVI6CT5`** (`QR UPLOADING`), or in **per-batch subfolders** inside it if `QR_SUBFOLDER_BY_BATCH` is `YES` in V2 `SETTINGS` (default `YES`). Each PNG encodes **that student's real Blogger page URL** (read via `getPage` from Blogger).\n• **Where results are recorded:** QR link and `QR FILE ID` / status are written to **V2 `STUDENTS` only** — never to `16ZF` or any external sheet.\n• **Reuses existing QRs:** students who already have a saved `qrFileId` (status `SAVED`) keep or update their existing file in place instead of piling up duplicate files in your folder.");
+    h += '<div class="bv2-grid">' + batchSelect("qrGroup", "Group / Batch (`group` in STUDENTS — ALL for all batches with a PAGE ID)", { withAll: true }) + "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Preview QR (`previewQr` — summary ng pool, walang upload)", "previewQr", "qrPrev", "btn-bv2-main") +
-      btn("Generate & Save QRs to Drive Folder (`createQr` — chunked)", "createQr", "qrRun", "btn-bv2-main") +
-      '<a class="bv2-a-link" id="bv2QrFolderOpenLink" href="' + esc(DEFAULT_QR_URL) + '" target="_blank" rel="noopener noreferrer">Open Drive QR Folder `QR UPLOADING` ↗</a>' +
+      btn("Preview QR Pool (no uploads)", "previewQr", "qrPrev", "btn-bv2-main") +
+      btn("Generate & Save QRs to Drive Folder", "createQr", "qrRun", "btn-bv2-main") +
+      '<a class="bv2-a-link" id="bv2QrFolderOpenLink" href="' + esc(DEFAULT_QR_URL) + '" target="_blank" rel="noopener noreferrer">Open Drive Folder `QR UPLOADING` ↗</a>' +
       "</div>" + outBox("qrPrev") + outBox("qrRun") + "</div></div>";
 
     return h;
@@ -851,51 +851,51 @@
 
   // ---------------- Panel 5 · Phase 4 Results Import ----------------
   function panel_results() {
-    var h = '<div class="bv2-panel-title">Phase 4 · Results Import — Google Sheet link, `.xlsx`/`.csv` file upload, o V2 `RESULTS` tab</div>';
+    var h = '<div class="bv2-panel-title">Results Import — Google Sheet link, .xlsx / .csv file upload from your PC, or V2 RESULTS tab</div>';
 
     var modeRadios = '<div class="bv2-radio-box">' +
-      '<label class="bv2-radio' + (state.form.resMode !== "all" ? " active" : "") + '"><input type="radio" name="bv2_resMode" value="passers" data-bv2-f="resMode"' + (state.form.resMode !== "all" ? " checked" : "") + '><span><strong>`passers` (Safe Default)</strong> — hindi ginagawang `FAILED` ang mga estudyante sa batch/program na wala sa file! Mula sa mga rows sa result file lang ang grade/result at cert no.</span></label>' +
-      '<label class="bv2-radio' + (state.form.resMode === "all" ? " active" : "") + '"><input type="radio" name="bv2_resMode" value="all"' + (state.form.resMode === "all" ? " checked" : "") + ' data-bv2-f="resMode"><span><strong>`all` (Full Batch)</strong> — ang mga naka-scope sa program/batch na WALA sa file ay magiging `FAILED` (`Missing from file`)! Kailangang mag-type ng eksaktong <code>ALL</code> para mag-save.</span></label>' +
+      '<label class="bv2-radio' + (state.form.resMode !== "all" ? " active" : "") + '"><input type="radio" name="bv2_resMode" value="passers" data-bv2-f="resMode"' + (state.form.resMode !== "all" ? " checked" : "") + '><span><strong>`passers` (Safe default)</strong> — students missing from the file are NOT marked `FAILED`. Only rows present in the result file get their grade, `RESULT`, and cert no.</span></label>' +
+      '<label class="bv2-radio' + (state.form.resMode === "all" ? " active" : "") + '"><input type="radio" name="bv2_resMode" value="all"' + (state.form.resMode === "all" ? " checked" : "") + ' data-bv2-f="resMode"><span><strong>`all` (Full batch)</strong> — students in the chosen program/batch scope who are NOT in the file are marked `FAILED` (`Missing from file`). Requires typing <code>ALL</code> to save.</span></label>' +
       "</div>";
 
-    h += cardOpen("4A · Import Results mula sa Google Sheet Link o `.xlsx` / `.csv` File mula sa PC",
-      "Pinipili mo sa baba kung **link** o **file** ang source:\n\n• **Link mode:** ilagay ang Google Sheet URL (`https://docs.google.com/spreadsheets/d/...`) o Spreadsheet ID. Binabasa ng Apps Script ang mga tabs ng sheet na iyon (read-only — hindi siya sinasulatan!).\n• **File upload mode (`.xlsx` o `.csv`):** pipili ka lang ng file sa computer mo → binibigay ng browser bilang base64 sa `/api/blogger-v2` → Apps Script ang nagde-decode sa memory gamit ang sarili nitong OOXML reader (`SpreadsheetApp` import na hindi nag-iiwan ng stray `.xlsx` files sa Drive mo!).\n• **Hindi sinasama bilang `FAILED` ang mga scores mula sa `RANK` / `RANKING` / `QUIZ` tabs o mga quiz-only score tabs** — binibigyan ng focus ang official results/exam scores (Faye Corpuz protection rule!).\n• **Grade at Cert formatting:** kapag may cert number na galing sa file o pasado, isinasulat sa V2 `STUDENTS` `CERT NO.` (col AA) bilang **plain text (`@`)** — kaya ang mga codes na parang `26SA18D0310` o mga numero na may leading digits ay hindi napupunta sa scientific notation!\n• Makikita mo sa preview table ang summary: `passersFromFile`, `failuresFromFile`, `missingFromFileUnchangedOrMarked`, `certsWrittenOrFound`, `withNameDifference`, `unmatchedRows`, `ambiguousRows` (mga ambiguous names na hindi awtomatikong itinutugma para hindi magkamali!).");
+    h += cardOpen("4A · Import Results from a Google Sheet Link or .xlsx / .csv File",
+      "Choose your source below (link or file):\n\n• **Link mode:** paste a Google Sheet URL (`https://docs.google.com/spreadsheets/d/...`), a Spreadsheet ID, or a Drive link to an `.xlsx` / `.csv` file. The Apps Script reads it **read-only** (old `.xls` files must be saved as `.xlsx` or `.csv` first).\n• **PC file upload mode (`.xlsx` or `.csv`):** pick a file on your computer (max **2.5 MB** raw size so base64 stays under the Vercel payload cap). The Apps Script decodes and parses it in memory — it does **not** drop stray `.xlsx` copies into your Drive.\n• **RANK / QUIZ tabs are never used to mark anyone FAILED:** `RANK`, `RANKING`, `QUIZ`, and quiz-only tabs are excluded as failure sources.\n• **Plain-text `CERT NO.`:** `CERT NO.` is written to V2 `STUDENTS` col AA as plain text (`@`) so codes like `26SA18D0310` never turn into scientific notation.\n• **Preview first:** the preview table shows `passersFromFile`, `failuresFromFile`, `missingFromFileUnchangedOrMarked`, `certsWrittenOrFound`, `withNameDifference`, `unmatchedRows`, and `ambiguousRows` (ambiguous names are never matched automatically).");
     h += '<div class="bv2-radio-box">' +
-      '<label class="bv2-radio' + (state.form.resMethod !== "file" ? " active" : "") + '"><input type="radio" name="bv2_resMethod" value="link" data-bv2-f="resMethod"' + (state.form.resMethod !== "file" ? " checked" : "") + '><span>Google Sheet link o Spreadsheet ID</span></label>' +
-      '<label class="bv2-radio' + (state.form.resMethod === "file" ? " active" : "") + '"><input type="radio" name="bv2_resMethod" value="file" data-bv2-f="resMethod"' + (state.form.resMethod === "file" ? " checked" : "") + '><span>Upload `.xlsx` / `.csv` file mula sa PC ko</span></label>' +
+      '<label class="bv2-radio' + (state.form.resMethod !== "file" ? " active" : "") + '"><input type="radio" name="bv2_resMethod" value="link" data-bv2-f="resMethod"' + (state.form.resMethod !== "file" ? " checked" : "") + '><span>Google Sheet link or Spreadsheet ID</span></label>' +
+      '<label class="bv2-radio' + (state.form.resMethod === "file" ? " active" : "") + '"><input type="radio" name="bv2_resMethod" value="file" data-bv2-f="resMethod"' + (state.form.resMethod === "file" ? " checked" : "") + '><span>Upload .xlsx / .csv file from my PC</span></label>' +
       "</div>";
     h += '<div id="bv2ResLinkRow" style="' + (state.form.resMethod === "file" ? "display:none;" : "") + '">' +
-      inp("resLink", "Google Sheet link o Spreadsheet ID (`link` param)", "https://docs.google.com/spreadsheets/d/.../edit", "text") +
+      inp("resLink", "Google Sheet link or Spreadsheet ID (`link`)", "https://docs.google.com/spreadsheets/d/.../edit", "text") +
       "</div>";
     h += '<div id="bv2ResFileRow" style="margin-bottom:10px;' + (state.form.resMethod === "file" ? "" : "display:none;") + '">' +
-      '<label style="display:block;font-size:0.66rem;font-weight:600;text-transform:uppercase;color:var(--ink-dim);margin-bottom:5px;">Piliin ang `.xlsx` o `.csv` file (`fileBase64` + `fileName` — hindi nagse-save ng file sa Drive!)</label>' +
+      '<label style="display:block;font-size:0.66rem;font-weight:600;text-transform:uppercase;color:var(--ink-dim);margin-bottom:5px;">Choose an .xlsx or .csv file (max 2.5 MB — not saved to Drive!)</label>' +
       '<input type="file" id="bv2ResFileInput" class="bv2-input" accept=".xlsx,.csv" style="padding:7px;">' +
       '<div class="bv2-muted" id="bv2ResFileNote" style="margin-top:6px;">' + resFileNoteText() + "</div></div>";
     h += '<div class="bv2-grid">' +
-      specProgSelect("resProgram", "Program scope (`program` param — `ALL` = lahat ng programs)", "ALL programs (walang program filter)", "ALL") +
-      batchSelect("resBatch", "Batch scope (`batch` param — hindi `group`! `ALL` = lahat ng batches)", { withAll: true }) +
+      specProgSelect("resProgram", "Program scope (`program` — ALL = all programs)", "ALL programs (no program filter)", "ALL") +
+      batchSelect("resBatch", "Batch scope (`batch` parameter — ALL = all batches)", { withAll: true }) +
       inp("resPassing", "Passing grade (`passing` — default 75)", "75", "number") +
       "</div>";
     h += modeRadios;
-    h += chk("resAddMissing", "Allow adding missing passers (`addMissing` — idagdag ang mga passers sa result file na wala pa sa V2 `STUDENTS` bilang bagong rows; ang mga existing rows ng iba ay hindi pinapalitan!).");
+    h += chk("resAddMissing", "**Add missing passers (`addMissing`):** add passers found in the result file who are not yet in V2 `STUDENTS` as new rows (existing rows of other students are not overwritten).");
     h += '<div class="bv2-actions">' +
-      btn("Preview Results Link / File (zero writes sa STUDENTS)", "previewResults", "rsPrev", "btn-bv2-main") +
-      btn("Import & Save Results to V2 `STUDENTS`", "importResults", "rsImport", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="RESULT LINKS">View V2 `RESULT LINKS` (history ng links) ↓</button>' +
+      btn("Preview Results (zero writes to STUDENTS)", "previewResults", "rsPrev", "btn-bv2-main") +
+      btn("Import & Save Results to V2 STUDENTS", "importResults", "rsImport", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="RESULT LINKS">View V2 RESULT LINKS ↓</button>' +
       "</div>" + outBox("rsPrev") + outBox("rsImport") + "</div></div>";
 
-    h += cardOpen("4B · Mula sa naka-paste na V2 `RESULTS` tab (`previewResultsTab` / `importResultsTab`)",
-      "Kung mas gusto mong kopyahin (copy-paste) ang results table sa loob mismo ng **V2 workbook mo** sa tab na **`RESULTS`** (12 header columns sa header row 1), dito mo ito i-pre-preview at i-i-import papunta sa V2 `STUDENTS`! Read-only din ito sa `RESULTS` tab (tumatawid lamang ang results papunta sa `STUDENTS` cols ng grade, result, cert no., name difference).");
+    h += cardOpen("4B · Import from the Pasted V2 RESULTS Tab (`previewResultsTab` / `importResultsTab`)",
+      "Prefer pasting the results table directly into your own V2 workbook on tab **`RESULTS`** (12 columns in header row 1)? Preview and import it from there into V2 `STUDENTS`. The `RESULTS` tab itself is read-only — only grade, result, cert no., and name-difference fields on V2 `STUDENTS` are updated. Always runs in `passers` mode here.");
     h += '<div class="bv2-grid">' +
       specProgSelect("resTabProgram", "Program scope (`program`)", "ALL programs", "ALL") +
       batchSelect("resTabBatch", "Batch scope (`batch`)", { withAll: true }) +
       inp("resTabPassing", "Passing grade (`passing` — default 75)", "75", "number") +
       "</div>";
-    h += chk("resTabAddMissing", "Idagdag din ang missing passers mula sa `RESULTS` tab papunta sa bagong rows ng `STUDENTS` (`addMissing`)?");
+    h += chk("resTabAddMissing", "Also add missing passers from the V2 `RESULTS` tab as new rows in `STUDENTS` (`addMissing`).");
     h += '<div class="bv2-actions">' +
-      btn("Preview from V2 `RESULTS` tab", "previewResultsTab", "rtPrev", "btn-bv2-main") +
-      btn("Import from V2 `RESULTS` tab → V2 STUDENTS", "importResultsTab", "rtImport", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="RESULTS">View V2 `RESULTS` tab ↓</button>' +
+      btn("Preview from V2 RESULTS Tab", "previewResultsTab", "rtPrev", "btn-bv2-main") +
+      btn("Import from V2 RESULTS Tab to STUDENTS", "importResultsTab", "rtImport", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="RESULTS">View V2 RESULTS ↓</button>' +
       "</div>" + outBox("rtPrev") + outBox("rtImport") + "</div></div>";
 
     return h;
@@ -904,28 +904,28 @@
   function resFileNoteText() {
     if (state.resFile) {
       var kb = Math.round(state.resFile.b64.length * 0.75 / 1024);
-      return "Naka-select: <strong>" + esc(state.resFile.name) + "</strong> (~" + kb + " KB — ok na para sa Vercel payload limit!)";
+      return "Selected: <strong>" + esc(state.resFile.name) + "</strong> (~" + kb + " KB — within the Vercel payload limit!)";
     }
-    return "Walang napiling file pa. Para sa files na mas malaki sa <strong>2.5 MB</strong>, gamitin na lang ang Google Sheet link option sa itaas (para hindi lampasan ang serverless request size limit).";
+    return "No file selected yet. For files larger than <strong>2.5 MB</strong>, use the Google Sheet link option above instead (so you do not exceed the serverless request size limit).";
   }
 
   // ---------------- Panel 6 · Phase 4 Result Emails ----------------
   function panel_emails() {
-    var h = '<div class="bv2-panel-title">Phase 4 · Result Emails — PASSED priority, FAILED per-student HELD lamang, kulang sa details = BLOCKED</div>';
+    var h = '<div class="bv2-panel-title">Result Emails — PASSED priority, FAILED held per-student only, missing program details = BLOCKED</div>';
 
-    h += cardOpen("4C · Preview & Send Result Emails (`previewEmails` → `sendEmails` via MailApp)",
-      "Ito ang pinaka-maingat na safety flow ng engine (`apps_script_v2/src/09_email.js`):\n\n1. `PASSED` priority: ang mga `ready` na sa scope ang automatic kasama sa preview lock (`lock.baseReadyRows`). Ang lahat ng **`FAILED` ay `HELD`** by default — **hindi mo sila mapapadalhan kung hindi mo i-tick isa-isa ang mismong checkbox ng bawat estudyante** sa lalabas na listahan pagkatapos ng Preview (`selectedFailedRows` na niri-rererecheck ng engine kontra `lock.heldRows`!).\n2. BLOCKED pa ang mga kulang sa details! Kapag sa `EMAIL PROGRAMS` tab ng V2 kulang pa ang `EXAM NAME`, `DESIGNATION`, `FORMS LINK`, membership email o application subject (hal. `CFAS` at `QB&XA` ngayon — makikita mo sa status chips sa baba!), ang estudyante ng program na iyon ay nasa state na **`BLOCKED` at `state.blocked` — hindi sinasama ng `mailPlanRun` sa sendable rows kahit mag-type pa ng confirm!** Punan muna ang V2 `EMAIL PROGRAMS` at `EMAIL INSTITUTES` tabs ninyo, tapos i-`Preview` ulit para sila'y maging `ready`.\n3. `SEND <count>` typed confirm + crash-safe fixed queue: bago mag-send ay may lalabas na modal kung saan ita-type mo ang eksaktong `SEND <bilang ng talagang ready na ipapadala>` (babalanggin ng server mismo kung ano ang eksaktong `N`!). Sa loob ng pag-send, bawat student na magiging `SENT` sa V2 `STUDENTS` ay sinasalat ng `emailStatus = \"SENDING\"` bago `MailApp.sendEmail` (crash-safe dedupe!), at sinasave ang log sa V2 `EMAIL LOG`. Kapag natapos ang isang send batch, **ginige-delete ng engine ang `BV2_MAIL_LOCK` para single-use ito** — bago ulit mag-send ay `Preview` muna muli!\n4. Sender: `MailApp` mula sa account na nag-deploy ng Apps Script Web App (kaya dapat ang V2 Web App deployer ay ang accounts na gusto mong nagse-send!), `replyTo` mula sa `EMAIL_REPLY_TO` setting (default `examresults@acti.ph`) — **walang Gmail inbox read scope** sa Apps Script!");
+    h += cardOpen("Preview & Send Result Emails (`previewEmails` → `sendEmails` via MailApp)",
+      "This is the safest flow in the system (`apps_script_v2/src/09_email.js`):\n\n1. **`PASSED` priority, `FAILED` HELD by default:** ready `PASSED` students in your Preview scope are included in the lock (`baseReadyRows`). All **`FAILED` students are HELD** — you must **tick each student's specific checkbox yourself** in the list below the Preview before any FAILED email can go out (`selectedFailedRows`, re-verified by the engine against `lock.heldRows`!).\n2. **Missing program details = BLOCKED:** if `EMAIL PROGRAMS` in V2 is missing fields like `EXAM NAME`, `DESIGNATION`, `FORMS LINK`, membership email, or application subject (check the status chips below — for example `CFAS` and `QB&XA` if not yet set up!), students in that program are **`BLOCKED`** and are **never sent**, even if you try to confirm. Fill V2 `EMAIL PROGRAMS` and `EMAIL INSTITUTES`, then run Preview again.\n3. **`SEND N` typed confirmation + crash-safe queue:** clicking Send first runs a zero-send probe so the server tells you the exact `N` to type (`SEND <count>`). While sending, each student's status is marked `SENDING` in V2 `STUDENTS` before `MailApp.sendEmail` (crash-safe dedupe) and logged to V2 `EMAIL LOG`. Once a send finishes, **`BV2_MAIL_LOCK` is deleted (single-use)** — you must click **Preview** again before sending another batch!\n4. **Sender:** `MailApp` from the Google account that deployed the Apps Script Web App (`replyTo` from `EMAIL_REPLY_TO`, default `examresults@acti.ph`) — **no Gmail inbox read scope needed**.");
     h += '<div class="bv2-grid">' +
-      specProgSelect("mailProgram", "Program (`program` — single code para malinis ang group mo, o `ALL` para sa lahat)", "ALL programs (lahat ng programs na may results)", "ALL") +
-      batchSelect("mailBatch", "Batch (`batch` — `ALL` para sa lahat ng batch ng program, o specific batch label)", { withAll: true }) +
+      specProgSelect("mailProgram", "Program (`program` — choose one code or ALL programs)", "ALL programs (all programs with results)", "ALL") +
+      batchSelect("mailBatch", "Batch (`batch` — ALL for all batches of the program, or a specific batch)", { withAll: true }) +
       "</div>";
-    h += '<div style="font-size:0.7rem;font-weight:600;color:#475569;margin-bottom:3px;">Status ng `EMAIL PROGRAMS` details (click ang chip para i-select ang program na iyon):</div>';
+    h += '<div style="font-size:0.7rem;font-weight:600;color:#475569;margin-bottom:3px;">EMAIL PROGRAMS setup status (click a chip to pick that program):</div>';
     h += '<div class="bv2-pchips" id="bv2MailChips">' + mailChipsHtml() + "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Preview Result Emails (`previewEmails` — zero sending!)", "previewEmails", "emPrev", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-main" id="bv2SendMailBtn" data-bv2-special="sendEmails" disabled>Send Ready Emails (FAILED = HELD maliban sa naka-tick)</button>' +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL PROGRAMS">View V2 `EMAIL PROGRAMS` ↓</button>' +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL INSTITUTES">View V2 `EMAIL INSTITUTES` ↓</button>' +
+      btn("Preview Result Emails (sends nothing)", "previewEmails", "emPrev", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-main" id="bv2SendMailBtn" data-bv2-special="sendEmails" disabled>Send Ready Emails (FAILED held unless ticked)</button>' +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL PROGRAMS">View V2 EMAIL PROGRAMS ↓</button>' +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL INSTITUTES">View V2 EMAIL INSTITUTES ↓</button>' +
       "</div>";
     h += '<div class="bv2-muted" id="bv2MailSendHint" style="margin-top:4px;">' + esc(mailSendHintText()) + "</div>";
     h += outBox("emPrev") + outBox("emSend") + "</div></div>";
@@ -935,59 +935,59 @@
 
   function mailChipsHtml() {
     if (!state.opts || !Array.isArray(state.opts.emailProgramsSummary) || !state.opts.emailProgramsSummary.length) {
-      return '<span class="bv2-muted">Loading `emailProgramsSummary` mula sa `options`... (kung blangko pa rito, i-click ang `Refresh status / options` sa taas.)</span>';
+      return '<span class="bv2-muted">Loading `emailProgramsSummary` from `options`... (if still blank here, click **Refresh status** at the top.)</span>';
     }
     var cur = String(state.form.mailProgram || "");
     return state.opts.emailProgramsSummary.map(function (p) {
       var okP = !!p.readyForEmails && !(p.missingCount > 0);
       var bg = okP ? "#dcfce7" : "#fee2e2", col = okP ? "#166534" : "#991b1b";
       var border = cur === p.code ? "border:2px solid var(--teal-dark);font-weight:700;" : "";
-      var lab = p.code + (okP ? " ✓ ready setup" : " ✖ BLOCKED (" + p.missingCount + " missing)");
+      var lab = p.code + (okP ? " ✓ setup ready" : " ✖ BLOCKED (" + p.missingCount + " missing)");
       return '<button type="button" class="bv2-pchip" data-bv2-pick-mailprog="' + esc(p.code) + '" style="background:' + bg + ';color:' + col + ";" + border + ' cursor:pointer;border-radius:999px;padding:4px 10px;border:1px solid transparent;" title="' + esc(p.name || p.code) + '">' + esc(lab) + "</button>";
     }).join("");
   }
 
   function mailSendHintText() {
-    if (!state.mailHeld) return "I-click muna ang Preview Result Emails para makuha ang `BV2_MAIL_LOCK` mula sa engine. Ang Send button ay naka-disable hanggang hindi mo ginagawa ang preview.";
+    if (!state.mailHeld) return "Click Preview Result Emails first to get `BV2_MAIL_LOCK` from the engine. The Send button stays disabled until you run Preview.";
     var b = Number(state.mailHeld.baseReadyCount || 0), t = mailTickCount();
-    if (b + t === 0) return "0 ang pwedeng i-send ngayon (lahat ay `HELD`, `BLOCKED`, `SENT` na, o walang results pa sa scope na ito — o i-tick mo muna ang mga FAILED na gusto mo ipadalhan).";
-    return "Handa nang i-preview-lock para sa Send: " + b + " base ready PASSED" + (t ? " + " + t + " naka-tick na FAILED" : "") + ". Kapag nag-send na ito, kakailanganin ulit ng bagong Preview bago ang susunod na batch.";
+    if (b + t === 0) return "0 emails can be sent right now (everyone in scope is `HELD`, `BLOCKED`, already `SENT`, or has no results yet — or tick specific FAILED students below if you want to send to them).";
+    return "Locked and ready for Send: " + b + " base ready PASSED" + (t ? " + " + t + " ticked FAILED" : "") + ". After sending, you will need to run Preview again before sending another batch.";
   }
 
   // ---------------- Panel 7 · Phase 4 Blogger Updates ----------------
   function panel_bu() {
-    var h = '<div class="bv2-panel-title">Phase 4 · Blogger Updates — inner `NAME:` clean up, grade, cert no., photo — SLUG at DATES AY HINDI GINALAW!</div>';
+    var h = '<div class="bv2-panel-title">Blogger Updates — inner NAME: cleanup, grade, cert no., photo — URL SLUG and DATES are NEVER changed here</div>';
 
-    h += cardOpen("4D · Preview & Apply Blogger Page Content Updates",
-      "Nag-uupdate ng page content sa Blogger sa pamamagitan ng `PUT` na may body na `{title, content}` lang at `?publish=false` (`muteHttpExceptions: true` sa fetch ng engine, at may timeout handling!).\n\n**Mga garantiya ng engine dito (na-test ko nang eksakto):**\n• WALANG `url` na sinisend sa PUT body — kaya **hindi nagbabago ang URL slug** ng page! At `publish=false` lang — **hindi nagiging LIVE ang mga DRAFT pages at hindi nagbabago ang LIVE status ng Published pages**!\n• WALANG DATE CHANGES DITO: hindi hinihipo ng Blogger Updates ang `SINCE`, `VALID UNTIL`, o `DATE OF MEMBERSHIP` — **ang petsa ay nagbabago lamang sa tab na `Dates Update`**!\n• LOGO SAFETY: **Hindi pinapalitan ang logo `5L3LOXc.png`** (kapag `LOGO_URL` sa SETTINGS ay blank ay laging pinananatili ang existing logo URL na nasa page!).\n• Inner `NAME:` clean up: pag tinatawag nito ang inner name ay hinuhugot ang clean name (lalo na pag `cleanInnerName` on), kaya ang mga page na nagkakamali noon sa inner `NAME:` (katulad ng case ng page `mary-joy-escala-csa.html` na may nakasulat na `MAXENE FLOR O. ABOBO` sa inner NAME!) ay nao-ayos papunta sa clean student name!\n• **Mary Joy rule (`nameSource`):** default (`reg`) ay gumagamit ng clean registration/`STUDENTS` name (`MARY JOY TABARNILLA`, kasama ang `lastName` ng `STUDENTS` sa password helper) — at ipinapakita ng preview ang special note tungkol sa `MARY JOY ESCALA` conflict! Kapag sinadya mong pumili ng `16ZF` (`nameSource: \"16ZF\"`), doon lang gagamitin ang `16ZF` col A name (`MARY JOY ESCALA`).\n• **Photo priority (Mary Joy 2X2 rule!):** una ay photo link mula sa source row (`16ZF` col C `DRIVE LINK` o STUDENTS photo) at ang naka-match na file sa `photoFolderUrl` kung binigyan mo ng Google Drive photo folder link (`DONT POST...` filenames ay **laging hindi pinipili**, at ang ambiguous na parehong matches ay hindi pinipilit — report lang!). Ang V2 `STUDENTS` photo fallback (`photoStu2x2` — hal. ang registration 2X2 `1KUb...` ni Mary Joy na walang link sa `16ZF` col C `DRIVE LINK`) ay **HINDI AWTOMATIKONG ISINASALPAK** — **OPT-IN LAMANG** kapag naka-tick ang checkbox na `allowStuPhotoFallback` sa ilalim! Ang student photo style sa page ay may `height: auto !important` para hindi lumaki nang pahaba.");
+    h += cardOpen("Preview & Apply Blogger Page Content Updates",
+      "Updates page content on Blogger with `PUT` sending only `{title, content}` at `?publish=false`.\n\n**What this guarantees (verified by tests):**\n• **URL slug never changes:** no `url` field is sent in the PUT body, and post-update verification checks that the page URL is unchanged. `publish=false` also means **DRAFT pages stay DRAFT and LIVE pages stay LIVE**.\n• **No dates changed here:** `SINCE`, `VALID UNTIL`, and `DATE OF MEMBERSHIP` are untouched — only the **Blog Dates** tab changes dates.\n• **Logo safety:** the existing logo **`5L3LOXc.png`** is never replaced (when `LOGO_URL` in `SETTINGS` is blank, the logo already on the page is kept).\n• **Inner `NAME:` cleanup:** when `cleanInnerName` is on, an incorrect inner `NAME:` inside the page body (like the Mary Joy Escala page that had another student's name written in inner `NAME:`) is replaced with the clean student name.\n• **Mary Joy name rule (`nameSource`):** default (`reg`) uses the clean registration/`STUDENTS` name (`MARY JOY TABARNILLA` and the `STUDENTS` `lastName` for the password helper), and the Preview highlights the `MARY JOY ESCALA` note for review. Only choosing `16ZF` (`nameSource: \"16ZF\"`) uses `16ZF` column A (`MARY JOY ESCALA`).\n• **Photo priority (Mary Joy rule!):** first uses the photo link on the source row (`16ZF` col C `DRIVE LINK` or `STUDENTS` photo), then a matching file in your optional `photoFolderUrl` Drive folder (`DONT POST` filenames are **always skipped**, and ambiguous multiple matches are reported only — never guessed!). Student photos on the page get `height: auto !important` so they do not stretch tall. The V2 `STUDENTS` photo fallback (`photoStu2x2` — e.g., the registration 2X2 `1KUb...` when `16ZF` col C is blank) is **NOT added automatically** — it is **opt-in only** via the `allowStuPhotoFallback` checkbox below!");
     h += '<div class="bv2-grid">' +
-      optHtmlPlain("buSource", "Source ng kukunin na estudyante (`source` param)", [
-        { value: "16ZF", label: "`16ZF` Sheet1 (`UPDATES_SOURCE_ID` — read-only! Source links sa col C `DRIVE LINK`, PAGE IDs sa col G o STUDENTS)" },
-        { value: "STUDENTS", label: "V2 `STUDENTS` passers (`RESULT=PASSED` o may `CERT NO.` at hindi `FAILED`, na may `PAGE ID`)" },
-        { value: "BLOG UPDATES", label: "V2 `BLOG UPDATES` tab (`source` = `BLOG UPDATES` — basahin sa loob ng V2 workbook mo)" }
+      optHtmlPlain("buSource", "Student source (`source` parameter)", [
+        { value: "16ZF", label: "`16ZF` Sheet1 (read-only — photo links in col C DRIVE LINK, PAGE ID from col G or V2 STUDENTS)" },
+        { value: "STUDENTS", label: "V2 STUDENTS passers (RESULT = PASSED or has CERT NO. and not FAILED, with a PAGE ID)" },
+        { value: "BLOG UPDATES", label: "V2 BLOG UPDATES tab (rows inside your V2 workbook)" }
       ]) +
-      optHtmlPlain("buProgram", "Program (`program` — para sa `16ZF` scope o `STUDENTS` program filter)", [{ value: "ACTIVE", label: "Use ACTIVE_PROGRAM from SETTINGS (default: CSA)" }].concat(progOptions(false, ""))) +
-      batchSelect("buBatch", "Batch filter (`batch` — applicable para sa STUDENTS source filter; blank = all batches sa STUDENTS)", { withAll: true }) +
+      optHtmlPlain("buProgram", "Program (`program` — for `16ZF` scope or `STUDENTS` program filter)", [{ value: "ACTIVE", label: "Use ACTIVE_PROGRAM from SETTINGS (default: CSA)" }].concat(progOptions(false, ""))) +
+      batchSelect("buBatch", "Batch filter (`batch` — used for STUDENTS source only; ALL = all batches)", { withAll: true }) +
       "</div>";
     h += '<div class="bv2-note" id="bv2BuSourceNote" style="font-size:0.72rem;padding:8px 10px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;">' + mdLite(buSourceNoteText()) + "</div>";
     h += '<div class="bv2-radio-box">' +
-      '<label class="bv2-radio' + (state.form.buNameSource !== "16ZF" ? " active" : "") + '"><input type="radio" name="bv2_buNameSource" value="reg" data-bv2-f="buNameSource"' + (state.form.buNameSource !== "16ZF" ? " checked" : "") + '><span><strong>Clean Registration / STUDENTS name</strong> (`nameSource` default — hal. `MARY JOY TABARNILLA`)</span></label>' +
-      '<label class="bv2-radio' + (state.form.buNameSource === "16ZF" ? " active" : "") + '"><input type="radio" name="bv2_buNameSource" value="16ZF" data-bv2-f="buNameSource"' + (state.form.buNameSource === "16ZF" ? " checked" : "") + '><span>Use `16ZF` col A name (`nameSource: "16ZF"` — opt-in lang, hal. `MARY JOY ESCALA`)</span></label>' +
+      '<label class="bv2-radio' + (state.form.buNameSource !== "16ZF" ? " active" : "") + '"><input type="radio" name="bv2_buNameSource" value="reg" data-bv2-f="buNameSource"' + (state.form.buNameSource !== "16ZF" ? " checked" : "") + '><span><strong>Clean Registration / STUDENTS name</strong> (`nameSource` default — e.g. `MARY JOY TABARNILLA`)</span></label>' +
+      '<label class="bv2-radio' + (state.form.buNameSource === "16ZF" ? " active" : "") + '"><input type="radio" name="bv2_buNameSource" value="16ZF" data-bv2-f="buNameSource"' + (state.form.buNameSource === "16ZF" ? " checked" : "") + '><span>Use `16ZF` column A name (`nameSource: "16ZF"` — opt-in only, e.g. `MARY JOY ESCALA`)</span></label>' +
       "</div>";
-    h += chk("buCleanInnerName", "**Clean inner `NAME:`** (`cleanInnerName` — ON by default: ginagawang clean student name ang inner `NAME:` laman; uncheck lang kung ayaw mo)");
-    h += chk("buCleanTitle", "**Clean page title** (`cleanTitle` — ON by default)");
-    h += chk("buSyncStudents", "**Sync pabalik sa V2 `STUDENTS`** (`syncStudents` — ON by default; sa V2 cols 11–12 lang nagsusulat nito, hindi sa `16ZF`!)");
-    h += chk("buModePending", "Para sa `BLOG UPDATES` source lamang: **i-skip ang mga rows na `UPDATED` na ang `STATUS` sa col K** (`mode: \"pending\"` — ON by default)");
-    h += chk("buAllWithCert", "Para sa `STUDENTS` source: kung naka-tick ito (`allWithCert = true`), mga rows na may `CERT NO.` ang kukunin; kung naka-untick (engine default), mga `RESULT = PASSED` o may `CERT NO.` at hindi `FAILED` ang passers na kukunin.");
-    h += chk("buAllowStuPhotoFallback", "**OPT-IN (OFF by default): `allowStuPhotoFallback` — Payagan ang photo mula sa V2 `STUDENTS` (`photoStu2x2`)** bilang fallback kapag walang photo link na nakuha mula sa `16ZF` col C `DRIVE LINK`. (Para sa `STUDENTS` source, ang V2 `STUDENTS` photo na mismo ang default photo.) **Iwanan unchecked kung gusto mo lamang ng photo galing sa mismong source link o sa Photo Folder.**");
-    h += inp("buPhotoFolderUrl", "Optional Photo Folder URL (`photoFolderUrl` — Google Drive folder link ng mga 2X2 ID photos; i-check din ang subfolders niya!)", "https://drive.google.com/drive/folders/...", "text");
+    h += chk("buCleanInnerName", "**Clean inner `NAME:` (`cleanInnerName` — ON by default):** sets the inner page `NAME:` text to the clean student name (uncheck to leave inner `NAME:` as-is)");
+    h += chk("buCleanTitle", "**Clean page title (`cleanTitle` — ON by default)**");
+    h += chk("buSyncStudents", "**Sync back to V2 STUDENTS (`syncStudents` — ON by default):** updates V2 `STUDENTS` columns 11–12 only — never `16ZF`");
+    h += chk("buModePending", "For `BLOG UPDATES` source only: **skip rows already marked `UPDATED` in column K `STATUS`** (`mode: \"pending\"` — ON by default)");
+    h += chk("buAllWithCert", "For `STUDENTS` source only (`allWithCert`): include rows that have a `CERT NO.`; leave unchecked for the default passer rule (`RESULT = PASSED` or has `CERT NO.` and not `FAILED`)");
+    h += chk("buAllowStuPhotoFallback", "**Opt-in (OFF by default) — `allowStuPhotoFallback`:** allow the V2 `STUDENTS` photo (`photoStu2x2`) as fallback when no photo link comes from `16ZF` col C `DRIVE LINK`. Leave unchecked to use only the source link photo or the Photo Folder.");
+    h += inp("buPhotoFolderUrl", "Optional Photo Folder URL (`photoFolderUrl` — Google Drive folder of 2X2 ID photos; subfolders are checked too)", "https://drive.google.com/drive/folders/...", "text");
     h += '<div class="bv2-actions">' +
-      btn("Preview Blogger Updates (chunked check ng pages — zero PUT!)", "previewBloggerUpdates", "buPrev", "btn-bv2-main") +
-      btn("Apply Blogger Updates (`publish=false`, slug/dates/logo safe!)", "applyBloggerUpdates", "buRun", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG UPDATES">View V2 `BLOG UPDATES` tab ↓</button>' +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="UPDATES IMPORT">View V2 `UPDATES IMPORT` reference tab ↓</button>' +
+      btn("Preview Blogger Updates (reads pages — zero PUT writes)", "previewBloggerUpdates", "buPrev", "btn-bv2-main") +
+      btn("Apply Blogger Updates (publish=false — slug & dates safe)", "applyBloggerUpdates", "buRun", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG UPDATES">View V2 BLOG UPDATES ↓</button>' +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="UPDATES IMPORT">View V2 UPDATES IMPORT (reference only) ↓</button>' +
       "</div>";
-    h += '<div class="bv2-muted" style="margin-top:6px;">Maliliit na paalala tungkol sa `16ZF`: sinasabi ng `16ZF` preview summary kung ilang rows sa `16ZF` ang na-skip dahil ibang program (hal. `CAS` habang `ACTIVE_PROGRAM` ay `CSA`) o blanko ang `NAME` nila. Ang V2 `UPDATES IMPORT` tab ay reference tab lang para i-view — ang mga totoong sources ng Blogger Updates engine ay `16ZF`, `STUDENTS`, at `BLOG UPDATES` (ang `UPDATES IMPORT` ay hindi awtomatikong source ng engine).</div>';
+    h += '<div class="bv2-muted" style="margin-top:6px;">Notes on `16ZF`: the Preview summary tells you how many `16ZF` rows were skipped because they belong to another program (for example `CAS` while `ACTIVE_PROGRAM` is `CSA`) or have a blank name. The V2 `UPDATES IMPORT` tab is reference-only for viewing — the Blogger Updates engine reads from `16ZF`, V2 `STUDENTS`, or V2 `BLOG UPDATES`.</div>';
     h += outBox("buPrev") + outBox("buRun") + "</div></div>";
 
     return h;
@@ -995,28 +995,28 @@
 
   function buSourceNoteText() {
     var s = state.form.buSource || "16ZF";
-    if (s === "STUDENTS") return "Pinili mo: **`STUDENTS`** — gagamit ng V2 `STUDENTS` rows na may `PAGE ID` at passers (`RESULT = PASSED` o may `CERT NO.`, basta hindi `FAILED`; kapag `allWithCert` naka-check ay sinesearch niya ang rows na may `CERT NO.`). Gumagana dito ang `program` at `batch` filter (`ALL` batch = walang batch filter).";
-    if (s === "BLOG UPDATES") return "Pinili mo: **`BLOG UPDATES`** — gagamit ng rows ng V2 `BLOG UPDATES` tab (12 columns: `EMAIL`, `PROGRAM`, `FULL NAME`, `LAST NAME`, `IMGUR LINK` (photo link col E), `MEMBERSHIP NO` (col F), grade (col G), password (col H), `PAGE ID` (col I), at `STATUS` (col K)). Sa engine (`parseFromBlogUpdatesV2`) ang `BLOG UPDATES` source ay nagbabasa ng non-blank rows ng tab na ito (hindi ginagamit ang `program` dropdown filter nito — doon mo nase-set ang kung ano ang nasa tab na iyon!), at kapag `mode = \"pending\"` ay nilalaktawan ang mga `UPDATED` na sa col K.";
-    return "Pinili mo: **`16ZF`** (default) — binabasa nito nang **READ-ONLY** ang `16ZF` spreadsheet (`UPDATES_SOURCE_ID`) sa tab na `Sheet1` (`UPDATES_SOURCE_TAB` sa SETTINGS). Hinahanap niya ang `PAGE ID` sa `16ZF` col G (at kung wala doon, kinukuha niya mula sa naka-link na V2 `STUDENTS` — **hindi niya sinasulat pabalik sa `16ZF`**!). Ang program filter nito ay ang `program` code na piliin mo (o `ACTIVE_PROGRAM` kung `ACTIVE`).";
+    if (s === "STUDENTS") return "You chose **`STUDENTS`**: uses V2 `STUDENTS` rows that have a `PAGE ID` and are passers (`RESULT = PASSED` or have a `CERT NO.`, as long as they are not `FAILED`; when `allWithCert` is ticked, it also searches rows that have a `CERT NO.`). The `program` and `batch` filters apply here (`ALL` batch = no batch filter).";
+    if (s === "BLOG UPDATES") return "You chose **`BLOG UPDATES`**: uses rows from the V2 `BLOG UPDATES` tab (12 columns: `EMAIL`, `PROGRAM`, `FULL NAME`, `LAST NAME`, `IMGUR LINK` (photo link col E), `MEMBERSHIP NO` (col F), grade (col G), password (col H), `PAGE ID` (col I), and `STATUS` (col K)). In the engine (`parseFromBlogUpdatesV2`), the `BLOG UPDATES` source reads non-blank rows of this tab (the `program` dropdown filter is not used for this tab — what is in the tab IS the scope!), and when `mode = \"pending\"` rows already marked `UPDATED` in col K are skipped.";
+    return "You chose **`16ZF`** (default): reads **`16ZF`** spreadsheet (`UPDATES_SOURCE_ID`) tab **`Sheet1`** (`UPDATES_SOURCE_TAB` in SETTINGS) in **STRICTLY READ-ONLY** mode. It looks for `PAGE ID` in `16ZF` column G (and if missing there, looks it up from linked V2 `STUDENTS` — **it never writes back to `16ZF`**!). Its program filter is the `program` code you select (or `ACTIVE_PROGRAM` when `ACTIVE`).";
   }
 
   // ---------------- Panel 8 · Dates Update ----------------
   function panel_dates() {
-    var h = '<div class="bv2-panel-title">Additional — Dates Update: ang TANGING phase na pwedeng magpalit ng `SINCE` at `VALID UNTIL`!</div>';
+    var h = '<div class="bv2-panel-title">Blog Dates — the ONLY step that changes SINCE and VALID UNTIL on Blogger pages</div>';
 
-    h += cardOpen("Dates Update (`previewDates` / `applyDates`) — auto `VALID UNTIL` = `SINCE + 2 years`",
-      "Ito ang **nag-iisang phase** sa buong V2 system na nagpapalit ng mga dates sa loob ng Blogger pages (`SINCE` o `DATE OF MEMBERSHIP` at `VALID UNTIL`) gamit ang `replaceDatesOnly` (kaya **hindi nito ginagalaw ang logo, photo, inner `NAME:`, grade, o URL slug**, at gumagamit ito ng `?publish=false` + post-verify na pareho pa rin ang `url` ng page!).\n\n**Paano kukuha ng target dates ang engine:**\n• Kapag nilagyan mo ng laman ang **`since` box** sa ibaba: ang `SINCE` ay yan ang gagamitin, at kung **blanko** ang `validUntil` box, **awtomatiko siyang lalabas na `SINCE + 2 years`** (leap-year safe, hal. Feb 29 → Feb 28)! Puwede ring mag-lagay ng custom `validUntil`.\n• Kapag **blanko ang `since` box**: hahanapin ng engine ang tugmang row sa V2 **`BLOG DATES`** tab (`PROGRAM`, `BATCH`, `SINCE (DATE OF MEMBERSHIP)`, `VALID UNTIL`). Makakatanggap ka ng malinaw na message at direct link papunta sa V2 `BLOG DATES` tab kung blangko pa ang data rows doon (default ay blangko nga po iyan ngayon para walang hula-hulang petsa!).\n• **Batch safety:** ang `batch` filter ay gumagamit ng strict `normBatch` at `sameBatch` matching sa target students — kaya ang text na `BATCH` (walang numero) ay **HINDI papantayin sa `BATCH 09`**! Para sa all batches ng isang program, pumili ng `ALL batches` sa dropdown (ito ay explicit na sinusuportahan ng engine `up(pBatch) !== \"ALL\"`).\n• **Manual Page IDs:** pwede kang mag-paste ng specific numeric `pageIdsText` (comma o newline separated) — kung may manual IDs, **ang manual IDs lang ang magiging targets** (ni-bypass nila ang program/batch filter, pero `SINCE` at `VALID UNTIL` ay kukunin pa rin mula sa `since` box o mula sa matching `BLOG DATES` row!).");
+    h += cardOpen("Update Page Dates (`previewDates` / `applyDates`) — automatic VALID UNTIL = SINCE + 2 years",
+      "This is the **only** phase that edits `SINCE` (or `DATE OF MEMBERSHIP`) and `VALID UNTIL` inside Blogger page HTML using `replaceDatesOnly` — **logo, photo, inner `NAME:`, grade, and URL slug are left alone**, and updates run with `?publish=false` plus a post-verify that the page `url` did not change.\n\n**Where target dates come from:**\n• **When the `since` box has a date:** that `since` is used. If `validUntil` is left **blank**, it automatically becomes **`SINCE + 2 years`** (leap-year safe — for example Feb 29 → Feb 28). You can also type a custom `validUntil`.\n• **When the `since` box is blank:** the engine looks up the matching row in the V2 **`BLOG DATES`** tab (`PROGRAM`, `BATCH`, `SINCE (DATE OF MEMBERSHIP)`, `VALID UNTIL`). Because V2 `BLOG DATES` data rows are **blank by default** (so no guessed dates get applied!), you will get a clear message and a link to V2 `BLOG DATES` if they are still empty — fill them first!\n• **Batch matching safety:** strict batch matching (`normBatch` / `sameBatch`) ensures a plain `BATCH` label never matches `BATCH 09`. Pick **`ALL` batches** in the dropdown when you want all batches in that program scope.\n• **Manual Page IDs:** pasting specific numeric `PAGE IDs` makes **those exact IDs only** the targets (bypassing the program/batch filter on target students, while still getting `SINCE` / `VALID UNTIL` from the `since` box or matching `BLOG DATES` row).");
     h += '<div class="bv2-grid">' +
-      optHtmlPlain("datesProgram", "Program scope (`program` — blank = `ACTIVE_PROGRAM` ng SETTINGS)", [{ value: "", label: "ACTIVE_PROGRAM mula sa SETTINGS (default: CSA)" }].concat(progOptions(false, ""))) +
-      batchSelect("datesBatch", "Batch scope (`batch` — default ACTIVE_BATCH mo; `ALL` = lahat ng batches ng program na iyon)", { withAll: true }) +
-      inp("datesSince", "`since` (`SINCE` date — hal. `2026-11-30` o `November 30, 2026`; blank = hanapin sa V2 `BLOG DATES`)", "", "text") +
+      optHtmlPlain("datesProgram", "Program scope (`program` — ACTIVE_PROGRAM from SETTINGS by default)", [{ value: "", label: "ACTIVE_PROGRAM from SETTINGS (default: CSA)" }].concat(progOptions(false, ""))) +
+      batchSelect("datesBatch", "Batch scope (`batch` — defaults to your ACTIVE_BATCH; ALL = all batches)", { withAll: true }) +
+      inp("datesSince", "`since` (`SINCE` date — e.g. `2026-11-30` or `November 30, 2026`; blank = look up V2 `BLOG DATES`)", "", "text") +
       inp("datesValidUntil", "`validUntil` (optional — blank = automatic `SINCE + 2 years`)", "", "text") +
       "</div>" +
-      ta("datesManualIds", "Optional manual Blogger `PAGE ID`s (`pageIdsText` — numeric page IDs lang, hiwalay sa comma, space, o newline; hindi Blog ID!)", "Hal: 7503347554170772155, 5312806388103000852");
+      ta("datesManualIds", "Optional manual Blogger `PAGE IDs` (`pageIdsText` — numeric page IDs separated by comma, space, or newline; not the Blog ID)", "Example: 7503347554170772155, 5312806388103000852");
     h += '<div class="bv2-actions">' +
-      btn("Preview Dates (`previewDates` — read-only `getPage` check)", "previewDates", "dPrev", "btn-bv2-main") +
-      btn("Apply Dates to Locked Pages (type `UPDATE N` in confirm box!)", "applyDates", "dRun", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG DATES">View V2 `BLOG DATES` ↓</button>' +
+      btn("Preview Dates (read-only `getPage` check)", "previewDates", "dPrev", "btn-bv2-main") +
+      btn("Apply Dates to Locked Pages (type `UPDATE N` to confirm)", "applyDates", "dRun", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG DATES">View V2 BLOG DATES ↓</button>' +
       "</div>" + outBox("dPrev") + outBox("dRun") + "</div></div>";
 
     return h;
@@ -1024,27 +1024,27 @@
 
   // ---------------- Panel 9 · Phase 5 Delete Failed & Guarded Trash ----------------
   function panel_phase5() {
-    var h = '<div class="bv2-panel-title">Phase 5 · Guarded Delete Failed Pages — backup muna, malinis na lock, at typed `TRASH N`!</div>';
+    var h = '<div class="bv2-panel-title">Phase 5 · Guarded Trash — protected scopes, Preview locks, and typed TRASH N confirmations</div>';
 
-    h += cardOpen("5A · Phase 5 Delete FAILED — `previewDeleteFailed` / `applyDeleteFailed` (STUDENTS RESULT = FAILED lang!)",
-      "Pinaka-protektado nito ang blog mo laban sa kamaliang pag-delete:\n\n• Sino lang ang kandidato: mga rows sa V2 `STUDENTS` na eksaktong **`RESULT` = `FAILED`** sa napiling `Group` (o `ALL`) + optional `program` — **hindi** ang mga absent sa results file (tandaan: `passers` import mode hindi naglalagay ng `FAILED` sa absent!), at **hindi** rin kasama ang mga student na may **grade ≥ passing grade** (`75%`) kahit nakasulat nang `FAILED` para safety (`planDeleteFailed` guard!).\n• Anti-shared / Anti-misassigned guards: hindi kasama ang `PAGE ID` na **nakatatakda sa higit sa isang estudyante** sa `STUDENTS`, ang naka-`TRASHED` na status, ang walang page, ang mga page na **blangko ang inner `NAME:`** sa Blogger, o ang page na **ang inner `NAME:` ay hindi tugma** sa pangalan ng estudyante (cloned/wrong-linked page guard!). Makikita mo lahat ng mga excluded names at kung bakit sila excluded sa Preview!\n• Backups before Trash: sa mismong pag-Apply (`applyDeleteFailed`), bago ilipat ang page sa Blogger Trash, **sine-save muna ng engine ang buong HTML ng page bilang `.html` file sa iyong private Google Drive folder na `ACTI V2 Page Backups`**! Kapag **nag-fail ang pag-save ng HTML backup, hindi niya binubura o nilalagay sa trash ang page** (laging safe!). LIVE pages ay dina-DELETE gamit ang Blogger `useTrash=true` (nasa Blogger Trash — recoverable!). Ang QRs sa Drive ay nilalagay din sa Drive Trash kung unshared na at naka-lock.\n• **Tungkol sa DRAFTs:** sa default (`allowDrafts` OFF), lahat ng `DRAFT` pages ay sini-skip. Kung i-tick mo ang `allowDrafts` sa ibaba, ipinaaalaala ko sa iyo na sa engine code (`11_dates_phase5.js`) ang DRAFT pages na naka-lock ay tinatanggal via `bDeletePermanentDraft` (permanent delete sa Blogger para sa drafts dahil hindi nati-trash sa Blogger Trash ang drafts!) — **pero bago iyon ay naka-save na din sa Drive ang kanilang `.html` backup!** Kaya tanging kapag sadyang gusto mo lang naka-tick ito.");
+    h += cardOpen("5A · Delete FAILED Pages (STUDENTS RESULT = FAILED) — HTML backup before Trash",
+      "Built to prevent accidental deletes:\n\n• **Who can qualify:** V2 `STUDENTS` rows with `RESULT` = `FAILED` in the selected Group (`ALL` allowed) and optional Program filter — and whose grade is **below passing grade (`75` default)**. Students with grade ≥ passing, `RESULT` not `FAILED`, blank/non-numeric grade (unless `allowMissingGrade` is on), already `TRASHED` pages, or no page are excluded.\n• **Extra safety guards:** rows sharing one `PAGE ID` with other students, pages with a blank inner `NAME:`, or pages whose inner `NAME:` does not match the student's name are **skipped and listed in Preview with the reason**. `DRAFT` pages are skipped unless you opt in with `allowDrafts`.\n• **Backup first — always:** during Apply, **the full page HTML is saved as a `.html` file in your private Google Drive folder `ACTI V2 Page Backups` BEFORE trashing**. If saving the backup fails for a page, **that page is NOT deleted**. LIVE pages go to **Blogger Trash (`useTrash=true` — recoverable)**. Locked unused QR files in Drive are also moved to Drive Trash.\n• **About DRAFTs (opt-in `allowDrafts` — OFF by default):** DRAFTs do not go into Blogger Trash — when you explicitly tick `allowDrafts`, locked DRAFT pages are permanently deleted (`bDeletePermanentDraft`) **only after their `.html` backup has been saved in Drive**. Keep it unchecked unless you really mean to delete drafts.");
     h += '<div class="bv2-grid">' +
-      batchSelect("delFailGroup", "Group / Batch ng mga `FAILED` rows (`group` sa V2 STUDENTS)", { withAll: true }) +
-      specProgSelect("delFailProgram", "Program filter (optional — `ALL` para sa lahat ng programs sa group na iyon)", "ALL programs", "ALL") +
+      batchSelect("delFailGroup", "Group / Batch of FAILED rows (`group` in V2 STUDENTS)", { withAll: true }) +
+      specProgSelect("delFailProgram", "Program filter (optional — ALL = all programs in that group)", "ALL programs", "ALL") +
       "</div>";
-    h += chk("delFailAllowDrafts", "Include DRAFT pages (`allowDrafts` — **OFF by default**; kapag naka-check, DRAFT pages sa failed lock ay permanently deleted sa Blogger **matapos** ma-save ang kanilang `.html` backup sa Drive! OFF = DRAFTs ay laging hindi hinihipo!)");
-    h += chk("delFailAllowMissingGrade", "Allow missing grade (`allowMissingGrade` — **OFF by default**; i-check mo lang ito kung talagang gusto mong ma-include ang `FAILED` students na blangko o hindi mabasa ang numeric `GRADE` nila sa STUDENTS)");
+    h += chk("delFailAllowDrafts", "**Include DRAFT pages (`allowDrafts` — OFF by default):** locked DRAFT pages are permanently deleted on Blogger **only after** their `.html` backup is saved to Drive");
+    h += chk("delFailAllowMissingGrade", "**Allow missing grade (`allowMissingGrade` — OFF by default):** also include `FAILED` students whose `GRADE` cell in STUDENTS is blank or not numeric");
     h += '<div class="bv2-actions">' +
-      btn("Preview Phase 5 (`previewDeleteFailed` — may getPage verify, zero deletes!)", "previewDeleteFailed", "fPrev", "btn-bv2-main") +
-      btn("Trash Locked FAILED Pages (HTML backup → Trash → type `TRASH N`)", "applyDeleteFailed", "fRun", "btn-bv2-danger") +
+      btn("Preview Phase 5 (verifies pages — zero deletes)", "previewDeleteFailed", "fPrev", "btn-bv2-main") +
+      btn("Trash Locked FAILED Pages (HTML backup first — type `TRASH N`)", "applyDeleteFailed", "fRun", "btn-bv2-danger") +
       "</div>" + outBox("fPrev") + outBox("fRun") + "</div></div>";
 
-    h += cardOpen("5B · Guarded Trash ng Manual Page IDs — LIVE pages only (`previewGuardedTrash` / `applyGuardedTrash`)",
-      "Para naman ito kung may specific `PAGE IDs` kang type o galing sa ibang source na gusto mong ilipat sa **Blogger Trash** gamit ang same guarded pattern:\n\n• Ilalagay mo ang mga numeric page IDs sa box (`pageIdsText`).\n• Sa Preview ay kinukuha ng engine via `getPage` ang bawat ID. **LIVE pages lamang** ang nilalagay sa lock (`lockedLiveTargets`); ang mga `DRAFT` pages, mga `NOT FOUND` o 404 IDs, o mga non-LIVE status ay **sini-skip at sinasabi kung bakit** (`skippedDraftsOrNotFound`)! Inaayos din nito ang mga duplicate IDs na ipinaste mo.\n• Sa Apply (`applyGuardedTrash`): kailangan ang exact **`TRASH N`** mula sa Preview, pagkatapos ay nililipat niya lang sa **Blogger Trash (`useTrash=true`)** ang mga IDs na totoo pa ring `LIVE` pag-check ulit niya bago mag-trash (`useTrash=true` = recoverable sa Blogger Trash sa loob ng mga 30 araw, zero hard-deletes!).\n• **Matagal na paalaala tungkol dito sa 5B vs 5A:** Ang **5B** ay direktang LIVE pages → Blogger Trash (`useTrash=true`), **hindi ito gumagawa ng `.html` backup file sa Drive** (kung gusto mo ay manual mo i-backup o gamitin ang 5A na may built-in backup). At hindi din ginagalaw ng 5B ang mga QR files sa Drive.");
-    h += ta("guardIdsText", "Mga Page IDs na ipre-preview para sa Guarded Trash (`pageIdsText` — deduplicated automatically)", "7503347554170772155\n5312806388103000852");
+    h += cardOpen("5B · Guarded Trash by Manual Page IDs — LIVE pages only (move to Blogger Trash)",
+      "Use this card when you have specific Blogger **`PAGE ID`s** you want moved straight to **Blogger Trash**:\n\n• Paste numeric Page IDs in the box below (`pageIdsText` — numbers only, not the Blog ID).\n• In Preview, the engine fetches each ID via `getPage`. **Only `LIVE` pages** are locked (`lockedLiveTargets`); **`DRAFT` pages and `NOT FOUND` / non-LIVE IDs are skipped** with the reason shown (`skippedDraftsOrNotFound`). Duplicate IDs you paste are deduplicated automatically.\n• During Apply, you confirm with **`TRASH N`** and only pages re-verified as `LIVE` right before trashing are moved to **Blogger Trash (`useTrash=true` — recoverable in Blogger Trash for about 30 days, no permanent deletes)**.\n• **Difference from 5A above:** 5B does **not** save `.html` backups to Drive and **does not touch Drive QR files** (if you want automatic `.html` backups to Drive first, back up manually or use 5A).");
+    h += ta("guardIdsText", "Blogger Page IDs to preview for Guarded Trash (`pageIdsText` — deduplicated automatically)", "7503347554170772155\n5312806388103000852");
     h += '<div class="bv2-actions">' +
-      btn("Preview Guarded Trash (`previewGuardedTrash`)", "previewGuardedTrash", "gPrev", "btn-bv2-main") +
-      btn("Trash Locked LIVE Pages (`applyGuardedTrash` — `useTrash=true`)", "applyGuardedTrash", "gRun", "btn-bv2-danger") +
+      btn("Preview Guarded Trash (checks each ID — moves nothing yet)", "previewGuardedTrash", "gPrev", "btn-bv2-main") +
+      btn("Trash Locked LIVE Pages (`useTrash=true` — type `TRASH N`)", "applyGuardedTrash", "gRun", "btn-bv2-danger") +
       "</div>" + outBox("gPrev") + outBox("gRun") + "</div></div>";
 
     return h;
@@ -1052,26 +1052,26 @@
 
   // ---------------- Panel 10 · Phase 6 Cert & ID Lists ----------------
   function panel_phase6() {
-    var h = '<div class="bv2-panel-title">Phase 6 · Certificate & Membership `.xlsx` — direct download sa computer mo, hindi nagbubukas ng Google Sheet tab!</div>';
+    var h = '<div class="bv2-panel-title">Phase 6 · Certificate & Membership .xlsx Lists — downloads straight to your computer (never opens a Google Sheet)</div>';
 
-    h += cardOpen("Phase 6 · Step 1: `certCheck` (sino ang passers na may cert no.) → Step 2: pumili at mag-download ng `.xlsx`!",
-      "Dalawang malinaw na steps dito:\n\n**Step 1 — I-click ang `Run Cert Check`:** tinitingnan nito ang mga passers sa V2 `STUDENTS` (`RESULT` ay `PASSED`, o grade ≥ passing grade at hindi naka-`FAILED`!) sa piniling scope. Lalabas sa table kung sino sila, ang pangalan sa Certificate (proper case at one middle initial), ang `CERT. NO.` nila, at kung sino ang **may missing `CERT NO.` o `FOR UPDATE`** (col AA) o may `NAME DIFFERENCE` note (col AC — mula sa pagkakaiba ng registration name vs result file name!).\n\n**Step 2 — I-tick ang mga isasama mo at mag-export:**\n• Sa checkbox list na lalabas sa ilalim ng Cert Check result, awtomatikong **naka-TICK ang mga passers na MAY kumpletong `CERT NO.`** at **naka-UNTICK ang mga walang `CERT NO.` o naka-`FOR UPDATE`** para hindi harangin ng missing cert numbers ang download mo! Kapag binaguhin mo ang mga ticks, ang mga naka-untick ang siyang papasok bilang `excludeRows` ng engine (`certExport`).\n• Kapag may natitira pang naka-tick na `hasMissing` (walang cert no.) kapag pinindot mo ang Export, **tumatanggi ang engine (`missingCertNumbers`)** para walang blangko o `FOR UPDATE` na lumabas sa certificate o ID! Punan ang `CERT NO.` sa V2 `STUDENTS` col AA o i-untick sila.\n• Ang mga `NAME` / `FIRST NAME` / `MIDDLE NAME` / `LAST NAME` sa listahan ay gamit ang **registration name ng estudyante** (hindi pinapalitan ng result file spelling!), kaya kapag may `NAME DIFFERENCE` notes sa mga kasama mo sa export, kailangan i-tick mo ang `confirmNameDiff` checkbox para isama sila nang nakumpirma.\n\n**EXACT `.xlsx` FORMAT (parehong `CC` format):**\n• **Certificate `.xlsx`** (`kind: \"certificate\"` — default): sheet name **`Certificate`**, columns **`NAME`** (width **36**) at **`CERT. NO.`** (width **18** — plain text `inlineStr` / `@`!).\n• **Membership `.xlsx`** (`kind: \"membership\"`): sheet name **`Membership`**, 4 columns na **`FIRST NAME`, `MIDDLE NAME`, `LAST NAME`** (CAPS format — first name with initial rule, buong middle name o blangko kung `N/A`, last name CAPS — width **26** bawat isa!) at **`CERT. NO.`** (width **18** — text din!).\n• **Paano mo makukuha:** direktang `.xlsx` download sa iyong computer mula sa base64 na binalik ng Apps Script (via Blob + temporary `<a download>` click — **hindi nito binubuksan ang Google Sheet**!). Gumagawa rin siya ng extra backup copy sa private Drive folder mo na `ACTI V2 ID & Cert Lists` (may link na lang dito sa result kung interesado ka — hindi ito awtomatikong binubuksan!).");
+    h += cardOpen("Step 1: Run Cert Check → Step 2: Choose passers & download your .xlsx file",
+      "**Step 1 — Click Run Cert Check:** checks passers in V2 `STUDENTS` (`RESULT` is `PASSED`, or grade ≥ passing grade and not marked `FAILED`) in your chosen Program/Batch. You see who they are, their certificate name (clean proper case), their `CERT NO.`, and who has a **missing `CERT NO.` / `FOR UPDATE`** (col AA) or a `NAME DIFFERENCE` note (col AC).\n\n**Step 2 — Pick who to include and download:**\n• Passers who already have a `CERT NO.` are **ticked automatically**; passers with missing `CERT NO.` or `FOR UPDATE` start **unticked** so they do not block your file! Unticked rows are sent as `excludeRows`.\n• If a ticked row still has no `CERT NO.` (`FOR UPDATE` or blank), **the engine refuses the export (`missingCertNumbers`)** so no certificate goes out with a blank/for-update number — fill V2 `STUDENTS` col AA or leave them unticked.\n• Names printed on the list use the **student's registration name** (not altered by result-file spelling). If included passers have `NAME DIFFERENCE` notes, you must tick **`Confirm name differences`** below.\n\n**Exact .xlsx formats:**\n• **Certificate list (`kind: \"certificate\"` — default):** sheet name `Certificate`, columns `NAME` (width 36) and `CERT. NO.` (width 18, plain text).\n• **Membership list (`kind: \"membership\"`):** sheet name `Membership`, columns `FIRST NAME`, `MIDDLE NAME`, `LAST NAME` (CAPS, width 26 each) and `CERT. NO.` (width 18).\n• **How it arrives:** the Apps Script returns the `.xlsx` file bytes (base64) and **your browser downloads it directly as `.xlsx` — it never opens a Google Sheet**. A private backup copy is also kept in your Drive folder `ACTI V2 ID & Cert Lists` (a link appears below for you to click only if you want it).");
     h += '<div class="bv2-grid">' +
-      specProgSelect("certProgram", "Program filter (`program` — specific code o `ALL` para sa lahat ng programs)", "ALL programs (walang program filter)", "ALL") +
-      batchSelect("certBatch", "Batch filter (`batch` — `ALL` para sa lahat ng batches o specific batch label)", { withAll: true }) +
+      specProgSelect("certProgram", "Program filter (`program` — specific code or ALL programs)", "ALL programs (no program filter)", "ALL") +
+      batchSelect("certBatch", "Batch filter (`batch` — ALL batches or a specific batch label)", { withAll: true }) +
       "</div>";
-    h += '<div class="bv2-actions">' + btn("Run Cert Check (`certCheck` — Preview/Check lang)", "certCheck", "cPrev", "btn-bv2-main") + "</div>" + outBox("cPrev");
+    h += '<div class="bv2-actions">' + btn("Run Cert Check (read-only preview)", "certCheck", "cPrev", "btn-bv2-main") + "</div>" + outBox("cPrev");
     h += '<hr style="border:none;border-top:1px solid #eef2f7;margin:14px 0 10px 0;">';
-    h += '<div class="bv2-note" style="font-weight:600;margin-bottom:6px;">Piliin ang format ng `.xlsx` file na gusto mong i-download (gamit ang mga naka-tick sa Cert Check sa itaas):</div>';
+    h += '<div class="bv2-note" style="font-weight:600;margin-bottom:6px;">Choose the .xlsx format to download (using your ticks from Cert Check above):</div>';
     h += '<div class="bv2-radio-box">' +
-      '<label class="bv2-radio' + (state.form.certKind !== "membership" ? " active" : "") + '"><input type="radio" name="bv2_certKind" value="certificate" data-bv2-f="certKind"' + (state.form.certKind !== "membership" ? " checked" : "") + '><span><strong>Certificate List `.xlsx`</strong> — `NAME` (w36) + `CERT. NO.` (w18)</span></label>' +
-      '<label class="bv2-radio' + (state.form.certKind === "membership" ? " active" : "") + '"><input type="radio" name="bv2_certKind" value="membership" data-bv2-f="certKind"' + (state.form.certKind === "membership" ? " checked" : "") + '><span><strong>Membership List `.xlsx`</strong> — `FIRST/MIDDLE/LAST` CAPS (w26) + `CERT. NO.` (w18)</span></label>' +
+      '<label class="bv2-radio' + (state.form.certKind !== "membership" ? " active" : "") + '"><input type="radio" name="bv2_certKind" value="certificate" data-bv2-f="certKind"' + (state.form.certKind !== "membership" ? " checked" : "") + '><span><strong>Certificate List .xlsx</strong> — `NAME` (w36) + `CERT. NO.` (w18)</span></label>' +
+      '<label class="bv2-radio' + (state.form.certKind === "membership" ? " active" : "") + '"><input type="radio" name="bv2_certKind" value="membership" data-bv2-f="certKind"' + (state.form.certKind === "membership" ? " checked" : "") + '><span><strong>Membership List .xlsx</strong> — `FIRST / MIDDLE / LAST` CAPS (w26) + `CERT. NO.` (w18)</span></label>' +
       "</div>";
-    h += chk("certConfirmDiff", "`confirmNameDiff` — **Confirm name differences (use registration name on certificate)** (kailangang naka-check ito kapag may kasamang passers na may `NAME DIFFERENCE` note!)");
-    h += chk("certFillForIdList", "`fillForIdList` — Fill din ang V2 `FOR ID LIST` tab (12 cols, kasama ang `SIGNATURE` mula sa `STUDENTS`) bago i-download (optional — sa V2 lang ito nagsusulat!)");
+    h += chk("certConfirmDiff", "**Confirm name differences (`confirmNameDiff`):** use registration names even for passers with a `NAME DIFFERENCE` note (required to include them)");
+    h += chk("certFillForIdList", "**Also fill the V2 `FOR ID LIST` tab (`fillForIdList`):** writes the 12-column ID list (including `SIGNATURE` from V2 `STUDENTS`) before download — optional, V2 tab only");
     h += '<div class="bv2-actions">' +
-      btn("Download `.xlsx` Now (gamit ang ticks sa Cert Check)", "certExport", "cExport", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR ID LIST">View V2 `FOR ID LIST` ↓</button>' +
+      btn("Download .xlsx Now (uses your Cert Check ticks)", "certExport", "cExport", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR ID LIST">View V2 FOR ID LIST ↓</button>' +
       "</div>" + outBox("cExport") + "</div></div>";
 
     return h;
@@ -1079,9 +1079,10 @@
 
   // ---------------- Persistent bottom tools: Run Log + Pause/Resume + Tab Viewer ----------------
   function sideToolsHtml() {
-    var h = '<div class="bv2-panel-title">V2 Tools — `RUN LOG` · Queue `PAUSED` toggle · Live V2 Tab Viewer (22 viewable tabs nang hindi nagbubukas ng Google Sheet tab!)</div>';
+    var h = '<div class="bv2-panel-title">V2 Tools — RUN LOG · Queue PAUSED switch · Built-in V2 Tab Viewer (no Google Sheet tabs opened automatically)</div>';
 
-    h += cardOpen("Run Log & Engine Queue Controls (`RUN LOG` tab sa V2)", "Ang mga aksyon ng engine ay nagsusulat ng audit trail sa V2 `RUN LOG` tab (at hindi sa ibang spreadsheet!). Ang `Pause queue` / `Resume queue` ay nagba-bago ng `PAUSED` sa V2 `SETTINGS` — nakakahinto ito sa mga queue loops gaya ng `Create Pages`, `QR`, `Sync Pages`, `Blogger Updates`, at `sendEmails` sa dulo ng kanilang safe chunk!");
+    h += cardOpen("Run Log & Engine Queue Controls",
+      "Engine actions write an audit trail to the **V2 `RUN LOG` tab** (only in your V2 workbook, never in another spreadsheet). **Pause Queue / Resume Queue** sets `PAUSED` in V2 `SETTINGS` — this pauses queue loops such as `Create Pages`, `QR`, `Sync Pages`, `Blogger Updates`, and `sendEmails` at a safe chunk boundary.");
     h += '<div class="bv2-actions">' +
       btn("Load / Refresh RUN LOG", "openRunLog", "tlRunLog", "btn-bv2-main") +
       btn("Pause Queue (`PAUSED = YES`)", "pauseQueue", "tlPause", "btn-bv2-sec") +
@@ -1089,11 +1090,11 @@
       "</div>" + outBox("tlPause") + outBox("tlResume") + outBox("tlRunLog") + "</div></div>";
 
     var tabList = VIEW_TABS.map(function (t) { return { value: t, label: t + (t === "maps" ? " (school/course approval mappings)" : "") }; });
-    h += cardOpen("V2 Tab Viewer (`readTab` — 30 rows kada page, may search box at Prev/Next!)",
-      "Mabilis na pag-view ng mga tabs ng V2 workbook mo nang hindi mo ginagalaw o binubuksan sa magulong Google Sheets tabs — lahat ay via `/api/blogger-v2` papunta sa `readTab` ng Apps Script (`page` sa engine ay **0-based** at sinisingkronisado ko sa pagination buttons ko rito!).\n\nPaalala: ito ay **viewer lamang**. Kung kailangang baguhin ang mga cells ng `SCHEDULE`, `BLOG DATES`, `maps` (`STATUS = APPROVED` at `APPROVED VALUE`), o `EMAIL PROGRAMS` / `EMAIL INSTITUTES` details, may link na lalabas sa ilalim ng bawat view na magbubukas sa mismong tamang tab ng V2 workbook sa Google Sheets kapag ikaw mismo ang pipindot!");
+    h += cardOpen("V2 Tab Viewer (30 rows per page — search and Prev/Next built in)",
+      "Read any tab in your V2 workbook right here on this page (22 tabs — all except the `START HERE` guide tab) without opening extra Google Sheets tabs.\n\nThis viewer is **read-only**. To edit cells in `SCHEDULE`, `BLOG DATES`, `maps` (`STATUS = APPROVED` and `APPROVED VALUE`), or `EMAIL PROGRAMS` / `EMAIL INSTITUTES`, use the link below a view — it opens that exact V2 tab in Google Sheets only when you click it.");
     h += '<div class="bv2-grid">' +
-      optHtmlPlain("viewerTab", "Piliin ang V2 tab (`tab` — isa sa 22 non-guide tabs)", tabList) +
-      inp("viewerSearch", "Search text (`search` — hinahanap sa buong row)", "Hal. apelyido, batch, o status...", "text") +
+      optHtmlPlain("viewerTab", "V2 tab to view (`tab` — one of the 22 non-guide tabs)", tabList) +
+      inp("viewerSearch", "Search text (`search` — matched across the whole row)", "For example a last name, batch, or status...", "text") +
       "</div>";
     h += '<div class="bv2-actions">' +
       btn("Load / Refresh Tab", "readTab", "tlTab", "btn-bv2-main") +
@@ -1126,11 +1127,11 @@
         '<div class="bv2-topbar">' +
           "<div>" +
             "<h2>Blogger Auto V2 — Control Center UI + Apps Script Engine</h2>" +
-            '<div class="bv2-sub">Control Center ang front-end (tables, buttons, checkboxes, progress bar). Ang mismong engine (sheets, Drive QRs/photos/backups, Blogger pages/updates/dates/trash, result `.xlsx` parsing, MailApp emails, cert `.xlsx` writer) ay ang <strong>Google Apps Script Web App</strong> na nakakabit sa V2 workbook mo — kaya walang CORS o tab-timeout issue sa browser mo, at <strong>strictly read-only</strong> ang external sheets!</div>' +
+            '<div class="bv2-sub">Control Center is the <strong>front-end only</strong> (forms, buttons, checkboxes, progress bar, tables). The actual engine (Sheets, Drive QRs/photos/backups, Blogger pages/updates/dates/trash, result `.xlsx` parsing, `MailApp` result emails, cert `.xlsx` writer) runs inside the <strong>Google Apps Script Web App</strong> attached to your V2 workbook — so there is no browser CORS problem, and <strong>external spreadsheets stay strictly read-only</strong>!</div>' +
             '<div class="bv2-linkbar">' +
-              '<a class="bv2-a-link" href="' + esc(DEFAULT_V2_URL) + '" target="_blank" rel="noopener noreferrer">V2 Workbook ↗</a>' +
-              '<a class="bv2-a-link" href="' + esc(DEFAULT_QR_URL) + '" target="_blank" rel="noopener noreferrer">Drive QR Folder ↗</a>' +
-              '<a class="bv2-a-link" href="https://www.blogger.com/blog/posts/7849997954804289339" target="_blank" rel="noopener noreferrer">Blogger Admin ↗</a>' +
+              '<a class="bv2-a-link" href="' + esc(DEFAULT_V2_URL) + '" target="_blank" rel="noopener noreferrer">Open V2 Workbook ↗</a>' +
+              '<a class="bv2-a-link" href="' + esc(DEFAULT_QR_URL) + '" target="_blank" rel="noopener noreferrer">Open Drive QR Folder ↗</a>' +
+              '<a class="bv2-a-link" href="https://www.blogger.com/blog/posts/7849997954804289339" target="_blank" rel="noopener noreferrer">Open Blogger Admin ↗</a>' +
             "</div>" +
           "</div>" +
           '<div class="bv2-topbtns">' +
@@ -1157,7 +1158,7 @@
       '<hr style="border:none;border-top:1px solid var(--line,#e2e8f0);margin:20px 0 14px 0;">' +
       '<div id="bv2ToolsArea">' + sideToolsHtml() + "</div>" +
 
-      '<div style="margin:8px 0 16px;font-size:0.68rem;color:#64748b;line-height:1.5;">Tips: (1) External spreadsheets `1Yzru0...` (registration), `18Rk...` (master), at `16ZF...` (updates) ay **laging read-only** — lahat ng writes ng engine ay pumupunta lang sa V2 workbook mo (`1xaW06...`) at sa Blogger pages mismo. (2) Huwag i-close ang browser tab habang may tumatakbong chain na may progress bar — kung gusto mo itigil ng maayos, pindutin ang **Stop after this chunk** (hihinto siya pagkatapos ng kasalukuyang ~20–25s chunk ng engine). (3) Wala rito na awtomatikong nagbubukas ng bagong browser tab maliban kung ikaw mismo ang pipindot sa mga link na `<a target=\"_blank\">`.</div>' +
+      '<div style="margin:8px 0 16px;font-size:0.68rem;color:#64748b;line-height:1.5;">Quick reminders: (1) External spreadsheets `1Yzru0...` (registration), `18Rk...` (master program), and `16ZF...` (blog updates) are <strong>always read-only</strong> — every write made by the engine goes only to your V2 workbook (`1xaW06...`), your Drive output folders, and (when you click Apply) Blogger itself. (2) Do not close your browser tab while a multi-chunk task is running — if you want to stop cleanly, click <strong>Stop after this chunk</strong> (it stops right after the current ~20–25s engine chunk). (3) Nothing here automatically opens new browser tabs — only links you personally click open in a new tab.</div>' +
     "</div>";
   }
 
@@ -1209,20 +1210,20 @@
     if (!box) return;
     if (state.optsMissingConfig) {
       box.innerHTML = '<div class="bv2-banner bv2-banner-warn">' +
-        "<strong>Connection Setup Needed — Hindi pa naka-link ang Apps Script Engine sa Vercel bridge (`/api/blogger-v2`)</strong><br>" +
-        mdLite(state.optsError || "Walang `BLOGGER_V2_GAS_URL` o `BLOGGER_V2_GAS_TOKEN` na naka-set sa Vercel environment.") +
-        "<div style=\"margin-top:8px;font-weight:600;\">4 steps para gumana (nasusulat din sa setup guide ng deliverables):</div>" +
+        "<strong>Connection Setup Needed — the Apps Script Engine is not linked to Vercel yet (`/api/blogger-v2`)</strong><br>" +
+        mdLite(state.optsError || "Missing `BLOGGER_V2_GAS_URL` or `BLOGGER_V2_GAS_TOKEN` in your Vercel environment variables.") +
+        '<div style="margin-top:8px;font-weight:600;">4 quick steps to connect (also in `SETUP-GUIDE.md`):</div>' +
         '<ol style="margin:6px 0 0 20px;line-height:1.7;">' +
-          "<li>Buksan ang <strong>Apps Script editor</strong> ng V2 workbook mo (<a href=\"" + esc(DEFAULT_V2_URL) + "\" target=\"_blank\" rel=\"noopener noreferrer\">open V2</a> → Extensions → Apps Script), paste and save ang `Code.gs` mula sa `Code.gs` deliverable mo.</li>" +
-          "<li>Piliin sa function dropdown ang **`setupWebToken`** tapos pindutin ang <strong>Run (`▶`)</strong> → i-copy ang token na lalabas sa popup!</li>" +
-          "<li>Mag-Deploy → New deployment → Type: <strong>Web app</strong>, <strong>Execute as: Me</strong> (account mo na Blog Admin ng `acti-passers.com`!), <strong>Who has access: Anyone</strong>. I-copy ang Web App `/exec` URL.</li>" +
-          "<li>Sa Vercel → `controlcenter` → Settings → Environment Variables, magdagdag ng <strong>`BLOGGER_V2_GAS_URL`</strong> (ang `/exec` URL) at <strong>`BLOGGER_V2_GAS_TOKEN`</strong> (ang token mula sa `setupWebToken`) para sa <strong>Production at Preview</strong>, tapos <strong>Redeploy</strong> ang website.</li>" +
+          "<li>Open the <strong>Apps Script editor</strong> of your V2 workbook (<a href=\"" + esc(DEFAULT_V2_URL) + "\" target=\"_blank\" rel=\"noopener noreferrer\">open V2 workbook</a> → Extensions → Apps Script), paste the contents of `blogger-v2-deliverables/Code.gs` into `Code.gs` (and `appsscript.json` into `appsscript.json`), then Save.</li>" +
+          "<li>Choose the function **`setupWebToken`** in the top dropdown and click <strong>Run (▶)</strong> (click Review Permissions / Allow if asked) → copy the secret token shown in the popup!</li>" +
+          "<li>Click <strong>Deploy → New deployment</strong> → Type: <strong>Web app</strong>, <strong>Execute as: Me</strong> (your account must be Blog Admin of `acti-passers.com`), <strong>Who has access: Anyone</strong>. Copy the `/exec` Web App URL.</li>" +
+          "<li>In Vercel → `controlcenter` → Settings → Environment Variables, add **`BLOGGER_V2_GAS_URL`** (that `/exec` URL) and **`BLOGGER_V2_GAS_TOKEN`** (the token from `setupWebToken`) for <strong>Production and Preview</strong>, then click <strong>Redeploy</strong> on your website.</li>" +
         "</ol></div>";
       return;
     }
     if (state.optsError) {
-      box.innerHTML = '<div class="bv2-banner bv2-banner-danger"><strong>Hindi nakuha ang `options` mula sa engine:</strong><br>' + mdLite(state.optsError) +
-        '<div style="margin-top:6px;font-size:0.71rem;">Tingnan mo rin ang `SETUP-GUIDE.md` (kung Web App ito na may `Who has access` na `Only myself` ay lalabas ang Google Sign-in page — dapat `Anyone`; kung lumang code pa sa deployment, gumawa ng <strong>New version</strong> sa `Deploy → Manage deployments`).</div></div>';
+      box.innerHTML = '<div class="bv2-banner bv2-banner-danger"><strong>Could not load `options` from the engine:</strong><br>' + mdLite(state.optsError) +
+        '<div style="margin-top:6px;font-size:0.71rem;">Tip: check `SETUP-GUIDE.md`. If your Apps Script Web App is set to <code>Only myself</code> instead of <code>Anyone</code>, Google returns a Sign-in page — fix <strong>Who has access: Anyone</strong> via <code>Deploy → Manage deployments</code> (<strong>New version</strong>).</div></div>';
       return;
     }
     if (state.opts) {
@@ -1232,16 +1233,16 @@
       var chips = '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
         '<span class="bv2-badge bv2-badge-ok">Engine Connected ✓</span>' +
         '<span class="bv2-badge bv2-badge-muted">Active: ' + esc(o.activeProgram || "CSA") + " · " + esc(o.activeBatch || "—") + "</span>" +
-        '<span class="bv2-badge ' + (groupsN ? "bv2-badge-ok" : "bv2-badge-warn") + '">V2 `GROUPS` batches sa options: ' + groupsN + "</span>" +
+        '<span class="bv2-badge ' + (groupsN ? "bv2-badge-ok" : "bv2-badge-warn") + '">Batches in V2 `GROUPS` options: ' + groupsN + "</span>" +
         (paused
-          ? '<span class="bv2-badge bv2-badge-bad" style="padding:4px 10px;">PAUSED = YES — tumitigil ang queues (pindutin ang Resume Queue sa Tools sa baba!)</span>'
+          ? '<span class="bv2-badge bv2-badge-bad" style="padding:4px 10px;">PAUSED = YES — queues are paused (click Resume Queue in V2 Tools below!)</span>'
           : '<span class="bv2-badge bv2-badge-ok">Queue: Active (`PAUSED = NO`)</span>') +
         "</div>";
-      var gNote = groupsN ? "" : ('<div class="bv2-banner bv2-banner-info" style="margin-bottom:0;">' + mdLite(o.groupsSourceNote || "Wala pang batch groups sa `groups` list — i-Sync muna ang `SOURCE` para mag-mirror ng `PROGRAM` `GROUPS` sa V2!") + "</div>");
+      var gNote = groupsN ? "" : ('<div class="bv2-banner bv2-banner-info" style="margin-bottom:0;">' + mdLite(o.groupsSourceNote || "No batch groups in `groups` list yet — run Sync SOURCE & PROGRAM on the Setup tab to mirror `PROGRAM` `GROUPS` into V2!") + "</div>");
       box.innerHTML = chips + gNote;
       return;
     }
-    box.innerHTML = '<div class="bv2-muted" style="font-size:0.75rem;"><span class="bv2-spin"></span>Kinokonekta sa Apps Script engine via `/api/blogger-v2` (`options`)...</div>';
+    box.innerHTML = '<div class="bv2-muted" style="font-size:0.75rem;"><span class="bv2-spin"></span>Connecting to the Apps Script engine via `/api/blogger-v2` (`options`)...</div>';
   }
 
   function syncSelectOptions() {
@@ -1276,7 +1277,7 @@
       if (allowed && b + mailTickCount() <= 0) allowed = false;
       mailBtn.disabled = !allowed;
     }
-    // Disable run buttons while a foreground task is running (except Stop button & tab viewer which is quick — disable all run buttons for clean UX):
+    // Disable run buttons while a foreground task is running (except Stop button):
     allBtns.forEach(function (bEl) {
       if (bEl.getAttribute("data-bv2-special") === "stopRun") return;
       if (bEl.id === "bv2SendMailBtn") return; // handled above
@@ -1289,9 +1290,9 @@
 
     var hint = byId("bv2MailSendHint");
     if (hint) {
-      if (state.busy) hint.textContent = "May tumatakbong task sa Apps Script — hintayin matapos o gamitin ang Stop after this chunk.";
+      if (state.busy) hint.textContent = "A task is currently running on Apps Script — wait for it to finish or click Stop after this chunk.";
       else if (!state.mailHeld) hint.textContent = mailSendHintText();
-      else if (!mailFormMatchesLock()) hint.textContent = "Binago mo ang Program o Batch sa dropdown simula nung huling Preview! I-click ulit ang `Preview Result Emails` para sa bagong program/batch scope bago mo mapindot ang Send (laging preview-first ang lock!).";
+      else if (!mailFormMatchesLock()) hint.textContent = "You changed Program or Batch in the dropdowns since your last Preview! Click Preview Result Emails again for the new program/batch scope before you can click Send (locks are always preview-first).";
       else hint.textContent = mailSendHintText();
     }
     paintCreateModeHint();
@@ -1302,10 +1303,10 @@
     if (!el) return;
     var cr = state.lastPrev.cr;
     if (cr) {
-      el.textContent = "Huling na-preview: Group = `" + (cr.group || "ALL") + "`, Program = `" + (cr.program || "ALL") + "`, Mode = `" + (cr.mode || "DRAFT") + "`" +
-        (cr.allowConsentOverride ? ", with consent override." : ".") + " Ang `Create Pages` button ay gumagamit ng exact settings na iyon mula sa huling Preview.";
+      el.textContent = "Last previewed: Group = `" + (cr.group || "ALL") + "`, Program = `" + (cr.program || "ALL") + "`, Mode = `" + (cr.mode || "DRAFT") + "`" +
+        (cr.allowConsentOverride ? ", with consent override." : ".") + " Create Pages uses these exact settings from your last Preview.";
     } else {
-      el.textContent = "Current choice mo ngayon: `" + (state.form.createMode || "DRAFT") + "` — makikita mo ang final na magiging isasangguni sa `Create Pages` button sa linyang ito matapos ka mag-Preview.";
+      el.textContent = "Your current selection: `" + (state.form.createMode || "DRAFT") + "` — after you click Preview Create Pages, the exact locked mode and scope for the Create Pages button will show on this line.";
     }
   }
 
@@ -1349,18 +1350,24 @@
   // 1) Magpapadala ng safe probe na WALANG `typedConfirm` → sinisiguro ng engine mismo na 0 mutations ( refusal always comes before work sa engine! ).
   // 2) Ipapa-type kay user ang exact phrase (`requireText` sa modal — disabled ang OK button hanggang exact match!).
   // 3) I-re-run ang action gamit ang `typedConfirm` at cursor auto-continue.
+  // Generic flow for Apply actions requiring an exact typed confirm (`SEND N`, `TRASH N`, `UPDATE N`):
+  // 1) Send a safe zero-mutation probe WITHOUT `typedConfirm` (with `dryRun: true` so even `dryRun`-driven
+  //    handlers such as `actionGuardedTrash` treat the probe strictly as a preview!).
+  // 2) Ask the user to type that exact phrase (`requireText` disables OK until exact match).
+  // 3) Re-run the Apply action with `typedConfirm` (and explicit `dryRun: false`) + cursor auto-continue.
   function guardedApply(opts) {
     if (state.busy) return;
     syncFormFromRoot();
     var baseP = Object.assign({}, opts.baseParams || {});
     state.busy = true; // hold run buttons during probe:
     state.busyLabel = opts.label || "Checking confirmation";
-    state.progressText = "Kumukuha ng exact confirmation phrase mula sa server (zero writes / zero sends pa ito)...";
+    state.progressText = "Fetching the exact confirmation phrase from the server (zero writes / zero sends right now)...";
     paintProgress();
     updateActionButtonsState();
 
-    // Probe = eksaktong baseParams (hal. may `selectedFailedRows`) PERO WALANG `typedConfirm`:
-    callGs(opts.action, baseP).then(function (probe) {
+    // Probe = exact same baseParams (e.g. `selectedFailedRows`) BUT without `typedConfirm` and with `dryRun: true`:
+    var probeP = Object.assign({}, baseP, { dryRun: true });
+    callGs(opts.action, probeP).then(function (probe) {
       if (!state.active) { state.busy = false; return; }
       state.busy = false;
       paintProgress();
@@ -1372,11 +1379,11 @@
         return;
       }
       if (!phrase) {
-        putLocalMsg(opts.slot, opts.title || "Confirm needed", (probe && (probe.error || probe.message)) || "Hindi nakuha ang confirmation phrase mula sa server.");
+        putLocalMsg(opts.slot, opts.title || "Confirm needed", (probe && (probe.error || probe.message)) || "Could not get the confirmation phrase from the server.");
         return;
       }
       if (opts.blockZero !== false && / (?:0)$/.test(phrase)) {
-        putLocalMsg(opts.slot, "0 items sa naka-lock na queue", opts.zeroMessage || ("Ang server ay nag-compute ng **`" + phrase + "`** — ibig sabihin **0** ang maii-process kapag tinuloy mo iyan (mga DRAFTs/missing ay na-skip o walang tao sa `ready` queue). Mas mainam kung mag-aayos o mag-Preview ulit kaysa magpatakbo ng `" + phrase + "`!"));
+        putLocalMsg(opts.slot, "0 items in the locked queue", opts.zeroMessage || ("The server computed **`" + phrase + "`** — which means **0** items would be processed right now (missing drafts/students are skipped or none are in the `ready` queue). Review the Preview above rather than running `" + phrase + "`!"));
         return;
       }
       confirmDialog({
@@ -1384,7 +1391,7 @@
         requireText: phrase,
         okLabel: opts.okLabel || "Confirm & Run",
         danger: !!opts.danger,
-        message: opts.message || (probe && (probe.error || probe.message)) || "Para matuloy, type eksaktong `" + phrase + "` sa kahon sa ibaba."
+        message: opts.message || (probe && (probe.error || probe.message)) || ("To continue, type exactly `" + phrase + "` in the box below.")
       }).then(function (okGo) {
         if (!okGo || !state.active) return;
         runAction({
@@ -1393,7 +1400,7 @@
           isPreview: false,
           isApply: true,
           label: opts.label || opts.action,
-          params: Object.assign({}, baseP, { typedConfirm: phrase })
+          params: Object.assign({}, baseP, { typedConfirm: phrase, dryRun: false })
         });
       });
     });
@@ -1538,13 +1545,13 @@
       var p = buildPosterParams();
       runAction({
         action: "buildPoster", params: p, slot: "pBuild", label: "Build FOR POSTER → V2", isPreview: false, isApply: true,
-        resultMeta: { title: "Build FOR POSTER sa V2" }
+        resultMeta: { title: "Build FOR POSTER in V2" }
       });
     },
     buildThisWeek: function () {
       confirmDialog({
         title: "Build FOR POSTER (THIS WEEK)",
-        message: "Ito ay magsusulat sa **V2 `FOR POSTER (THIS WEEK)`** tab (mga cells A2:P ay lalaman ng bagong window ng mga exam dates mula sa V2 `SCHEDULE` — **16 columns, walang `RESULT` col**). External sheets hindi galawin. Gusto mo bang ituloy?"
+        message: "This writes to the **V2 `FOR POSTER (THIS WEEK)`** tab (cells A2:P will hold the students whose exam dates from V2 `SCHEDULE` fall in your date window — **16 columns A–P, no `RESULT` column**). External spreadsheets are not touched. Continue?"
       }).then(function (yes) {
         if (!yes) return;
         var pr = { days: Number(state.form.twDays) || 10 };
@@ -1567,7 +1574,7 @@
     applyForBloggerList: function () {
       var p = state.lastPrev.fb;
       if (!p) {
-        putLocalMsg("stApply", "Preview muna bago mag-Apply", "Pindutin mo muna ang **Preview FOR BLOGGER List** para sa group/batch na gusto mo — ang mismong settings ng preview ang gagamitin sa pag-write sa V2 `STUDENTS` at V2 `FOR BLOGGER`.");
+        putLocalMsg("stApply", "Preview first before Apply", "Click **Preview FOR BLOGGER List** first for the group/batch you want — Apply uses the exact settings from your Preview to write to V2 `STUDENTS` and V2 `FOR BLOGGER`.");
         return;
       }
       runAction({ action: "applyForBloggerList", params: Object.assign({}, p), slot: "stApply", label: "Writing FOR BLOGGER / STUDENTS to V2", isPreview: false, isApply: true });
@@ -1592,13 +1599,13 @@
     createPages: function () {
       var cr = state.lastPrev.cr;
       if (!cr) {
-        putLocalMsg("crApply", "Preview Create Pages muna!", "Bago gumawa ng anumang page sa blog, kailangan mo munang pindutin ang **Preview Create Pages** sa itaas para makita ang exact listahan (`willCreate`, mga already-have-page na lalaktawan, at mga `HELD` students na may kulang na consent/2X2 o `DONT POST`!) at para ma-lock ang `mode` (`DRAFT` o `LIVE`) na nakuha mo roon.");
+        putLocalMsg("crApply", "Run Preview Create Pages first!", "Before creating any page on your blog, click **Preview Create Pages** above first to see the exact list (`willCreate`, students who already have pages and are skipped, and `HELD` students with missing consent / `DONT POST` flags!) and lock in the `mode` (`DRAFT` or `LIVE`) shown in that Preview.");
         return;
       }
       var p = Object.assign({}, cr);
       confirmDialog({
         title: "Confirm Create Blogger Pages (`" + (cr.mode || "DRAFT") + "`)",
-        message: "Gagawa ng bagong Blogger pages ang engine para sa mga **bagong pasok** sa napreview mo na scope: Group **`" + esc(cr.group) + "`**, Program **`" + esc(cr.program || "ALL") + "`**, mode **`" + esc(cr.mode) + "`** (`isDraft: " + (cr.mode === "LIVE" ? "false" : "true") + "`).\n\n- Ang mga may page na (naka-check laban sa buong blog!) ay hindi gagawan ng duplicate.\n- Ang mga `HELD` at `DONT POST` ay hindi gagawan.\n- Sa V2 `STUDENTS` at V2 `FOR BLOGGER` lang ilalagay ang bagong `PAGE ID`s (hindi sa `16ZF`!).",
+        message: "The engine will create new Blogger pages only for the **new students** in your Preview scope: Group **`" + esc(cr.group) + "`**, Program **`" + esc(cr.program || "ALL") + "`**, mode **`" + esc(cr.mode) + "`** (`isDraft: " + (cr.mode === "LIVE" ? "false" : "true") + "`).\n\n- Students who already have a page (checked against all LIVE and DRAFT pages on the blog) will NOT get duplicates.\n- `HELD` and `DONT POST` students are not created.\n- New `PAGE ID`s are saved only to V2 `STUDENTS` and V2 `FOR BLOGGER` (never to `16ZF`!).",
         danger: cr.mode === "LIVE",
         okLabel: cr.mode === "LIVE" ? "Yes, Create LIVE Pages" : "Yes, Create DRAFT Pages"
       }).then(function (okGo) {
@@ -1617,11 +1624,11 @@
     previewResults: function () {
       var p = resultsLinkParams();
       if (state.form.resMethod === "file" && !p.fileBase64) {
-        putLocalMsg("rsPrev", "Walang file na naka-select", "Pinili mo ang **`.xlsx` / `.csv` file upload** mode — pumili muna ng file sa file picker box sa taas, o lumipat sa **Google Sheet link** mode!");
+        putLocalMsg("rsPrev", "No file selected yet", "You chose **`.xlsx` / `.csv` file upload** mode — pick a file in the file picker box above first, or switch to **Google Sheet link** mode!");
         return;
       }
       if (state.form.resMethod !== "file" && !p.link) {
-        putLocalMsg("rsPrev", "Walang link na nailagay", "Ilagay ang Google Sheet link o Spreadsheet ID ng result file mo sa text box (o lumipat sa `.xlsx` file upload).");
+        putLocalMsg("rsPrev", "No link entered yet", "Paste the Google Sheet link or Spreadsheet ID of your results file into the text box (or switch to `.xlsx` file upload).");
         return;
       }
       runAction({
@@ -1634,7 +1641,7 @@
     importResults: function () {
       var p = state.lastPrev.rsLink ? Object.assign({}, state.lastPrev.rsLink) : null;
       if (!p) {
-        putLocalMsg("rsImport", "Preview muna ng Results", "Mag-click muna ng **Preview Results** sa itaas para makita mo kung ilang `PASSED` o `FAILED` at cert numbers ang makikita sa file/link bago ito i-save sa V2 `STUDENTS`!");
+        putLocalMsg("rsImport", "Preview Results first", "Click **Preview Results** above first so you can see how many `PASSED`, `FAILED`, and cert numbers are in your file/link before saving them to V2 `STUDENTS`!");
         return;
       }
       if (p.mode === "all") {
@@ -1643,7 +1650,7 @@
           requireText: "ALL",
           danger: true,
           okLabel: "Save Results (`mode: all`)",
-          message: "Pinili mo ang **`mode: \"all\"`** — ang mga estudyante sa piniling program/batch scope na **wala sa file** ay maa-mark bilang **`FAILED`** sa V2 `STUDENTS` (ang mga mula sa `RANK`/`QUIZ` tabs ay hindi kailanman isinasama!). Para siguradong sadyang ito ang gusto mo, type **`ALL`**."
+          message: "You selected **`mode: all`** — students in the selected program/batch scope who are **NOT in the result file** will be marked **`FAILED`** in V2 `STUDENTS` (`RANK` / `QUIZ` tabs are never used for failures!). To confirm you really want this, type **`ALL`**."
         }).then(function (yesAll) {
           if (!yesAll || !state.active) return;
           runAction({ action: "importResultsLink", params: Object.assign({}, p, { confirmAllText: "ALL" }), slot: "rsImport", label: "Importing results to V2 STUDENTS", isPreview: false, isApply: true });
@@ -1670,7 +1677,7 @@
       runAction({
         action: "previewEmails", params: p, slot: "emPrev", label: "Preview Result Emails", isPreview: true,
         afterDone: function (res) {
-          state.mailLockFormKey = p.program + "|" + p.batch;
+          state.mailLockFormKey = (res && res.ok !== false && res.mailHeldForUi) ? (p.program + "|" + p.batch) : "";
           loadOptions(true);
           updateDynamicTexts();
         }
@@ -1689,12 +1696,12 @@
     applyBloggerUpdates: function () {
       var p = state.lastPrev.bu;
       if (!p) {
-        putLocalMsg("buRun", "Preview Blogger Updates muna!", "Kailangan ng Apps Script ng aktibong `BV2_BU_LOCK` mula sa `previewBloggerUpdates` (kaya ang Apply dito ay gumagamit ng exact preview settings mo, hindi ng mga bago pa na pinagpalit-palitan sa form).");
+        putLocalMsg("buRun", "Preview Blogger Updates first!", "The Apps Script needs an active `BV2_BU_LOCK` from `previewBloggerUpdates` (so Apply uses your exact Preview settings, not any dropdown changes made afterwards).");
         return;
       }
       confirmDialog({
         title: "Apply Blogger Updates (`publish=false`)",
-        message: "I-a-apply sa Blogger ang updates mula sa huling Preview mo (`source`: **`" + esc(p.source || "16ZF") + "`**).\n\n• PUT body ay `{title, content}` lang sa `publish=false` — hindi magbabago ang URL slug o publish status.\n• Hindi gagalawin ang `SINCE`/`VALID UNTIL`/`DATE OF MEMBERSHIP`.\n• Hindi mapapalitan ang logo `5L3LOXc.png`.\n• Photo fallback 2X2 (`allowStuPhotoFallback`): **" + (p.allowStuPhotoFallback ? "ON (sinadya mong naka-check sa Preview)" : "OFF (default — hindi isasama kung walang ibang photo)") + "**.",
+        message: "Applies the updates from your last Preview to Blogger (`source`: **`" + esc(p.source || "16ZF") + "`**).\n\n• PUT body is only `{title, content}` with `publish=false` — URL slug and publish status never change.\n• `SINCE` / `VALID UNTIL` / `DATE OF MEMBERSHIP` are not touched.\n• Logo `5L3LOXc.png` is never replaced.\n• Student 2X2 photo fallback (`allowStuPhotoFallback`): **" + (p.allowStuPhotoFallback ? "ON (you ticked this in Preview)" : "OFF (default — not added if no other photo is found)") + "**.",
         okLabel: "Yes, Apply Blogger Updates"
       }).then(function (yesB) {
         if (!yesB || !state.active) return;
@@ -1708,13 +1715,13 @@
     },
     applyDates: function () {
       if (!state.datesLock) {
-        putLocalMsg("dRun", "Preview Dates muna", "Kailangang mag-Preview muna (`previewDates`) para makuha ang exact locked `PAGE IDs` at target `SINCE`/`VALID UNTIL` sa Apps Script. Kung nagka-error ang Preview tungkol sa `BLOG DATES`, maglagay muna ng `since` date sa box o punan ang V2 `BLOG DATES` tab.");
+        putLocalMsg("dRun", "Preview Dates first", "Run `previewDates` first so Apps Script saves the exact locked `PAGE IDs` and target `SINCE` / `VALID UNTIL`. If Preview gave an error about `BLOG DATES`, type a `since` date in the box above or fill in the V2 `BLOG DATES` tab.");
         return;
       }
       guardedApply({
         action: "applyDates", slot: "dRun", title: "Confirm Dates Update on Locked Pages",
         fallbackPhrase: state.datesLock.phrase, label: "Applying locked SINCE / VALID UNTIL", okLabel: "Update Dates",
-        message: "Ilalapat ang naka-lock na `SINCE = " + (state.datesLock.since || "") + "` at `VALID UNTIL = " + (state.datesLock.until || "") + "` sa **" + state.datesLock.count + "** exact `PAGE ID`s mula sa iyong huling Dates Preview (gamit ang `?publish=false`, walang pagbabago ng URL slug o ibang part ng page!)."
+        message: "Applies locked `SINCE = " + (state.datesLock.since || "") + "` and `VALID UNTIL = " + (state.datesLock.until || "") + "` to the **" + state.datesLock.count + "** exact `PAGE ID`s from your last Dates Preview (using `?publish=false` — URL slug and all other page parts stay unchanged!)."
       });
     },
 
@@ -1724,31 +1731,31 @@
     },
     applyDeleteFailed: function () {
       if (!state.delFailLock) {
-        putLocalMsg("fRun", "Preview Phase 5 muna", "Kailangan ng valid `Phase 5 Preview` lock mula sa `previewDeleteFailed` sa itaas bago mag-Apply.");
+        putLocalMsg("fRun", "Preview Phase 5 first", "Run `previewDeleteFailed` above first to create a valid Phase 5 Preview lock before applying.");
         return;
       }
       guardedApply({
         action: "applyDeleteFailed", slot: "fRun", title: "Trash Locked FAILED Pages (HTML backup first)",
         fallbackPhrase: state.delFailLock.phrase, label: "Backing up HTML → Blogger Trash", okLabel: "Backup & Trash", danger: true,
-        message: "Gagawin ng engine bago i-trash: **sine-save muna ang `.html` backup ng bawat page sa Drive folder `ACTI V2 Page Backups`**. Kung nag-fail ang backup ng isang page ay hindi siya tinatanggal. Ang LIVE pages ay lilipat sa **Blogger Trash (`useTrash=true`)**!" +
-          (state.delFailLock.count === 0 ? "\n\n⚠️ PAALALA: **0** ang na-lock sa Preview — hindi naman magiging produktibo ang mag-`TRASH 0`, tingnan mo muna ang Preview summary kung bakit walang na-lock!" : "")
+        message: "What the engine does before trashing: **it saves the full `.html` backup of every page to your Google Drive folder `ACTI V2 Page Backups` first**. If backup for a page fails, that page is NOT deleted. LIVE pages are moved to **Blogger Trash (`useTrash=true`)**!" +
+          (state.delFailLock.count === 0 ? "\n\n⚠️ Note: **0** pages are locked in your Preview — review the Preview summary above to see why no pages qualified." : "")
       });
     },
 
     previewGuardedTrash: function () {
       var ids = String(state.form.guardIdsText || "").trim();
-      if (!ids) { putLocalMsg("gPrev", "Walang Page IDs na nailagay", "Mag-paste muna ng numeric Blogger Page IDs (18–19 digits — hal. `7503347554170772155`), hiwalay sa newline, comma, o space."); return; }
+      if (!ids) { putLocalMsg("gPrev", "No Page IDs entered", "Paste numeric Blogger Page IDs (18–19 digits — e.g. `7503347554170772155`), separated by newline, comma, or space."); return; }
       runAction({ action: "previewGuardedTrash", params: { pageIdsText: ids }, slot: "gPrev", label: "Verifying Page IDs (`getPage`)", isPreview: true });
     },
     applyGuardedTrash: function () {
       if (!state.guardLock) {
-        putLocalMsg("gRun", "Preview Guarded Trash muna", "Kailangan ng huling `previewGuardedTrash` lock muna bago mag-Apply.");
+        putLocalMsg("gRun", "Preview Guarded Trash first", "Run `previewGuardedTrash` first so there is a locked target list before applying.");
         return;
       }
       guardedApply({
         action: "applyGuardedTrash", slot: "gRun", title: "Trash Locked LIVE Pages (`useTrash=true`)",
         fallbackPhrase: state.guardLock.phrase, label: "Moving LIVE pages to Blogger Trash", okLabel: "Move LIVE Pages to Trash", danger: true,
-        message: "Ililipat sa **Blogger Trash (`useTrash=true`)** ang **" + state.guardLock.count + "** naka-lock na **LIVE** page IDs mula sa Preview mo (DRAFTs at not-found ay ni-skip na ng Preview at hindi kailanman ginagalaw; hindi rin ito gumagawa ng Drive HTML backup — galing ito sa `applyGuardedTrash` mismo). Recoverable sa Blogger dashboard → Pages → Trash."
+        message: "Moves **" + state.guardLock.count + "** locked **LIVE** page IDs from your Preview to **Blogger Trash (`useTrash=true`)** (DRAFTs and not-found IDs were already skipped by Preview and are never touched; this step does not save HTML backups to Drive — that is the `applyDeleteFailed` card above). Recoverable in Blogger Dashboard → Pages → Trash."
       });
     },
 
@@ -1761,7 +1768,7 @@
     },
     certExport: function () {
       if (!state.certUi || !Array.isArray(state.certUi.passers)) {
-        putLocalMsg("cExport", "Mag-run muna ng Cert Check", "Pindutin mo muna ang **Run Cert Check** sa itaas para lumabas ang listahan ng mga passers na may checkbox kung sinong isasama sa `.xlsx` file.");
+        putLocalMsg("cExport", "Run Cert Check first", "Click **Run Cert Check** above first so the list of passers with checkboxes appears — choose who goes into the `.xlsx` file there.");
         return;
       }
       var excluded = [], included = 0;
@@ -1769,7 +1776,7 @@
         if (state.certTicks[p.row]) included++; else excluded.push(Number(p.row));
       });
       if (!included) {
-        putLocalMsg("cExport", "Walang naka-tick na passers para i-export", "Mukhang lahat ng passers sa iyong listahan ay naka-untick (kasi maaaring karamihan sa kanila ay `FOR UPDATE` o walang `CERT NO.`). Punan muna ang `CERT NO.` sa V2 `STUDENTS` col AA o i-tick mo mismo ang mga gusto mong isama bago mag-Export!");
+        putLocalMsg("cExport", "No passers ticked for export", "All passers in your list are currently unticked (this happens by default when rows are `FOR UPDATE` or missing `CERT NO.`). Fill in `CERT NO.` in V2 `STUDENTS` column AA or tick the specific passers you want to include, then click Download again!");
         return;
       }
       var p = {
@@ -1914,12 +1921,12 @@
     if (size > MAX_UPLOAD_BYTES) {
       state.resFile = null;
       var mb = (size / (1024 * 1024)).toFixed(2);
-      if (note) note.innerHTML = '<span style="color:#b91c1c;font-weight:600;">⚠️ Ang laki ng file mo (' + esc(mb) + ' MB)! Limit dito ay 2.5 MB lang (dahil sa Vercel serverless payload limit ~4.5 MB kasama ang JSON base64).</span><br>Gamitin mo na lang ang **Google Sheet link** option sa taas (i-upload mo muna ang `.xlsx` sa Google Drive mo bilang Google Sheet o i-save as Sheets copy — read-only yun sa engine!).';
+      if (note) note.innerHTML = '<span style="color:#b91c1c;font-weight:600;">⚠️ Your file is ' + esc(mb) + ' MB — too big for direct upload! Limit here is 2.5 MB (because Vercel serverless requests cap around ~4.5 MB after JSON base64 encoding).</span><br>Please use the <strong>Google Sheet link</strong> option above instead (upload your `.xlsx` to your Google Drive as a Google Sheet — the engine only reads it, it never writes to it!).';
       try { el.value = ""; } catch (_) {}
       return;
     }
     if (typeof FileReader === "undefined" && !(global && global.FileReader)) {
-      if (note) note.textContent = "Ang browser mo ay hindi suportado ang FileReader API — gamitin ang Google Sheet link option na lang.";
+      if (note) note.textContent = "Your browser does not support the FileReader API — please use the Google Sheet link option.";
       return;
     }
     var FR = global.FileReader || FileReader;
@@ -1929,14 +1936,14 @@
       var out = String(reader.result || "");
       var comma = out.indexOf(",");
       state.resFile = { name: String(file.name || "results.xlsx"), b64: comma >= 0 ? out.slice(comma + 1) : out };
-      if (note) note.innerHTML = '<span style="color:#166534;font-weight:600;">✓ Naka-ready ang file na `' + esc(state.resFile.name) + '` (~' + Math.round(size / 1024) + ' KB) — pwede mo na i-click ang **Preview Results**!</span>';
+      if (note) note.innerHTML = '<span style="color:#166534;font-weight:600;">✓ File ready: `' + esc(state.resFile.name) + '` (~' + Math.round(size / 1024) + ' KB) — you can now click **Preview Results**!</span>';
     };
     reader.onerror = function () {
       state.resFile = null;
-      if (note) note.innerHTML = '<span style="color:#b91c1c;">Hindi nabasa ang file mo sa browser — subukan ulit o gamitin ang Google Sheet link.</span>';
+      if (note) note.innerHTML = '<span style="color:#b91c1c;">Could not read your file in the browser — please try again or use the Google Sheet link option.</span>';
     };
     try { reader.readAsDataURL(file); } catch (_) {
-      if (note) note.textContent = "Hindi mabasa ang napiling file — gamitin ang Google Sheet link option.";
+      if (note) note.textContent = "Could not read the selected file — please use the Google Sheet link option.";
     }
   }
 
@@ -2001,8 +2008,8 @@
           action: "sendEmails", slot: "emSend", title: "Confirm Sending Result Emails",
           label: "Sending emails via MailApp", okLabel: "Send Emails Now", danger: false,
           baseParams: { selectedFailedRows: selRows },
-          zeroMessage: "Ang exact phrase mula sa server ay `SEND 0` — ibig sabihin 0 ang handang ipadala ng engine ngayon (ang mga `HELD` na FAILED na hindi mo naka-tick at mga `BLOCKED` na kulang sa details ay hindi kasama sa send queue!). Punan muna ang kulang sa `EMAIL PROGRAMS`/`EMAIL INSTITUTES` o mag-Preview ulit.",
-          message: "Ipapadala ng Apps Script via `MailApp` ang mga handa nang emails sa lock ng huling Preview mo (READY `PASSED` emails + yung mga naka-tick mo na `FAILED` emails kung may binago kang ticks). Ang mga `BLOCKED` (kulang sa `EMAIL PROGRAMS` / `EMAIL INSTITUTES` details gaya ng `CFAS` / `QB&XA` kung hindi pa sila naka-setup) ay hindi kasama sa bibilangin.",
+          zeroMessage: "The exact phrase from the server is `SEND 0` — meaning 0 emails are ready to send right now (`HELD` FAILED students you did not tick and `BLOCKED` students missing details are NOT in the send queue). Fill in the missing details in `EMAIL PROGRAMS` / `EMAIL INSTITUTES` or tick specific FAILED students and run Preview again.",
+          message: "Apps Script will send via `MailApp` the ready emails in your last Preview lock (ready `PASSED` emails + only the specific `FAILED` students you personally ticked below). `BLOCKED` students missing `EMAIL PROGRAMS` / `EMAIL INSTITUTES` details (for example `CFAS` / `QB&XA` if not yet set up) are never included in the count or sent.",
         });
         return;
       }
@@ -2013,7 +2020,7 @@
       if (sp === "stopRun") {
         state.cancelRun = true;
         var sub = byId("bv2ProgressSub");
-        if (sub) sub.textContent = "Hihinto matapos ang kasalukuyang chunk na ito (hindi na mag-a-auto-continue)...";
+        if (sub) sub.textContent = "Will stop after the current chunk finishes (will not auto-continue)...";
         return;
       }
       if (sp === "scrollRunLog") {

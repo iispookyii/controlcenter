@@ -80,7 +80,7 @@ function getScheduleEntries(m) {
   var mId = sVal(s, "INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT), sId = sVal(s, "SCHEDULE_SOURCE_ID", "") || mId;
   try { var ex = readExtValues(sId, "SCHEDULE", 9); addRows(ex.rows, "External SCHEDULE (read-only)"); } catch (e) {}
   var lv = readV2Table("SCHEDULE", 9, []);
-  addRows(lv.rows, "V2 SCHEDULE tab (manual mo)");
+  addRows(lv.rows, "V2 SCHEDULE tab (manual)");
 
   // Dedupe sa `code|batch` — ang mga V2 rows (last in list) ay nananalo!
   var byK = {}, order = [];
@@ -246,7 +246,7 @@ function buildPosterCandidates(scope) {
     });
   }
   return {
-    candidates: cands, scopeLabel: fromSrc ? ("SOURCE program code `" + wantProgCode + "`") : (allG ? "ALL `GROUPS` sa PROGRAM mirror" : ("GROUPS = `" + wantGroup + "`")),
+    candidates: cands, scopeLabel: fromSrc ? ("SOURCE program code `" + wantProgCode + "`") : (allG ? "ALL `GROUPS` in PROGRAM mirror" : ("GROUPS = `" + wantGroup + "`")),
     fromSourceMode: fromSrc, sourceFromMirror: sInfo.fromMirror, programFromMirror: prInfo.fromMirror, schedV2Count: schInfo.v2Count, schedTotalCount: sched.length
   };
 }
@@ -279,7 +279,7 @@ function actionPreviewPoster(p) {
   return {
     ok: true, mode: "preview", title: "Preview FOR POSTER (dry run — zero writes)",
     summary: sum,
-    message: "Preview lang ito — walang isinulat sa `FOR POSTER`! Scope: **" + res.scopeLabel + "**. `SOURCE` ay mula sa " + (res.sourceFromMirror ? "V2 `SOURCE` mirror (ACTI REGISTRATION)" : "LIVE read-only mula sa ACTI REGISTRATION (`1Yzru0` — mas ok kung i-click mo muna Sync SOURCE para maka-mirror sa V2)") + ". Ang `EXAM DATE` ay mula sa `SCHEDULE` (`EXTENDED DATE` kung meron, kundi `EXAM DATE`) — V2 `SCHEDULE` manual rows count = " + res.schedV2Count + ". Ang `SIGNATURE` ay HINDI isinasama sa poster `REMARKS` (nakatabi sa `STUDENTS` col `SIGNATURE` para sa ID)! Warning lang ang non-136 school (`" + sum.schoolNotIn136 + "`) — hindi bino-block.",
+    message: "This is a Preview only — nothing was written to `FOR POSTER`! Scope: **" + res.scopeLabel + "**. `SOURCE` is from " + (res.sourceFromMirror ? "the V2 `SOURCE` mirror (ACTI REGISTRATION)" : "LIVE read-only from ACTI REGISTRATION (`1Yzru0` — running Sync SOURCE first is recommended so a fresh mirror is in V2)") + ". `EXAM DATE` comes from `SCHEDULE` (`EXTENDED DATE` if present, otherwise `EXAM DATE`) — manual V2 `SCHEDULE` rows count = " + res.schedV2Count + ". `SIGNATURE` is NEVER included in poster `REMARKS` (it is kept in `STUDENTS` column `SIGNATURE` for ID lists). Schools not in 136 are warnings only (`" + sum.schoolNotIn136 + "`), not blockers.",
     columns: specForTab("FOR POSTER").headers, rows: r17.slice(0, 80),
     links: [{ label: "Open V2 SCHEDULE tab", url: v2TabUrl("SCHEDULE") }]
   };
@@ -319,12 +319,12 @@ function actionBuildPoster(p) {
   merged.forEach(function (row) { row[11] = cleanPosterRemarks([], row[11]); });
 
   var u = writeV2Full("FOR POSTER", specForTab("FOR POSTER").headers.slice(), merged, { clearWidth: 17 });
-  logRow(p && p.by || "poster", "BUILD FOR POSTER", "Scope: " + res.scopeLabel + " — " + newR.length + " scope rows updated/appended; " + merged.length + " total sa V2 `FOR POSTER` (17 cols A–Q). Walang SIGNATURE sa remarks.");
+  logRow(p && p.by || "poster", "BUILD FOR POSTER", "Scope: " + res.scopeLabel + " — " + newR.length + " scope rows updated/appended; " + merged.length + " total rows on V2 `FOR POSTER` (17 cols A–Q). No SIGNATURE in remarks.");
   flushLogs();
   return {
-    ok: true, mode: "done", title: "Build / Update FOR POSTER — DONE (17 cols A–Q, sa V2 lang!)",
+    ok: true, mode: "done", title: "Build / Update FOR POSTER — DONE (17 cols A–Q, in V2 only!)",
     summary: { scopeUpdated: newR.length, totalOnForPoster: merged.length, oldRowsPreservedWhenOutOfScope: Math.max(0, merged.length - newR.length) },
-    message: "Naka-save ang `FOR POSTER` sa **V2 workbook mo lang** (17 columns A–Q — laging clean names `FIRST M. LAST` sa `FULL NAME`, clean `REMARKS` na WALANG `SIGNATURE`, at pinanatili ang ibang batch rows at manual `RESULT`). `SOURCE` at `PROGRAM` external sources ay HINDI sinulatan!",
+    message: "`FOR POSTER` was saved in **your V2 workbook only** (17 columns A–Q — clean names `FIRST M. LAST` in `FULL NAME`, clean `REMARKS` with NO `SIGNATURE`, and existing out-of-scope batch rows and manual `RESULT` kept intact). External `SOURCE` and `PROGRAM` spreadsheets were NEVER written to!",
     links: [{ label: "Open V2 `FOR POSTER` (17 cols A–Q)", url: u }]
   };
 }
@@ -382,16 +382,16 @@ function actionBuildThisWeek(p) {
   var uNear = [], sN = {};
   near.forEach(function (n) { var k = n.label + "|" + n.d.getTime(); if (!sN[k] && uNear.length < 10) { sN[k] = true; uNear.push([n.label, formatDate(n.d), Math.round((n.d.getTime() - fromD.getTime()) / 86400000) + " days from window start"]); } });
 
-  logRow(p && p.by || "poster", "BUILD THIS WEEK", "V2 `FOR POSTER (THIS WEEK)` (16 cols A–P): " + out16.length + " rows sa window " + formatDate(fromD) + " – " + formatDate(toD) + " (" + days + " araw). Na-clean ang lumang A2:P rows.");
+  logRow(p && p.by || "poster", "BUILD THIS WEEK", "V2 `FOR POSTER (THIS WEEK)` (16 cols A–P): " + out16.length + " rows in window " + formatDate(fromD) + " – " + formatDate(toD) + " (" + days + " days). Previous A2:P rows were cleared.");
   flushLogs();
 
-  var msg = "Window: **" + formatDate(fromD) + "** to **" + formatDate(toD) + "** (`EXTENDED DATE` muna sa SCHEDULE, kundi `EXAM DATE`).";
+  var msg = "Window: **" + formatDate(fromD) + "** to **" + formatDate(toD) + "** (`EXTENDED DATE` first from SCHEDULE, otherwise `EXAM DATE`).";
   if (!out16.length) {
-    msg += "\n\n**0 ang kasama sa window ngayon — at nalinis na ang mga lumang data rows sa V2 `FOR POSTER (THIS WEEK)` (headers A–P lang ang natira!).** " +
-      "Tinignan ko ang SCHEDULE: " + bc.schedV2Count + " manual rows sa V2 `SCHEDULE` tab at **0 data rows sa external SCHEDULE tabs ng `18Rk`/`1jEI` ngayon** (kung 0 din ang external)! Para magamit ito, mag-type ng totoong exam dates sa **V2 `SCHEDULE` tab** (`PROGRAM CODE` hal. `CSA`, `BATCH` hal. `CSA BATCH 18`, `EXAM DATE` o `EXTENDED DATE`) at `BATCH` sa poster ay `GROUPS` mula sa `PROGRAM` (`CSA BATCH 18`). Walang fake Sunday dates na ginagawa ng V2.";
+    msg += "\n\n**0 students matched this window, and previous data rows on V2 `FOR POSTER (THIS WEEK)` were cleared (only headers A1:P1 remain).** " +
+      "SCHEDULE check: " + bc.schedV2Count + " manual rows on V2 `SCHEDULE` and **0 data rows on the external `SCHEDULE` tabs of `18Rk`/`1jEI` right now**. To populate THIS WEEK, enter real exam dates in **V2 `SCHEDULE`** (`PROGRAM CODE` e.g. `CSA`, `BATCH` e.g. `CSA BATCH 18`, `EXAM DATE` or `EXTENDED DATE`) where poster `BATCH` matches `GROUPS` in `PROGRAM` (e.g. `CSA BATCH 18`). V2 never invents fallback Sunday dates.";
   }
   return {
-    ok: true, mode: "done", title: "Build FOR POSTER (THIS WEEK) — sa V2 (16 cols A–P)!",
+    ok: true, mode: "done", title: "Build FOR POSTER (THIS WEEK) — saved in V2 (16 cols A–P)!",
     summary: { written: out16.length, windowDays: days, totalPool: totalPool, withoutScheduleDate: noDate, v2ManualSchedRows: bc.schedV2Count },
     message: msg,
     groupCounts: byGroup,

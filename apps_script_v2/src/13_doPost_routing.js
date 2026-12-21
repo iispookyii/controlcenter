@@ -68,7 +68,7 @@ function doPost(e) {
   try {
     var raw = (e && e.postData && e.postData.contents) ? String(e.postData.contents) : "{}";
     var body = {};
-    try { body = raw.trim() ? JSON.parse(raw) : {}; } catch (jErr) { return respondJson({ ok: false, error: "Invalid JSON body sa `doPost` request: " + String(jErr.message || jErr) }); }
+    try { body = raw.trim() ? JSON.parse(raw) : {}; } catch (jErr) { return respondJson({ ok: false, error: "Invalid JSON body on `doPost` request: " + String(jErr.message || jErr) }); }
 
     // 1) AUTH GATE: Secret token mula sa `BLOGGER_V2_GAS_TOKEN` sa Vercel vs `BV2_API_SECRET` sa Script Properties ng Apps Script!
     var props = PropertiesService.getScriptProperties(), expected = text(props.getProperty("BV2_API_SECRET"));
@@ -76,18 +76,18 @@ function doPost(e) {
     if (!expected) {
       return respondJson({
         ok: false, needsSecretSetup: true,
-        error: "Apps Script engine ay naka-paste na sa workbook mo, PERO walang `BV2_API_SECRET` pa sa Script Properties! Para ma-konekta sa Control Center: sa Apps Script editor, piliin ang function **`setupWebToken`** sa dropdown sa itaas at pindutin ang **`Run`** (`▶`). Lalabas ang pop-up na may secret token — kopyahin mo iyan at ilagay sa Vercel Env Variables bilang `BLOGGER_V2_GAS_TOKEN` (at ang Web App `/exec` URL bilang `BLOGGER_V2_GAS_URL`), tapos Redeploy ang Vercel."
+        error: "The Apps Script engine is already pasted in your workbook, BUT `BV2_API_SECRET` is not set in Script Properties yet! To connect Control Center: in the Apps Script editor, select the function **`setupWebToken`** in the dropdown at the top and click **`Run`** (`▶`). A popup will show your secret token — copy it and add it to Vercel Environment Variables as `BLOGGER_V2_GAS_TOKEN` (and put your Web App `/exec` URL as `BLOGGER_V2_GAS_URL`), then Redeploy on Vercel."
       });
     }
     if (!given || given !== expected) {
-      return respondJson({ ok: false, badSecret: true, error: "Hindi tumugma ang `BLOGGER_V2_GAS_TOKEN` sa Vercel sa `BV2_API_SECRET` ng Apps Script! Siguraduhing parehong eksakto ang values nila sa Vercel Environment Variables (Production at Preview), tapos Redeploy." });
+      return respondJson({ ok: false, badSecret: true, error: "The `BLOGGER_V2_GAS_TOKEN` in Vercel does not match `BV2_API_SECRET` in Apps Script! Make sure they are identical values in Vercel Environment Variables (Production and Preview), then Redeploy." });
     }
 
     var act = text(body.action || "options");
     if (act === "bv2_version") return respondJson({ ok: true, engine: "ACTI BLOGGER AUTO V2 — Apps Script GS Engine", version: "2.0.0", spreadsheetId: CFG.V2_SS_ID });
 
     var fn = BV2_ACTIONS[act];
-    if (!fn) return respondJson({ ok: false, error: "Hindi kilala ng Apps Script engine ang action na `" + act + "`. Dapat updated ang `Code.gs` mo sa V2 Apps Script! Bukas ang aking supported actions: " + Object.keys(BV2_ACTIONS).join(", ") });
+    if (!fn) return respondJson({ ok: false, error: "The Apps Script engine does not recognize the action `" + act + "`. Your `Code.gs` in V2 Apps Script may be an older version! Supported actions here: " + Object.keys(BV2_ACTIONS).join(", ") });
 
     out = fn(body) || { ok: true, title: act, message: "Done." };
     // External spreadsheet safety reminder sa summary:
@@ -102,7 +102,7 @@ function doPost(e) {
       ok: false,
       error: String(err && err.message ? err.message : err),
       detail: stack,
-      message: "May error sa Apps Script engine: " + String(err && err.message ? err.message : err)
+      message: "Apps Script engine error: " + String(err && err.message ? err.message : err)
     });
   }
 }
@@ -117,15 +117,15 @@ function setupWebToken() {
   var props = PropertiesService.getScriptProperties(), current = text(props.getProperty("BV2_API_SECRET"));
   var fresh = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "");
   props.setProperty("BV2_API_SECRET", fresh);
-  var msg = "✅ GINAWA NA ANG SECRET TOKEN PARA SA CONTROL CENTER!\n\n" +
-    "Ito ang ilalagay mo sa **Vercel → Project `controlcenter` → Settings → Environment Variables**:\n\n" +
-    "1) Name: `BLOGGER_V2_GAS_TOKEN` (sa Production at Preview)\n   Value: **`" + fresh + "`**\n\n" +
-    "2) Name: `BLOGGER_V2_GAS_URL` — ilagay ang **Web App URL (`/exec`)** mo mula sa `Deploy → Manage deployments` (hal. `https://script.google.com/macros/s/.../exec`)!\n\n" +
-    "⚠️ IMPORTANTE SA DEPLOYMENT MO:\n" +
+  var msg = "✅ SECRET TOKEN FOR CONTROL CENTER GENERATED!\n\n" +
+    "Put these two values in **Vercel → Project `controlcenter` → Settings → Environment Variables**:\n\n" +
+    "1) Name: `BLOGGER_V2_GAS_TOKEN` (for Production and Preview)\n   Value: **`" + fresh + "`**\n\n" +
+    "2) Name: `BLOGGER_V2_GAS_URL` — paste your **Web App URL (`/exec`)** from `Deploy → Manage deployments` (e.g. `https://script.google.com/macros/s/.../exec`)!\n\n" +
+    "⚠️ IMPORTANT FOR YOUR WEB APP DEPLOYMENT:\n" +
     "• `Deploy as` / Type = **Web app**\n" +
-    "• `Execute as` = **Me** (`" + currentEmail() + "` — dapat ang account na ito ay Blog Admin ng `acti-passers.com`!)\n" +
-    "• `Who has access` = **Anyone** (para makapasok ang Vercel server ng Control Center — **protektado pa rin ng token na ito**, walang token ay hindi makakapasok!).\n\n" +
-    "Makikita mo rin itong log entry sa **Execution log** ngayong pag-click mo (`BV2_TOKEN:`).";
+    "• `Execute as` = **Me** (`" + currentEmail() + "` — this account must be Blog Admin on `acti-passers.com`!)\n" +
+    "• `Who has access` = **Anyone** (so the Vercel server of Control Center can reach it — **it stays protected by this secret token**; requests without a valid token are refused!).\n\n" +
+    "This token is also printed in the **Execution log** below (`BV2_TOKEN:`).";
   Logger.log("BV2_TOKEN: " + fresh);
   try { SpreadsheetApp.getUi().alert("Blogger Auto V2 — Web App Token Ready", msg, SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) {}
   return fresh;
@@ -138,7 +138,7 @@ function resetWebToken() { return setupWebToken(); }
 function onOpen() {
   try {
     SpreadsheetApp.getUi().createMenu("BLOGGER V2")
-      .addItem("1. Setup Tabs & Headers (V2 lamang)", "bv2SheetSetupTabs")
+      .addItem("1. Setup Tabs & Headers (V2 only)", "bv2SheetSetupTabs")
       .addItem("2. Load SCHOOLS (136) & COURSES (127)", "bv2SheetLoadRefs")
       .addSeparator()
       .addItem("🔗 Setup Web App Token for Control Center", "setupWebToken")

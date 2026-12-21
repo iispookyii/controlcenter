@@ -199,10 +199,10 @@ function readXlsxTabsGs(zipBlob) {
 // Unified link reader (`Paste Link`): tinatanggap ang Google Sheet URL, Drive `/file/d/<id>`, `drive.google.com/open?id=<id>`, o bare ID.
 function readResultsLinkRows(linkStr) {
   var raw = text(linkStr);
-  if (!raw) throw new Error("Walang ipinaste na link. Mag-paste ng Google Sheets link o `.xlsx`/`.csv` link sa Google Drive.");
+  if (!raw) throw new Error("No link entered yet. Paste a Google Sheets link or a Google Drive `.xlsx` / `.csv` link.");
   var sm = /docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{10,})/i.exec(raw), fm = /\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(raw) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(raw);
   var id = sm ? sm[1] : (fm ? fm[1] : (/^[A-Za-z0-9_-]{20,}$/.test(raw) ? raw : ""));
-  if (!id) throw new Error("Hindi nakilala bilang Google Sheet o Drive link ang nilagay mo: " + raw);
+  if (!id) throw new Error("Could not recognize your entry as a Google Sheet or Google Drive link: " + raw);
 
   function readNative(ssId) {
     var ss = SpreadsheetApp.openById(ssId); // STRICTLY READ-ONLY `openById` — hindi kailanman isusulatan!
@@ -226,18 +226,18 @@ function readResultsLinkRows(linkStr) {
     try {
       var mime = DriveApp.getFileById(id).getMimeType();
       if (mime === "application/vnd.google-apps.spreadsheet") return readNative(id);
-      if (mime && mime.indexOf("application/vnd.google-apps.") === 0) throw new Error("Ang link mo ay Google Doc o ibang non-sheet Google file (" + mime + ") — gamitin ang Google Sheets link o `.xlsx`/`.csv` file.");
+      if (mime && mime.indexOf("application/vnd.google-apps.") === 0) throw new Error("Your link points to a Google Doc or non-sheet Google file (" + mime + ") — please use a Google Sheets link or an `.xlsx` / `.csv` file.");
     } catch (eM) { if (eM.message && eM.message.indexOf("non-sheet Google file") >= 0) throw eM; }
   }
 
   var f = DriveApp.getFileById(id), fname = f.getName(), fb = f.getBlob(), bts = fb.getBytes();
   var isZip = bts.length > 4 && (bts[0] & 255) === 0x50 && (bts[1] & 255) === 0x4B; // `PK` ZIP signature = `.xlsx`!
   if (isZip || /\.xlsx$/i.test(fname)) {
-    if (!isZip) throw new Error('Ang file na `' + fname + '` ay hindi valid `.xlsx` zip (baka lumang `.xls` — save as `.xlsx` o `.csv`).');
+    if (!isZip) throw new Error('The file `' + fname + '` is not a valid `.xlsx` zip archive (it may be an older `.xls` file — save it as `.xlsx` or `.csv` first).');
     var tx = parseTabsForResults(readXlsxTabsGs(fb));
     return { kind: "xlsx", label: fname + " (`.xlsx` — `" + tx.pickedNames.join("` + `") + "`)", allNames: tx.allNames, perTab: tx.perTabCounts, rows: tx.rows, linkUrl: "https://drive.google.com/file/d/" + id + "/view" };
   }
-  if (/\.xls$/i.test(fname)) throw new Error("Lumang `.xls` file — i-save bilang `.xlsx` o `.csv` bago i-paste.");
+  if (/\.xls$/i.test(fname)) throw new Error("Older `.xls` file — please save as `.xlsx` or `.csv` first.");
   var tc = parseTabsForResults([{ sheetName: fname, rows: parseCsvRows(fb.getDataAsString("UTF-8")) }]);
   return { kind: "csv", label: fname + " (`.csv`)", allNames: [fname], perTab: tc.perTabCounts, rows: tc.rows, linkUrl: "https://drive.google.com/file/d/" + id + "/view" };
 }
@@ -458,16 +458,16 @@ function renderResPlanResult(plan, parsedInfo, didSave, savedStats, p) {
   if (parsedInfo) {
     // Add file label summary inside message
   }
-  var msg = (didSave ? "Saved sa V2 `STUDENTS` (`RESULT`, `GRADE` sa `%` format tulad ng `92.60%` — hindi minu-multiply ng 100 ang `92.6`! —, `RESULT AT`, `CERT NO.` sa col AA naka-`@` plain text)! Registration `First/Middle/Last` names ay **HINDI pinapalitan** ng pangalan mula sa file." : "Preview lang ito (zero writes!).");
-  msg += "\n\n• **Mode:** `" + plan.mode + "` — " + (plan.mode === "all" ? ("Kasama pa ang **" + plan.absenceToMark.length + "** estudyante sa scope na wala sa file (ginagawang `FAILED` dahil pinili mo ang `all` mode — at ni-clear ang `GRADE` para hindi magtalo!).") : ("**HINDI ginagawang `FAILED` ang mga wala sa file** (`" + plan.byAbsenceCount + "` student/s sa STUDENTS na wala sa file ay hindi gagalawin — protected si Faye Corpuz!).")) +
-    "\n• **Explicit sa file:** " + plan.passersCount + " PASSED at " + plan.failsCount + " FAILED (" + plan.toSave.length + " total na rows mula sa file na isusulat). Ang mga `FAILED` rows NA NASA FILE mismo ay `FAILED` ang ilalagay — salungat iyon sa absence rule!" +
-    (plan.byGradeCount ? ("\n• May **" + plan.byGradeCount + "** row(s) na binasa gamit ang `GRADE` (`PASSING_GRADE` = " + plan.passing + ") dahil blangko o unreadable (hal. `FOR CONSIDERATION`) ang `RESULT` column.") : "") +
-    (plan.diffCount ? ("\n• May **" + plan.diffCount + "** estudyante na may pagkakaiba ang pangalan sa registration vs file → ilalagay ang detalye sa `NAME DIFFERENCE` (col AC) para i-review mo, hindi awtomatikong binabago.") : "") +
-    (plan.wrongScopeCount ? ("\n• Inii-skip ang **" + plan.wrongScopeCount + "** row(s) na may ibang `PROGRAM` o `BATCH` nakasulat sa file (hal. ibang batch) para hindi mapuntahan ang ibang tao!") : "") +
-    (parsedInfo && parsedInfo.label ? ("\n\nSource: **" + parsedInfo.label + "** (binabasa ang tabs na: `" + (parsedInfo.perTab ? Object.keys(parsedInfo.perTab).join(", ") : "") + "` — hindi kailanman `RANK` o `QUIZ` tabs!)") : "");
+  var msg = (didSave ? "Saved to V2 `STUDENTS` (`RESULT`, `GRADE` in `%` format like `92.60%` — `92.6` is never multiplied by 100 again! —, `RESULT AT`, and `CERT NO.` in col AA as `@` plain text)! Registration `First/Middle/Last` names are NOT replaced by names from the file." : "Preview only (zero writes to `STUDENTS`!).");
+  msg += "\n\n• **Mode:** `" + plan.mode + "` — " + (plan.mode === "all" ? ("Also marks **" + plan.absenceToMark.length + "** students in scope who are not in the file as `FAILED` (because you chose `all` mode — and clears `GRADE` so the two do not conflict).") : ("**Students missing from the file are NOT marked `FAILED`** (`" + plan.byAbsenceCount + "` student/s in `STUDENTS` who are not in the file are left unchanged — e.g. Faye Corpuz is protected!).")) +
+    "\n• **Explicit rows in the file:** " + plan.passersCount + " PASSED and " + plan.failsCount + " FAILED (" + plan.toSave.length + " total rows from the file to write). Students marked `FAILED` in the file itself will get `FAILED` — that comes from the file, not from absence!" +
+    (plan.byGradeCount ? ("\n• **" + plan.byGradeCount + "** row(s) were graded using the `GRADE` column (`PASSING_GRADE` = " + plan.passing + ") because their `RESULT` cell was blank or unreadable (e.g. `FOR CONSIDERATION`).") : "") +
+    (plan.diffCount ? ("\n• **" + plan.diffCount + "** student(s) have a difference between registration name and result-file name → details will be placed in `NAME DIFFERENCE` (col AC) for your review; names are not changed automatically.") : "") +
+    (plan.wrongScopeCount ? ("\n• Skipped **" + plan.wrongScopeCount + "** row(s) whose `PROGRAM` or `BATCH` written in the file belongs to a different scope (e.g. a different batch) so they never touch another student's record!") : "") +
+    (parsedInfo && parsedInfo.label ? ("\n\nSource: **" + parsedInfo.label + "** (read tabs: `" + (parsedInfo.perTab ? Object.keys(parsedInfo.perTab).join(", ") : "") + "` — never `RANK` or `QUIZ` tabs!)") : "");
 
   return {
-    ok: true, mode: didSave ? "done" : "preview", title: didSave ? "Results Saved sa V2 `STUDENTS` ✓" : "Import Results — Preview (Dry Run)",
+    ok: true, mode: didSave ? "done" : "preview", title: didSave ? "Results Saved to V2 `STUDENTS` ✓" : "Import Results — Preview (Dry Run)",
     summary: {
       studentsSaved: didSave ? savedStats.savedTotal : plan.toSave.length, passersFromFile: plan.passersCount, failuresFromFile: plan.failsCount,
       missingFromFileUnchangedOrMarked: plan.mode === "all" ? plan.absenceToMark.length : plan.byAbsenceCount, certsWrittenOrFound: didSave ? savedStats.certsWritten : plan.toSave.filter(function (m) { return m.certNumber; }).length,
@@ -475,7 +475,7 @@ function renderResPlanResult(plan, parsedInfo, didSave, savedStats, p) {
     },
     message: msg,
     columns: hCols, rows: sampleRows,
-    extraColumns: (plan.unmatched.length ? ["Unmatched sa file (wala sa STUDENTS scope)"] : []).concat(plan.unmatched.length ? ["Email", "Result/Grade sa file", "Bakit unmatched"] : []),
+    extraColumns: (plan.unmatched.length ? ["Unmatched rows in file (not matched to STUDENTS in scope)"] : []).concat(plan.unmatched.length ? ["Email", "Result/Grade in file", "Why unmatched"] : []),
     extraRows: plan.unmatched.slice(0, 20).map(function (u) { return [u.fullName || "?", u.email || "—", (u.result || "?") + " / " + (u.gradeFmt || "no grade"), u.reason]; }),
     links: [
       { label: "Open V2 STUDENTS tab", url: v2TabUrl("STUDENTS") },
@@ -488,21 +488,21 @@ function renderResPlanResult(plan, parsedInfo, didSave, savedStats, p) {
 // Binabasahi lamang ng engine sa memory gamit ang `Utilities.newBlob` — HINDI gumagawa ng bagong file sa Google Drive, HINDI binubuksan ang Google Sheet sa iyo, at HINDI nagsusulat sa external sheet!
 function readResultsFromBase64(fileName, b64) {
   var cleanB64 = String(b64 || "").replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
-  if (!cleanB64) throw new Error("Walang file content ang nakuha mula sa piniling file.");
-  if (cleanB64.length > 5500000) throw new Error("Masyadong malaki ang file (limit 4 MB para sa isang run) — puwede mo itong i-paste muna sa Google Sheet o i-paste sa V2 `RESULTS` tab.");
+  if (!cleanB64) throw new Error("No file content was received from the selected file.");
+  if (cleanB64.length > 5500000) throw new Error("File is too large for a single run (base64 limit ~5.5M characters / ~4 MB file; direct uploader in Control Center is capped at 2.5 MB) — paste the results into a Google Sheet link or into the V2 `RESULTS` tab instead.");
   var bytes = Utilities.base64Decode(cleanB64);
   var nm = text(fileName || "upload.xlsx") || "upload.xlsx";
   var mime = "application/octet-stream";
   var blob = Utilities.newBlob(bytes, mime, nm);
   var isZip = bytes.length > 4 && (bytes[0] & 255) === 0x50 && (bytes[1] & 255) === 0x4B; // `PK` zip header = `.xlsx`
   if (isZip || /\.xlsx$/i.test(nm)) {
-    if (!isZip) throw new Error('Ang file na `' + nm + '` ay hindi valid `.xlsx` zip (baka lumang `.xls` — i-save bilang `.xlsx` o `.csv`!).');
+    if (!isZip) throw new Error('The file `' + nm + '` is not a valid `.xlsx` zip archive (it may be an older `.xls` — save it as `.xlsx` or `.csv` first!).');
     var tx = parseTabsForResults(readXlsxTabsGs(blob));
-    return { kind: "xlsx", label: nm + " (`.xlsx` upload mula sa computer mo — `" + tx.pickedNames.join("` + `") + "` tabs, by header name!)", allNames: tx.allNames, perTab: tx.perTabCounts, rows: tx.rows, linkUrl: "", uploadedFile: nm };
+    return { kind: "xlsx", label: nm + " (`.xlsx` uploaded from your computer — `" + tx.pickedNames.join("` + `") + "` tabs, matched by header name!)", allNames: tx.allNames, perTab: tx.perTabCounts, rows: tx.rows, linkUrl: "", uploadedFile: nm };
   }
-  if (/\.xls$/i.test(nm)) throw new Error("Lumang `.xls` file — i-save bilang `.xlsx` o `.csv` muna bago i-upload.");
+  if (/\.xls$/i.test(nm)) throw new Error("Older `.xls` files are not supported — please save as `.xlsx` or `.csv` first before uploading.");
   var tc = parseTabsForResults([{ sheetName: nm, rows: parseCsvRows(blob.getDataAsString("UTF-8")) }]);
-  return { kind: "csv", label: nm + " (`.csv` upload mula sa computer mo)", allNames: [nm], perTab: tc.perTabCounts, rows: tc.rows, linkUrl: "", uploadedFile: nm };
+  return { kind: "csv", label: nm + " (`.csv` uploaded from your computer)", allNames: [nm], perTab: tc.perTabCounts, rows: tc.rows, linkUrl: "", uploadedFile: nm };
 }
 
 // Action 15 `importResultsLink` (`dryRun: true` = Preview, `dryRun: false` = Save):
@@ -510,13 +510,13 @@ function actionImportResultsLink(p) {
   var parsed = text(p.fileBase64 || "") ? readResultsFromBase64(p.fileName || "upload.xlsx", p.fileBase64) : readResultsLinkRows(p.link || "");
   var opts = { program: p.program, batch: p.batch, mode: p.mode === "all" ? "all" : "passers", passing: Number(p.passing) || 75, addMissing: p.addMissing === true };
   if (opts.mode === "all" && p.dryRun === false && text(p.confirmAllText || "").trim() !== "ALL") {
-    return { ok: false, needConfirmText: true, error: 'Para sa `all` mode na maglalagay ng `FAILED` sa mga wala sa file, type `ALL` sa confirmation box mo sa Control Center.' };
+    return { ok: false, needConfirmText: true, error: 'For `all` mode (which marks students missing from the file as `FAILED`), type `ALL` in the confirmation box in Control Center.' };
   }
   var plan = computeResPlan(parsed.rows, opts);
   var saved = { savedTotal: 0, certsWritten: 0 };
   if (p.dryRun === false) {
     saved = applySaveResultsPlan(plan, { recordLink: true, linkUrl: p.link || parsed.linkUrl || "", by: p.by || "results", program: opts.program, batch: opts.batch });
-    logRow(p.by || "results", "IMPORT RESULTS (link)", "Saved " + saved.savedTotal + " results mula sa link (`" + opts.mode + "` mode) sa V2 `STUDENTS` (passers " + plan.passersCount + ", failures " + plan.failsCount + ").");
+    logRow(p.by || "results", "IMPORT RESULTS (link)", "Saved " + saved.savedTotal + " results from link (`" + opts.mode + "` mode) into V2 `STUDENTS` (passers " + plan.passersCount + ", failures " + plan.failsCount + ").");
     flushLogs();
   }
   return renderResPlanResult(plan, parsed, p.dryRun === false, saved, opts);
@@ -525,18 +525,18 @@ function actionImportResultsLink(p) {
 // Action 16 `importResultsTab` — mula sa sariling V2 `RESULTS` tab (12 cols, accepts `CERT NO.` at `SCORE`):
 function actionImportResultsTab(p) {
   var sh = v2Sheet("RESULTS", true), lastR = sh.getLastRow();
-  if (lastR < 2) return { ok: false, error: "Blanko pa ang V2 `RESULTS` tab. Mag-Ctrl+V paste muna sa `RESULTS` tab (may 12 headers doon — pwede ring ilagay `CERT NO.` o `SCORE`) bago i-click ito!" };
+  if (lastR < 2) return { ok: false, error: "The V2 `RESULTS` tab is still blank. Paste (Ctrl+V) your results into the V2 `RESULTS` tab first (it has 12 headers — you can also include `CERT NO.` or `SCORE`) before clicking this!" };
   var vals = sh.getRange(1, 1, lastR, Math.min(Math.max(sh.getLastColumn(), 12), 60)).getDisplayValues();
   var parsedRows = parseOneResultTab(vals, "RESULTS");
-  if (!parsedRows.length) return { ok: false, error: "Walang makuha na result rows sa V2 `RESULTS` tab — siguraduhing may `EMAIL` (o `FIRST NAME`/`LAST NAME`) at `RESULT` o `GRADE` o `CERT. NO.` header." };
+  if (!parsedRows.length) return { ok: false, error: "No result rows found in the V2 `RESULTS` tab — make sure row 1 has headers like `EMAIL` (or `FIRST NAME`/`LAST NAME`) and `RESULT` or `GRADE` or `CERT. NO.`" };
   var opts = { program: p.program, batch: p.batch, mode: p.mode === "all" ? "all" : "passers", passing: Number(p.passing) || 75, addMissing: p.addMissing === true };
   if (opts.mode === "all" && p.dryRun === false && text(p.confirmAllText || "").trim() !== "ALL") {
-    return { ok: false, needConfirmText: true, error: 'Type `ALL` sa confirmation box bago mag-save sa `all` mode.' };
+    return { ok: false, needConfirmText: true, error: 'Type `ALL` in the confirmation box before saving in `all` mode.' };
   }
   var plan = computeResPlan(parsedRows, opts), saved = { savedTotal: 0, certsWritten: 0 };
   if (p.dryRun === false) {
     saved = applySaveResultsPlan(plan, { recordLink: false });
-    logRow(p.by || "results", "IMPORT RESULTS (RESULTS tab)", "Saved " + saved.savedTotal + " results mula sa V2 `RESULTS` tab (`" + opts.mode + "` mode).");
+    logRow(p.by || "results", "IMPORT RESULTS (RESULTS tab)", "Saved " + saved.savedTotal + " results from V2 `RESULTS` tab (`" + opts.mode + "` mode).");
     flushLogs();
   }
   return renderResPlanResult(plan, { label: "V2 `RESULTS` tab (Ctrl+V paste)", perTab: { RESULTS: parsedRows.length }, linkUrl: "" }, p.dryRun === false, saved, opts);

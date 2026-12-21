@@ -553,7 +553,7 @@ test("FOR BLOGGER List Apply is blocked before Preview and replays the exact pre
   t.clickButton("data-bv2-run", "applyForBloggerList");
   await t.settle();
   assert.equal(t.countAction("applyForBloggerList"), 0, "Zero apply calls without Preview!");
-  assert.match(t.outHtml("stApply"), /Preview muna/);
+  assert.match(t.outHtml("stApply"), /Preview first/);
 
   t.setField("stGroup", "CSA BATCH 19");
   t.clickButton("data-bv2-run", "previewForBloggerList");
@@ -624,7 +624,7 @@ test("Blogger Updates: `allowStuPhotoFallback` is OFF by default in rendered HTM
   t.clickButton("data-bv2-run", "applyBloggerUpdates");
   await t.settle();
   assert.equal(t.countAction("applyBloggerUpdates"), 0, "Zero `applyBloggerUpdates` calls without Preview!");
-  assert.match(t.outHtml("buRun"), /Preview Blogger Updates muna/);
+  assert.match(t.outHtml("buRun"), /Preview Blogger Updates first/);
 
   const cb = t.root.querySelector('input[data-bv2-f="buAllowStuPhotoFallback"]');
   assert.ok(cb, "Found `allowStuPhotoFallback` checkbox in DOM");
@@ -1141,7 +1141,7 @@ test("Sidebar navigation back / hash routing compatibility: `applyOptionsDefault
   t.api.unmount();
 });
 
-test("Missing Vercel env configuration (`missingConfig: true`) shows clear Taglish 4-step setup guide in the UI", async () => {
+test("Missing Vercel env configuration (`missingConfig: true`) shows clear English 4-step setup guide in the UI", async () => {
   const t = loadApp({
     optionsData: {
       ok: false, missingConfig: true,

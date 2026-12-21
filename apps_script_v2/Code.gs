@@ -2544,9 +2544,9 @@ function nowFull() { return Utilities.formatDate(new Date(), CFG.TZ, "yyyy-MM-dd
 function v2Book() { return SpreadsheetApp.openById(CFG.V2_SS_ID); }
 
 function assertOwnTab(sh) {
-  if (!sh) throw new Error("Missing tab sa V2 workbook — pindutin muna ang Setup Tabs & Headers.");
+  if (!sh) throw new Error("Missing tab in the V2 workbook — click Setup Tabs first.");
   if (String(sh.getParent().getId()) !== String(CFG.V2_SS_ID)) {
-    throw new Error('SAFETY STOP: Sinubukang magsulat sa labas ng V2 workbook ("' + sh.getName() + '"). Blocked ng assertOwnTab.');
+    throw new Error('SAFETY STOP: Tried to write outside the V2 workbook ("' + sh.getName() + '"). Blocked by assertOwnTab.');
   }
   return sh;
 }
@@ -2576,7 +2576,7 @@ function readExtValues(ssId, tabName, widthCols, linkCols) {
   var sh = extSs.getSheetByName(tabName);
   if (!sh) {
     var tabs = extSs.getSheets().map(function (s) { return s.getName(); });
-    throw new Error('Walang tab na "' + tabName + '" sa external spreadsheet ' + ssId + ' (' + extSs.getName() + '). Tabs doon: ' + tabs.join(", "));
+    throw new Error('No tab named "' + tabName + '" in external spreadsheet ' + ssId + ' (' + extSs.getName() + '). Available tabs there: ' + tabs.join(", "));
   }
   var lastR = sh.getLastRow();
   var w = widthCols || Math.max(1, sh.getLastColumn());
@@ -3171,7 +3171,7 @@ function bestSuggestion(raw, list) {
 
 function blogIdString(m) {
   var s = m || settingsMap(), id = text(sVal(s, "BLOG_ID", CFG.BLOG_ID_DEFAULT));
-  if (!/^[1-9]\d*$/.test(id)) throw new Error('Invalid `BLOG_ID` sa SETTINGS: "' + id + '" (numerong Blog ID dapat, hindi Page ID).');
+  if (!/^[1-9]\d*$/.test(id)) throw new Error('Invalid `BLOG_ID` in SETTINGS: "' + id + '" (must be the numeric Blog ID, not a Page ID).');
   return id;
 }
 
@@ -3186,7 +3186,7 @@ function bloggerApi(method, path, bodyObj) {
   if (bodyObj !== undefined && bodyObj !== null) { opts.contentType = "application/json"; opts.payload = JSON.stringify(bodyObj); }
   var resp;
   try { resp = UrlFetchApp.fetch(url, opts); }
-  catch (e) { return { ok: false, status: 0, data: null, message: "Network/timeout sa Blogger call: " + String(e && e.message ? e.message : e), quota: false, disabled: false }; }
+  catch (e) { return { ok: false, status: 0, data: null, message: "Network/timeout on Blogger API call: " + String(e && e.message ? e.message : e), quota: false, disabled: false }; }
   var code = resp.getResponseCode(), txt = resp.getContentText() || "", data = null;
   try { data = txt.trim() ? JSON.parse(txt) : null; } catch (x) {}
   var msg = (data && data.error && data.error.message) ? String(data.error.message) : String(txt).replace(/\s+/g, " ").slice(0, 200);
@@ -3194,7 +3194,7 @@ function bloggerApi(method, path, bodyObj) {
   var low = txt.toLowerCase();
   var dis = /service_disabled|accessnotconfigured|has not been used in project|blogger api.*disabled|it is disabled/.test(low);
   var q = code === 429 || (code === 403 && /ratelimitexceeded|userratelimitexceeded|quotaexceeded|dailylimitexceeded|resource_exhausted/.test(low));
-  if (dis) msg += " [Blogger API v3 ay HINDI pa naka-Enable sa Cloud project ng Apps Script na ito! Buksan ang https://console.cloud.google.com/apis/library/blogger.googleapis.com → piliin ang Cloud project ng script → ENABLE.]";
+  if (dis) msg += " [Blogger API v3 is NOT enabled in the Google Cloud project of this Apps Script yet! Open https://console.cloud.google.com/apis/library/blogger.googleapis.com -> select the script's Cloud project -> click ENABLE.]";
   return { ok: code >= 200 && code < 300, status: code, data: data, message: msg, quota: q, disabled: dis };
 }
 function bPath(m) { return "/blogs/" + encodeURIComponent(blogIdString(m)); }
@@ -3432,7 +3432,7 @@ function replaceDetailsOnly(content, d, opts) {
   }
   var lg = applyLogoSafe(out, text(o.logoUrl), o.photoSrc); out = lg.content;
   if (lg.changed) fields.push("logo style");
-  if (lg.overwritten && !text(o.logoUrl)) notes.push("Logo on page is showing student photo — `LOGO_URL` sa SETTINGS ay blangko kaya hindi ko pinaltan ang `src`!");
+  if (lg.overwritten && !text(o.logoUrl)) notes.push("Logo on page is showing student photo — `LOGO_URL` in SETTINGS is blank, so I did not change the `src`!");
   return { content: out, fields: fields, notes: notes, changed: out !== String(content || "") };
 }
 
@@ -3476,34 +3476,34 @@ function newPageContentHtml(o) {
 // ======================================================================
 
 var SETTINGS_DEFAULTS = [
-  ["BLOG_ID", CFG.BLOG_ID_DEFAULT, "Blog ID ng acti-passers.com (text @)"],
-  ["BLOG_URL", CFG.BLOG_URL_DEFAULT, "Public base URL ng blog"],
-  ["INTAKE_SOURCE_ID", CFG.INTAKE_SOURCE_DEFAULT, "ACTI REGISTRATION (1Yzru0) — SOURCE tab READ-ONLY para sa registration details"],
-  ["INTAKE_TAB", "SOURCE", "Tab sa INTAKE_SOURCE_ID (30 cols; row 2 legend inii-skip dahil non-email)"],
-  ["INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT, "18Rk (READ-ONLY) — PROGRAM `GROUPS` batch mirror, FOR BLOGGER PAGE ID hints (walang PROGRAM tab sa 1Yzru0!); pwede palitan ng 1jEI ID"],
-  ["UPDATES_SOURCE_ID", CFG.UPDATES_SOURCE_DEFAULT, "16ZF NEW BLOGGER UPDATE — READ-ONLY para sa Phase 4 Blogger Updates pull"],
-  ["UPDATES_SOURCE_TAB", "Sheet1", "Tab sa 16ZF"],
-  ["QR_FOLDER_ID", CFG.QR_FOLDER_DEFAULT, "Drive folder kung saan LAHAT ise-save ang ginawang QR PNG (QR UPLOADING)"],
-  ["QR_SIZE", "600", "Laki ng QR PNG pixels (200–2000)"],
-  ["QR_SUBFOLDER_BY_BATCH", "YES", "YES = subfolder bawat batch sa loob ng QR_FOLDER_ID (hal. QR UPLOADING / CSA BATCH 18). NO = diretso sa root"],
-  ["QR_REPLACE_EXISTING", "OFF", "OFF = hindi ginagalaw ang QR kapag `QR PAGE URL` pareho pa rin sa current URL ng page sa Blogger"],
-  ["MEMBERSHIP_START", "October 15, 2026", "Initial SINCE para sa mga BAGONG pages lang kapag walang match sa BLOG DATES (hindi sa Phase 4!)"],
-  ["MEMBERSHIP_END", "October 15, 2028", "Initial VALID UNTIL para sa mga BAGONG pages lang (o SINCE + 2 yrs)"],
-  ["MEMBERSHIP_PASSWORD", "123123", "Initial password sa mga BAGONG pages kung walang CERT NO. pa"],
-  ["POSTER_WINDOW_DAYS", "10", "Window days para sa FOR POSTER (THIS WEEK)"],
-  ["EMAIL_SENDER_NAME", "ACTI Board of Examination", "Sender name sa result emails"],
-  ["EMAIL_REPLY_TO", "examresults@acti.ph", "Reply-To sa result emails"],
-  ["EMAIL_APPEND_PASSWORD", "OFF", "OFF default (ang template mismo ang nagpapaliwanag ng password formula)"],
-  ["LOGO_URL", "", "BLANGKO = HINDI papalitan ang logo ng mga existing pages (mananatiling 5L3LOXc.png sa CSA)!"],
-  ["PASSWORD_MODE", "PRESERVE", "PRESERVE (default): non-blank sheet PASSWORDD/PASSWORD ginagamit; blanko → huwag galawin ang password ng page. DEL_RULE = gumawa mula surname + last 3 cert. NEVER = hindi kailanman galawin."],
-  ["ACTIVE_PROGRAM", "CSA", "Default program code sa UI"],
-  ["ACTIVE_BATCH", "CSA BATCH 18", "Default GROUPS / batch sa UI"],
-  ["PAUSED", "NO", "YES = huminto agad ang lahat ng queue / batch apply runs"],
-  ["SCHEDULE_SOURCE_ID", "", "Opsyonal external SCHEDULE spreadsheet ID (read-only). V2 SCHEDULE tab mo ay laging piniprioritize at hindi binubura!"],
-  ["TEMPLATE_PAGE_ID", "", "Opsyonal Blogger template page ID para sa Create Pages. Blangko = built-in ACTI template"],
-  ["NEW_PAGE_LOGO_URL", "https://i.imgur.com/5L3LOXc.png", "Logo sa BAGONG pages lang (existing pages hindi ginagamitan nito)"],
-  ["PHOTO_WIDTH", "1200", "Width param ng lh3 Drive image link sa .student-image (`=w1200`)"],
-  ["PASSING_GRADE", "75", "Passing grade (75) kung magfa-fallback sa GRADE kapag blangko/unreadable ang RESULT"]
+  ["BLOG_ID", CFG.BLOG_ID_DEFAULT, "Blog ID of acti-passers.com (text @)"],
+  ["BLOG_URL", CFG.BLOG_URL_DEFAULT, "Public base URL of the blog"],
+  ["INTAKE_SOURCE_ID", CFG.INTAKE_SOURCE_DEFAULT, "ACTI REGISTRATION (1Yzru0) — SOURCE tab READ-ONLY for registration details"],
+  ["INTAKE_TAB", "SOURCE", "Tab in INTAKE_SOURCE_ID (30 cols; row 2 legend skipped because non-email)"],
+  ["INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT, "18Rk (READ-ONLY) — PROGRAM `GROUPS` batch mirror, FOR BLOGGER PAGE ID hints (1Yzru0 has no PROGRAM tab!); you can change to the 1jEI ID"],
+  ["UPDATES_SOURCE_ID", CFG.UPDATES_SOURCE_DEFAULT, "16ZF NEW BLOGGER UPDATE — READ-ONLY for the Phase 4 Blogger Updates pull"],
+  ["UPDATES_SOURCE_TAB", "Sheet1", "Tab in 16ZF"],
+  ["QR_FOLDER_ID", CFG.QR_FOLDER_DEFAULT, "Google Drive folder where ALL generated QR PNGs are saved (QR UPLOADING)"],
+  ["QR_SIZE", "600", "QR PNG size in pixels (200–2000)"],
+  ["QR_SUBFOLDER_BY_BATCH", "YES", "YES = per-batch subfolder inside QR_FOLDER_ID (e.g. QR UPLOADING / CSA BATCH 18). NO = directly in root"],
+  ["QR_REPLACE_EXISTING", "OFF", "OFF = existing QR is not touched when `QR PAGE URL` still matches the current page URL on Blogger"],
+  ["MEMBERSHIP_START", "October 15, 2026", "Initial SINCE for NEW pages only when there is no match in BLOG DATES (not used in Phase 4 Blogger Updates)"],
+  ["MEMBERSHIP_END", "October 15, 2028", "Initial VALID UNTIL for NEW pages only (or SINCE + 2 years)"],
+  ["MEMBERSHIP_PASSWORD", "123123", "Initial password for NEW pages only when the student has no CERT NO. yet"],
+  ["POSTER_WINDOW_DAYS", "10", "Window in days for FOR POSTER (THIS WEEK)"],
+  ["EMAIL_SENDER_NAME", "ACTI Board of Examination", "Sender display name on result emails"],
+  ["EMAIL_REPLY_TO", "examresults@acti.ph", "Reply-To address on result emails"],
+  ["EMAIL_APPEND_PASSWORD", "OFF", "OFF by default (the email template itself already explains the password formula)"],
+  ["LOGO_URL", "", "LEAVE BLANK = existing page logos are NEVER replaced (CSA logo 5L3LOXc.png stays as is)!"],
+  ["PASSWORD_MODE", "PRESERVE", "PRESERVE (default): non-blank sheet PASSWORDD/PASSWORD is used; blank -> do not touch page password. DEL_RULE = build from surname + last 3 of cert no. NEVER = never change password."],
+  ["ACTIVE_PROGRAM", "CSA", "Default program code shown in the UI"],
+  ["ACTIVE_BATCH", "CSA BATCH 18", "Default GROUPS / batch shown in the UI"],
+  ["PAUSED", "NO", "YES = immediately stop all queue / batch apply loops at the next chunk"],
+  ["SCHEDULE_SOURCE_ID", "", "Optional external SCHEDULE spreadsheet ID (read-only). Your V2 SCHEDULE tab is always prioritized and never cleared!"],
+  ["TEMPLATE_PAGE_ID", "", "Optional Blogger template page ID for Create Pages. Leave blank to use the built-in ACTI template"],
+  ["NEW_PAGE_LOGO_URL", "https://i.imgur.com/5L3LOXc.png", "Logo for NEW pages only (existing pages do not use this)"],
+  ["PHOTO_WIDTH", "1200", "Width parameter of lh3 Drive image link on .student-image (`=w1200`)"],
+  ["PASSING_GRADE", "75", "Passing grade (75) used only as fallback on GRADE when RESULT is blank/unreadable"]
 ];
 
 // Action 1: `setupTabs` — missing tabs/headers/SETTINGS keys lang, HINDI binubura ang laman!
@@ -3552,12 +3552,12 @@ function actionSetupTabs() {
   var sv = sSh.getRange(1, 1, Math.max(2, sSh.getLastRow()), 2).getDisplayValues();
   for (var j = 1; j < sv.length; j++) if (up(sv[j][0]) === "BLOG_ID") sSh.getRange(j + 1, 2).setNumberFormat("@").setValue(text(sv[j][1]));
   SpreadsheetApp.flush();
-  logRow("setup", "SETUP TABS & HEADERS", "Created " + created.length + " tabs; filled blank headers on " + hdrFixed.length + "; added " + keysAdded.length + " missing SETTINGS keys (walang laman na binura).");
+  logRow("setup", "SETUP TABS & HEADERS", "Created " + created.length + " tabs; filled blank headers on " + hdrFixed.length + "; added " + keysAdded.length + " missing SETTINGS keys (no existing values were deleted).");
   flushLogs();
   return {
     ok: true, mode: "done", title: "Setup Tabs & Headers — DONE",
     summary: { createdTabs: created.length, headersFilled: hdrFixed.length, settingsKeysAdded: keysAdded.length },
-    message: "Lahat ng V2 tabs/headers ay kumpleto (sinira wala, idinagdag lang kung kulang). Ang `SOURCE` at `PROGRAM` mirrors ay pinapalitan lang kapag pinindot mo ang `Sync SOURCE from ACTI Registration`.",
+    message: "All V2 tabs and headers are complete (nothing existing was damaged — only missing pieces were added). The `SOURCE` and `PROGRAM` mirrors are refreshed only when you click `Sync SOURCE & PROGRAM`.",
     details: { createdTabs: created, headersFilled: hdrFixed, addedSettingsKeys: keysAdded },
     links: [{ label: "Open ACTI BLOGGER V2 workbook", url: "https://docs.google.com/spreadsheets/d/" + CFG.V2_SS_ID + "/edit" }, { label: "Open V2 SETTINGS", url: v2TabUrl("SETTINGS") }]
   };
@@ -3569,12 +3569,12 @@ function actionLoadRefs() {
   var cRows = SEED_COURSES.map(function (c) { return [text(c)]; });
   var sUrl = writeV2Full("SCHOOLS", ["SCHOOL", "ADDRESS"], sRows, { clearWidth: 2, minClearRows: 150 });
   var cUrl = writeV2Full("COURSES", ["COURSE"], cRows, { clearWidth: 1, minClearRows: 140 });
-  logRow("setup", "LOAD SCHOOLS/COURSES REF", "Loaded " + sRows.length + " SCHOOLS at " + cRows.length + " COURSES sa V2 reference tabs (embedded verified seeds).");
+  logRow("setup", "LOAD SCHOOLS/COURSES REF", "Loaded " + sRows.length + " SCHOOLS and " + cRows.length + " COURSES into V2 reference tabs (embedded verified seeds).");
   flushLogs();
   return {
     ok: true, mode: "done", title: "Load SCHOOLS & COURSES — DONE",
     summary: { schools: sRows.length, courses: cRows.length },
-    message: sRows.length + " SCHOOLS (may location address sa col B tulad ng `Manila, Metro Manila`) at " + cRows.length + " COURSES ay naka-load sa loob ng V2! Gamit ito bilang canonical school/course list — at `maps` suggestions lang ang hindi match.",
+    message: sRows.length + " SCHOOLS (with location address in column B such as `Manila, Metro Manila`) and " + cRows.length + " COURSES are loaded inside V2! These are used as the canonical school/course reference lists, and `maps` suggestions are generated only for names that do not match them yet.",
     links: [{ label: "Open V2 SCHOOLS", url: sUrl }, { label: "Open V2 COURSES", url: cUrl }]
   };
 }
@@ -3584,40 +3584,40 @@ function actionHealth() {
   var m = settingsMap(), checks = [];
   function add(name, ok, detail, warnOnly) { checks.push({ label: name, ok: !!ok, warnOnly: !!warnOnly, detail: detail || "" }); }
   add("V2 Workbook lock (`" + CFG.V2_SS_ID + "`)", CFG.V2_SS_ID === "1xaW06oAS7CbrbIGk-Bkg6EWedyHK3m0l4GSwOUURWVY",
-    "Lahat ng writes ng script ay sa V2 workbook na ito lamang (`assertOwnTab` guard). Hindi gumagamit ng `getActiveSpreadsheet()` sa engine kaya gumagana sa Web App `doPost`!");
+    "All writes made by this script go ONLY to this V2 workbook (`assertOwnTab` guard). The engine never calls `getActiveSpreadsheet()` so it works cleanly in Web App `doPost` requests!");
 
   var ss = v2Book(), missT = [];
   TABS_SPEC.forEach(function (sp) { if (!ss.getSheetByName(sp.name)) missT.push(sp.name); });
   var wkSh = ss.getSheetByName("FOR POSTER (THIS WEEK)"), wkCols = 0;
   if (wkSh) { var wkHdr = wkSh.getRange(1, 1, 1, Math.max(17, wkSh.getLastColumn())).getDisplayValues()[0]; for (var c = 0; c < wkHdr.length; c++) if (normHead(wkHdr[c]) === normHead(specForTab("FOR POSTER (THIS WEEK)").headers[c] || "___")) wkCols++; }
-  add("23 tabs ng V2 + `FOR POSTER (THIS WEEK)` = 16 cols (A–P)", missT.length === 0 && wkCols === 16,
-    missT.length ? ("Kulang na tabs: " + missT.join(", ") + " — pindutin ang Setup Tabs & Headers.") : (wkCols !== 16 ? "Ang `FOR POSTER (THIS WEEK)` ay hindi 16-col — pindutin ang Setup." : "Lahat ng 23 tabs present; `FOR POSTER (THIS WEEK)` ay 16 cols A–P."));
+  add("23 V2 tabs + `FOR POSTER (THIS WEEK)` = 16 cols (A–P)", missT.length === 0 && wkCols === 16,
+    missT.length ? ("Missing tabs: " + missT.join(", ") + " — click Setup Tabs.") : (wkCols !== 16 ? "`FOR POSTER (THIS WEEK)` does not have 16 columns — click Setup Tabs." : "All 23 tabs are present; `FOR POSTER (THIS WEEK)` has 16 columns A–P."));
 
   var srcId = sVal(m, "INTAKE_SOURCE_ID", CFG.INTAKE_SOURCE_DEFAULT), tabSrc = sVal(m, "INTAKE_TAB", "SOURCE") || "SOURCE";
   try {
     var es = SpreadsheetApp.openById(srcId); // READ-ONLY `openById`!
     var hasT = !!es.getSheetByName(tabSrc);
-    add("ACTI REGISTRATION (`1Yzru0` SOURCE — READ-ONLY)", hasT, "Nabuksan read-only: `" + es.getName() + "` (`" + srcId + "`), tab `" + tabSrc + "`: " + (hasT ? "mayroon ✓" : "WALA ✗"), true);
-  } catch (e) { add("ACTI REGISTRATION (`1Yzru0` — read-only)", false, "Hindi ma-open ng `openById`: " + e.message + " — i-share sa account na nagsagawa ng script bilang **Viewer** (read-only lang kailangan!).", true); }
+    add("ACTI REGISTRATION (`1Yzru0` SOURCE — READ-ONLY)", hasT, "Opened read-only: `" + es.getName() + "` (`" + srcId + "`), tab `" + tabSrc + "`: " + (hasT ? "found ✓" : "MISSING ✗"), true);
+  } catch (e) { add("ACTI REGISTRATION (`1Yzru0` — read-only)", false, "Could not open via `openById`: " + e.message + " — share this spreadsheet as **Viewer** with the Google account running Apps Script (read-only access is all it needs!).", true); }
 
   var mId = sVal(m, "INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT);
   try {
     var em = SpreadsheetApp.openById(mId); // READ-ONLY
     add("INTAKE_MASTER (`" + mId.slice(0, 6) + "…` — `PROGRAM` GROUPS, read-only)", !!em.getSheetByName("PROGRAM"),
-      "`" + em.getName() + "` — tab `PROGRAM` (may `GROUPS` batch labels): " + (em.getSheetByName("PROGRAM") ? "mayroon ✓" : "wala ✗") + ". (Sa `1Yzru0` wala talagang `PROGRAM` tab, kaya `18Rk`/`1jEI` ang pinagmumulan ng batches.)", true);
+      "`" + em.getName() + "` — tab `PROGRAM` (`GROUPS` batch labels): " + (em.getSheetByName("PROGRAM") ? "found ✓" : "missing ✗") + ". (Note: `1Yzru0` has no `PROGRAM` tab, so batches come from `18Rk` or `1jEI`.)", true);
   } catch (e2) { add("INTAKE_MASTER (`PROGRAM` `GROUPS` source — read-only)", false, e2.message, true); }
 
   var uId = sVal(m, "UPDATES_SOURCE_ID", CFG.UPDATES_SOURCE_DEFAULT), uTab = sVal(m, "UPDATES_SOURCE_TAB", "Sheet1") || "Sheet1";
   try {
     var eu = SpreadsheetApp.openById(uId); // READ-ONLY
-    add("16ZF (`UPDATES_SOURCE_ID` — READ-ONLY)", !!eu.getSheetByName(uTab), "`" + eu.getName() + "` tab `" + uTab + "`: " + (eu.getSheetByName(uTab) ? "mayroon ✓" : "wala ✗"), true);
-  } catch (e3) { add("16ZF (`UPDATES_SOURCE_ID` — read-only)", false, e3.message + " — i-share bilang Viewer para sa 16ZF pull option.", true); }
+    add("16ZF (`UPDATES_SOURCE_ID` — READ-ONLY)", !!eu.getSheetByName(uTab), "`" + eu.getName() + "` tab `" + uTab + "`: " + (eu.getSheetByName(uTab) ? "found ✓" : "missing ✗"), true);
+  } catch (e3) { add("16ZF (`UPDATES_SOURCE_ID` — read-only)", false, e3.message + " — share `16ZF` as Viewer with the script account for the 16ZF source option.", true); }
 
   // Blogger checks via `GET` lang (`UrlFetchApp` na may `blogger` scope):
   try {
     var bid = blogIdString(m), gb = bGetBlog(m), adm = bGetAdminProbe(m);
     var bDetail = (gb.ok && gb.data ? "Blog: `" + text(gb.data.name) + "` (" + text(gb.data.url) + ") ID " + bid + ". " : ("getBlog failed HTTP " + gb.status + ": " + gb.message + ". ")) +
-      (adm.ok ? "Admin `pages.list` (`view=ADMIN`, LIVE+DRAFT) ay OK ✓ — may Blog Admin access ang account!" : "Admin `pages.list` failed (HTTP " + adm.status + "): " + adm.message + (adm.disabled ? " (Blogger API v3 ay kailangang i-ENABLE sa Google Cloud project ng script — tinutukoy namin ang link!)" : " — dapat Blog Admin ang account."));
+      (adm.ok ? "Admin `pages.list` (`view=ADMIN`, LIVE + DRAFT) is OK ✓ — this account has Blog Admin access!" : "Admin `pages.list` failed (HTTP " + adm.status + "): " + adm.message + (adm.disabled ? " (Blogger API v3 must be ENABLED in the Google Cloud project of this Apps Script — see the enable link above!)" : " — the script account must be a Blog Admin."));
     add("Blogger API v3 at Blog Admin access", gb.ok && adm.ok, bDetail);
   } catch (eB) { add("Blogger API check", false, String(eB.message || eB)); }
 
@@ -3625,19 +3625,19 @@ function actionHealth() {
   var qrId = sVal(m, "QR_FOLDER_ID", CFG.QR_FOLDER_DEFAULT);
   try {
     var qf = DriveApp.getFolderById(qrId);
-    add("Drive QR destination folder (`QR UPLOADING`)", true, "Nabuksan: `" + qf.getName() + "` (`" + qrId + "`) — LAHAT ng QR PNG nito ay dito maii-save! (`QR_SUBFOLDER_BY_BATCH` = `" + up(sVal(m, "QR_SUBFOLDER_BY_BATCH", "YES")) + "`: " + (up(sVal(m, "QR_SUBFOLDER_BY_BATCH", "YES")) !== "NO" ? "may subfolder per batch sa loob nito (gaya ng ibang batches sa `QR UPLOADING`)" : "diretso lahat sa root ng folder na ito") + ".) Dapat may Editor permission ang account.", true);
-  } catch (eQ) { add("Drive QR destination folder (`QR UPLOADING`)", false, "Hindi mabuksan ang folder: " + eQ.message + " — i-share bilang Editor o palitan ang `QR_FOLDER_ID` sa `SETTINGS`.", true); }
+      add("Drive QR destination folder (`QR UPLOADING`)", true, "Opened: `" + qf.getName() + "` (`" + qrId + "`) — all generated QR PNGs will be saved here! (`QR_SUBFOLDER_BY_BATCH` = `" + up(sVal(m, "QR_SUBFOLDER_BY_BATCH", "YES")) + "`: " + (up(sVal(m, "QR_SUBFOLDER_BY_BATCH", "YES")) !== "NO" ? "organized into per-batch subfolders inside it" : "all saved directly in the root of this folder") + ".) The script account needs Editor permission on it.", true);
+  } catch (eQ) { add("Drive QR destination folder (`QR UPLOADING`)", false, "Could not open the Drive folder: " + eQ.message + " — share it as Editor with the script account or change `QR_FOLDER_ID` in SETTINGS.", true); }
 
   var qMail = -1;
   try { qMail = MailApp.getRemainingDailyQuota(); } catch (eMail) {}
-  add("Gmail result-email daily quota (`MailApp`)", true, qMail >= 0 ? ("Natitirang recipients ngayong araw: **" + qMail + "** (binabasa ng `MailApp.getRemainingDailyQuota()` — hindi nagsesend).") : "Hindi nakuha ang quota — siguraduhing naka-paste ang `appsscript.json` na may `script.send_mail` scope.", true);
+  add("Email daily sending quota (`MailApp`)", true, qMail >= 0 ? ("Remaining recipients today: **" + qMail + "** (checked via `MailApp.getRemainingDailyQuota()` — no email was sent).") : "Could not read quota — make sure `appsscript.json` includes the `script.send_mail` scope.", true);
 
   var apiSecretSet = !!PropertiesService.getScriptProperties().getProperty("BV2_API_SECRET");
   add("Apps Script Web App `doPost` API secret (`BV2_API_SECRET`)", true,
-    apiSecretSet ? "Naka-set ang secret sa Script Properties — i-set din sa Vercel bilang `BLOGGER_V2_GAS_TOKEN` ang katumbas na value!" : "Paalala: Naka-set ba ang `BV2_API_SECRET` sa Script Properties at `BLOGGER_V2_GAS_TOKEN` sa Vercel? Kung hindi mo pa na-setup sa `script.google.com` deployment, check mo ang gabay!", true);
+    apiSecretSet ? "Secret is set in Script Properties — make sure the same value is saved as `BLOGGER_V2_GAS_TOKEN` in Vercel!" : "Reminder: Set `BV2_API_SECRET` in Apps Script Script Properties (by running `setupWebToken`) and set `BLOGGER_V2_GAS_TOKEN` in Vercel so Control Center can connect!", true);
 
-  add("Queue `PAUSED` switch sa V2 `SETTINGS`", true,
-    "`PAUSED` = **" + (isPaused() ? "YES (nakaka-pause — mga apply loops ay hihinto!)" : "NO (hindi naka-pause)") + "` · Logo policy (`LOGO_URL`): " + (sVal(m, "LOGO_URL", "") || "BLANK (existing page logos hindi ginagalaw — `5L3LOXc.png` mananatili!)") + " · Password mode: `" + up(sVal(m, "PASSWORD_MODE", "PRESERVE")) + "`.", true);
+  add("Queue `PAUSED` switch in V2 `SETTINGS`", true,
+    "`PAUSED` = **" + (isPaused() ? "YES (queues are paused — apply loops will stop!)" : "NO (queues are running)") + "`. Logo policy (`LOGO_URL`): " + (sVal(m, "LOGO_URL", "") || "BLANK (existing page logos are never replaced — `5L3LOXc.png` stays!)") + ". Password mode: `" + up(sVal(m, "PASSWORD_MODE", "PRESERVE")) + "`.", true);
 
   var allMustOk = true;
   checks.forEach(function (c) { if (!c.warnOnly && !c.ok) allMustOk = false; });
@@ -3669,7 +3669,7 @@ function actionSyncSource() {
     mirror.push(row);
   }
   var sUrl = writeV2Full("SOURCE", useH.length === 30 ? useH : h30, mirror, { clearWidth: 30 });
-  logRow("sync", "SYNC SOURCE (read-only ACTI REGISTRATION)", "Mirrored " + mirror.length + " SOURCE rows sa V2 mula sa " + srcId + " (`" + tabName + "`). Skipped " + skipped + " non-email/legend rows.");
+  logRow("sync", "SYNC SOURCE (read-only ACTI REGISTRATION)", "Mirrored " + mirror.length + " SOURCE rows into V2 from " + srcId + " (`" + tabName + "`). Skipped " + skipped + " non-email/legend rows.");
 
   var masterId = sVal(m, "INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT);
   var pCount = 0, gCounts = {}, pUrl = v2TabUrl("PROGRAM"), noteP = "";
@@ -3685,7 +3685,7 @@ function actionSyncSource() {
     });
     pCount = pRows.length;
     pUrl = writeV2Full("PROGRAM", pH, pRows, { clearWidth: 7, textCols: [4] }); // CERT NUMBER col E `@`
-  } catch (eP) { noteP = "Hindi na-mirror ang `PROGRAM` mula sa `INTAKE_MASTER_ID` (" + eP.message + "). Kung gamit mo ang `1jEI` o `18Rk`, palitan ang `INTAKE_MASTER_ID` sa V2 `SETTINGS` at siguraduhing Viewer ang account doon!"; }
+  } catch (eP) { noteP = "Could not mirror `PROGRAM` from `INTAKE_MASTER_ID` (" + eP.message + "). If you are using `1jEI` or `18Rk`, check `INTAKE_MASTER_ID` in V2 `SETTINGS` and make sure the script account has Viewer access to it!"; }
 
   // External SCHEDULE info (read-only lang — para malaman ng user na 0 rows ito ngayon):
   var schedInfo = "";
@@ -3693,18 +3693,18 @@ function actionSyncSource() {
     var sId = sVal(m, "SCHEDULE_SOURCE_ID", "") || masterId;
     var sExt = readExtValues(sId, "SCHEDULE", 9);
     var validS = sExt.rows.filter(function (r) { return text(r[0]) || text(r[5]) || text(r[6]); }).length;
-    schedInfo = "External `SCHEDULE` (" + sId.slice(0, 6) + "…) ay may **" + validS + "** rows." + (validS === 0 ? " HEADER LANG IYAN ngayon — mag-type ng totoong exam dates sa tab na **`SCHEDULE` ng V2 workbook** (9 cols: `PROGRAM CODE, PROGRAM, BATCH, REGISTRATION UNTIL, REVIEW PERIOD, EXAM DATE, EXTENDED DATE, NOTE, EXTENDED BY`) — hindi ito binubura ng Sync at ito ang piniprioritize ng V2!" : "");
-  } catch (eS) { schedInfo = "External `SCHEDULE` ay hindi nakuha (" + eS.message + ") — pwede kang mag-type ng exam dates sa V2 `SCHEDULE` tab!"; }
+    schedInfo = "External `SCHEDULE` (" + sId.slice(0, 6) + "…) has **" + validS + "** valid rows." + (validS === 0 ? " It currently has headers only — enter real exam dates on the **`SCHEDULE` tab of your V2 workbook** (9 columns: `PROGRAM CODE, PROGRAM, BATCH, REGISTRATION UNTIL, REVIEW PERIOD, EXAM DATE, EXTENDED DATE, NOTE, EXTENDED BY`). Sync never clears V2 `SCHEDULE`, and V2 `SCHEDULE` is always prioritized!" : "");
+  } catch (eS) { schedInfo = "External `SCHEDULE` could not be read (" + eS.message + ") — you can type exam dates directly into the V2 `SCHEDULE` tab!"; }
 
   flushLogs();
   return {
     ok: true, mode: "done", title: "Sync SOURCE from ACTI Registration — DONE",
     summary: { sourceRowsMirrored: mirror.length, skippedNonEmail: skipped, programRowsMirrored: pCount, groupsCount: Object.keys(gCounts).length },
-    message: "Ang `SOURCE` mirror sa V2 ay galing sa ACTI REGISTRATION (`" + srcId + "` tab `SOURCE` — READ-ONLY). Ang `PROGRAM` (`GROUPS` batches at `MANUAL 2X2`/`MANUAL SIGNATURE`) ay galing sa `INTAKE_MASTER_ID` (`" + masterId.slice(0, 6) + "…` — READ-ONLY rin, dahil `1Yzru0` ay walang `PROGRAM` tab!). Ang `V2 SCHEDULE` tab mo ay hindi ginalaw!" + (noteP ? "\n\nNote: " + noteP : "") + "\n\n" + schedInfo,
+    message: "The `SOURCE` mirror in V2 comes from ACTI REGISTRATION (`" + srcId + "` tab `SOURCE` — READ-ONLY). `PROGRAM` (`GROUPS` batches and `MANUAL 2X2`/`MANUAL SIGNATURE`) comes from `INTAKE_MASTER_ID` (`" + masterId.slice(0, 6) + "…` — also READ-ONLY, because `1Yzru0` has no `PROGRAM` tab!). Your V2 `SCHEDULE` tab was not changed!" + (noteP ? "\n\nNote: " + noteP : "") + "\n\n" + schedInfo,
     groupCounts: gCounts,
     links: [
       { label: "Open V2 SOURCE mirror", url: sUrl }, { label: "Open V2 PROGRAM mirror (`GROUPS`)", url: pUrl },
-      { label: "Open V2 SCHEDULE (mag-lagay ng exam dates dito!)", url: v2TabUrl("SCHEDULE") }
+      { label: "Open V2 SCHEDULE (enter exam dates here!)", url: v2TabUrl("SCHEDULE") }
     ]
   };
 }
@@ -3790,13 +3790,13 @@ function actionRefreshMaps(p) {
     st.sRev++;
   });
   writeV2Full("maps", specForTab("maps").headers, rows, { clearWidth: 6 });
-  logRow(p && p.by || "sync", "REFRESH MAPS", rows.length + " review rows sa `maps` (suggestions only — `APPROVED` lang ang ginagamit sa poster).");
+  logRow(p && p.by || "sync", "REFRESH MAPS", rows.length + " review rows in `maps` (suggestions only — only `APPROVED` rows are used on posters).");
   flushLogs();
   var sample = rows.slice(0, 80);
   return {
     ok: true, mode: "done", title: "Refresh MAPS Suggestions — DONE",
     summary: { reviewRows: rows.length, courseMatched: st.cMatch, schoolMatched: st.sMatch, approvedKept: st.approvedKept },
-    message: "Sa tab na `maps` ng V2 lang nandito ang mga HINDI match sa 136 SCHOOLS / 127 COURSES. Ang `SUGGESTED OFFICIAL` at `SCORE` ay TULONG LANG — hindi sila awtomatikong ipinalalagay sa `FOR POSTER`! Para gamitin: ilagay ang gusto mong official name sa column F (`APPROVED VALUE`) at gawing `APPROVED` ang `STATUS` (col E). Hindi bino-block ang school na wala sa 136 sa poster!",
+    message: "This tab `maps` in V2 lists raw school/course names that did not match the 136 SCHOOLS / 127 COURSES reference lists. `SUGGESTED OFFICIAL` and `SCORE` are **suggestions only** — they are never automatically applied to `FOR POSTER`! To use one: type or confirm the official name in column F (`APPROVED VALUE`) and set `STATUS` (col E) to `APPROVED`. Schools not in the 136 list are NOT blocked on posters!",
     columns: ["Kind", "Raw value in SOURCE", "Suggested (hint only)", "Score %", "Status", "Approved value"],
     rows: sample,
     links: [{ label: "Open V2 `maps` tab", url: v2TabUrl("maps") }, { label: "Open V2 SCHOOLS list", url: v2TabUrl("SCHOOLS") }, { label: "Open V2 COURSES list", url: v2TabUrl("COURSES") }]
@@ -3887,7 +3887,7 @@ function getScheduleEntries(m) {
   var mId = sVal(s, "INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT), sId = sVal(s, "SCHEDULE_SOURCE_ID", "") || mId;
   try { var ex = readExtValues(sId, "SCHEDULE", 9); addRows(ex.rows, "External SCHEDULE (read-only)"); } catch (e) {}
   var lv = readV2Table("SCHEDULE", 9, []);
-  addRows(lv.rows, "V2 SCHEDULE tab (manual mo)");
+  addRows(lv.rows, "V2 SCHEDULE tab (manual)");
 
   // Dedupe sa `code|batch` — ang mga V2 rows (last in list) ay nananalo!
   var byK = {}, order = [];
@@ -4053,7 +4053,7 @@ function buildPosterCandidates(scope) {
     });
   }
   return {
-    candidates: cands, scopeLabel: fromSrc ? ("SOURCE program code `" + wantProgCode + "`") : (allG ? "ALL `GROUPS` sa PROGRAM mirror" : ("GROUPS = `" + wantGroup + "`")),
+    candidates: cands, scopeLabel: fromSrc ? ("SOURCE program code `" + wantProgCode + "`") : (allG ? "ALL `GROUPS` in PROGRAM mirror" : ("GROUPS = `" + wantGroup + "`")),
     fromSourceMode: fromSrc, sourceFromMirror: sInfo.fromMirror, programFromMirror: prInfo.fromMirror, schedV2Count: schInfo.v2Count, schedTotalCount: sched.length
   };
 }
@@ -4086,7 +4086,7 @@ function actionPreviewPoster(p) {
   return {
     ok: true, mode: "preview", title: "Preview FOR POSTER (dry run — zero writes)",
     summary: sum,
-    message: "Preview lang ito — walang isinulat sa `FOR POSTER`! Scope: **" + res.scopeLabel + "**. `SOURCE` ay mula sa " + (res.sourceFromMirror ? "V2 `SOURCE` mirror (ACTI REGISTRATION)" : "LIVE read-only mula sa ACTI REGISTRATION (`1Yzru0` — mas ok kung i-click mo muna Sync SOURCE para maka-mirror sa V2)") + ". Ang `EXAM DATE` ay mula sa `SCHEDULE` (`EXTENDED DATE` kung meron, kundi `EXAM DATE`) — V2 `SCHEDULE` manual rows count = " + res.schedV2Count + ". Ang `SIGNATURE` ay HINDI isinasama sa poster `REMARKS` (nakatabi sa `STUDENTS` col `SIGNATURE` para sa ID)! Warning lang ang non-136 school (`" + sum.schoolNotIn136 + "`) — hindi bino-block.",
+    message: "This is a Preview only — nothing was written to `FOR POSTER`! Scope: **" + res.scopeLabel + "**. `SOURCE` is from " + (res.sourceFromMirror ? "the V2 `SOURCE` mirror (ACTI REGISTRATION)" : "LIVE read-only from ACTI REGISTRATION (`1Yzru0` — running Sync SOURCE first is recommended so a fresh mirror is in V2)") + ". `EXAM DATE` comes from `SCHEDULE` (`EXTENDED DATE` if present, otherwise `EXAM DATE`) — manual V2 `SCHEDULE` rows count = " + res.schedV2Count + ". `SIGNATURE` is NEVER included in poster `REMARKS` (it is kept in `STUDENTS` column `SIGNATURE` for ID lists). Schools not in 136 are warnings only (`" + sum.schoolNotIn136 + "`), not blockers.",
     columns: specForTab("FOR POSTER").headers, rows: r17.slice(0, 80),
     links: [{ label: "Open V2 SCHEDULE tab", url: v2TabUrl("SCHEDULE") }]
   };
@@ -4126,12 +4126,12 @@ function actionBuildPoster(p) {
   merged.forEach(function (row) { row[11] = cleanPosterRemarks([], row[11]); });
 
   var u = writeV2Full("FOR POSTER", specForTab("FOR POSTER").headers.slice(), merged, { clearWidth: 17 });
-  logRow(p && p.by || "poster", "BUILD FOR POSTER", "Scope: " + res.scopeLabel + " — " + newR.length + " scope rows updated/appended; " + merged.length + " total sa V2 `FOR POSTER` (17 cols A–Q). Walang SIGNATURE sa remarks.");
+  logRow(p && p.by || "poster", "BUILD FOR POSTER", "Scope: " + res.scopeLabel + " — " + newR.length + " scope rows updated/appended; " + merged.length + " total rows on V2 `FOR POSTER` (17 cols A–Q). No SIGNATURE in remarks.");
   flushLogs();
   return {
-    ok: true, mode: "done", title: "Build / Update FOR POSTER — DONE (17 cols A–Q, sa V2 lang!)",
+    ok: true, mode: "done", title: "Build / Update FOR POSTER — DONE (17 cols A–Q, in V2 only!)",
     summary: { scopeUpdated: newR.length, totalOnForPoster: merged.length, oldRowsPreservedWhenOutOfScope: Math.max(0, merged.length - newR.length) },
-    message: "Naka-save ang `FOR POSTER` sa **V2 workbook mo lang** (17 columns A–Q — laging clean names `FIRST M. LAST` sa `FULL NAME`, clean `REMARKS` na WALANG `SIGNATURE`, at pinanatili ang ibang batch rows at manual `RESULT`). `SOURCE` at `PROGRAM` external sources ay HINDI sinulatan!",
+    message: "`FOR POSTER` was saved in **your V2 workbook only** (17 columns A–Q — clean names `FIRST M. LAST` in `FULL NAME`, clean `REMARKS` with NO `SIGNATURE`, and existing out-of-scope batch rows and manual `RESULT` kept intact). External `SOURCE` and `PROGRAM` spreadsheets were NEVER written to!",
     links: [{ label: "Open V2 `FOR POSTER` (17 cols A–Q)", url: u }]
   };
 }
@@ -4189,16 +4189,16 @@ function actionBuildThisWeek(p) {
   var uNear = [], sN = {};
   near.forEach(function (n) { var k = n.label + "|" + n.d.getTime(); if (!sN[k] && uNear.length < 10) { sN[k] = true; uNear.push([n.label, formatDate(n.d), Math.round((n.d.getTime() - fromD.getTime()) / 86400000) + " days from window start"]); } });
 
-  logRow(p && p.by || "poster", "BUILD THIS WEEK", "V2 `FOR POSTER (THIS WEEK)` (16 cols A–P): " + out16.length + " rows sa window " + formatDate(fromD) + " – " + formatDate(toD) + " (" + days + " araw). Na-clean ang lumang A2:P rows.");
+  logRow(p && p.by || "poster", "BUILD THIS WEEK", "V2 `FOR POSTER (THIS WEEK)` (16 cols A–P): " + out16.length + " rows in window " + formatDate(fromD) + " – " + formatDate(toD) + " (" + days + " days). Previous A2:P rows were cleared.");
   flushLogs();
 
-  var msg = "Window: **" + formatDate(fromD) + "** to **" + formatDate(toD) + "** (`EXTENDED DATE` muna sa SCHEDULE, kundi `EXAM DATE`).";
+  var msg = "Window: **" + formatDate(fromD) + "** to **" + formatDate(toD) + "** (`EXTENDED DATE` first from SCHEDULE, otherwise `EXAM DATE`).";
   if (!out16.length) {
-    msg += "\n\n**0 ang kasama sa window ngayon — at nalinis na ang mga lumang data rows sa V2 `FOR POSTER (THIS WEEK)` (headers A–P lang ang natira!).** " +
-      "Tinignan ko ang SCHEDULE: " + bc.schedV2Count + " manual rows sa V2 `SCHEDULE` tab at **0 data rows sa external SCHEDULE tabs ng `18Rk`/`1jEI` ngayon** (kung 0 din ang external)! Para magamit ito, mag-type ng totoong exam dates sa **V2 `SCHEDULE` tab** (`PROGRAM CODE` hal. `CSA`, `BATCH` hal. `CSA BATCH 18`, `EXAM DATE` o `EXTENDED DATE`) at `BATCH` sa poster ay `GROUPS` mula sa `PROGRAM` (`CSA BATCH 18`). Walang fake Sunday dates na ginagawa ng V2.";
+    msg += "\n\n**0 students matched this window, and previous data rows on V2 `FOR POSTER (THIS WEEK)` were cleared (only headers A1:P1 remain).** " +
+      "SCHEDULE check: " + bc.schedV2Count + " manual rows on V2 `SCHEDULE` and **0 data rows on the external `SCHEDULE` tabs of `18Rk`/`1jEI` right now**. To populate THIS WEEK, enter real exam dates in **V2 `SCHEDULE`** (`PROGRAM CODE` e.g. `CSA`, `BATCH` e.g. `CSA BATCH 18`, `EXAM DATE` or `EXTENDED DATE`) where poster `BATCH` matches `GROUPS` in `PROGRAM` (e.g. `CSA BATCH 18`). V2 never invents fallback Sunday dates.";
   }
   return {
-    ok: true, mode: "done", title: "Build FOR POSTER (THIS WEEK) — sa V2 (16 cols A–P)!",
+    ok: true, mode: "done", title: "Build FOR POSTER (THIS WEEK) — saved in V2 (16 cols A–P)!",
     summary: { written: out16.length, windowDays: days, totalPool: totalPool, withoutScheduleDate: noDate, v2ManualSchedRows: bc.schedV2Count },
     message: msg,
     groupCounts: byGroup,
@@ -4413,22 +4413,22 @@ function actionForBloggerList(p) {
     var rowsP = cRes.candidates.slice(0, 80).map(function (c) {
       var k = c.program + "|" + normBatch(c.batch) + "|" + lettersKey(c.fullName);
       var ex = stByKey[k];
-      return [c.fullName, titleNameOfSt(c), c.program, c.batch, c.srcEmail || c.email, ex && ex.pageId ? ex.pageId : "(wala pa — i-Sync Pages!)"];
+      return [c.fullName, titleNameOfSt(c), c.program, c.batch, c.srcEmail || c.email, ex && ex.pageId ? ex.pageId : "(none yet — run Sync Pages!)"];
     });
     spSet("BV2_FB_LOCK", { group: gVal, program: p.program || "", fromSource: p.fromSource === true, ts: nowFull() });
     return {
       ok: true, mode: "preview", previewKey: "forBlogger", scope: { group: gVal, program: p.program, fromSource: p.fromSource === true },
       title: "Build / Refresh FOR BLOGGER List — Preview (dry run)",
       summary: { candidates: cRes.candidates.length, alreadyHavePageIdOnStudents: withPage, missingSourceDetails: cRes.candidates.filter(function (c) { return !c.matchedSource; }).length },
-      message: "Dry run lamang — zero writes! Kapag pindutin mo ang **Apply Build**, imi-merge sa **V2 `STUDENTS` (33 cols)** at **V2 `FOR BLOGGER` (8 CC cols)** gamit ang clean name + program + batch (o `PAGE ID` una — hindi email lang!). Hindi binubura ang mga `PAGE ID`, `RESULT`, o QR details na nakasave na sa `STUDENTS`!",
-      columns: ["FULL NAME", "TITLE NAME", "PROGRAM", "BATCH (GROUPS)", "EMAIL", "Current `PAGE ID` sa V2 `STUDENTS`"], rows: rowsP,
+      message: "Dry run only — zero writes! When you click **Apply — Write to V2 STUDENTS & FOR BLOGGER**, rows are merged into **V2 `STUDENTS` (33 cols)** and **V2 `FOR BLOGGER` (8 cols)** using clean name + program + batch (matched by `PAGE ID` first, not email alone). Existing `PAGE ID`, `RESULT`, and QR details already saved in `STUDENTS` are never wiped!",
+      columns: ["FULL NAME", "TITLE NAME", "PROGRAM", "BATCH (GROUPS)", "EMAIL", "Current `PAGE ID` in V2 `STUDENTS`"], rows: rowsP,
       links: [{ label: "Open V2 STUDENTS tab", url: v2TabUrl("STUDENTS") }, { label: "Open V2 FOR BLOGGER tab", url: v2TabUrl("FOR BLOGGER") }]
     };
   }
   // Apply (`dryRun === false`) — Preview lock required para pareho ang pattern ng Preview → Apply:
   var fbLock = spGet("BV2_FB_LOCK");
   if (!fbLock && p.forceApply !== true) {
-    return { ok: false, needsPreview: true, error: "Mag-Preview muna (`Preview FOR BLOGGER List`) bago mag-Apply — para makita mo muna kung ilang rows ang lalagay sa `STUDENTS`!" };
+    return { ok: false, needsPreview: true, error: "Run Preview FOR BLOGGER List first before Apply — this lets you see how many rows will be written to `STUDENTS`!" };
   }
 
   // Apply (`dryRun === false`):
@@ -4440,12 +4440,12 @@ function actionForBloggerList(p) {
   });
   writeWholeStudentsList(list);
   mergeForBloggerFromStudents(touched);
-  logRow(p.by || "phase2a", "FOR BLOGGER LIST (Build)", "Merged " + touched.length + " students sa V2 `STUDENTS` (" + list.length + ") at `FOR BLOGGER`. Scope: " + cRes.scopeLabel + ".");
+  logRow(p.by || "phase2a", "FOR BLOGGER LIST (Build)", "Merged " + touched.length + " students into V2 `STUDENTS` (" + list.length + ") and `FOR BLOGGER`. Scope: " + cRes.scopeLabel + ".");
   flushLogs();
   return {
-    ok: true, mode: "done", title: "Build / Refresh FOR BLOGGER List — SAVED sa V2 ✓",
+    ok: true, mode: "done", title: "Build / Refresh FOR BLOGGER List — SAVED in V2 ✓",
     summary: { studentsUpdatedInScope: touched.length, totalOnStudents: list.length },
-    message: "Na-save sa **V2 `STUDENTS`** at **V2 `FOR BLOGGER`** lang (walang nilagyan sa labas ng V2!). Para hindi magdoble at para magamit agad ang `PAGE ID`s ng 27 existing pages ninyo, pindutin agad ang susunod na button sa baba: **`Sync Pages from Blogger`** (read-only `GET` sa Blogger!).",
+    message: "Saved only to **V2 `STUDENTS`** and **V2 `FOR BLOGGER`** (nothing outside V2 was written!). Next recommended step: click **`Sync Pages from Blogger`** below (read-only `GET` on Blogger!) so existing pages are linked and matched without creating duplicates.",
     links: [{ label: "Open V2 STUDENTS (33 cols)", url: v2TabUrl("STUDENTS") }, { label: "Open V2 FOR BLOGGER (8 cols)", url: v2TabUrl("FOR BLOGGER") }],
     suggestNextAction: "syncPages"
   };
@@ -4518,7 +4518,7 @@ function actionSyncPages(p) {
     var cleanName = titleCleanNameForPage(st);
     if (innerN && cleanName && !namesMatchCleanly(innerN, cleanName)) {
       st.nameDiff = appendNoteOnce(st.nameDiff, "Page inner NAME: reads '" + innerN + "' (expected '" + cleanName + "')");
-      if (cursor.notes.length < 12) cursor.notes.push("⚠️ INNER NAME MISMATCH — " + cleanName + " (Page ID " + st.pageId + "): sa loob ng page ay nakasulat na `" + innerN + "`! (Aayusin nito ng Phase 4 Blogger Updates kapag naka-on ang `Clean inner NAME` option.)");
+      if (cursor.notes.length < 12) cursor.notes.push("⚠️ INNER NAME MISMATCH — " + cleanName + " (Page ID " + st.pageId + "): the inner page body has `" + innerN + "`! (Blogger Updates can fix this when `Clean inner NAME` is ticked.)");
     }
     writeStudentRow(st); // V2 `STUDENTS` lang (`@` sa PAGE ID)!
     claimed[st.pageId] = studentKey(st);
@@ -4535,7 +4535,7 @@ function actionSyncPages(p) {
       if (st.row <= Number(cursor.lastRow || 0)) continue;
       if (Date.now() - t0 > budgetMs - 3000) {
         mergeForBloggerFromStudents(changedRows); flushLogs();
-        return syncChunkReturn(cursor, false, m, "Step 1: Matching sa `STUDENTS` PAGE ID at `FOR BLOGGER` hints (verification muna bago mag-sweep sa blog)...");
+        return syncChunkReturn(cursor, false, m, "Step 1: Matching `STUDENTS` PAGE IDs and `FOR BLOGGER` hints (verifying before sweeping the blog)...");
       }
       cursor.totals.checked++;
       var foundDone = false;
@@ -4546,7 +4546,7 @@ function actionSyncPages(p) {
         if (r0.ok && r0.data && (up(r0.data.status || "LIVE") === "LIVE" || up(r0.data.status) === "DRAFT")) {
           applyPageToSt(st, r0.data, true); foundDone = true;
         } else if (r0.status === 404) {
-          st.pageId = ""; st.pageStatus = "Page not found (404 sa Blogger)"; st.updatedAt = nowStamp();
+          st.pageId = ""; st.pageStatus = "Page not found (404 on Blogger)"; st.updatedAt = nowStamp();
           writeStudentRow(st);
         }
       }
@@ -4577,7 +4577,7 @@ function actionSyncPages(p) {
         if (verList.length === 1) { applyPageToSt(st, verList[0].pg, false); foundDone = true; }
         else if (verList.length > 1) {
           cursor.totals.ambig++;
-          if (cursor.notes.length < 12) cursor.notes.push("Ambiguous (hindi ni-link para hindi mapunta sa maling page): " + st.fullName + " → candidates: " + verList.map(function (v) { return v.pid + " (" + v.pg.title + ")"; }).join(" | "));
+          if (cursor.notes.length < 12) cursor.notes.push("Ambiguous (not linked, to avoid linking the wrong page): " + st.fullName + " → candidates: " + verList.map(function (v) { return v.pid + " (" + v.pg.title + ")"; }).join(" | "));
           cursor.lastRow = st.row;
           continue;
         }
@@ -4605,7 +4605,7 @@ function actionSyncPages(p) {
         var lp = bListPagesOnePage(cursor.pageToken || "", m); // `GET` `view=ADMIN&status=LIVE&status=DRAFT` `fetchBodies=false`
         pagesScanned++;
         if (!lp.ok) {
-          if (cursor.notes.length < 15) cursor.notes.push("Blogger `pages.list` sweep note (HTTP " + lp.status + "): " + lp.message + " — ginamit na lang ang na-verified na mga links mula sa `STUDENTS` at `FOR BLOGGER` hints.");
+          if (cursor.notes.length < 15) cursor.notes.push("Blogger `pages.list` sweep note (HTTP " + lp.status + "): " + lp.message + " — used the already verified links from `STUDENTS` and `FOR BLOGGER` hints.");
           cursor.stage = "finish"; break;
         }
         // Hanapin sa `lp.items` para sa estudyanteng wala pa ring `pageId` sa `stList`:
@@ -4650,7 +4650,7 @@ function actionSyncPages(p) {
         cursor.totals.stillNoPage = missingNow.length;
         for (var mi = 0; mi < Math.min(missingNow.length, 15); mi++) {
           var nmM = titleCleanNameForPage(missingNow[mi]) || missingNow[mi].fullName;
-          if (cursor.notes.length < 20) cursor.notes.push("Walang mahanap na page sa Blogger para sa " + nmM + " (" + nmM.length + " chars) — sila lang ang pwedeng pumunta sa `Create Pages`!");
+          if (cursor.notes.length < 20) cursor.notes.push("No matching page found on Blogger for " + nmM + " (" + nmM.length + " chars) — eligible for `Create Pages`!");
         }
       }
     }
@@ -4663,15 +4663,15 @@ function actionSyncPages(p) {
     var stFinal = readStudents().list, scopeFinal = stFinal.filter(inScope);
     var finalMiss = scopeFinal.filter(function (st) { return !cleanIdDigits(st.pageId); });
     return {
-      ok: true, mode: "done", done: true, title: "Sync Pages from Blogger — DONE (Blogger: `GET` read-only lang!)",
+      ok: true, mode: "done", done: true, title: "Sync Pages from Blogger — DONE (Blogger `GET` read-only only!)",
       summary: { checked: scopeFinal.length, withPageLinkedOnStudents: scopeFinal.length - finalMiss.length, stillWithoutPage: finalMiss.length, totalsFromRun: cursor.totals },
-      message: "Binasa lang namin ang Blogger gamit ang `GET` (`pages.list` `view=ADMIN` kasama ang `LIVE` at `DRAFT` + `getPage` verification) — **walang nilikha, ni-edit, o ni-delete na page sa Blogger!** Ang `PAGE ID` (`@` text), `PAGE STATUS` (`Published`/`Draft`), at `LIVE URL` ay naka-save sa **V2 `STUDENTS`** at **V2 `FOR BLOGGER`**. Walang sinulatan sa `18Rk`/`1jEI`.",
+      message: "We only read Blogger using `GET` (`pages.list` `view=ADMIN` covering `LIVE` and `DRAFT` plus `getPage` verification) — **no page was created, edited, or deleted on Blogger!** `PAGE ID` (`@` text format), `PAGE STATUS` (`Published`/`Draft`), and `LIVE URL` were saved in **V2 `STUDENTS`**, and `PAGE ID` in **V2 `FOR BLOGGER`**. Nothing in `18Rk`/`1jEI` was written.",
       notes: cursor.notes,
-      links: [{ label: "Open V2 STUDENTS (may PAGE ID)", url: v2TabUrl("STUDENTS") }, { label: "Open V2 FOR BLOGGER", url: v2TabUrl("FOR BLOGGER") }],
+      links: [{ label: "Open V2 STUDENTS (with PAGE ID)", url: v2TabUrl("STUDENTS") }, { label: "Open V2 FOR BLOGGER", url: v2TabUrl("FOR BLOGGER") }],
       suggestNextAction: finalMiss.length ? "previewCreatePages" : "previewQr"
     };
   }
-  return syncChunkReturn(cursor, false, m, "Sync Pages tumatakbo (Blogger GET read-only)...");
+  return syncChunkReturn(cursor, false, m, "Sync Pages running (Blogger GET read-only)...");
 }
 
 function syncChunkReturn(cursor, isDone, m, msg) {
@@ -4705,7 +4705,7 @@ function driveListFiles(folderId, foldersToo) {
     var resp = UrlFetchApp.fetch(u, { method: "get", headers: { "Authorization": tokH }, muteHttpExceptions: true });
     var code = resp.getResponseCode(), d = null;
     try { d = JSON.parse(resp.getContentText() || "{}"); } catch (e) {}
-    if (code < 200 || code >= 300) throw new Error("Drive folder list failed (HTTP " + code + ") sa folder " + folderId + ": " + ((d && d.error && d.error.message) || resp.getContentText().slice(0, 150)));
+    if (code < 200 || code >= 300) throw new Error("Drive folder list failed (HTTP " + code + ") for folder " + folderId + ": " + ((d && d.error && d.error.message) || resp.getContentText().slice(0, 150)));
     (d.files || []).forEach(function (f) {
       var isF = f.mimeType === "application/vnd.google-apps.folder";
       if (isF && !foldersToo) return;
@@ -4726,7 +4726,7 @@ function driveMakeSubFolder(parentId, name) {
     muteHttpExceptions: true
   });
   var d = JSON.parse(resp.getContentText() || "{}");
-  if (resp.getResponseCode() >= 300 || !d.id) throw new Error("Hindi nakagawa ng Drive folder na `" + name + "`: " + resp.getContentText().slice(0, 200));
+  if (resp.getResponseCode() >= 300 || !d.id) throw new Error("Could not create Drive folder `" + name + "`: " + resp.getContentText().slice(0, 200));
   return { id: String(d.id), name: d.name || name, url: text(d.webViewLink) || ("https://drive.google.com/drive/folders/" + d.id) };
 }
 
@@ -4776,7 +4776,7 @@ function stageBuildBlogIndex(cursor, m, t0, budgetMs, propKey) {
   var st = cached ? { items: cached.items || [], pageToken: cached.pageToken || "" } : { items: [], pageToken: "" };
   while (Date.now() - t0 < budgetMs - 6000) {
     var lp = bListPagesOnePage(st.pageToken, m); // GET only (read-only sa Blogger!)
-    if (!lp.ok) return { ok: false, message: "Hindi na-fetch ang Blogger admin `pages.list` (`LIVE`+`DRAFT`): HTTP " + lp.status + " — " + lp.message };
+    if (!lp.ok) return { ok: false, message: "Could not fetch Blogger admin `pages.list` (`LIVE` + `DRAFT`): HTTP " + lp.status + " — " + lp.message };
     for (var i = 0; i < lp.items.length; i++) st.items.push(lp.items[i]);
     st.pageToken = lp.nextPageToken || "";
     if (!st.pageToken) {
@@ -4853,7 +4853,7 @@ function planCreateFromList(stRows, blogPagesList, m, optsIn) {
 
     // Isang student na nasa `STUDENTS` na may `pageId`:
     if (st.pageId && !isTrashedStatus(st.pageStatus) && (!blogPagesList || byId[st.pageId])) {
-      alreadyHas.push({ name: fullClean, pid: st.pageId, status: up(st.pageStatus) || "linked on STUDENTS", url: st.liveUrl, via: "mayroon nang `PAGE ID` sa V2 `STUDENTS`" });
+      alreadyHas.push({ name: fullClean, pid: st.pageId, status: up(st.pageStatus) || "linked on STUDENTS", url: st.liveUrl, via: "already has a `PAGE ID` in V2 `STUDENTS`" });
       return;
     }
     // Hanapin din sa blog list via clean page title + program (kahit na-dirty ang URL slug):
@@ -4867,19 +4867,19 @@ function planCreateFromList(stRows, blogPagesList, m, optsIn) {
       candPages = byTitle;
     }
     if (candPages.length > 1) {
-      ambiguous.push({ name: fullClean, reason: candPages.length + " existing pages on Blogger match clean name — i-Sync Pages muna at piliin ang PAGE ID (hindi gagawa ng isa pa!)" });
+      ambiguous.push({ name: fullClean, reason: candPages.length + " existing pages on Blogger match this clean name — run Sync Pages first and check the PAGE ID (will not create a duplicate!)" });
       return;
     }
     if (candPages.length === 1) {
-      alreadyHas.push({ name: fullClean, pid: candPages[0].id, status: candPages[0].status, url: candPages[0].url, via: "nakita sa Blogger `pages.list` (LIVE/DRAFT) — i-link na lang sa `STUDENTS` at hindi gagawan ng bagong page!", foundTitle: candPages[0].title });
+      alreadyHas.push({ name: fullClean, pid: candPages[0].id, status: candPages[0].status, url: candPages[0].url, via: "found on Blogger `pages.list` (LIVE/DRAFT) — will link on `STUDENTS` and will not create a new page!", foundTitle: candPages[0].title });
       return;
     }
 
     // Consent / privacy holds (base sa CC `phase3PrivacyHold`):
     var consentT = text(st.consent), fbNo = NO_FB_RE.test(consentT), dontPostH = NO_POST_RE.test(consentT) || NO_POST_RE.test(text(st.remarks));
     var reason = "";
-    if (dontPostH) reason = "Consent/remarks says `DONT POST` — hindi kailanman ginagawang page!";
-    else if (!consentT && !allowConsentOverride) reason = "Walang makuha na `CONSENT` mula sa ACTI REGISTRATION (hal. person mula lang sa `PROGRAM` LMS list gaya ng staff-email rows). Kung ikaw mismo ay naka-verify at pinayagan mo, i-check ang `Allow missing consent` option sa UI.";
+    if (dontPostH) reason = "Consent/remarks says `DONT POST` — will never create a page for this student!";
+    else if (!consentT && !allowConsentOverride) reason = "No `CONSENT` value found in ACTI REGISTRATION (e.g. rows from the `PROGRAM` list like staff emails without a registration form). If you personally verified consent, tick the `allowConsentOverride` checkbox on Phase 2 in Control Center — note `DONT POST` is still never created.";
     if (reason) { held.push({ name: fullClean, reason: reason }); return; }
 
     var rawPhoto = o.photoSource === "posterFirst" && text(st.posterLink) ? text(st.posterLink) : text(st.photo);
@@ -4888,7 +4888,7 @@ function planCreateFromList(stRows, blogPagesList, m, optsIn) {
     toCreate.push({
       stRow: st.row, fullName: fullClean, innerName: fullClean, title: titleClean, program: code, programName: emailProgMap[code] || PROGRAM_NAMES[code] || code,
       batch: st.batch, email: st.email, rawPhoto: rawPhoto, photoUrlForImg: ph.kind === "drive" ? ph.url : BLANK_PIXEL, photoFileId: ph.kind === "drive" ? ph.fileId : "",
-      photoNote: ph.kind === "drive" ? ("photo from Drive ID " + ph.fileId) : (rawPhoto ? "non-Drive link (blank placeholder pixel muna)" : "no photo link (blank pixel muna)"),
+      photoNote: ph.kind === "drive" ? ("photo from Drive ID " + ph.fileId) : (rawPhoto ? "non-Drive link (using blank placeholder pixel)" : "no photo link (using blank pixel)"),
       cert: certT || "pending", hasCert: !!certT, grade: gradeT, hasGrade: !!gradeT,
       passwordInit: sanitizePassword(certT ? generatePassword(st.lastName, certT) : sVal(m, "MEMBERSHIP_PASSWORD", "123123")),
       since: dInfo.since, until: dInfo.until, datesFrom: dInfo.from, forUpdate: hasForUpd
@@ -4909,7 +4909,7 @@ function actionPreviewCreatePages(p) {
       var rIdx = stageBuildBlogIndex(cursor, m, t0, CFG.WORK_BUDGET_MS, propKey);
       if (!rIdx.ok) { spDel(propKey); return { ok: false, error: rIdx.message }; }
       if (!rIdx.doneIndex) {
-        return { ok: true, done: false, nextCursor: { stage: "index" }, title: "Checking all LIVE + DRAFT pages on Blogger...", summary: { status: "Building blog page index (anti-duplicate check)..." }, message: "Binabasa ang listahan ng buong blog (`pages.list` LIVE + DRAFT, mga 500 pages kada call) para siguradong hindi gagawan ng duplicate page kahit hindi pa naka-link sa `STUDENTS`..." };
+        return { ok: true, done: false, nextCursor: { stage: "index" }, title: "Checking all LIVE + DRAFT pages on Blogger...", summary: { status: "Building blog page index (anti-duplicate check)..." }, message: "Reading the blog's page list (`pages.list` LIVE + DRAFT, about 500 pages per call) to make sure no duplicate page is created even for students not linked in `STUDENTS` yet..." };
       }
     }
     cursor.stage = "plan";
@@ -4919,16 +4919,16 @@ function actionPreviewCreatePages(p) {
 
   var stAll = readStudents().list, inSc = stAll.filter(scopeFilterFn(p, m));
   if (!inSc.length) {
-    return { ok: true, mode: "preview", done: true, title: "Preview New Pages to Create — 0 `STUDENTS` sa scope", summary: { studentsInScope: 0 }, message: "Wala pang `STUDENTS` rows sa V2 para sa scope na ito! Pindutin muna ang **Phase 2A → `Build / Refresh FOR BLOGGER List`** (itatabi nito ang estudyante sa `STUDENTS`) at pagkatapos ay `Sync Pages from Blogger`." };
+    return { ok: true, mode: "preview", done: true, title: "Preview New Pages to Create — 0 `STUDENTS` in scope", summary: { studentsInScope: 0 }, message: "There are no `STUDENTS` rows in V2 for this scope yet! Run **Phase 2A → `Preview FOR BLOGGER List` / `Apply — Write to V2 STUDENTS & FOR BLOGGER`** first to save students into `STUDENTS`, then run `Sync Pages from Blogger`." };
   }
   var plan = planCreateFromList(inSc, blogIdx.items || [], m, { allowConsentOverride: p.allowConsentOverride === true, photoSource: p.photoSource || "2x2" });
   var rowsP = plan.toCreate.slice(0, 80).map(function (it) { return [it.fullName, it.title, it.program + " · " + it.batch, it.photoNote, it.since + " → " + it.until, it.datesFrom.split(" (")[0]]; });
   return {
-    ok: true, mode: "preview", done: true, title: "Preview New Pages to Create (verified kontra existing pages sa blog!)",
+    ok: true, mode: "preview", done: true, title: "Preview New Pages to Create (verified against existing LIVE & DRAFT pages on blog!)",
     summary: { willCreate: plan.toCreate.length, alreadyHavePageSkip: plan.alreadyHas.length, heldConsentOrReview: plan.held.length, ambiguousBlogPages: plan.ambiguous.length },
-    message: "Na-verify laban sa totoong Blogger admin `pages.list` (`LIVE` + `DRAFT`) — ang mga `Already have page` (" + plan.alreadyHas.length + ") ay **HINDI gagawan ng bago**! Scope: **" + inScopeLabelsText(p, m) + "**.\n\n• **DRAFT muna** = `isDraft=true` (hindi makikita agad ng public hanggat hindi pinapublish).\n• **LIVE** = `isDraft=false` (agad lalabas sa public website!). Sa `LIVE` ay hindi kasama ang mga rows na may `FOR UPDATE`.\n• Dates na ilalagay sa BAGONG pages ay nakikita mo sa column `SINCE → UNTIL` (mula sa `BLOG DATES` kung may row, kundi sa `SETTINGS` `MEMBERSHIP_START`/`END` — puwede mo iyon palitan sa `SETTINGS` o sa `Dates Update` menu).",
+    message: "Verified against the real Blogger admin `pages.list` (`LIVE` + `DRAFT`) — students in `Already have page` (" + plan.alreadyHas.length + ") **will NOT get a new page**! Scope: **" + inScopeLabelsText(p, m) + "**.\n\n• **DRAFT** = `isDraft=true` (saved as Draft on Blogger; not public until you publish it).\n• **LIVE** = `isDraft=false` (published on the public blog right away!). Rows tagged `FOR UPDATE` are excluded in `LIVE` mode.\n• Dates placed on NEW pages are shown in column `SINCE → UNTIL` (from `BLOG DATES` if a matching row exists, otherwise from `SETTINGS` `MEMBERSHIP_START`/`END` — you can change them in `SETTINGS` or via the **Blog Dates** tab).",
     columns: ["Student", "Blogger page `title`", "Program · Batch", "Initial photo", "SINCE → VALID UNTIL", "Dates source"], rows: rowsP,
-    extraColumns: plan.held.length ? ["HELD student", "Bakit hindi sinasama sa pag-create"] : [],
+    extraColumns: plan.held.length ? ["HELD student", "Why held back from page creation"] : [],
     extraRows: plan.held.slice(0, 20).map(function (h) { return [h.name, h.reason]; }),
     previewPayload: { group: p.group || "", program: p.program || "", allowConsentOverride: !!p.allowConsentOverride, photoSource: p.photoSource || "2x2" },
     links: [{ label: "Open V2 STUDENTS tab", url: v2TabUrl("STUDENTS") }, { label: "Open V2 BLOG DATES tab", url: v2TabUrl("BLOG DATES") }]
@@ -4938,7 +4938,7 @@ function actionPreviewCreatePages(p) {
 // Action 12 `createPages` — `DRAFT` o `LIVE` na pinili mo sa UI, auto-continue kapag marami (cursor paging bawat ~25s):
 function actionCreatePages(p) {
   var m = settingsMap(), t0 = Date.now(), budgetMs = CFG.WORK_BUDGET_MS, modeType = p.mode === "LIVE" ? "LIVE" : "DRAFT";
-  if (isPaused()) return { ok: true, done: false, paused: true, nextCursor: p.cursor || { stage: "index", workRow: 0, createdRows: [] }, summary: { paused: true }, message: "`PAUSED = YES` sa V2 `SETTINGS` — hininto muna ang Create Pages queue! Pindutin ang Resume para ipagpatuloy." };
+  if (isPaused()) return { ok: true, done: false, paused: true, nextCursor: p.cursor || { stage: "index", workRow: 0, createdRows: [] }, summary: { paused: true }, message: "`PAUSED = YES` in V2 `SETTINGS` — Create Pages queue paused! Click Resume Queue to continue." };
 
   var cursor = p.cursor && typeof p.cursor === "object" ? JSON.parse(JSON.stringify(p.cursor)) : { stage: "index", workRow: 0, alreadyLinkedRows: [] };
   // `createdRows` hindi kailanganin na puno — itatanim lang sa V2 `STUDENTS` via targeted row writes; cum stats sa maliit na `tot` object:
@@ -4947,9 +4947,9 @@ function actionCreatePages(p) {
   // Stage 1: build small Blog Index (`LIVE` + `DRAFT` lightweight) para makita kung meron nang page bago mag-create!
   if (cursor.stage === "index") {
     var rIdx = stageBuildBlogIndex(cursor, m, t0, budgetMs, "BV2_BLOG_IDX_CREATE");
-    if (!rIdx.ok) { spDel("BV2_BLOG_IDX_CREATE"); return { ok: true, done: true, fatal: true, title: "Create Pages — STOPPED (safety fail-closed)", summary: {}, message: rIdx.message + "\n\nHindi namin pinayagan ang mag-create nang wala naming ma-verify ang mga existing pages sa blog (baka mag-doble!). I-check ang `Blogger` API enablement sa Health Check." }; }
+    if (!rIdx.ok) { spDel("BV2_BLOG_IDX_CREATE"); return { ok: true, done: true, fatal: true, title: "Create Pages — STOPPED (safety fail-closed)", summary: {}, message: rIdx.message + "\n\nWe stopped without creating anything because we could not verify existing pages on the blog (creating blind could make duplicates!). Check Blogger API enablement in Run Health Check." }; }
     if (!rIdx.doneIndex) {
-      return { ok: true, mode: "progress", done: false, nextCursor: { stage: "index", workRow: 0, tot: cursor.tot, extraPlan: cursor.extraPlan || null }, summary: cursor.tot, message: "Checking existing LIVE & DRAFT pages sa buong blog muna (so walang magdodoble na page)..." };
+      return { ok: true, mode: "progress", done: false, nextCursor: { stage: "index", workRow: 0, tot: cursor.tot, extraPlan: cursor.extraPlan || null }, summary: cursor.tot, message: "Checking existing LIVE & DRAFT pages across the blog first (to prevent duplicate pages)..." };
     }
     cursor.stage = "work";
     // Compute ang full `plan` ng `toCreate` (na na-check laban sa blog list!) + `alreadyHas` para i-link muna sa `STUDENTS` yung mga existing pages:
@@ -4961,7 +4961,7 @@ function actionCreatePages(p) {
     // I-link sa V2 `STUDENTS` ang `alreadyHas` na walang `pageId` doon dati (nagagamit ng `stRow` o clean match!):
     var linkedExtra = [];
     (plan0.alreadyHas || []).forEach(function (a) {
-      if (a.via && a.via.indexOf("nakita sa Blogger") === 0) {
+      if (a.via && a.via.indexOf("found on Blogger") === 0) {
         for (var i = 0; i < stAll0.length; i++) {
           if (titleCleanNameForPage(stAll0[i]) === a.name && !stAll0[i].pageId) { stAll0[i].pageId = String(a.pid); stAll0[i].liveUrl = text(a.url) || stAll0[i].liveUrl; stAll0[i].pageStatus = up(a.status) === "LIVE" ? "Published" : "Draft"; writeStudentRow(stAll0[i]); linkedExtra.push(stAll0[i]); }
         }
@@ -4985,13 +4985,13 @@ function actionCreatePages(p) {
   while (nextIdx < workList.length) {
     if (isPaused()) {
       mergeForBloggerFromStudents(touched);
-      return { ok: true, done: false, paused: true, nextCursor: { stage: "work", idx: nextIdx, rowsList: workList, tot: cursor.tot }, summary: cursor.tot, message: "Na-pause (`PAUSED = YES` sa `SETTINGS`) — naka-save ang progress. I-click ang `Resume` o baguhin ang `PAUSED`." };
+      return { ok: true, done: false, paused: true, nextCursor: { stage: "work", idx: nextIdx, rowsList: workList, tot: cursor.tot }, summary: cursor.tot, message: "Paused (`PAUSED = YES` in `SETTINGS`) — progress saved. Click Resume Queue or set `PAUSED` to NO to continue." };
     }
     if (Date.now() - t0 > budgetMs - 4000) {
       mergeForBloggerFromStudents(touched);
       logRow(p.by || "create", "CREATE PAGES (" + modeType + ") batch", "created=" + cursor.tot.created + ", failed=" + cursor.tot.failed + ", pos=" + nextIdx + "/" + workList.length);
       flushLogs();
-      return { ok: true, mode: "progress", done: false, nextCursor: { stage: "work", idx: nextIdx, rowsList: workList, tot: cursor.tot }, summary: cursor.tot, message: "Create Pages progress (" + modeType + ") — gumagana ang auto-continue..." };
+      return { ok: true, mode: "progress", done: false, nextCursor: { stage: "work", idx: nextIdx, rowsList: workList, tot: cursor.tot }, summary: cursor.tot, message: "Create Pages progress (" + modeType + ") — auto-continuing chunks..." };
     }
 
     var rowNum = workList[nextIdx];
@@ -5055,7 +5055,7 @@ function actionCreatePages(p) {
   return {
     ok: true, done: true, mode: "done", title: "Create Pages — DONE (" + modeType + " mode!)",
     summary: { newlyCreatedPages: cursor.tot.created, skippedAlreadyHadPage: cursor.tot.linkedExisting, skippedForUpdateOrOther: cursor.tot.skipped, failed: cursor.tot.failed },
-    message: "Tapos na ang queue! Gumawa ng **" + cursor.tot.created + "** bagong pages bilang **" + modeType + "** (para sa `DRAFT`, naka-draft sila sa Blogger at hindi pa nakikita ng public). `PAGE ID` at `LIVE URL` ay naka-save sa V2 `STUDENTS` at `FOR BLOGGER`. Dates sa mga existing pages ay HINDI ginagalaw dito." + (cursor.tot.skipped ? "\n\nMay " + cursor.tot.skipped + " na na-skip (`FOR UPDATE` guard kapag LIVE)." : ""),
+    message: "Queue finished! Created **" + cursor.tot.created + "** new pages as **" + modeType + "** (for `DRAFT`, they stay as private Drafts on Blogger and are not public yet). `PAGE ID` and `LIVE URL` are saved in V2 `STUDENTS` and `FOR BLOGGER`. Dates on existing pages were NOT touched." + (cursor.tot.skipped ? "\n\nSkipped " + cursor.tot.skipped + " (`FOR UPDATE` guard in LIVE mode)." : ""),
     links: [{ label: "Open V2 STUDENTS tab", url: v2TabUrl("STUDENTS") }, { label: "Open V2 FOR BLOGGER tab", url: v2TabUrl("FOR BLOGGER") }]
   };
 }
@@ -5104,7 +5104,7 @@ function driveUploadBytes(fileId, folderId, fileName, mimeType, bytesArr, descri
   var code = resp.getResponseCode(), d = null;
   try { d = JSON.parse(resp.getContentText() || "{}"); } catch (e) {}
   if (code < 200 || code >= 300 || !d || !d.id) {
-    throw new Error("Drive upload failed (HTTP " + code + ") para sa `" + fileName + "`: " + (d && d.error && d.error.message ? d.error.message : resp.getContentText().slice(0, 200)));
+    throw new Error("Drive upload failed (HTTP " + code + ") for `" + fileName + "`: " + (d && d.error && d.error.message ? d.error.message : resp.getContentText().slice(0, 200)));
   }
   return { id: String(d.id), name: text(d.name) || fileName, url: text(d.webViewLink) || ("https://drive.google.com/file/d/" + d.id + "/view"), description: text(d.description) };
 }
@@ -5268,7 +5268,7 @@ function zlibStoreArr(raw) {
 }
 function renderQrBlob(targetUrl, size, captionStr, fileName) {
   var url = String(targetUrl || "").trim();
-  if (!url) throw new Error("Walang target URL para sa QR.");
+  if (!url) throw new Error("No target URL for QR.");
   var mat = BV2_QRLIB.encode(url, { ecLevel: "M" }), mc = mat.moduleCount, mods = mat.modules;
   var cap = String(captionStr || "").replace(/\s+/g, " ").trim();
   var w = Math.min(2000, Math.max(200, Math.round(Number(size) || 600))), codePx = Math.round(w * QRC_CWIDTH), left = Math.round((w - codePx) / 2);
@@ -5324,7 +5324,7 @@ function qrInitialPart(st) {
   return s ? s.charAt(0) : "";
 }
 function findOrCreateBatchSubfolder(q, st, subCache, makeNew) {
-  if (!q.subByBatch) return { id: q.rootId, name: "QR UPLOADING (root — walang subfolder dahil `QR_SUBFOLDER_BY_BATCH = NO`)", url: q.rootUrl };
+  if (!q.subByBatch) return { id: q.rootId, name: "QR UPLOADING (root — no subfolder because `QR_SUBFOLDER_BY_BATCH = NO`)", url: q.rootUrl };
   var wantName = qrFolderName(st.program, st.batch);
   if (subCache[wantName]) return subCache[wantName];
   var rootItems = subCache.__rootItems;
@@ -5337,7 +5337,7 @@ function findOrCreateBatchSubfolder(q, st, subCache, makeNew) {
     }
   }
   if (!makeNew) {
-    return { id: "", virtual: true, name: wantName + " (BAGO — gagawin kapag mag-a-Apply sa loob ng QR UPLOADING)", url: q.rootUrl };
+    return { id: "", virtual: true, name: wantName + " (NEW — will be created in QR UPLOADING when you Apply)", url: q.rootUrl };
   }
   var fObj = driveMakeSubFolder(q.rootId, wantName);
   rootItems.push({ id: fObj.id, name: fObj.name, isFolder: true });
@@ -5353,29 +5353,29 @@ function actionPreviewQr(p) {
   var hasSaved = 0, toMake = 0, rowsP = [];
   var byFolder = {};
   pool.forEach(function (st, idx) {
-    var fName = q.subByBatch ? qrFolderName(st.program, st.batch) : "(root ng QR UPLOADING)";
+    var fName = q.subByBatch ? qrFolderName(st.program, st.batch) : "(root of QR UPLOADING)";
     if (!byFolder[fName]) byFolder[fName] = { total: 0, likelyMake: 0, likelyKeep: 0 };
     byFolder[fName].total++;
     var likelyKeep = !!(text(st.qrFileId) && text(st.qrStatus) === "SAVED" && text(st.qrLink));
     if (likelyKeep) { hasSaved++; byFolder[fName].likelyKeep++; }
     else { toMake++; byFolder[fName].likelyMake++; }
-    if (idx < 80) rowsP.push([st.fullName, st.program, st.batch, st.pageStatus || "", likelyKeep ? "Likely KEEP (verify URL via getPage sa Apply)" : "MAKE / verify sa folder", st.qrLink || "(none)", st.liveUrl || "(page.url sa getPage sa Apply)"]);
+    if (idx < 80) rowsP.push([st.fullName, st.program, st.batch, st.pageStatus || "", likelyKeep ? "Likely KEEP (URL verified via getPage during Apply)" : "MAKE / verify in folder", st.qrLink || "(none)", st.liveUrl || "(page.url from getPage during Apply)"]);
   });
   var folderRows = Object.keys(byFolder).sort().map(function (fk) { return [fk, byFolder[fk].total, byFolder[fk].likelyMake, byFolder[fk].likelyKeep]; });
   return {
-    ok: true, mode: "preview", title: "Preview QR to Create — LAHAT ng may page (hindi lang passers!)",
+    ok: true, mode: "preview", title: "Preview QR to Create — ALL students with a page (not just passers!)",
     summary: { studentsWithPageIdInPool: pool.length, likelyToMakeOrVerify: toMake, alreadyHaveSavedQRRow: hasSaved, withoutPageIdSkipped: noPageCount, targetSizePx: q.size, savedToFolderId: q.rootId },
-    message: "Rule mo na sinusunod ko: **LAHAT ng estudyante na may verified Blogger page** ang gagawan ng QR — **hindi lang passers** (`RESULT` ay hindi hinihingi rito!). At **LAHAT ng gumagawang QR PNG ay ISE-SAVE sa Drive folder `QR UPLOADING` (`QR_FOLDER_ID`)** — makikita sa link sa ibaba!\n\n• Sa Apply, **bawat page ay chini-check sa Blogger via `getPage`** para ang `page.url` ng Blogger mismo ang laman ng QR!\n• Kapag may naka-save na QR na (`QR STATUS` = `SAVED`) at **`QR PAGE URL` pareho pa rin** sa URL ng page → **KEEP** lang (hindi ginagalaw!). Kapag nagbago ang URL ng page → i-update ang QR file niya.\n• Pangalan ng file: **`SURNAME.png`** o **`SURNAME_F.png`** (surname + unang letra ng first name, hal. `ABOBO_M.png`) o `SURNAME_2.png` — **HINDI KAILANMAN ino-overwrite ang QR file ng ibang tao!**\n• `QR_SUBFOLDER_BY_BATCH` sa SETTINGS ngayon ay **`" + (q.subByBatch ? "YES" : "NO") + "`** (" + (q.subByBatch ? "may subfolder per batch sa loob ng `QR UPLOADING` — gaya ng ibang batch folders mo doon tulad ng `CAS BATCH 60`" : "diretso lahat sa mismong root ng `QR_FOLDER_ID`") + ").",
+    message: "Rule followed: **every student with a verified Blogger page** gets a QR — **not only passers** (`RESULT` is not required here!). And **every generated QR PNG is saved to your Google Drive folder `QR UPLOADING` (`QR_FOLDER_ID`)** — link is below!\n\n• During Apply, **each page is fetched from Blogger via `getPage`** so the QR encodes Blogger's own `page.url`!\n• If a student already has a saved QR (`QR STATUS` = `SAVED`) and **`QR PAGE URL` matches** the page's current URL → **KEEP** (left untouched). If the page URL changed, their QR file is updated.\n• File names: **`SURNAME.png`** or **`SURNAME_F.png`** (surname + first-name initial, e.g. `ABOBO_M.png`) or `SURNAME_2.png` — **one student's QR NEVER overwrites another student's QR file!**\n• `QR_SUBFOLDER_BY_BATCH` in SETTINGS is currently **`" + (q.subByBatch ? "YES" : "NO") + "`** (" + (q.subByBatch ? "organized in per-batch subfolders inside `QR UPLOADING` — like your other batch folders there" : "all saved directly in the root of `QR_FOLDER_ID`") + ").",
     columns: ["Student", "Program", "Batch", "Page status", "Initial plan (verified getPage on Apply)", "Current QR link", "Current live URL"], rows: rowsP,
-    extraColumns: ["QR destination folder (sa loob ng QR UPLOADING)", "Students", "Likely make", "Likely keep"], extraRows: folderRows,
-    links: [{ label: "Open Drive folder kung saan ise-save LAHAT ng QR (`QR UPLOADING`)", url: q.rootUrl }, { label: "Open V2 STUDENTS tab (lalagyan ng QR LINK)", url: v2TabUrl("STUDENTS") }]
+    extraColumns: ["QR destination folder (inside QR UPLOADING)", "Students", "Likely make", "Likely keep"], extraRows: folderRows,
+    links: [{ label: "Open Drive folder where ALL QRs are saved (`QR UPLOADING`)", url: q.rootUrl }, { label: "Open V2 STUDENTS tab (QR links column)", url: v2TabUrl("STUDENTS") }]
   };
 }
 
 // Action 14 `createQr` — sa batch subfolder o diretso sa root ng `QR_FOLDER_ID` (`QR UPLOADING`), auto-continue `cursor`!
 function actionCreateQr(p) {
   var m = settingsMap(), q = qrCfg(m);
-  if (isPaused()) return { ok: true, done: false, paused: true, nextCursor: p.cursor || { lastRow: 0, made: 0, kept: 0, fail: 0, errs: [] }, summary: {}, message: "`PAUSED = YES` — hininto ang QR queue. Pindutin Resume pag handa na!" };
+  if (isPaused()) return { ok: true, done: false, paused: true, nextCursor: p.cursor || { lastRow: 0, made: 0, kept: 0, fail: 0, errs: [] }, summary: {}, message: "`PAUSED = YES` — QR queue paused. Click Resume Queue when ready!" };
   var cursor = p.cursor && typeof p.cursor === "object" ? JSON.parse(JSON.stringify(p.cursor)) : { lastRow: 0, made: 0, kept: 0, fail: 0, errs: [] };
   var t0 = Date.now(), budgetMs = CFG.WORK_BUDGET_MS;
   var stAll = readStudents().list, isAll = !p.group || up(p.group) === "ALL";
@@ -5402,7 +5402,7 @@ function actionCreateQr(p) {
     var pid = cleanIdDigits(st.pageId), g = bGetPage(pid, m); // `getPage` sa Blogger bago mag-save (`getPage` verified!)!
     if (!g.ok || !g.data || !text(g.data.url)) {
       cursor.fail++;
-      if (cursor.errs.length < 8) cursor.errs.push(st.fullName + ": hindi na-verify ang `getPage` (HTTP " + g.status + ")");
+      if (cursor.errs.length < 8) cursor.errs.push(st.fullName + ": could not verify `getPage` (HTTP " + g.status + ")");
       cursor.lastRow = st.row; continue;
     }
     var pg = g.data, url = text(pg.url), pStatus = up(pg.status || "LIVE");
@@ -5468,22 +5468,22 @@ function actionCreateQr(p) {
     return {
       ok: true, mode: "progress", done: false, nextCursor: cursor,
       summary: { madeSoFar: cursor.made, keptSoFar: cursor.kept, errorsSoFar: cursor.fail, remaining: remainingCount, totalPool: pool.length },
-      message: "QR creation running — saving sa Drive folder (`" + q.rootUrl + "`)..."
+      message: "QR creation running — saving in Drive folder (`" + q.rootUrl + "`)..."
     };
   }
   // Tapos na ang lahat — ulitin basahin ang exact totals mula sa `STUDENTS`:
   var stF = readStudents().list, poolF = stF.filter(function (st) { return cleanIdDigits(st.pageId) && !isTrashedStatus(st.pageStatus) && (isAll || normBatch(st.batch) === normBatch(p.group) || sameBatch(st.batch, p.group)); });
   var savedTotal = poolF.filter(function (s) { return s.qrStatus === "SAVED" && s.qrLink; }).length;
-  logRow(p.by || "qr", "CREATE QR FOR ALL WITH PAGE", "Pool (all with page — hindi lang passers): " + poolF.length + ". New/rebuilt ngayong batch-chain: " + cursor.made + " (na-save sa Drive folder `QR UPLOADING`). Kept: " + cursor.kept + ". Failed: " + cursor.fail + ".");
+  logRow(p.by || "qr", "CREATE QR FOR ALL WITH PAGE", "Pool (all with page — not just passers): " + poolF.length + ". New/rebuilt this chain: " + cursor.made + " (saved in Drive folder `QR UPLOADING`). Kept: " + cursor.kept + ". Failed: " + cursor.fail + ".");
   flushLogs();
   return {
-    ok: true, done: true, mode: "done", title: "Create QR for All Students with Page — DONE (naka-save SA FOLDER!)",
+    ok: true, done: true, mode: "done", title: "Create QR for All Students with Page — DONE (saved in QR UPLOADING folder!)",
     summary: { studentsWithPageInPool: poolF.length, withSavedQRAfterRun: savedTotal, createdOrRebuiltThisRun: cursor.made, keptExistingUnchanged: cursor.kept, errors: cursor.fail, qrFolderUsed: q.rootId },
-    message: "LAHAT ng gumawang QR ay **naka-save sa Google Drive folder** (`QR_FOLDER_ID` link sa baba — makikita mo ang mga `SURNAME.png` at `SURNAME_F.png` files!). Naka-record din sa V2 `STUDENTS` ang `QR LINK` (col U), `QR FILE ID` (col V `@`), `QR STATUS` (`SAVED` sa col W), at `QR PAGE URL` (col X — target URL sa loob ng code). At gumana ito sa **lahat ng may page (passers man o hindi)**!" + (cursor.errs.length ? "\n\nSample notes/errors:\n• " + cursor.errs.join("\n• ") : ""),
+    message: "All generated QRs were **saved in your Google Drive folder** (`QR_FOLDER_ID` link below — you can see the `SURNAME.png` and `SURNAME_F.png` files!). They are also recorded on V2 `STUDENTS` in `QR LINK` (col U), `QR FILE ID` (col V `@`), `QR STATUS` (`SAVED` in col W), and `QR PAGE URL` (col X — target URL inside the QR code). This works for **everyone with a page (passers and non-passers alike)**!" + (cursor.errs.length ? "\n\nSample notes/errors:\n• " + cursor.errs.join("\n• ") : ""),
     columns: ["Student (with page)", "QR link", "QR file ID", "QR status", "QR page URL encoded"], rows: poolF.filter(function (s) { return text(s.qrLink); }).slice(0, 60).map(function (s) { return [s.fullName, s.qrLink, s.qrFileId, s.qrStatus, s.qrPageUrl]; }),
     links: [
-      { label: "📂 BUKSAN ANG DRIVE FOLDER NG LAHAT NG QRs (`QR UPLOADING`)", url: q.rootUrl },
-      { label: "Open V2 STUDENTS tab (may QR links)", url: v2TabUrl("STUDENTS") }
+      { label: "📂 Open the Drive Folder of ALL QRs (`QR UPLOADING`)", url: q.rootUrl },
+      { label: "Open V2 STUDENTS tab (with QR links)", url: v2TabUrl("STUDENTS") }
     ]
   };
 }
@@ -5691,10 +5691,10 @@ function readXlsxTabsGs(zipBlob) {
 // Unified link reader (`Paste Link`): tinatanggap ang Google Sheet URL, Drive `/file/d/<id>`, `drive.google.com/open?id=<id>`, o bare ID.
 function readResultsLinkRows(linkStr) {
   var raw = text(linkStr);
-  if (!raw) throw new Error("Walang ipinaste na link. Mag-paste ng Google Sheets link o `.xlsx`/`.csv` link sa Google Drive.");
+  if (!raw) throw new Error("No link entered yet. Paste a Google Sheets link or a Google Drive `.xlsx` / `.csv` link.");
   var sm = /docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{10,})/i.exec(raw), fm = /\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(raw) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(raw);
   var id = sm ? sm[1] : (fm ? fm[1] : (/^[A-Za-z0-9_-]{20,}$/.test(raw) ? raw : ""));
-  if (!id) throw new Error("Hindi nakilala bilang Google Sheet o Drive link ang nilagay mo: " + raw);
+  if (!id) throw new Error("Could not recognize your entry as a Google Sheet or Google Drive link: " + raw);
 
   function readNative(ssId) {
     var ss = SpreadsheetApp.openById(ssId); // STRICTLY READ-ONLY `openById` — hindi kailanman isusulatan!
@@ -5718,18 +5718,18 @@ function readResultsLinkRows(linkStr) {
     try {
       var mime = DriveApp.getFileById(id).getMimeType();
       if (mime === "application/vnd.google-apps.spreadsheet") return readNative(id);
-      if (mime && mime.indexOf("application/vnd.google-apps.") === 0) throw new Error("Ang link mo ay Google Doc o ibang non-sheet Google file (" + mime + ") — gamitin ang Google Sheets link o `.xlsx`/`.csv` file.");
+      if (mime && mime.indexOf("application/vnd.google-apps.") === 0) throw new Error("Your link points to a Google Doc or non-sheet Google file (" + mime + ") — please use a Google Sheets link or an `.xlsx` / `.csv` file.");
     } catch (eM) { if (eM.message && eM.message.indexOf("non-sheet Google file") >= 0) throw eM; }
   }
 
   var f = DriveApp.getFileById(id), fname = f.getName(), fb = f.getBlob(), bts = fb.getBytes();
   var isZip = bts.length > 4 && (bts[0] & 255) === 0x50 && (bts[1] & 255) === 0x4B; // `PK` ZIP signature = `.xlsx`!
   if (isZip || /\.xlsx$/i.test(fname)) {
-    if (!isZip) throw new Error('Ang file na `' + fname + '` ay hindi valid `.xlsx` zip (baka lumang `.xls` — save as `.xlsx` o `.csv`).');
+    if (!isZip) throw new Error('The file `' + fname + '` is not a valid `.xlsx` zip archive (it may be an older `.xls` file — save it as `.xlsx` or `.csv` first).');
     var tx = parseTabsForResults(readXlsxTabsGs(fb));
     return { kind: "xlsx", label: fname + " (`.xlsx` — `" + tx.pickedNames.join("` + `") + "`)", allNames: tx.allNames, perTab: tx.perTabCounts, rows: tx.rows, linkUrl: "https://drive.google.com/file/d/" + id + "/view" };
   }
-  if (/\.xls$/i.test(fname)) throw new Error("Lumang `.xls` file — i-save bilang `.xlsx` o `.csv` bago i-paste.");
+  if (/\.xls$/i.test(fname)) throw new Error("Older `.xls` file — please save as `.xlsx` or `.csv` first.");
   var tc = parseTabsForResults([{ sheetName: fname, rows: parseCsvRows(fb.getDataAsString("UTF-8")) }]);
   return { kind: "csv", label: fname + " (`.csv`)", allNames: [fname], perTab: tc.perTabCounts, rows: tc.rows, linkUrl: "https://drive.google.com/file/d/" + id + "/view" };
 }
@@ -5950,16 +5950,16 @@ function renderResPlanResult(plan, parsedInfo, didSave, savedStats, p) {
   if (parsedInfo) {
     // Add file label summary inside message
   }
-  var msg = (didSave ? "Saved sa V2 `STUDENTS` (`RESULT`, `GRADE` sa `%` format tulad ng `92.60%` — hindi minu-multiply ng 100 ang `92.6`! —, `RESULT AT`, `CERT NO.` sa col AA naka-`@` plain text)! Registration `First/Middle/Last` names ay **HINDI pinapalitan** ng pangalan mula sa file." : "Preview lang ito (zero writes!).");
-  msg += "\n\n• **Mode:** `" + plan.mode + "` — " + (plan.mode === "all" ? ("Kasama pa ang **" + plan.absenceToMark.length + "** estudyante sa scope na wala sa file (ginagawang `FAILED` dahil pinili mo ang `all` mode — at ni-clear ang `GRADE` para hindi magtalo!).") : ("**HINDI ginagawang `FAILED` ang mga wala sa file** (`" + plan.byAbsenceCount + "` student/s sa STUDENTS na wala sa file ay hindi gagalawin — protected si Faye Corpuz!).")) +
-    "\n• **Explicit sa file:** " + plan.passersCount + " PASSED at " + plan.failsCount + " FAILED (" + plan.toSave.length + " total na rows mula sa file na isusulat). Ang mga `FAILED` rows NA NASA FILE mismo ay `FAILED` ang ilalagay — salungat iyon sa absence rule!" +
-    (plan.byGradeCount ? ("\n• May **" + plan.byGradeCount + "** row(s) na binasa gamit ang `GRADE` (`PASSING_GRADE` = " + plan.passing + ") dahil blangko o unreadable (hal. `FOR CONSIDERATION`) ang `RESULT` column.") : "") +
-    (plan.diffCount ? ("\n• May **" + plan.diffCount + "** estudyante na may pagkakaiba ang pangalan sa registration vs file → ilalagay ang detalye sa `NAME DIFFERENCE` (col AC) para i-review mo, hindi awtomatikong binabago.") : "") +
-    (plan.wrongScopeCount ? ("\n• Inii-skip ang **" + plan.wrongScopeCount + "** row(s) na may ibang `PROGRAM` o `BATCH` nakasulat sa file (hal. ibang batch) para hindi mapuntahan ang ibang tao!") : "") +
-    (parsedInfo && parsedInfo.label ? ("\n\nSource: **" + parsedInfo.label + "** (binabasa ang tabs na: `" + (parsedInfo.perTab ? Object.keys(parsedInfo.perTab).join(", ") : "") + "` — hindi kailanman `RANK` o `QUIZ` tabs!)") : "");
+  var msg = (didSave ? "Saved to V2 `STUDENTS` (`RESULT`, `GRADE` in `%` format like `92.60%` — `92.6` is never multiplied by 100 again! —, `RESULT AT`, and `CERT NO.` in col AA as `@` plain text)! Registration `First/Middle/Last` names are NOT replaced by names from the file." : "Preview only (zero writes to `STUDENTS`!).");
+  msg += "\n\n• **Mode:** `" + plan.mode + "` — " + (plan.mode === "all" ? ("Also marks **" + plan.absenceToMark.length + "** students in scope who are not in the file as `FAILED` (because you chose `all` mode — and clears `GRADE` so the two do not conflict).") : ("**Students missing from the file are NOT marked `FAILED`** (`" + plan.byAbsenceCount + "` student/s in `STUDENTS` who are not in the file are left unchanged — e.g. Faye Corpuz is protected!).")) +
+    "\n• **Explicit rows in the file:** " + plan.passersCount + " PASSED and " + plan.failsCount + " FAILED (" + plan.toSave.length + " total rows from the file to write). Students marked `FAILED` in the file itself will get `FAILED` — that comes from the file, not from absence!" +
+    (plan.byGradeCount ? ("\n• **" + plan.byGradeCount + "** row(s) were graded using the `GRADE` column (`PASSING_GRADE` = " + plan.passing + ") because their `RESULT` cell was blank or unreadable (e.g. `FOR CONSIDERATION`).") : "") +
+    (plan.diffCount ? ("\n• **" + plan.diffCount + "** student(s) have a difference between registration name and result-file name → details will be placed in `NAME DIFFERENCE` (col AC) for your review; names are not changed automatically.") : "") +
+    (plan.wrongScopeCount ? ("\n• Skipped **" + plan.wrongScopeCount + "** row(s) whose `PROGRAM` or `BATCH` written in the file belongs to a different scope (e.g. a different batch) so they never touch another student's record!") : "") +
+    (parsedInfo && parsedInfo.label ? ("\n\nSource: **" + parsedInfo.label + "** (read tabs: `" + (parsedInfo.perTab ? Object.keys(parsedInfo.perTab).join(", ") : "") + "` — never `RANK` or `QUIZ` tabs!)") : "");
 
   return {
-    ok: true, mode: didSave ? "done" : "preview", title: didSave ? "Results Saved sa V2 `STUDENTS` ✓" : "Import Results — Preview (Dry Run)",
+    ok: true, mode: didSave ? "done" : "preview", title: didSave ? "Results Saved to V2 `STUDENTS` ✓" : "Import Results — Preview (Dry Run)",
     summary: {
       studentsSaved: didSave ? savedStats.savedTotal : plan.toSave.length, passersFromFile: plan.passersCount, failuresFromFile: plan.failsCount,
       missingFromFileUnchangedOrMarked: plan.mode === "all" ? plan.absenceToMark.length : plan.byAbsenceCount, certsWrittenOrFound: didSave ? savedStats.certsWritten : plan.toSave.filter(function (m) { return m.certNumber; }).length,
@@ -5967,7 +5967,7 @@ function renderResPlanResult(plan, parsedInfo, didSave, savedStats, p) {
     },
     message: msg,
     columns: hCols, rows: sampleRows,
-    extraColumns: (plan.unmatched.length ? ["Unmatched sa file (wala sa STUDENTS scope)"] : []).concat(plan.unmatched.length ? ["Email", "Result/Grade sa file", "Bakit unmatched"] : []),
+    extraColumns: (plan.unmatched.length ? ["Unmatched rows in file (not matched to STUDENTS in scope)"] : []).concat(plan.unmatched.length ? ["Email", "Result/Grade in file", "Why unmatched"] : []),
     extraRows: plan.unmatched.slice(0, 20).map(function (u) { return [u.fullName || "?", u.email || "—", (u.result || "?") + " / " + (u.gradeFmt || "no grade"), u.reason]; }),
     links: [
       { label: "Open V2 STUDENTS tab", url: v2TabUrl("STUDENTS") },
@@ -5980,21 +5980,21 @@ function renderResPlanResult(plan, parsedInfo, didSave, savedStats, p) {
 // Binabasahi lamang ng engine sa memory gamit ang `Utilities.newBlob` — HINDI gumagawa ng bagong file sa Google Drive, HINDI binubuksan ang Google Sheet sa iyo, at HINDI nagsusulat sa external sheet!
 function readResultsFromBase64(fileName, b64) {
   var cleanB64 = String(b64 || "").replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
-  if (!cleanB64) throw new Error("Walang file content ang nakuha mula sa piniling file.");
-  if (cleanB64.length > 5500000) throw new Error("Masyadong malaki ang file (limit 4 MB para sa isang run) — puwede mo itong i-paste muna sa Google Sheet o i-paste sa V2 `RESULTS` tab.");
+  if (!cleanB64) throw new Error("No file content was received from the selected file.");
+  if (cleanB64.length > 5500000) throw new Error("File is too large for a single run (base64 limit ~5.5M characters / ~4 MB file; direct uploader in Control Center is capped at 2.5 MB) — paste the results into a Google Sheet link or into the V2 `RESULTS` tab instead.");
   var bytes = Utilities.base64Decode(cleanB64);
   var nm = text(fileName || "upload.xlsx") || "upload.xlsx";
   var mime = "application/octet-stream";
   var blob = Utilities.newBlob(bytes, mime, nm);
   var isZip = bytes.length > 4 && (bytes[0] & 255) === 0x50 && (bytes[1] & 255) === 0x4B; // `PK` zip header = `.xlsx`
   if (isZip || /\.xlsx$/i.test(nm)) {
-    if (!isZip) throw new Error('Ang file na `' + nm + '` ay hindi valid `.xlsx` zip (baka lumang `.xls` — i-save bilang `.xlsx` o `.csv`!).');
+    if (!isZip) throw new Error('The file `' + nm + '` is not a valid `.xlsx` zip archive (it may be an older `.xls` — save it as `.xlsx` or `.csv` first!).');
     var tx = parseTabsForResults(readXlsxTabsGs(blob));
-    return { kind: "xlsx", label: nm + " (`.xlsx` upload mula sa computer mo — `" + tx.pickedNames.join("` + `") + "` tabs, by header name!)", allNames: tx.allNames, perTab: tx.perTabCounts, rows: tx.rows, linkUrl: "", uploadedFile: nm };
+    return { kind: "xlsx", label: nm + " (`.xlsx` uploaded from your computer — `" + tx.pickedNames.join("` + `") + "` tabs, matched by header name!)", allNames: tx.allNames, perTab: tx.perTabCounts, rows: tx.rows, linkUrl: "", uploadedFile: nm };
   }
-  if (/\.xls$/i.test(nm)) throw new Error("Lumang `.xls` file — i-save bilang `.xlsx` o `.csv` muna bago i-upload.");
+  if (/\.xls$/i.test(nm)) throw new Error("Older `.xls` files are not supported — please save as `.xlsx` or `.csv` first before uploading.");
   var tc = parseTabsForResults([{ sheetName: nm, rows: parseCsvRows(blob.getDataAsString("UTF-8")) }]);
-  return { kind: "csv", label: nm + " (`.csv` upload mula sa computer mo)", allNames: [nm], perTab: tc.perTabCounts, rows: tc.rows, linkUrl: "", uploadedFile: nm };
+  return { kind: "csv", label: nm + " (`.csv` uploaded from your computer)", allNames: [nm], perTab: tc.perTabCounts, rows: tc.rows, linkUrl: "", uploadedFile: nm };
 }
 
 // Action 15 `importResultsLink` (`dryRun: true` = Preview, `dryRun: false` = Save):
@@ -6002,13 +6002,13 @@ function actionImportResultsLink(p) {
   var parsed = text(p.fileBase64 || "") ? readResultsFromBase64(p.fileName || "upload.xlsx", p.fileBase64) : readResultsLinkRows(p.link || "");
   var opts = { program: p.program, batch: p.batch, mode: p.mode === "all" ? "all" : "passers", passing: Number(p.passing) || 75, addMissing: p.addMissing === true };
   if (opts.mode === "all" && p.dryRun === false && text(p.confirmAllText || "").trim() !== "ALL") {
-    return { ok: false, needConfirmText: true, error: 'Para sa `all` mode na maglalagay ng `FAILED` sa mga wala sa file, type `ALL` sa confirmation box mo sa Control Center.' };
+    return { ok: false, needConfirmText: true, error: 'For `all` mode (which marks students missing from the file as `FAILED`), type `ALL` in the confirmation box in Control Center.' };
   }
   var plan = computeResPlan(parsed.rows, opts);
   var saved = { savedTotal: 0, certsWritten: 0 };
   if (p.dryRun === false) {
     saved = applySaveResultsPlan(plan, { recordLink: true, linkUrl: p.link || parsed.linkUrl || "", by: p.by || "results", program: opts.program, batch: opts.batch });
-    logRow(p.by || "results", "IMPORT RESULTS (link)", "Saved " + saved.savedTotal + " results mula sa link (`" + opts.mode + "` mode) sa V2 `STUDENTS` (passers " + plan.passersCount + ", failures " + plan.failsCount + ").");
+    logRow(p.by || "results", "IMPORT RESULTS (link)", "Saved " + saved.savedTotal + " results from link (`" + opts.mode + "` mode) into V2 `STUDENTS` (passers " + plan.passersCount + ", failures " + plan.failsCount + ").");
     flushLogs();
   }
   return renderResPlanResult(plan, parsed, p.dryRun === false, saved, opts);
@@ -6017,18 +6017,18 @@ function actionImportResultsLink(p) {
 // Action 16 `importResultsTab` — mula sa sariling V2 `RESULTS` tab (12 cols, accepts `CERT NO.` at `SCORE`):
 function actionImportResultsTab(p) {
   var sh = v2Sheet("RESULTS", true), lastR = sh.getLastRow();
-  if (lastR < 2) return { ok: false, error: "Blanko pa ang V2 `RESULTS` tab. Mag-Ctrl+V paste muna sa `RESULTS` tab (may 12 headers doon — pwede ring ilagay `CERT NO.` o `SCORE`) bago i-click ito!" };
+  if (lastR < 2) return { ok: false, error: "The V2 `RESULTS` tab is still blank. Paste (Ctrl+V) your results into the V2 `RESULTS` tab first (it has 12 headers — you can also include `CERT NO.` or `SCORE`) before clicking this!" };
   var vals = sh.getRange(1, 1, lastR, Math.min(Math.max(sh.getLastColumn(), 12), 60)).getDisplayValues();
   var parsedRows = parseOneResultTab(vals, "RESULTS");
-  if (!parsedRows.length) return { ok: false, error: "Walang makuha na result rows sa V2 `RESULTS` tab — siguraduhing may `EMAIL` (o `FIRST NAME`/`LAST NAME`) at `RESULT` o `GRADE` o `CERT. NO.` header." };
+  if (!parsedRows.length) return { ok: false, error: "No result rows found in the V2 `RESULTS` tab — make sure row 1 has headers like `EMAIL` (or `FIRST NAME`/`LAST NAME`) and `RESULT` or `GRADE` or `CERT. NO.`" };
   var opts = { program: p.program, batch: p.batch, mode: p.mode === "all" ? "all" : "passers", passing: Number(p.passing) || 75, addMissing: p.addMissing === true };
   if (opts.mode === "all" && p.dryRun === false && text(p.confirmAllText || "").trim() !== "ALL") {
-    return { ok: false, needConfirmText: true, error: 'Type `ALL` sa confirmation box bago mag-save sa `all` mode.' };
+    return { ok: false, needConfirmText: true, error: 'Type `ALL` in the confirmation box before saving in `all` mode.' };
   }
   var plan = computeResPlan(parsedRows, opts), saved = { savedTotal: 0, certsWritten: 0 };
   if (p.dryRun === false) {
     saved = applySaveResultsPlan(plan, { recordLink: false });
-    logRow(p.by || "results", "IMPORT RESULTS (RESULTS tab)", "Saved " + saved.savedTotal + " results mula sa V2 `RESULTS` tab (`" + opts.mode + "` mode).");
+    logRow(p.by || "results", "IMPORT RESULTS (RESULTS tab)", "Saved " + saved.savedTotal + " results from V2 `RESULTS` tab (`" + opts.mode + "` mode).");
     flushLogs();
   }
   return renderResPlanResult(plan, { label: "V2 `RESULTS` tab (Ctrl+V paste)", perTab: { RESULTS: parsedRows.length }, linkUrl: "" }, p.dryRun === false, saved, opts);
@@ -6165,19 +6165,19 @@ function mailPlanRun(m, tbl, program, batch, chosenFailedRows) {
 
     var reasons = [], em = normEmail(st.email), lk = em + "|" + pCode + "|" + rVal;
     if (!isEmail(em)) reasons.push("Invalid or missing email address");
-    else if (isSharedEmail(em)) reasons.push("Staff/shared inbox pa ang email (`" + em + "`, hal. `operations@actinst.com`) — laging hino-hold para hindi mag-mix ang results!");
-    else if (emailNameSets[em] && Object.keys(emailNameSets[em]).length > 1) reasons.push("Email na ito ay naka-link sa iba't ibang pangalan sa `STUDENTS` (safety hold!)");
+    else if (isSharedEmail(em)) reasons.push("Staff/shared inbox email (`" + em + "`, e.g. `operations@actinst.com`) — always held so student results never get mixed!");
+    else if (emailNameSets[em] && Object.keys(emailNameSets[em]).length > 1) reasons.push("This email is linked to different student names in `STUDENTS` (safety hold!)");
 
     var prog = tbl.programs[pCode];
-    if (!prog) reasons.push("Program `" + pCode + "` ay wala sa `EMAIL PROGRAMS` tab");
+    if (!prog) reasons.push("Program `" + pCode + "` is not set up in the `EMAIL PROGRAMS` tab");
     var tpl = tbl.templates[rVal];
-    if (!tpl || !text(tpl.subject) || !text(tpl.body)) reasons.push("Walang `" + rVal + "` row sa `EMAIL TEMPLATE`");
+    if (!tpl || !text(tpl.subject) || !text(tpl.body)) reasons.push("Missing `" + rVal + "` template row in `EMAIL TEMPLATE`");
 
     var mail = { subject: "", body: "" };
     if (!reasons.length) {
       var ren = renderEmailCc(tpl, buildMailMap(st, tbl, rVal));
       mail = ren;
-      if (ren.missing.length) reasons.push("Kulang sa `EMAIL PROGRAMS`/`EMAIL INSTITUTES` details: " + ren.missing.map(function (x) { return "[" + x + "]"; }).join(", ") + " (ito ang hino-hold kaya hindi makakapadalang sirang email — gaya ng `CFAS` o `QB&XA` habang blank!)");
+      if (ren.missing.length) reasons.push("Missing `EMAIL PROGRAMS` / `EMAIL INSTITUTES` details: " + ren.missing.map(function (x) { return "[" + x + "]"; }).join(", ") + " (these are held so no broken email goes out — for example `CFAS` or `QB&XA` while their fields are blank!)");
     }
     if (appendPw && mail.body) {
       var pw = sanitizePassword(generatePassword(st.lastName, st.certNo) || sVal(m, "MEMBERSHIP_PASSWORD", ""));
@@ -6188,9 +6188,9 @@ function mailPlanRun(m, tbl, program, batch, chosenFailedRows) {
     if (state === "ready") {
       var sS = up(st.emailStatus);
       if (sS === "SENT" || logK.sent[lk]) { state = "sent"; why = "Already sent for this result (`EMAIL LOG` / `EMAIL STATUS`)."; }
-      else if (/^(SENDING|ERROR)/.test(sS) || logK.unc[lk]) { state = "uncertain"; why = "Previous `SENDING`/`ERROR` attempt — posible nang nakarating kaya hindi awtomatikong inuulit (gamitin ang `confirmResendSingle` checkbox sa UI kung ikaw mismo nag-verify sa Gmail Sent folder)."; }
+      else if (/^(SENDING|ERROR)/.test(sS) || logK.unc[lk]) { state = "uncertain"; why = "Previous `SENDING`/`ERROR` attempt — delivery is uncertain so it is NOT retried automatically (prevents duplicate emails)."; }
     }
-    if (state === "ready" && rVal === "FAILED" && !chSet[st.row]) { state = "held"; why = "FAILED result — held by policy (`FAILED` per-student lang! Sa Send panel sa Control Center, tick mo lang ang estudyanteng gusto mo ipadalan)."; }
+    if (state === "ready" && rVal === "FAILED" && !chSet[st.row]) { state = "held"; why = "FAILED result — held by policy (`FAILED` is per-student only! In the Result Emails tab in Control Center, tick ONLY the specific students you want to email)."; }
 
     items.push({ row: st.row, name: st.fullName, email: em, program: pCode, batch: st.batch, result: rVal, grade: formatGrade(st.grade) || st.grade, state: state, reason: why, subject: mail.subject, body: mail.body });
   });
@@ -6215,15 +6215,15 @@ function actionPreviewEmails(p) {
   plan.items.filter(function (x) { return x.state === "ready"; }).slice(0, 2).forEach(function (x) { samplesBody.push({ label: x.name + " (" + x.result + " — subject: " + x.subject + ")", body: x.body }); });
 
   return {
-    ok: true, mode: "preview", title: "Preview Result Emails — Dry Run (walang email na ipinadala!)",
+    ok: true, mode: "preview", title: "Preview Result Emails — Dry Run (no email was sent!)",
     summary: { readyToSendNow: c.ready, failedHeldPerStudentOnly: c.held, blockedKulangSaDetails: c.blocked, alreadySent: c.sent, uncertainPriorSendingError: c.uncertain, totalWithResultsInScope: c.total },
-    message: "Preview lang — walang sinu-send! Ang mga `BLOCKED` (" + c.blocked + ") ay **hindi kasasama kahit mag-Send ka** dahil kulang pa ang details nila (hal. `CFAS` o `QB&XA` sa `EMAIL PROGRAMS` — punan mo lang iyon!). Ang mga `FAILED` (" + c.held + ") ay **`HELD`** by default — ang i-send nito ay `PASSED` ang priority, at ang `FAILED` ay **per-student lang** (tick mo ang checkbox sa baba ng card!) at naka-lock pa sa `SEND <count>`.",
+    message: "Preview only — nothing was sent! The `BLOCKED` students (" + c.blocked + ") are **never included even when you click Send** because their program email details are missing (e.g. `CFAS` or `QB&XA` in `EMAIL PROGRAMS` — fill them in first!). The `FAILED` students (" + c.held + ") are **`HELD`** by default — sending prioritizes `PASSED`, and `FAILED` is **per-student only** (tick individual checkboxes in the box below this card!) with a `SEND <count>` typed lock.",
     columns: ["Ready student", "Email", "Result", "Grade", "Subject"], rows: readySample,
-    extraColumns: blockedList.length ? ["BLOCKED student", "Result", "Bakit BLOCKED (kulang na details / reason)"] : [], extraRows: blockedList,
+    extraColumns: blockedList.length ? ["BLOCKED student", "Result", "Why BLOCKED (missing details / reason)"] : [], extraRows: blockedList,
     mailHeldForUi: { p: p.program || "", b: p.batch || "", counts: c, held: heldList.slice(0, 300), baseReadyCount: baseReadyRows.length },
     mailSamples: samplesBody,
     links: [
-      { label: "Punan ang EMAIL PROGRAMS (`CFAS` / `QB&XA` details dito!)", url: v2TabUrl("EMAIL PROGRAMS") },
+      { label: "Open V2 `EMAIL PROGRAMS` (fill in `CFAS` / `QB&XA` details here!)", url: v2TabUrl("EMAIL PROGRAMS") },
       { label: "Open EMAIL TEMPLATE", url: v2TabUrl("EMAIL TEMPLATE") }, { label: "Open EMAIL LOG", url: v2TabUrl("EMAIL LOG") }
     ]
   };
@@ -6231,10 +6231,10 @@ function actionPreviewEmails(p) {
 
 function actionSendEmails(p) {
   var m = settingsMap();
-  if (isPaused()) return { ok: true, done: false, paused: true, nextCursor: p.cursor || 0, summary: {}, message: "`PAUSED = YES` — huminto ang pagse-send ng emails." };
+  if (isPaused()) return { ok: true, done: false, paused: true, nextCursor: p.cursor || 0, summary: {}, message: "`PAUSED = YES` — result email sending is paused." };
 
   var lock = spGet("BV2_MAIL_LOCK");
-  if (!lock) return { ok: false, needsPreview: true, error: "Walang naka-ready na `Preview Result Emails` lock! I-click muna ang `Preview Result Emails` (isang click lang — hindi nagse-send) bago pindutin ang Send." };
+  if (!lock) return { ok: false, needsPreview: true, error: "There is no active Preview Result Emails lock! Click Preview Result Emails first (one click — sends nothing) before clicking Send." };
 
   var tbl = readEmailTables(), t0 = Date.now(), queueRows = [];
   var startIdx = 0, doneTot = 0, failTot = 0, forceResendSingle = false, resendTarget = 0;
@@ -6270,7 +6270,7 @@ function actionSendEmails(p) {
     if (text(p.typedConfirm || "") !== expectTxt) {
       return {
         ok: false, needConfirmText: true, expectTextForUi: expectTxt,
-        error: "Para sa safety, type eksaktong `" + expectTxt + "` sa confirmation box mo para makapagsend (" + willSendCount + " email(s): " + plan0.counts.ready + " ready PASSED" + (Object.keys(chSet).length ? " + ang mga naka-tick na FAILED na handa nang ipadala" : "") + (resendTarget ? " + single resend request" : "") + "). Ang mga hindi kumpletong details ay naka-block parin at hindi kasama."
+        error: "For safety, type exactly `" + expectTxt + "` in the confirmation box to send (" + willSendCount + " email(s): " + plan0.counts.ready + " ready PASSED" + (Object.keys(chSet).length ? " + your individually ticked ready FAILED students" : "") + (resendTarget ? " + single resend request" : "") + "). Students with incomplete details remain BLOCKED and are never included."
       };
     }
     lock.queueRows = queueTmp;
@@ -6332,17 +6332,17 @@ function actionSendEmails(p) {
     return {
       ok: true, mode: "progress", done: false, nextCursor: { idx: idx, done: doneTot, fail: failTot },
       summary: { sentSoFarInThisRun: doneTot, errorsSoFar: failTot, remainingToProcess: remaining, totalQueueRows: queueRows.length },
-      message: "Sending result emails via `MailApp`... (" + (queueRows.length - remaining) + "/" + queueRows.length + " queue items processed — awtomatikong nagpapatuloy hangga't tapos!)"
+      message: "Sending result emails via `MailApp`... (" + (queueRows.length - remaining) + "/" + queueRows.length + " queue items processed — auto-continuing until finished!)"
     };
   }
 
   spDel("BV2_MAIL_LOCK"); // isang beses lang magagamit ang bawat Preview lock — bago ulit mag-send ay gumawa ng bagong Preview!
-  logRow(p.by || "email", "SEND RESULT EMAILS", "Sent batch (`" + lock.p + "` / `" + lock.b + "`): " + doneTot + " SENT, " + failTot + " ERROR. Fixed `queueRows` (" + queueRows.length + " STUDENTS row IDs) sinunod nang hindi na-s-skip kahit nagbabago ang state habang nagse-send.");
+  logRow(p.by || "email", "SEND RESULT EMAILS", "Sent batch (`" + lock.p + "` / `" + lock.b + "`): " + doneTot + " SENT, " + failTot + " ERROR. Locked `queueRows` (" + queueRows.length + " STUDENTS row IDs) were followed exactly without re-filtering as state changed.");
   flushLogs();
   return {
     ok: true, done: true, mode: "done", title: "Send Result Emails — DONE",
     summary: { sent: doneTot, errors: failTot, remainingUnprocessed: 0 },
-    message: "Nag-send tayo ng **" + doneTot + "** email(s) gamit ang Apps Script `MailApp` (Sender name: `" + fromName + "`" + (text(replyTo) ? (", Reply-To: `" + replyTo + "`") : "") + " — ito ang `script.send_mail` scope!). Ang mga `FAILED` na hindi mo ni-tick ay hindi naipadala, at ang mga `BLOCKED` ay hindi kailanman sinama. Makikita sa tab na `EMAIL LOG` at sa V2 `STUDENTS` cols `AD`–`AE`. Para mag-send ng bago, gumawa muna ng bagong `Preview Result Emails`.",
+    message: "Sent **" + doneTot + "** email(s) via Apps Script `MailApp` (Sender name: `" + fromName + "`" + (text(replyTo) ? (", Reply-To: `" + replyTo + "`") : "") + " — using the `script.send_mail` scope!). `FAILED` students you did not tick were not emailed, and `BLOCKED` students were never included. Logged in `EMAIL LOG` and V2 `STUDENTS` cols `AD`–`AE`. To send another batch, run Preview Result Emails again (locks are single-use).",
     links: [{ label: "Open V2 `EMAIL LOG` tab", url: v2TabUrl("EMAIL LOG") }, { label: "Open V2 `STUDENTS` tab", url: v2TabUrl("STUDENTS") }]
   };
 }
@@ -6483,10 +6483,10 @@ function parseFrom16zf(m, p) {
     var tagPr = programCodeOf(colPrg >= 0 ? text(r[colPrg]) : "") || programCodeOf(text(r[8])) || "";
     if (!passNum && !grTxt && !imgL && nameA) tagPr = tagPr || wantProg;
     if (!nameA) {
-      if (passNum || grTxt) skippedNoName.push("Row " + (rIdx + 2) + " (cert `" + passNum + "` — blangko ang `NAME` column) — nai-skip!");
+      if (passNum || grTxt) skippedNoName.push("Row " + (rIdx + 2) + " (cert `" + passNum + "` — `NAME` column is blank) — skipped!");
       return;
     }
-    if (tagPr && tagPr !== wantProg) { skippedProgram.push(nameA + " (" + tagPr + " — hindi sa scope `" + wantProg + "`)"); return; }
+    if (tagPr && tagPr !== wantProg) { skippedProgram.push(nameA + " (" + tagPr + " — not in selected scope `" + wantProg + "`)"); return; }
     // Si Mary Joy sa `16ZF` ay `MARY JOY ESCALA` (A29) at walang cert mismatch (`26SA18D0310`), kaya kung tama ang cert → link sa kanyang row!
     var stMatch = null;
     if (passNum && byCert[passNum]) {
@@ -6520,7 +6520,7 @@ function parseFrom16zf(m, p) {
     var regVsSheet = [];
     if (stMatch) {
       var rf = stMatch.fullName, uF = cnRaw.fullName;
-      if (rf && uF && rf !== uF && !namesMatchCleanly(rf, uF)) regVsSheet.push("Registration/STUDENTS name (`" + rf + "`) ay iba sa `16ZF` name (`" + uF + "`)");
+      if (rf && uF && rf !== uF && !namesMatchCleanly(rf, uF)) regVsSheet.push("Registration/STUDENTS name (`" + rf + "`) differs from `16ZF` name (`" + uF + "`)");
       else if (rf && uF && rf !== uF) regVsSheet.push("Name spelling differs: STUDENTS=`" + rf + "` vs 16ZF=`" + uF + "`");
     }
 
@@ -6593,9 +6593,9 @@ function matchPhotosListGs(folderId, items) {
     items[Number(k)].photoFolderHow = m.matchedByRow[k].how;
   });
   Object.keys(m.ambiguousRows).slice(0, 8).forEach(function (k) {
-    notes.push("Ambiguous photo (HINDI pinili — i-fill mo na lang sa V2 `STUDENTS` col `2X2` o `UPDATES IMPORT`): " + items[Number(k)].fullName + " → " + m.ambiguousRows[k].slice(0, 3).join(" | "));
+    notes.push("Ambiguous photo match (NOT chosen — you can fill it manually in V2 `STUDENTS` col `2X2` or `UPDATES IMPORT`): " + items[Number(k)].fullName + " → " + m.ambiguousRows[k].slice(0, 3).join(" | "));
   });
-  if (skipNames.length) notes.push("May " + skipNames.length + " na `DONT POST` file/s sa folder na **sinigurong hindi pinili**: " + skipNames.slice(0, 5).join(", "));
+  if (skipNames.length) notes.push("Found " + skipNames.length + " `DONT POST` file(s) in the folder that were **strictly excluded from selection**: " + skipNames.slice(0, 5).join(", "));
   return { matchedCount: Object.keys(m.matchedByRow).length, ambCount: Object.keys(m.ambiguousRows).length, notes: notes };
 }
 
@@ -6604,9 +6604,9 @@ function matchPhotosListGs(folderId, items) {
 function evalBloggerUpdateOne(it, o, m) {
   var out = { fullName: it.fullName, sourceName: it.sourceLabelName || it.fullName, pageId: it.pageId || "", status: "", fields: [], notes: (it.notesExtra || []).slice(), row: it.refRow, email: it.email || it.stuEmail || "", program: it.program || "" };
   if (it.statusCol === "UPDATED" && o.skipUpdatedOnBuTab) { out.status = "SKIPPED (already UPDATED on V2 BLOG UPDATES)"; return out; }
-  if (!it.pageId) { out.status = "NO PAGE ID YET"; out.notes.push("Walang `PAGE ID` — pumunta muna sa Phase 2A `Sync Pages from Blogger` (para ma-link ang PAGE ID sa V2 `STUDENTS`) o i-type ang Page ID!"); return out; }
+  if (!it.pageId) { out.status = "NO PAGE ID YET"; out.notes.push("No `PAGE ID` on record — run Phase 2A `Sync Pages` (Sync Pages from Blogger) first so the page is linked in V2 `STUDENTS`, or use `16ZF` col G where present!"); return out; }
   if (it.stuResult && up(it.stuResult) === "FAILED" && !o.includeFailed) {
-    out.status = "SKIPPED (RESULT = FAILED)"; out.notes.push("Estudyante ay `FAILED` sa V2 `STUDENTS` — hindi pinapatungan ng passer details maliban kung explicit i-on ang includeFailed."); return out;
+    out.status = "SKIPPED (RESULT = FAILED)"; out.notes.push("Student is marked `FAILED` in V2 `STUDENTS` — passer details are not applied unless includeFailed is explicitly enabled."); return out;
   }
 
   // Default OFF ang registration `photoStu2x2` fallback sa `16ZF` source (hal. kay Mary Joy na blanko ang `16ZF` col C — hindi siya awtomatikong lalagyan ng reg 2X2 `1KUb...` nang walang explicit opt-in!). Kapag may `photoFolderId` (mula sa `photoFolderUrl` matching), iyon ang gagamitin kung walang `photoRaw`.
@@ -6643,7 +6643,7 @@ function evalBloggerUpdateOne(it, o, m) {
   var cleanT = text(it.fullName);
 
   if (!photo.url && !membershipNo && !finalGrade && !password && !wantCleanInner && !wantCleanTitle) {
-    out.status = "NO CHANGE"; out.notes.push("Walang bagong field na isusulat sa row na ito (walang photo, cert, grade, password, o clean name na kailangang i-apply).");
+    out.status = "NO CHANGE"; out.notes.push("Nothing to update on this row (no new photo, cert number, grade, password, or clean name that needs applying).");
     return out;
   }
 
@@ -6671,7 +6671,7 @@ function evalBloggerUpdateOne(it, o, m) {
   (next.fields || []).forEach(function (fl) { if (out.fields.indexOf(fl) < 0) out.fields.push(fl); });
   next.notes.forEach(function (n) { out.notes.push(n); });
   var innerBefore = readCellVal(String(page.content || ""), "NAME");
-  if (wantCleanInner && innerBefore !== cleanT) out.notes.push("Inner `NAME:` palitan: `" + innerBefore + "` → `" + cleanT + "`");
+  if (wantCleanInner && innerBefore !== cleanT) out.notes.push("Inner `NAME:` will change: `" + innerBefore + "` → `" + cleanT + "`");
 
   if (!next.changed && newTitle === curTitle) { out.status = "NO CHANGE"; return out; }
   if (o.dryRun !== false) { out.status = "WILL UPDATE"; return out; }
@@ -6683,7 +6683,7 @@ function evalBloggerUpdateOne(it, o, m) {
   var v = bGetPage(it.pageId, m);
   if (v.ok && v.data) {
     out.url = text(v.data.url) || origUrl;
-    if (text(v.data.url) !== origUrl) out.notes.push("⚠️ NOTE: `page.url` sa response ay naging `" + out.url + "` (datí `" + origUrl + "`) — sinalik ang URL ng Blogger!");
+    if (text(v.data.url) !== origUrl) out.notes.push("⚠️ WARNING: `page.url` in the response became `" + out.url + "` (was `" + origUrl + "`) — Blogger changed the URL!");
     var vf = readPageFields(String(v.data.content || ""));
     out.verifiedNow = { name: vf.name, memNo: vf.membershipNo, grade: vf.finalGrade, photo: vf.photo ? "set" : "—", logo: vf.logo ? (vf.logo.indexOf("5L3LOXc") >= 0 ? "5L3LOXc preserved ✓" : "logo changed!") : "—" };
     if (vf.name !== (wantCleanInner ? cleanT : innerBefore)) out.notes.push("After-PUT inner NAME read: `" + vf.name + "`");
@@ -6700,7 +6700,7 @@ function evalBloggerUpdateOne(it, o, m) {
       if (!cleanIdDigits(sObj.pageId) && cleanIdDigits(it.pageId)) sObj.pageId = cleanIdDigits(it.pageId);
       if (text(out.url)) sObj.liveUrl = text(out.url);
       sObj.updatedAt = nowStamp(); writeStudentRow(sObj);
-    } catch (eS) { out.notes.push("Note sa STUDENTS sync-back: " + eS.message); }
+    } catch (eS) { out.notes.push("Note on STUDENTS sync-back: " + eS.message); }
   }
   return out;
 }
@@ -6712,7 +6712,7 @@ function wantedPhotoGs(rawUrl, m) {
     // ang Google Form photo uploads na mga `drive.google.com/open?id=...` links naman ay hinuhuli na ni `driveFileId()` sa taas bilang `drive` kind!
     if (/imgur\.com|googleusercontent\.com|blogspot\.com/i.test(photo.url)) return { url: photo.url, note: "" };
     if (sOn(m, "ALLOW_OTHER_PHOTOS", false)) return { url: photo.url, note: "" };
-    return { url: "", note: "Non-Drive/non-imgur photo link (`" + photo.url.slice(0, 45) + "…`) — iniwan kaya hindi makitang laman ang image sa blog. (`ALLOW_OTHER_PHOTOS` sa SETTINGS ay pwedeng i-ON kung gusto.)" };
+    return { url: "", note: "Non-Drive/non-imgur photo link (`" + photo.url.slice(0, 45) + "…`) — left as-is so embedded image display on Blogger is not broken. (`ALLOW_OTHER_PHOTOS` in SETTINGS can be enabled if you choose.)" };
   }
   return { url: photo.url, note: "" };
 }
@@ -6737,9 +6737,9 @@ function actionBloggerUpdatesPlan(p) {
   var folderNotes = [];
   if (text(p.photoFolderUrl)) {
     var pfId = driveFolderIdOf(p.photoFolderUrl);
-    if (!pfId) return { ok: false, error: "Hindi nakilala ang `photoFolderUrl` bilang Drive folder ID (`" + p.photoFolderUrl + "`)." };
+    if (!pfId) return { ok: false, error: "Could not recognize `photoFolderUrl` as a Google Drive folder ID (`" + p.photoFolderUrl + "`)." };
     try { folderNotes = matchPhotosListGs(pfId, grp.items).notes || []; }
-    catch (ePh) { return { ok: false, error: "Hindi nabuksan ang photo folder para sa matching: " + ePh.message }; }
+    catch (ePh) { return { ok: false, error: "Could not open the photo folder for matching: " + ePh.message }; }
   }
 
   var o = {
@@ -6750,8 +6750,8 @@ function actionBloggerUpdatesPlan(p) {
   // Sa Apply: kung naka-save na ang preview settings sa lock, i-apply lamang kung hindi naka-changed ang source o scope:
   if (o.dryRun === false) {
     var lkChk = spGet("BV2_BU_LOCK");
-    if (!lkChk) return { ok: false, needsPreview: true, error: "Pumunta muna sa `Preview Blogger Updates` bago mag-Apply!" };
-    if (lkChk.src !== src) return { ok: false, needsPreview: true, error: 'Ibang source ang naka-Preview ("' + lkChk.src + '") kaysa sa Apply ("' + src + '"). Gumawa ng bagong Preview muna para sa source na `' + src + '`!' };
+    if (!lkChk) return { ok: false, needsPreview: true, error: "Run Preview Blogger Updates first before clicking Apply Blogger Updates!" };
+    if (lkChk.src !== src) return { ok: false, needsPreview: true, error: 'The Previewed source ("' + lkChk.src + '") is different from the Apply source ("' + src + '"). Run Preview Blogger Updates again for source `' + src + '` first!' };
     p.cleanInnerName = lkChk.cleanInnerName !== false;
     p.cleanTitle = lkChk.cleanTitle !== false;
     p.syncStudents = lkChk.syncStudents !== false;
@@ -6767,7 +6767,7 @@ function actionBloggerUpdatesPlan(p) {
   }
   // Apply: required lock mula sa prior Preview (`BV2_BU_LOCK` sa Script Properties) + lock check!
   var lock = spGet("BV2_BU_LOCK");
-  if (!lock) return { ok: false, needsPreview: true, error: "Kailangang gumawa muna ng `Preview Blogger Updates` bago ang `Apply Blogger Updates`! (Preview lock sa Apps Script ang nagtitiyak na walang mabilisang Apply na hindi mo nakita ang preview.)" };
+  if (!lock) return { ok: false, needsPreview: true, error: "You must run Preview Blogger Updates before Apply Blogger Updates! (The preview lock saved in Apps Script guarantees nothing is applied blindly without you seeing the preview first.)" };
   return runBloggerUpdChunk(p, m, src, grp, folderNotes, o, false);
 }
 
@@ -6814,29 +6814,29 @@ function runBloggerUpdChunk(p, m, src, grp, folderNotes, o, isPreview) {
     return [r.fullName, r.pageId || "(none)", r.status, r.fields.join("; "), r.notes.slice(0, 3).join(" | "), r.url || ""];
   });
   var msg = isPreview ?
-    "Preview lang — zero writes sa Blogger! May **" + c.will + "** pages na ma-u-update (field changes nakasulat sa column `fields`), " + c.unchanged + " already OK (`NO CHANGE`), at **" + c.skip + "** ang hindi magagalaw (hal. walang `PAGE ID` pa — `PAGE ID`s ng 27 rows sa `16ZF` ay blank sa `16ZF` kaya kailangang pumunta muna sa `Sync Pages` para makuha namin ang `PAGE ID` ng bawat isa mula sa `STUDENTS`! Hindi ko sinasulatan ang `PAGE ID` sa `16ZF` col G!)." : 
-    "Na-apply sa Blogger via `PUT ?publish=false` (body `{title, content}` lang — hindi ginamit ang `url` kaya hindi napalitan ang slug!) ang **" + c.updated + "** pages. `page.url` ay naka-verify via `getPage` pagkatapos! Sa lahat ng updates: **hindi hinawakan ang `SINCE`/`DATE OF MEMBERSHIP`/`VALID UNTIL` dates** (sa `Dates Update` menu lang iyon), **at logo (`5L3LOXc.png` sa `LOGO_URL` blank ay hindi ginagalaw)!**";
+    "Preview only — zero writes to Blogger! **" + c.will + "** pages will be updated (field changes are listed in column `fields`), " + c.unchanged + " are already OK (`NO CHANGE`), and **" + c.skip + "** were skipped (for example rows with no `PAGE ID` yet — if `PAGE ID` in `16ZF` col G is blank for those rows, run Phase 2A `Sync Pages` first so we can get each student's `PAGE ID` from V2 `STUDENTS`! We never write `PAGE ID` back into `16ZF` col G)." : 
+    "Applied to Blogger via `PUT ?publish=false` (body `{title, content}` only — `url` was never sent so the slug is unchanged!) on **" + c.updated + "** pages. `page.url` was verified via `getPage` afterwards! Across all updates: **`SINCE` / `DATE OF MEMBERSHIP` / `VALID UNTIL` dates were NOT touched** (only the **Blog Dates** tab changes those), **and the logo (`5L3LOXc.png` when `LOGO_URL` is blank) is never replaced!**";
 
   var mjItemMsg = (grp.items || []).filter(function (x) { return x.maryJoySpecial; })[0];
   if (mjItemMsg && isPreview) {
     var mjHasStMatch = mjItemMsg.stuRow > 1;
-    msg += "\n\n**Mary Joy (`16ZF` row 29 — `" + mjItemMsg.fullName + "` / PAGE ID `" + mjItemMsg.pageId + "`):** May choice ka sa radio buttons sa taas ng Control Center para sa pangalan: " +
-      (mjHasStMatch ? ("• **Default (Registration `STUDENTS` name)** = `" + mjItemMsg.fullName + "` (mula sa registration niya) · • **O `16ZF` name** = `" + mjItemMsg.sourceLabelName + "`. ") : "• Ang page (`7503347554170772155`) ay walang exact cert match sa `STUDENTS` kaya default na gagamitin ay ang `16ZF` name (`" + mjItemMsg.fullName + "`). ") +
-      "Ang laman ng inner `NAME:` ngayon sa page ay `" + "MAXENE FLOR O. ABOBO" + "` — kung naka-tick ang `Clean inner NAME` ay papalitan nito sa napiling pangalan. Ang `SINCE`/`VALID UNTIL` at logo (`5L3LOXc`) ay HINDI ginagalaw dito! Ang reg 2X2 photo niya (`photoStu2x2`) ay **HINDI** ilalagay maliban kung i-on mo ang checkbox na `Allow registration 2X2 fallback` o maglagay ng `photoFolderUrl`!";
+    msg += "\n\n**Mary Joy (`16ZF` row 29 — `" + mjItemMsg.fullName + "` / PAGE ID `" + mjItemMsg.pageId + "`):** You have two choices in the name-source radio buttons above in Control Center: " +
+      (mjHasStMatch ? ("• **Default (Clean Registration / STUDENTS name)** = `" + mjItemMsg.fullName + "` (from their registration) · • **Or use `16ZF` column A name** = `" + mjItemMsg.sourceLabelName + "`. ") : "• This page (`7503347554170772155`) has no exact cert match in `STUDENTS`, so the `16ZF` name (`" + mjItemMsg.fullName + "`) will be used. ") +
+      "Right now the inner `NAME:` on the page says `" + "MAXENE FLOR O. ABOBO" + "` — if `Clean inner NAME` is ticked, it will be replaced with the chosen student name. `SINCE`/`VALID UNTIL` and the logo (`5L3LOXc`) are never changed here! Her registration 2X2 photo (`photoStu2x2`) is **NOT** added unless you tick the `allowStuPhotoFallback` checkbox or provide a `photoFolderUrl`!";
   }
   if (src === "16ZF") {
-    msg += "\n\nSource: **`16ZF` (`NEW BLOGGER UPDATE`, tab `" + sVal(m, "UPDATES_SOURCE_TAB", "Sheet1") + "`) — 100% READ-ONLY!** Scope program = **`" + grp.wantProg + "`** (mula sa `ACTIVE_PROGRAM` sa SETTINGS / mo). Rows na may `NAME` na blangko (gaya ng row 30 `26CA60D0994` na CAS) ay **ni-skip**: " + grp.skippedNoName.length + ". Ibang program (hal. `CAS` sa ibang rows) na ni-skip: " + grp.skippedProgram.length + ".";
-    msg += "\n• `PAGE ID`s mula direkta sa `16ZF` col G: " + (grp.sourceStats.pageIdFrom16zf || 0) + " · `PAGE ID` na hinugot mula sa V2 `STUDENTS` (nagagamit lang — **hindi isinusulat sa `16ZF`!**): " + (grp.sourceStats.pageIdFromStudents || 0) + " · Walang `PAGE ID` na nahugot: " + (grp.sourceStats.missingPageId || 0);
+    msg += "\n\nSource: **`16ZF` (`NEW BLOGGER UPDATE`, tab `" + sVal(m, "UPDATES_SOURCE_TAB", "Sheet1") + "`) — 100% READ-ONLY!** Scope program = **`" + grp.wantProg + "`** (from `ACTIVE_PROGRAM` in SETTINGS or your dropdown). Rows with a blank `NAME` (e.g. row 30 `26CA60D0994` for CAS) were **skipped**: " + grp.skippedNoName.length + ". Rows skipped because they belong to another program (e.g. `CAS` on other rows): " + grp.skippedProgram.length + ".";
+    msg += "\n• `PAGE ID`s taken directly from `16ZF` col G: " + (grp.sourceStats.pageIdFrom16zf || 0) + " · `PAGE ID`s found from V2 `STUDENTS` (read-only use — **never written back to `16ZF`**): " + (grp.sourceStats.pageIdFromStudents || 0) + " · Missing `PAGE ID` (no match found): " + (grp.sourceStats.missingPageId || 0);
   }
   if (o.cleanInnerName !== false) {
-    msg += "\n• `Clean inner NAME:` ay **ON** (ginagawang `" + (grp.items[0] ? "clean student name" : "name") + "` ang laman ng `NAME:` row sa page — inaayos iyon ang pages na mali ang laman katulad ng page `mary-joy-escala-csa.html` na may nakasulat na `MAXENE FLOR O. ABOBO`!). Hindi siya nagpapalit ng `SINCE` o `VALID UNTIL` dates.";
+    msg += "\n• `Clean inner NAME:` is **ON** (sets the inner `NAME:` line on the page to the `" + (grp.items[0] ? "clean student name" : "name") + "` — fixing pages whose inner name is wrong, such as `mary-joy-escala-csa.html` containing `MAXENE FLOR O. ABOBO`!). It never changes `SINCE` or `VALID UNTIL` dates.";
   }
 
   var skipDetail = [];
   grp.skippedNoName.slice(0, 6).forEach(function (s) { skipDetail.push([s, "16ZF skipped row"]); });
   grp.skippedProgram.slice(0, 8).forEach(function (s) { skipDetail.push([s, "Other program on 16ZF (e.g. CAS) skipped by ACTIVE_PROGRAM scope"]); });
   if (!isPreview) {
-    logRow(p.by || "phase4", "APPLY BLOGGER UPDATES", "source=" + src + " — updated=" + c.updated + ", unchanged=" + c.unchanged + ", skipped=" + c.skip + ", errors=" + c.err + ". Dates hindi ginagalaw.");
+    logRow(p.by || "phase4", "APPLY BLOGGER UPDATES", "source=" + src + " — updated=" + c.updated + ", unchanged=" + c.unchanged + ", skipped=" + c.skip + ", errors=" + c.err + ". Dates not touched.");
     flushLogs();
   }
 
@@ -6845,7 +6845,7 @@ function runBloggerUpdChunk(p, m, src, grp, folderNotes, o, isPreview) {
     title: isPreview ? ("Preview Blogger Updates — DONE (source: " + src + ")") : ("Apply Blogger Updates — DONE (" + c.updated + " updated)"),
     summary: isPreview ? { willUpdate: c.will, alreadyNoChange: c.unchanged, cannotUpdateOrSkipped: c.skip, errorsInPreview: c.err, skippedBlankNameOn16zf: grp.skippedNoName.length, skippedOtherProgramOn16zf: grp.skippedProgram.length } : { updated: c.updated, unchanged: c.unchanged, skipped: c.skip, errors: c.err },
     message: msg,
-    columns: ["Student", "PAGE ID", "Status", "Fields that changed/will change", "Details & notes (incl. SINCE/VALID UNTIL na untouched)", "Live URL (`page.url` verified)"], rows: sample,
+    columns: ["Student", "PAGE ID", "Status", "Fields that changed/will change", "Details & notes (SINCE/VALID UNTIL never touched)", "Live URL (`page.url` verified)"], rows: sample,
     extraColumns: skipDetail.length ? ["Skipped row detail", "Reason"] : [], extraRows: skipDetail,
     links: [{ label: "Open V2 `STUDENTS` tab", url: v2TabUrl("STUDENTS") }].concat(src === "BLOG UPDATES" ? [{ label: "Open V2 `BLOG UPDATES` tab", url: v2TabUrl("BLOG UPDATES") }] : [])
   };
@@ -6906,7 +6906,7 @@ function planDatesTargets(p, m) {
   if (text(p.since)) {
     sinceStr = formatDate(p.since) || text(p.since);
     untilStr = text(p.validUntil) ? (formatDate(p.validUntil) || text(p.validUntil)) : formatDate(addYears(p.since, 2));
-    dateSourceNote = "Mula sa iyong in-type sa Control Center form (`VALID UNTIL` = SINCE + 2 taon kung blangko, leap-clamped!).";
+    dateSourceNote = "Using the dates you typed in the Control Center form (`VALID UNTIL` = SINCE + 2 years if blank, leap-year safe!).";
   } else {
     // Hanapin ang matching row sa `BLOG DATES`:
     var matched = null;
@@ -6922,11 +6922,11 @@ function planDatesTargets(p, m) {
       if (dr) { for (var j = 0; j < bRows.length; j++) if (bRows[j].row === dr.row) matched = bRows[j]; }
     }
     if (!matched || !text(matched.sinceRaw)) {
-      return { ok: false, error: "Walang `SINCE` na makuha para sa scope `" + pProg + "` / `" + pBatch + "`! Ang tab na `BLOG DATES` sa V2 workbook ay blangko pa ang data rows (ginawa namin itong blangko para hindi maghaka-hakang petsa — gaya ng nilagay mo sa tree!). Maglagay ng isang row sa V2 `BLOG DATES` (`PROGRAM` hal. `CSA`, `BATCH` hal. `CSA BATCH 18`, `SINCE` hal. `November 30, 2026` — `VALID UNTIL` pwede iwanang blangko para SINCE + 2 yrs!) O ilagay ang `SINCE` at `VALID UNTIL` diretso sa form sa Control Center!", links: [{ label: "Open V2 `BLOG DATES` tab", url: v2TabUrl("BLOG DATES") }] };
+      return { ok: false, error: "No `SINCE` date found for scope `" + pProg + "` / `" + pBatch + "`! The `BLOG DATES` tab in your V2 workbook currently has blank data rows (left blank by design so no guessed dates are used!). Add a row in V2 `BLOG DATES` (`PROGRAM` e.g. `CSA`, `BATCH` e.g. `CSA BATCH 18`, `SINCE` e.g. `November 30, 2026` — leave `VALID UNTIL` blank for automatic SINCE + 2 years!) OR type the `since` date directly in the Blog Dates form in Control Center!", links: [{ label: "Open V2 `BLOG DATES` tab", url: v2TabUrl("BLOG DATES") }] };
     }
     sinceStr = formatDate(matched.sinceRaw) || text(matched.sinceRaw);
     untilStr = text(matched.untilRaw) ? (formatDate(matched.untilRaw) || text(matched.untilRaw)) : formatDate(addYears(matched.sinceRaw, 2)); // `SINCE + 2 yrs` leap-clamped!
-    dateSourceNote = "Mula sa V2 `BLOG DATES` row " + matched.row + " (SINCE = `" + sinceStr + "`, VALID UNTIL = `" + untilStr + "`" + (!text(matched.untilRaw) ? " — auto SINCE + 2 yrs dahil blangko ang `VALID UNTIL`!" : "") + ").";
+    dateSourceNote = "From V2 `BLOG DATES` row " + matched.row + " (SINCE = `" + sinceStr + "`, VALID UNTIL = `" + untilStr + "`" + (!text(matched.untilRaw) ? " — auto SINCE + 2 years because `VALID UNTIL` is blank!" : "") + ").";
   }
 
   // Target page IDs: may `PAGE ID` sa V2 `STUDENTS` kung programa/batch tumugma (`batchRelation`/`sameBatch`):
@@ -6986,9 +6986,9 @@ function actionPreviewDates(p) {
   // Preview lock sa DocProps/ScriptProps sa eksaktong `PAGE ID` at exact dates na nakita mo sa Preview!
   spSet("BV2_DATE_LOCK", { pageIds: list.map(function (x) { return x.pageId; }), since: planObj.sinceStr, until: planObj.untilStr, program: planObj.pProg, batch: planObj.pBatch, ts: nowFull() });
   return {
-    ok: true, mode: "preview", done: true, title: "Preview Dates Update — READ-ONLY Preview (separate Dates Update menu lang!)",
+    ok: true, mode: "preview", done: true, title: "Preview Dates Update — READ-ONLY Preview (Blog Dates tab only!)",
     summary: { pagesInExactLockedScope: list.length, sinceTarget: planObj.sinceStr, validUntilTarget: planObj.untilStr, alreadyMatching: acc.filter(function (r) { return r.st === "Already matches"; }).length, willChange: acc.filter(function (r) { return r.st === "WILL UPDATE"; }).length },
-    message: planObj.dateSourceNote + "\n\nScope: program **`" + (planObj.pProg || "ALL") + "`**, batch **`" + (planObj.pBatch || "ALL") + "`** — `PAGE ID` sa V2 `STUDENTS` lamang na magka-batch via `sameBatch`/`batchRelation` (hal. `BATCH` walang numero ay HINDI papantayin sa `BATCH 09`!). Itong bagong Preview lock ang tinitingnan ng Apply kaya ang mga ID sa baba LANG ang gagalawin! Ang Apply ay gumagamit ng **`?publish=false`** (hindi pinapublish nang kusa ang drafts, hindi inilalayo ang url!). Ang menu na ito ang **NAGIISANG** menu na nagpapalit ng dates — hindi ginagalaw ng Phase 4 Blogger Updates!",
+    message: planObj.dateSourceNote + "\n\nScope: program **`" + (planObj.pProg || "ALL") + "`**, batch **`" + (planObj.pBatch || "ALL") + "`** — `PAGE ID`s in V2 `STUDENTS` matching that batch via `sameBatch`/`batchRelation` (a plain `BATCH` label without numbers never matches `BATCH 09`!). Only these exact locked IDs will be updated by Apply! Apply uses **`?publish=false`** (drafts stay drafts, live stays live, and page URL never changes). This **Blog Dates** tab is the ONLY place that changes dates — Blogger Updates never touches dates.",
     columns: ["Student / Target", "PAGE ID", "Current `SINCE` / `DATE OF MEMBERSHIP`", "Target `SINCE`", "Current `VALID UNTIL`", "Target `VALID UNTIL`", "Result", "Status"],
     rows: acc.slice(0, 80).map(function (r) { return [r.label, r.pageId, r.curSince, r.planSince, r.curUntil, r.planUntil, r.st, r.status || ""]; }),
     links: [{ label: "Open V2 `BLOG DATES` tab", url: v2TabUrl("BLOG DATES") }]
@@ -6998,10 +6998,10 @@ function actionPreviewDates(p) {
 // Action 28 `applyDates` — locked sa exact PAGE IDs na pinreview mo lang! `PUT ?publish=false`:
 function actionApplyDates(p) {
   var m = settingsMap(), lock = spGet("BV2_DATE_LOCK");
-  if (!lock || !lock.pageIds || !lock.pageIds.length) return { ok: false, needsPreview: true, error: "Walang `Preview Dates Update` lock — pumunta muna sa Preview ng `Dates Update` menu!" };
+  if (!lock || !lock.pageIds || !lock.pageIds.length) return { ok: false, needsPreview: true, error: "No locked `Preview Dates` lock found — run Preview Dates on the Blog Dates tab first!" };
   var wantTxt = "UPDATE " + lock.pageIds.length;
   if (!p.cursor && text(p.typedConfirm || "") !== wantTxt) {
-    return { ok: false, needConfirmText: true, error: "Para sa safety, type eksaktong `" + wantTxt + "` para i-apply ang dates na `" + lock.since + "` → `" + lock.until + "` sa " + lock.pageIds.length + " exact page IDs na nasa Preview." };
+    return { ok: false, needConfirmText: true, error: "For safety, type exactly `" + wantTxt + "` to apply `SINCE = " + lock.since + "` and `VALID UNTIL = " + lock.until + "` to the " + lock.pageIds.length + " exact page IDs locked in Preview." };
   }
   var t0 = Date.now(), cursor = p.cursor && typeof p.cursor === "object" ? p.cursor : { idx: 0, doneCount: 0, failCount: 0, unchCount: 0, errs: [] }, idx = Number(cursor.idx || 0);
   var ids = lock.pageIds;
@@ -7043,7 +7043,7 @@ function actionApplyDates(p) {
   return {
     ok: true, done: true, mode: "done", title: "Apply Dates Update — DONE (`?publish=false`)",
     summary: { updatedPages: cursor.doneCount, alreadyMatchingUnchanged: cursor.unchCount, errors: cursor.failCount, lockedPageIds: ids.length },
-    message: "Naka-apply ang `SINCE` & `DATE OF MEMBERSHIP` = **" + lock.since + "** at `VALID UNTIL` = **" + lock.until + "** sa **" + cursor.doneCount + "** na naka-lock na pages (`publish=false`!). Walang ibang pages na hinawakan bukod sa mga eksaktong PAGE IDs sa Preview. May meta-note sa V2 `BLOG DATES`!" + (cursor.errs.length ? "\n\nNotes:\n• " + cursor.errs.join("\n• ") : ""),
+    message: "Applied `SINCE` & `DATE OF MEMBERSHIP` = **" + lock.since + "** and `VALID UNTIL` = **" + lock.until + "** to **" + cursor.doneCount + "** locked pages (`publish=false`!). No pages outside those exact Preview PAGE IDs were touched. A note was logged in V2 `BLOG DATES`!" + (cursor.errs.length ? "\n\nNotes:\n• " + cursor.errs.join("\n• ") : ""),
     links: [{ label: "Open V2 `BLOG DATES` tab", url: v2TabUrl("BLOG DATES") }]
   };
 }
@@ -7067,14 +7067,14 @@ function planDeleteFailed(p, m) {
     var pid = cleanIdDigits(st.pageId), cnClean = titleCleanNameForPage(st);
     var gNum = gradePctNum(st.grade);
 
-    if (!pid) { excludedNotes.push(st.fullName + ": walang `PAGE ID` sa STUDENTS kaya walang page na buburahin."); return; }
-    if (isTrashedStatus(st.pageStatus)) { excludedNotes.push(cnClean + ": `PAGE STATUS` ay `TRASHED` na."); return; }
-    if (idCount[pid] > 1) { excludedNotes.push(cnClean + " (Page ID " + pid + "): PAGE ID na ito ay **NAKATATAKDA SA HIGIT SA ISANG ESTUDYANTE sa STUDENTS** — hindi binubura!"); return; }
-    if (isFinite(gNum) && gNum >= passG) { excludedNotes.push(cnClean + " (grade " + st.grade + " ≥ " + passG + "%) — may failing label pero passing grade sa record, **hindi kasama para sa safety**!"); return; }
-    if (!isFinite(gNum) && p.allowMissingGrade !== true) { excludedNotes.push(cnClean + ": `GRADE` ay blangko/unreadable — naka-hold sa Phase 5 hangga't hindi mo i-tick ang `Allow missing grade`." ); return; }
+    if (!pid) { excludedNotes.push(st.fullName + ": no `PAGE ID` in STUDENTS so there is no page to delete."); return; }
+    if (isTrashedStatus(st.pageStatus)) { excludedNotes.push(cnClean + ": `PAGE STATUS` is already `TRASHED`."); return; }
+    if (idCount[pid] > 1) { excludedNotes.push(cnClean + " (Page ID " + pid + "): this PAGE ID is **assigned to MORE THAN ONE student in STUDENTS** — excluded for safety!"); return; }
+    if (isFinite(gNum) && gNum >= passG) { excludedNotes.push(cnClean + " (grade " + st.grade + " ≥ " + passG + "%) — has a failing label but a passing grade on record, so it is **excluded for safety**!"); return; }
+    if (!isFinite(gNum) && p.allowMissingGrade !== true) { excludedNotes.push(cnClean + ": `GRADE` is blank/unreadable — held out of Phase 5 unless you tick the `Allow missing grade` checkbox." ); return; }
     candidates.push({ stuRow: st.row, fullName: cnClean, rawStuFull: st.fullName, email: st.email, lastName: st.lastName, pageId: pid, qrFileId: text(st.qrFileId), grade: st.grade });
   });
-  return { candidates: candidates, excludedNotes: excludedNotes, scopeTxt: isAll ? "ALL batches sa STUDENTS" : ("batch/group `" + wantG + "`") };
+  return { candidates: candidates, excludedNotes: excludedNotes, scopeTxt: isAll ? "ALL batches in STUDENTS" : ("batch/group `" + wantG + "`") };
 }
 
 // Action 29 `previewDeleteFailed` — read-only sa Blogger (`getPage`) at Drive (info lang); hindi nagtatraspa sa Preview!
@@ -7091,21 +7091,21 @@ function actionPreviewDeleteFailed(p) {
       title: "", pageStatus: "", innerName: "", liveUrl: "", planAction: "", qrPlan: "", allowed: false, pageContentLen: 0
     };
     if (!g.ok || !g.data) {
-      rowR.planAction = "SKIP (getPage HTTP " + g.status + " — hindi ma-verify ang page, hindi buburahin)"; acc.push(rowR); continue;
+      rowR.planAction = "SKIP (getPage HTTP " + g.status + " — page could not be verified, will not be deleted)"; acc.push(rowR); continue;
     }
     var pg = g.data, pSt = up(pg.status || "LIVE"), innerN = readCellVal(String(pg.content || ""), "NAME");
     rowR.title = text(pg.title); rowR.pageStatus = pSt; rowR.innerName = innerN; rowR.liveUrl = text(pg.url);
     rowR.pageContentLen = String(pg.content || "").length;
 
     if (pSt === "DRAFT" && p.allowDrafts !== true) {
-      rowR.planAction = "SKIP — DRAFT page (DRAFTs ay hindi kasama maliban kung i-tick mo ang `Include DRAFT (permanent delete)`!)";
+      rowR.planAction = "SKIP — DRAFT page (DRAFTs are excluded unless you tick the `Include DRAFT pages` option `allowDrafts`!)";
     } else if (!innerN) {
-      rowR.planAction = "SKIP — blangko ang inner `NAME:` sa page (hindi ko maaasahan na kanya ang page kaya HINDI buburahin!)";
+      rowR.planAction = "SKIP — inner `NAME:` on the page is blank (cannot prove this page belongs to the student, so it will NOT be deleted!)";
     } else if (!namesMatchCleanly(innerN, it.fullName) && !namesMatchCleanly(innerN, it.rawStuFull)) {
-      rowR.planAction = "SKIP — inner `NAME:` sa page (`" + innerN + "`) ay HINDI katugma ng estudyante (`" + it.fullName + "`) — cloned/misassigned page safety guard!";
+      rowR.planAction = "SKIP — inner `NAME:` on the page (`" + innerN + "`) does NOT match the student (`" + it.fullName + "`) — cloned / misassigned page safety guard!";
     } else {
       rowR.allowed = true;
-      rowR.planAction = (pSt === "DRAFT") ? "TRASH PERMANENT (DRAFT — explicit `allowDrafts` ON — wala ito sa Blogger Trash!)" : "MOVE TO BLOGGER TRASH (`useTrash=true` — recoverable ~30 araw sa Blogger Trash!)";
+      rowR.planAction = (pSt === "DRAFT") ? "TRASH PERMANENT (DRAFT — explicit `allowDrafts` ON — DRAFTs do not go to Blogger Trash!)" : "MOVE TO BLOGGER TRASH (`useTrash=true` — recoverable in Blogger Trash for ~30 days!)";
     }
     // QR Trash safety (binabasa lang ang metadata ng file ngayon — read-only):
     if (it.qrFileId) {
@@ -7115,12 +7115,12 @@ function actionPreviewDeleteFailed(p) {
         // QR referenced by other students?
         var stNow = readStudents().list, sharedByOther = stNow.some(function (s) { return s.row !== it.stuRow && text(s.qrFileId) === it.qrFileId; });
         var descOk = !text(qd.description) || (rowR.liveUrl && text(qd.description) === rowR.liveUrl);
-        if (qd.trashed) rowR.qrPlan = "Already trashed sa Drive";
-        else if (sharedByOther) rowR.qrPlan = "KEEP QR file (ina-share ng ibang estudyante sa STUDENTS!)";
-        else if (!descOk) rowR.qrPlan = "KEEP QR file (`description` ng file ay hindi tugma sa URL ng page — hindi sigurado kung kanya!)";
-        else rowR.qrPlan = "MOVE QR TO DRIVE TRASH (`setTrashed` — recoverable sa Drive Trash ng ~30 araw!)";
-      } else rowR.qrPlan = "QR metadata cannot read — QR file HINDI gagalawin.";
-    } else rowR.qrPlan = "Walang `QR FILE ID` sa row — walang QR gagalawin.";
+        if (qd.trashed) rowR.qrPlan = "Already in Drive Trash";
+        else if (sharedByOther) rowR.qrPlan = "KEEP QR file (shared with another student in STUDENTS!)";
+        else if (!descOk) rowR.qrPlan = "KEEP QR file (`description` metadata does not match the page URL — not certain it belongs to this page!)";
+        else rowR.qrPlan = "MOVE QR TO DRIVE TRASH (`setTrashed` — recoverable in Drive Trash for ~30 days!)";
+      } else rowR.qrPlan = "QR metadata unreadable — QR file will NOT be touched.";
+    } else rowR.qrPlan = "No `QR FILE ID` in this row — no QR will be touched.";
     acc.push(rowR);
   }
 
@@ -7141,9 +7141,9 @@ function actionPreviewDeleteFailed(p) {
   return {
     ok: true, mode: "preview", done: true, title: "Preview Delete Failed Pages & QR — READ-ONLY (0 nadelete!)",
     summary: { willTrashToTrashBin: lockCount, draftsSkippedInThisPreview: acc.filter(function (r) { return r.pageStatus === "DRAFT" && !p.allowDrafts; }).length, skippedByInnerNameOrOtherGuard: acc.filter(function (r) { return !r.allowed; }).length - acc.filter(function (r) { return r.pageStatus === "DRAFT" && !p.allowDrafts && !r.allowed; }).length, qrFilesToTrash: lockData.qrIds.length },
-    message: "0 page at 0 QR ang binago ko dito — Preview lang! Ang mga kasama sa **Locked Plan** (" + lockCount + ") ay mga estudyanteng **explicit `RESULT = FAILED` sa V2 `STUDENTS`**, hindi sharing page ID, passing-grade check ok, **at tinugma ng kani-kanilang inner `NAME:` sa page** (kaya hindi natatamaan ang cloned/wrong-name pages!).\n\nSa Apply: **1.) I-save muna ng buo ang HTML backup ng bawat page sa Drive folder `ACTI V2 Page Backups`** bago tanggalin; **2.) LIVE pages → Blogger Trash (`useTrash=true` — nire-restore mo pa sa Blogger UI sa loob ng ~30 araw!)**; DRAFTs ay hindi binubura maliban kung naka-tick ang `allowDrafts`; **3.) QR PNGs sa `QR UPLOADING` → Drive Trash lang kung walang ibang estudyante sa `STUDENTS` na gumagamit at `description` nito ay tugma sa page URL!**\n\nPara makapag-Apply, type: **`" + typedPhrase + "`** (ang script ay naglo-lock sa eksaktong " + lockCount + " na PAGE IDs na ito sa Script Properties — hindi pwedeng lumaki ang lista!).",
+    message: "0 pages and 0 QRs were changed here — this is Preview only! The students in **Locked Plan** (" + lockCount + ") are **explicitly marked `RESULT = FAILED` in V2 `STUDENTS`**, not sharing their PAGE ID with another student, below passing grade, **and their inner `NAME:` on the page matches** (so cloned or misnamed pages are never hit!).\n\nDuring Apply: **1.) We save each page's full HTML backup to your Google Drive folder `ACTI V2 Page Backups` FIRST** before deleting; **2.) LIVE pages → Blogger Trash (`useTrash=true` — restorable from Blogger UI for ~30 days!)**; DRAFTs are not deleted unless `allowDrafts` is ticked; **3.) QR PNGs in `QR UPLOADING` → Drive Trash only if no other student in `STUDENTS` uses the same file and its `description` matches the page URL!**\n\nTo Apply, type: **`" + typedPhrase + "`** (the script locked these exact " + lockCount + " PAGE IDs in Script Properties — the list cannot grow!).",
     columns: ["Student", "PAGE ID", "Page status", "Inner `NAME:` on page", "Phase 5 Page action", "QR plan", "Live URL"], rows: acc.slice(0, 80).map(function (r) { return [r.fullName, r.pageId, r.pageStatus, r.innerName, r.planAction, r.qrPlan, r.liveUrl]; }),
-    extraColumns: (excl.length ? ["Excluded from Phase 5 candidates (bakit hindi kasama)"] : []), extraRows: excl.slice(0, 40).map(function (s) { return [s]; }),
+    extraColumns: (excl.length ? ["Excluded from Phase 5 candidates (why they were not included)"] : []), extraRows: excl.slice(0, 40).map(function (s) { return [s]; }),
     lockCountForUi: lockCount, typedPhraseForUi: typedPhrase
   };
 }
@@ -7151,10 +7151,10 @@ function actionPreviewDeleteFailed(p) {
 // Action 30 `applyDeleteFailed` — type `TRASH <N>` bago gumana; locked sa exact `pageId`s!
 function actionApplyDeleteFailed(p) {
   var m = settingsMap(), lock = spGet("BV2_DEL_LOCK");
-  if (!lock || !lock.pages) return { ok: false, needsPreview: true, error: "Walang naka-lock na `Phase 5 Preview` — pumunta muna sa `Preview Delete Failed Pages & QR`!" };
+  if (!lock || !lock.pages) return { ok: false, needsPreview: true, error: "No locked `Phase 5 Preview` found — run Preview Phase 5 first!" };
   var want = "TRASH " + lock.pages.length;
   if (!p.cursor && text(p.typedConfirm || "") !== want) {
-    return { ok: false, needConfirmText: true, error: 'Hindi tumugma ang confirmation. Type eksaktong `' + want + '` para ilipat ang ' + lock.pages.length + ' na naka-lock na FAILED pages sa Blogger Trash (may HTML backup muna!).' };
+    return { ok: false, needConfirmText: true, error: 'Confirmation did not match. Type exactly `' + want + '` to move the ' + lock.pages.length + ' locked FAILED pages to Blogger Trash (after saving HTML backups to Drive!).' };
   }
 
   var cursor = p.cursor && typeof p.cursor === "object" ? p.cursor : { idx: 0, backedUp: 0, trashedLive: 0, trashedQr: 0, skipped: 0, errs: [] };
@@ -7167,9 +7167,9 @@ function actionApplyDeleteFailed(p) {
     var it = pages[idx], g = bGetPage(it.pageId, m);
 
     // Verify ulit na kanya pa rin ang page bago mag-delete (double-safety):
-    if (!g.ok || !g.data) { cursor.errs.push(it.fullName + ": skip (getPage HTTP " + g.status + " — hindi ma-verify, hindi diniretso nang delete!)"); cursor.skipped++; continue; }
+    if (!g.ok || !g.data) { cursor.errs.push(it.fullName + ": skip (getPage HTTP " + g.status + " — could not verify the page, so nothing was deleted!)"); cursor.skipped++; continue; }
     var pg = g.data, pSt = up(pg.status || "LIVE"), innerN = readCellVal(String(pg.content || ""), "NAME");
-    if (innerN && !namesMatchCleanly(innerN, it.fullName)) { cursor.errs.push(it.fullName + ": skip — inner `NAME:` ay `" + innerN + "` hindi `" + it.fullName + "`"); cursor.skipped++; continue; }
+    if (innerN && !namesMatchCleanly(innerN, it.fullName)) { cursor.errs.push(it.fullName + ": skip — inner `NAME:` is `" + innerN + "`, not `" + it.fullName + "`"); cursor.skipped++; continue; }
 
     if (pSt === "DRAFT" && !lock.allowDrafts) { cursor.skipped++; continue; }
 
@@ -7181,7 +7181,7 @@ function actionApplyDeleteFailed(p) {
       driveShareReaderWithCC(bkp.id);
       cursor.backedUp++;
     } catch (eBk) {
-      cursor.errs.push(it.fullName + ": BACKUP FAILED (" + String(eBk.message || eBk).slice(0, 90) + ") — **HINDI dinetele dahil walang backup!**");
+      cursor.errs.push(it.fullName + ": BACKUP FAILED (" + String(eBk.message || eBk).slice(0, 90) + ") — **NOT DELETED because backup failed!**");
       cursor.skipped++; continue;
     }
 
@@ -7213,7 +7213,7 @@ function actionApplyDeleteFailed(p) {
       }
       cursor.trashedLive++;
     } else {
-      cursor.errs.push(it.fullName + ": Blogger Trash failed HTTP " + delRes.status + " (" + delRes.message + ") — HTML backup ay naka-save na sa Drive (`ACTI V2 Page Backups`)!");
+      cursor.errs.push(it.fullName + ": Blogger Trash failed HTTP " + delRes.status + " (" + delRes.message + ") — HTML backup is already safely saved in Drive (`ACTI V2 Page Backups`)!");
       if (it.stuRow > 1) {
         var shS3 = v2Sheet("STUDENTS", true), sr3 = shS3.getRange(it.stuRow, 1, 1, 33).getDisplayValues()[0], sO3 = sFromRow(sr3, it.stuRow);
         sO3.pageStatus = "TRASH FAILED (see RUN LOG)"; writeStudentRow(sO3);
@@ -7222,17 +7222,17 @@ function actionApplyDeleteFailed(p) {
   }
 
   if (idx < pages.length) {
-    return { ok: true, mode: "progress", done: false, nextCursor: { idx: idx, backedUp: cursor.backedUp, trashedLive: cursor.trashedLive, trashedQr: cursor.trashedQr, skipped: cursor.skipped, errs: cursor.errs, bkFolder: cursor.bkFolder }, summary: { backedUp: cursor.backedUp, trashedToBloggerTrash: cursor.trashedLive, qrMovedToDriveTrash: cursor.trashedQr, remaining: pages.length - idx }, message: "Phase 5 running (HTML backup muna → Blogger `useTrash=true` Trash)..." };
+    return { ok: true, mode: "progress", done: false, nextCursor: { idx: idx, backedUp: cursor.backedUp, trashedLive: cursor.trashedLive, trashedQr: cursor.trashedQr, skipped: cursor.skipped, errs: cursor.errs, bkFolder: cursor.bkFolder }, summary: { backedUp: cursor.backedUp, trashedToBloggerTrash: cursor.trashedLive, qrMovedToDriveTrash: cursor.trashedQr, remaining: pages.length - idx }, message: "Phase 5 running (HTML backup to Drive first → Blogger `useTrash=true` Trash)..." };
   }
 
   spDel("BV2_DEL_LOCK");
-  logRow(p.by || "delete", "PHASE 5 DELETE FAILED", "Trashed/moved to Trash: " + cursor.trashedLive + " page(s) (HTML backup na-save sa folder `" + cursor.bkFolder + "`); QRs sa Drive Trash: " + cursor.trashedQr + "; skipped: " + cursor.skipped + "; errors: " + cursor.errs.length + ".");
+  logRow(p.by || "delete", "PHASE 5 DELETE FAILED", "Moved to Blogger Trash: " + cursor.trashedLive + " page(s) (HTML backups saved in Drive folder `" + cursor.bkFolder + "`); QRs moved to Drive Trash: " + cursor.trashedQr + "; skipped: " + cursor.skipped + "; errors: " + cursor.errs.length + ".");
   flushLogs();
   return {
     ok: true, done: true, mode: "done", title: "Delete Failed Pages & QR — DONE",
     summary: { htmlBackupsSavedFirst: cursor.backedUp, movedToBloggerTrash: cursor.trashedLive, qrFilesMovedToDriveTrash: cursor.trashedQr, skipped: cursor.skipped, errors: cursor.errs.length },
-    message: "**" + cursor.trashedLive + "** pages ang nailipat sa Blogger Trash (`useTrash=true` — pwede mo pang i-restore sa Blogger dashboard → Pages → Trash sa loob ng ~30 araw bago sila awtomatikong mag-expire!). Bago siya nailipat, **na-save muna ang bawat full HTML copy sa Google Drive folder `ACTI V2 Page Backups`** (link sa baba — private sa iyo!). QRs na walang ibang gumagamit at tugma ang `description` ay nailipat sa Drive Trash (" + cursor.trashedQr + "). Walang SULONG sinulatan na external sheet!" + (cursor.errs.length ? "\n\nNotes:\n• " + cursor.errs.slice(0, 10).join("\n• ") : ""),
-    links: [{ label: "Open `ACTI V2 Page Backups` Drive folder (HTML backups mo!)", url: "https://drive.google.com/drive/folders/" + cursor.bkFolder }, { label: "Open V2 `STUDENTS` tab", url: v2TabUrl("STUDENTS") }]
+    message: "**" + cursor.trashedLive + "** pages were moved to Blogger Trash (`useTrash=true` — you can restore them from Blogger Dashboard → Pages → Trash for about 30 days before they expire!). Before being moved, **each page's full HTML was saved to your Google Drive folder `ACTI V2 Page Backups`** (link below — private to your account!). Unshared QRs with matching `description` were moved to Drive Trash (" + cursor.trashedQr + "). ZERO external spreadsheets were touched!" + (cursor.errs.length ? "\n\nNotes:\n• " + cursor.errs.slice(0, 10).join("\n• ") : ""),
+    links: [{ label: "Open `ACTI V2 Page Backups` Drive folder (HTML backups)", url: "https://drive.google.com/drive/folders/" + cursor.bkFolder }, { label: "Open V2 `STUDENTS` tab", url: v2TabUrl("STUDENTS") }]
   };
 }
 
@@ -7286,7 +7286,7 @@ function computeCertPlan(p, m) {
       photo: st.photo, signature: st.signature, qrLink: st.qrLink, examDate: st.examDate, email: st.email, differs: text(st.nameDiff) ? text(st.nameDiff).split(/\s*;\s*/).filter(Boolean) : []
     };
     // Keep certNumber col as text (`CERT. NO.` sa `.xlsx` ay `t="inlineStr"` para hindi maging scientific notation!):
-    if (certIsMissing) missing.push({ row: st.row, name: entry.name, reason: certN ? "CERT. NO. = FOR UPDATE" : "no CERT. NO. yet (blangko sa STUDENTS col AA)" });
+    if (certIsMissing) missing.push({ row: st.row, name: entry.name, reason: certN ? "CERT. NO. = FOR UPDATE" : "no CERT. NO. yet (blank in STUDENTS col AA)" });
     if (entry.differs.length) discrepancies.push({ row: st.row, name: entry.name, certNumber: entry.certNumber, differs: entry.differs });
     rows.push(entry);
   });
@@ -7387,15 +7387,15 @@ function scopeFileParts(p, planRows, m) {
 function actionCertCheck(p) {
   var m = settingsMap(), plan = computeCertPlan(p, m);
   var rowsP = plan.rows.slice(0, 100).map(function (r) {
-    return [r.name, r.certNumber || "(WALA!)", (r.membershipFirst + " | " + r.membershipMiddle + " | " + r.membershipLast).replace(/\|\s*\|\s*/g, "|").replace(/\s+\|$/, ""), r.program + " · " + r.batch, r.differs.length ? r.differs.join("; ") : "—"];
+    return [r.name, r.certNumber || "(MISSING!)", (r.membershipFirst + " | " + r.membershipMiddle + " | " + r.membershipLast).replace(/\|\s*\|\s*/g, "|").replace(/\s+\|$/, ""), r.program + " · " + r.batch, r.differs.length ? r.differs.join("; ") : "—"];
   });
   return {
-    ok: true, mode: "preview", title: "Check Certificate & ID List — Passers lang!",
+    ok: true, mode: "preview", title: "Cert Check — Passers only!",
     summary: { passersInScope: plan.rows.length, withCertNumber: plan.rows.filter(function (r) { return r.certNumber && !/FOR\s*UPDATE/i.test(r.certNumber); }).length, missingOrForUpdateCert: plan.missing.length, withNameDiffNotes: plan.discrepancies.length },
-    message: "Para sa mga **passers lang** (`RESULT = PASSED` o `GRADE ≥ " + (sNum(m, "PASSING_GRADE", 75)) + "%` na hindi naka-`FAILED`!). `CERT. NO.` mula sa col AA ng V2 `STUDENTS` (text `@`).\n\n" +
-      (plan.missing.length ? ("⚠️ **MAY " + plan.missing.length + " PASSER(S) NA WALANG `CERT NO.` O `FOR UPDATE` ANG LAMAN** — **HINDI nila palalabas sa `.xlsx` download ng script kapag kasama sa export** (ayaw kong may blangko o `FOR UPDATE` na laman sa certificate/ID ng iba!). Punan ang kanilang `CERT NO.` sa V2 `STUDENTS` (col AA) — o alisin muna sa checkbox sa Control Center ang mga estudyanteng hindi pa isasama.\n") : "✅ Lahat ng kasama sa export ay may kumpletong `CERT. NO.`!\n") +
-      (plan.discrepancies.length ? ("\n⚠️ May **" + plan.discrepancies.length + "** estudyante na may nakasulat sa `NAME DIFFERENCE` (col AC ng STUDENTS, mula sa pagkakaiba ng reg name vs result file name). Ang pangalan sa Certificate ay **registration name pa rin** (proper case, one M.I.) — kailangang i-tick mo ang `Confirm` checkbox sa export button para sa mga ito para hindi mapagkakamalang iba!") : "\nWalang pending `NAME DIFFERENCE` discrepancy sa scope na ito!"),
-    columns: ["Name sa Certificate (proper case, one M.I.)", "CERT. NO. (text)", "Membership ID 4 cols (FIRST | MIDDLE buo | LAST)", "Program · Batch", "NAME DIFFERENCE (col AC) — kung mayroon"], rows: rowsP,
+    message: "Scope is **passers only** (`RESULT = PASSED` or `GRADE ≥ " + (sNum(m, "PASSING_GRADE", 75)) + "%` and not marked `FAILED`). `CERT. NO.` is taken from col AA of V2 `STUDENTS` (`@` plain text).\n\n" +
+      (plan.missing.length ? ("⚠️ **" + plan.missing.length + " PASSER(S) IN SCOPE HAVE NO `CERT NO.` OR HAVE `FOR UPDATE`** — they start **unticked** so they do not get exported with a blank/for-update number (the script refuses to put `FOR UPDATE` or blank numbers on certificates!). Fill in their `CERT NO.` in V2 `STUDENTS` (col AA) — or leave them unticked below.\n") : "✅ All passers in scope already have a complete `CERT. NO.`!\n") +
+      (plan.discrepancies.length ? ("\n⚠️ **" + plan.discrepancies.length + "** student(s) have a `NAME DIFFERENCE` note (col AC of STUDENTS, from difference between registration name and result-file name). Names on the Certificate are always the **registration name** (proper case, one M.I.) — tick the **`Confirm name differences`** checkbox before downloading to include them.") : "\nNo pending `NAME DIFFERENCE` discrepancies in this scope!"),
+    columns: ["Name on Certificate (proper case, one M.I.)", "CERT. NO. (text)", "Membership (FIRST | MIDDLE | LAST)", "Program · Batch", "NAME DIFFERENCE (col AC)"], rows: rowsP,
     certPlanUi: {
       summary: { passers: plan.rows.length, missing: plan.missing.length, discrepancies: plan.discrepancies.length },
       missing: plan.missing, discrepancies: plan.discrepancies.slice(0, 60),
@@ -7409,20 +7409,20 @@ function actionCertCheck(p) {
 function actionCertExport(p) {
   var m = settingsMap(), kind = p.kind === "membership" ? "membership" : "certificate";
   var plan = computeCertPlan(p, m);
-  if (!plan.rows.length) return { ok: false, error: "Walang passer na makikita sa piniling Program/Batch! (Kailangan `RESULT` = `PASSED` o grade ≥ 75 sa `STUDENTS` at hindi mo naka-exclude.) Pindutin muna ang `Check Certificate & ID List`." };
+  if (!plan.rows.length) return { ok: false, error: "No passers found in the selected Program/Batch! (Requires `RESULT` = `PASSED` or grade ≥ 75 in `STUDENTS` and not excluded.) Click Run Cert Check first to see who qualifies." };
 
   // REFUSAL GUARD: bawal i-export kapag may kahit isa pa lang passer na kasama na walang CERT. NO. o `FOR UPDATE`!
   if (plan.missing.length) {
     return {
       ok: false, missingCertNumbers: true,
-      error: "REFUSED TO EXPORT: May **" + plan.missing.length + "** passer(s) sa piniling listahan na walang `CERT. NO.` o `FOR UPDATE` ang laman sa `STUDENTS` col `CERT NO.` (AA): **" + plan.missing.map(function (x) { return x.name + " (" + x.reason + ")"; }).join(", ") + "**. Ayaw kong maging blangko o `FOR UPDATE` ang lalagay sa napi-print na sertipiko o ID! Puwede mong punan iyon sa V2 `STUDENTS` col AA (`CERT NO.`) — o **i-untick lang sila** sa export checkboxes sa ibaba ng `Check Certificate & ID List` para export-in mo muna lang ang mga may numbers na.",
-      links: [{ label: "Punan ang `CERT NO.` sa V2 `STUDENTS` col AA", url: v2TabUrl("STUDENTS") }]
+      error: "EXPORT BLOCKED FOR SAFETY: **" + plan.missing.length + "** passer(s) included in your selection have a blank `CERT NO.` or `FOR UPDATE` in `STUDENTS` column `CERT NO.` (AA): **" + plan.missing.map(function (x) { return x.name + " (" + x.reason + ")"; }).join(", ") + "**. Certificates or IDs must never be exported with blank or `FOR UPDATE` numbers! Fill in their numbers in V2 `STUDENTS` col AA (`CERT NO.`) — or **leave them unticked** in the Cert Check list (click Run Cert Check again) so only passers with cert numbers are exported.",
+      links: [{ label: "Open V2 `STUDENTS` (fill in `CERT NO.` in col AA)", url: v2TabUrl("STUDENTS") }]
     };
   }
   if (plan.discrepancies.length && p.confirmNameDiff !== true) {
     return {
       ok: false, confirmDiffRequired: true,
-      error: "Para sa seguridad ng pangalan sa certificate/ID: may **" + plan.discrepancies.length + "** estudyanteng may pagkakaiba ang pangalan sa registration vs result file (nakalista sa `Check Certificate & ID List`). I-tick ang checkbox na **`Confirm name differences (use registration name on certificate)`** bago i-download. Ang registration name pa rin ang lalagay — hindi binabago!"
+      error: "To protect certificate/ID names: **" + plan.discrepancies.length + "** student(s) have a difference between their registration name and their result-file name (listed in Cert Check). Tick the **`Confirm name differences`** checkbox before downloading. Registration names are still used on the `.xlsx` — names are not overwritten!"
     };
   }
 
@@ -7462,17 +7462,17 @@ function actionCertExport(p) {
     writeV2Full("FOR ID LIST", specH, fixedRows, { clearWidth: 12, textCols: [3] });
   }
 
-  logRow(p.by || "cert", "EXPORT " + (kind === "membership" ? "MEMBERSHIP ID" : "CERTIFICATE") + " LIST", baseName + ".xlsx — " + plan.rows.length + " passers, `.xlsx` sheet `" + sheetTitle + "` at columns na naka-`inlineStr` text (`CERT. NO.` safe!).");
+  logRow(p.by || "cert", "EXPORT " + (kind === "membership" ? "MEMBERSHIP ID" : "CERTIFICATE") + " LIST", baseName + ".xlsx — " + plan.rows.length + " passers, `.xlsx` sheet `" + sheetTitle + "` with `inlineStr` plain-text columns (`CERT. NO.` safe!).");
   flushLogs();
 
   return {
     ok: true, isDownload: true,
     fileName: cleanBaseName, mimeType: CFG.XLSX_MIME, base64: Utilities.base64Encode(xlsxBlob.getBytes()),
     sheetName: sheetTitle, columnsInfo: header.join(", "), widthsInfo: widths.join(", "),
-    summary: { rowsExported: plan.rows.length, formatDetails: kind === "membership" ? "4 cols (FIRST NAME CAPS walang M.I. | buong MIDDLE NAME CAPS (`\"\"` kung N/A) | LAST NAME CAPS | CERT. NO. text), width [26,26,26,18]" : "2 cols (`NAME` proper case one M.I. | `CERT. NO.` text), width [36,18]" },
+    summary: { rowsExported: plan.rows.length, formatDetails: kind === "membership" ? "4 cols (FIRST NAME CAPS no M.I. | full MIDDLE NAME CAPS (`\"\"` if N/A) | LAST NAME CAPS | CERT. NO. text), width [26,26,26,18]" : "2 cols (`NAME` proper case one M.I. | `CERT. NO.` text), width [36,18]" },
     title: (kind === "membership" ? "Membership ID" : "Certificate") + " `.xlsx` — READY TO DOWNLOAD! (" + plan.rows.length + " rows)",
-    message: "Hindi magbubukas ng Google Sheet — direct download ang file na **`" + cleanBaseName + "`** sa iyong computer mula dito sa Control Center! Naka-format ito eksaktong gaya ng ginagamit ng CC: sheet **`" + sheetTitle + "`**, lahat ng `CERT. NO.` ay **text** (`t=\"inlineStr\"`, style `@` plain text para hindi mawala leading zero o maging float). " + (savedLink ? ("May backup copy din nito sa iyong Google Drive (folder `ACTI V2 ID & Cert Lists`) — link sa baba.") : "") + (p.fillForIdList ? " At na-fill din ang V2 tab na **`FOR ID LIST`** (12 columns kabilang ang `SIGNATURE` mula sa STUDENTS col N!)!" : ""),
-    links: [{ label: "Open V2 `FOR ID LIST` tab", url: v2TabUrl("FOR ID LIST") }].concat(savedLink ? [{ label: "Open saved copy sa Google Drive (`ACTI V2 ID & Cert Lists`)", url: savedLink }] : [])
+    message: "This does not open a Google Sheet — it downloads the file **`" + cleanBaseName + "`** directly to your computer from here in Control Center! Formatted to exact spec: sheet **`" + sheetTitle + "`**, and every `CERT. NO.` is **plain text** (`t=\"inlineStr\"`, `@` format so leading zeros are never lost or turned into decimals). " + (savedLink ? ("A private backup copy was also saved in your Google Drive folder `ACTI V2 ID & Cert Lists` — link below.") : "") + (p.fillForIdList ? " And the V2 tab **`FOR ID LIST`** was also filled (12 columns including `SIGNATURE` from STUDENTS col N!)!" : ""),
+    links: [{ label: "Open V2 `FOR ID LIST` tab", url: v2TabUrl("FOR ID LIST") }].concat(savedLink ? [{ label: "Open saved backup copy in Google Drive (`ACTI V2 ID & Cert Lists`)", url: savedLink }] : [])
   };
 }
 
@@ -7484,23 +7484,23 @@ function actionOpenRunLog() {
   var rowsOut = [];
   for (var i = vals.length - 1; i >= 0; i--) { if (text(vals[i][2]) || text(vals[i][3])) rowsOut.push([vals[i][0], vals[i][1], vals[i][2], vals[i][3]]); }
   return {
-    ok: true, title: "Open RUN LOG — pinakabagong " + rowsOut.length + " log entries sa V2",
+    ok: true, title: "Open RUN LOG — latest " + rowsOut.length + " log entries in V2",
     summary: { recentLogEntries: rowsOut.length },
-    message: "Ito ang pinakabagong mga ginawa ng V2 (`RUN LOG` tab sa loob ng `ACTI BLOGGER V2` workbook mo lang — hindi sinasama ang tab ng ibang sheet!). Gusto mo ring buksan sa full Google Sheet? May link sa ibaba.",
+    message: "Here are the latest V2 activity entries (`RUN LOG` tab inside your `ACTI BLOGGER V2` workbook only — no other spreadsheet's tabs are read!). Prefer viewing in full Google Sheets? Link below.",
     columns: ["Timestamp", "User", "Action", "Details"], rows: rowsOut.slice(0, 100),
-    links: [{ label: "Buksan ang buong V2 `RUN LOG` tab sa Google Sheet", url: v2TabUrl("RUN LOG") }]
+    links: [{ label: "Open the full V2 `RUN LOG` tab in Google Sheets", url: v2TabUrl("RUN LOG") }]
   };
 }
 
 function actionTogglePause(toPaused) {
   setSettingValue("PAUSED", toPaused ? "YES" : "NO");
-  logRow("safety", toPaused ? "PAUSE QUEUE" : "RESUME QUEUE", toPaused ? "`PAUSED` = YES — tumitigil agad ang mga queue & batch loops (QR, Create Pages, Sync Pages, Updates, Emails)." : "`PAUSED` = NO — maaari nang ipagpatuloy ang mga queues.");
+  logRow("safety", toPaused ? "PAUSE QUEUE" : "RESUME QUEUE", toPaused ? "`PAUSED` = YES — all queues and batch loops stop (QR, Create Pages, Sync Pages, Updates, Emails)." : "`PAUSED` = NO — queues can run again.");
   flushLogs();
   return {
     ok: true, mode: "done", paused: !!toPaused, title: toPaused ? "Queue PAUSED (`PAUSED = YES`)" : "Queue RESUMED (`PAUSED = NO`)",
     summary: { paused: !!toPaused },
-    message: toPaused ? "Naka-set ang `PAUSED = YES` sa V2 `SETTINGS`! Lahat ng batches ng script (`Create Pages`, `Create QR`, `Sync Pages`, `Apply Blogger Updates`, `Send Emails`, `Apply Dates`, `Phase 5`) ay sinusuri iyon sa bawat batch at hihinto kung `YES`!" : "`PAUSED = NO` na ulit sa `SETTINGS` — puwede mo nang pindutin ulit ang gusto mong mga buttons!",
-    links: [{ label: "Open V2 `SETTINGS` tab (`PAUSED` sa row 21)", url: v2TabUrl("SETTINGS") }]
+    message: toPaused ? "`PAUSED = YES` is now set in V2 `SETTINGS`! Every batch loop in the script (`Create Pages`, `Create QR`, `Sync Pages`, `Apply Blogger Updates`, `Send Emails`, `Apply Dates`, `Phase 5`) checks this at every chunk and stops when it is `YES`!" : "`PAUSED = NO` is back in `SETTINGS` — queues are active again, so you can run your buttons!",
+    links: [{ label: "Open V2 `SETTINGS` tab (`PAUSED` on row 21)", url: v2TabUrl("SETTINGS") }]
   };
 }
 
@@ -7509,17 +7509,17 @@ function actionGuardedTrash(p) {
   var m = settingsMap(), isPreview = p.dryRun !== false;
   if (isPreview) {
     var rawIds = String(p.pageIdsText || "").split(/[\s,;]+/).map(cleanIdDigits).filter(function (id, idx, arr) { return id && arr.indexOf(id) === idx; });
-    if (!rawIds.length) return { ok: false, error: "Walang ilang `PAGE ID` na nailagay sa box! Mag-paste ng Blogger Page IDs (mga numerong 18–19 digits — hindi URL o Blog ID)." };
+    if (!rawIds.length) return { ok: false, error: "No `PAGE ID`s entered in the box! Paste numeric Blogger Page IDs (18–19 digit numbers — not a page URL or the Blog ID)." };
 
     var cursor = p.cursor && typeof p.cursor === "object" ? p.cursor : { idx: 0, rows: [] }, idx = Number(cursor.idx || 0), acc = cursor.rows || [], t0 = Date.now();
     for (; idx < rawIds.length; idx++) {
       if (idx > Number(cursor.idx || 0) && Date.now() - t0 > CFG.WORK_BUDGET_MS - 3000) break;
       var id = rawIds[idx], g = bGetPage(id, m);
-      if (!g.ok || !g.data) { acc.push({ pageId: id, allowed: false, status: "NOT FOUND", title: "", inner: "", msg: "Hindi makuha sa blog na ito via `getPage` (HTTP " + g.status + "). Hindi gagalawin." }); continue; }
+      if (!g.ok || !g.data) { acc.push({ pageId: id, allowed: false, status: "NOT FOUND", title: "", inner: "", msg: "Could not retrieve this page ID on your blog via `getPage` (HTTP " + g.status + "). Will not be touched." }); continue; }
       var pg = g.data, st = up(pg.status || "LIVE"), innerN = readCellVal(String(pg.content || ""), "NAME");
       acc.push({
         pageId: id, allowed: st === "LIVE", status: st, title: text(pg.title), inner: innerN, url: text(pg.url),
-        msg: st === "LIVE" ? ("OK para i-Blogger Trash (`useTrash=true`) — recuperable sa Blogger Trash") : (st === "DRAFT" ? "SKIPPED — DRAFT pages ay hindi ginagalaw dito (dapat Live sa Guarded Trash para `useTrash` ok!)" : "SKIPPED — status `" + st + "` (hindi Live)")
+        msg: st === "LIVE" ? ("OK for Blogger Trash (`useTrash=true`) — recoverable in Blogger Trash") : (st === "DRAFT" ? "SKIPPED — DRAFT pages are never touched here (Guarded Trash moves LIVE pages to `useTrash` only!)" : "SKIPPED — status `" + st + "` (not LIVE)")
       });
     }
     if (idx < rawIds.length) {
@@ -7528,18 +7528,18 @@ function actionGuardedTrash(p) {
     var okList = acc.filter(function (r) { return r.allowed; });
     spSet("BV2_GUARD_TRASH", { ids: okList.map(function (r) { return r.pageId; }), ts: nowFull() });
     return {
-      ok: true, mode: "preview", done: true, title: "Guarded Trash — Preview (LIVE pages lang, via Blogger Trash)",
+      ok: true, mode: "preview", done: true, title: "Guarded Trash — Preview (LIVE pages only, via Blogger Trash)",
       summary: { lockedLiveTargets: okList.length, skippedDraftsOrNotFound: acc.length - okList.length },
-      message: "**`useTrash=true` sa LIVE pages lamang** (`GET` + `useTrash=true` sa Blogger — recoverable sa Blogger Trash sa loob ng ~30 araw!). HINDI gumagamit ng permanent delete sa LIVE, HINDI hinahawakan ang DRAFTs o mga in-upload mo lang sa URL na wala naman sa listahan mo.\n\nType **`TRASH " + okList.length + "`** sa confirmation box ng Control Center pag i-apply mo.",
-      columns: ["PAGE ID", "Blogger status", "Page title", "Inner `NAME:` sa page", "Plan", "Live URL"], rows: acc.slice(0, 80).map(function (r) { return [r.pageId, r.status, r.title, r.inner, r.msg, r.url || ""]; }),
+      message: "**`useTrash=true` on LIVE pages only** (`GET` + `useTrash=true` on Blogger — recoverable in Blogger Trash for ~30 days!). NEVER uses permanent delete on LIVE pages, NEVER touches `DRAFT` pages or pages not on your list.\n\nType **`TRASH " + okList.length + "`** in the confirmation box in Control Center when you Apply.",
+      columns: ["PAGE ID", "Blogger status", "Page title", "Inner `NAME:` on page", "Plan", "Live URL"], rows: acc.slice(0, 80).map(function (r) { return [r.pageId, r.status, r.title, r.inner, r.msg, r.url || ""]; }),
       lockCountForUi: okList.length, typedPhraseForUi: "TRASH " + okList.length
     };
   }
 
   var lockG = spGet("BV2_GUARD_TRASH");
-  if (!lockG || !lockG.ids) return { ok: false, needsPreview: true, error: "Magpa-Preview muna sa `Guarded Trash` (para ma-check ang mga PAGE IDs mo muna!)." };
+  if (!lockG || !lockG.ids) return { ok: false, needsPreview: true, error: "Run Preview Guarded Trash first (so your PAGE IDs are verified and locked before applying!)." };
   var n = lockG.ids.length, wantT = "TRASH " + n;
-  if (!p.cursor && text(p.typedConfirm || "") !== wantT) return { ok: false, needConfirmText: true, error: "Type eksaktong `" + wantT + "` para ilipat sa Blogger Trash ang " + n + " na naka-lock na LIVE PAGE IDs." };
+  if (!p.cursor && text(p.typedConfirm || "") !== wantT) return { ok: false, needConfirmText: true, error: "Type exactly `" + wantT + "` to move the " + n + " locked LIVE PAGE IDs to Blogger Trash." };
   var t0 = Date.now(), cur = p.cursor && typeof p.cursor === "object" ? p.cursor : { idx: 0, done: 0, skip: 0, errs: [] }, ix = Number(cur.idx || 0), arrG = lockG.ids;
   for (; ix < arrG.length; ix++) {
     if (ix > Number(cur.idx || 0) && Date.now() - t0 > CFG.WORK_BUDGET_MS - 3000) break;
@@ -7553,7 +7553,7 @@ function actionGuardedTrash(p) {
   spDel("BV2_GUARD_TRASH");
   logRow(p.by || "guard", "GUARDED TRASH PAGES", "Moved " + cur.done + " LIVE page(s) to Blogger Trash (`useTrash=true`). Zero hard-deletes, zero drafts touched.");
   flushLogs();
-  return { ok: true, done: true, mode: "done", title: "Guarded Trash — DONE (nasa Blogger Trash)", summary: { movedToBloggerTrash: cur.done, skippedBecauseNotLive: cur.skip }, message: "Nilipat sa Blogger Trash (`useTrash=true`) ang **" + cur.done + "** na LIVE page(s) mula sa eksaktong binigay mo at pinreview mo na PAGE IDs. Puwede mong i-restore sa Blogger dashboard → Pages → Trash! Walang draft na nagalaw.", links: [{ label: "Open V2 RUN LOG", url: v2TabUrl("RUN LOG") }] };
+  return { ok: true, done: true, mode: "done", title: "Guarded Trash — DONE (in Blogger Trash)", summary: { movedToBloggerTrash: cur.done, skippedBecauseNotLive: cur.skip }, message: "Moved **" + cur.done + "** LIVE page(s) to Blogger Trash (`useTrash=true`) from the exact PAGE IDs you supplied and previewed. You can restore them in Blogger Dashboard → Pages → Trash! No DRAFT pages were touched.", links: [{ label: "Open V2 RUN LOG", url: v2TabUrl("RUN LOG") }] };
 }
 
 // Para sa "View V2 Tabs" section sa ilalim ng UI (`Blogger Auto V2` data inspector — 100% READ-ONLY sa V2 workbook lang!):
@@ -7561,7 +7561,7 @@ function actionReadTabView(p) {
   var name = text(p.tab || "STUDENTS"), sp = specForTab(name);
   if (!sp || name === "START HERE") {
     // Support any of the 23 known spec tabs only (safe whitelist — hindi arbitrary sheet sa ibang ID!):
-    return { ok: false, error: "Ang tab na `" + name + "` ay hindi kasama sa 23 allowed V2 tabs ng script." };
+    return { ok: false, error: "The tab `" + name + "` is not among the allowed V2 tabs of this script." };
   }
   var tCols = (name === "STUDENTS") ? ST_TEXT_COLS : [];
   var g = readV2Table(name, sp.headers.length, tCols), allRows = [];
@@ -7610,7 +7610,7 @@ function actionOptions() {
     activeProgram: sVal(m, "ACTIVE_PROGRAM", "CSA"), activeBatch: sVal(m, "ACTIVE_BATCH", "CSA BATCH 18"), paused: isPaused(),
     logoUrl: sVal(m, "LOGO_URL", ""), passwordMode: up(sVal(m, "PASSWORD_MODE", "PRESERVE")) || "PRESERVE",
     programs: Object.keys(PROGRAM_NAMES).map(function (code) { return { code: code, name: PROGRAM_NAMES[code] }; }),
-    groups: groupsList, groupsFromMirror: groupsList.length, groupsSourceNote: groupsList.length ? "mula sa V2 `PROGRAM` mirror (`GROUPS` col D — `INTAKE_MASTER_ID` " + sVal(m, "INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT).slice(0, 6) + "…)" : "Wala pang rows sa V2 `PROGRAM` mirror — i-click ang `Sync SOURCE from ACTI Registration` para mag-mirror ng `GROUPS` (`18Rk` PROGRAM — `1Yzru0` ay walang `PROGRAM` tab)!",
+    groups: groupsList, groupsFromMirror: groupsList.length, groupsSourceNote: groupsList.length ? "from the V2 `PROGRAM` mirror (`GROUPS` col D — mirrored from `INTAKE_MASTER_ID` " + sVal(m, "INTAKE_MASTER_ID", CFG.MASTER_SOURCE_DEFAULT).slice(0, 6) + "…)" : "No rows yet in the V2 `PROGRAM` mirror — click `Sync SOURCE & PROGRAM (GROUPS) to V2 Mirrors` on the Setup tab first to load `GROUPS` (from `18Rk` PROGRAM — `1Yzru0` has no `PROGRAM` tab)!",
     scopesOnStudents: stB, emailProgramsSummary: epInfo
   };
 }
@@ -7687,7 +7687,7 @@ function doPost(e) {
   try {
     var raw = (e && e.postData && e.postData.contents) ? String(e.postData.contents) : "{}";
     var body = {};
-    try { body = raw.trim() ? JSON.parse(raw) : {}; } catch (jErr) { return respondJson({ ok: false, error: "Invalid JSON body sa `doPost` request: " + String(jErr.message || jErr) }); }
+    try { body = raw.trim() ? JSON.parse(raw) : {}; } catch (jErr) { return respondJson({ ok: false, error: "Invalid JSON body on `doPost` request: " + String(jErr.message || jErr) }); }
 
     // 1) AUTH GATE: Secret token mula sa `BLOGGER_V2_GAS_TOKEN` sa Vercel vs `BV2_API_SECRET` sa Script Properties ng Apps Script!
     var props = PropertiesService.getScriptProperties(), expected = text(props.getProperty("BV2_API_SECRET"));
@@ -7695,18 +7695,18 @@ function doPost(e) {
     if (!expected) {
       return respondJson({
         ok: false, needsSecretSetup: true,
-        error: "Apps Script engine ay naka-paste na sa workbook mo, PERO walang `BV2_API_SECRET` pa sa Script Properties! Para ma-konekta sa Control Center: sa Apps Script editor, piliin ang function **`setupWebToken`** sa dropdown sa itaas at pindutin ang **`Run`** (`▶`). Lalabas ang pop-up na may secret token — kopyahin mo iyan at ilagay sa Vercel Env Variables bilang `BLOGGER_V2_GAS_TOKEN` (at ang Web App `/exec` URL bilang `BLOGGER_V2_GAS_URL`), tapos Redeploy ang Vercel."
+        error: "The Apps Script engine is already pasted in your workbook, BUT `BV2_API_SECRET` is not set in Script Properties yet! To connect Control Center: in the Apps Script editor, select the function **`setupWebToken`** in the dropdown at the top and click **`Run`** (`▶`). A popup will show your secret token — copy it and add it to Vercel Environment Variables as `BLOGGER_V2_GAS_TOKEN` (and put your Web App `/exec` URL as `BLOGGER_V2_GAS_URL`), then Redeploy on Vercel."
       });
     }
     if (!given || given !== expected) {
-      return respondJson({ ok: false, badSecret: true, error: "Hindi tumugma ang `BLOGGER_V2_GAS_TOKEN` sa Vercel sa `BV2_API_SECRET` ng Apps Script! Siguraduhing parehong eksakto ang values nila sa Vercel Environment Variables (Production at Preview), tapos Redeploy." });
+      return respondJson({ ok: false, badSecret: true, error: "The `BLOGGER_V2_GAS_TOKEN` in Vercel does not match `BV2_API_SECRET` in Apps Script! Make sure they are identical values in Vercel Environment Variables (Production and Preview), then Redeploy." });
     }
 
     var act = text(body.action || "options");
     if (act === "bv2_version") return respondJson({ ok: true, engine: "ACTI BLOGGER AUTO V2 — Apps Script GS Engine", version: "2.0.0", spreadsheetId: CFG.V2_SS_ID });
 
     var fn = BV2_ACTIONS[act];
-    if (!fn) return respondJson({ ok: false, error: "Hindi kilala ng Apps Script engine ang action na `" + act + "`. Dapat updated ang `Code.gs` mo sa V2 Apps Script! Bukas ang aking supported actions: " + Object.keys(BV2_ACTIONS).join(", ") });
+    if (!fn) return respondJson({ ok: false, error: "The Apps Script engine does not recognize the action `" + act + "`. Your `Code.gs` in V2 Apps Script may be an older version! Supported actions here: " + Object.keys(BV2_ACTIONS).join(", ") });
 
     out = fn(body) || { ok: true, title: act, message: "Done." };
     // External spreadsheet safety reminder sa summary:
@@ -7721,7 +7721,7 @@ function doPost(e) {
       ok: false,
       error: String(err && err.message ? err.message : err),
       detail: stack,
-      message: "May error sa Apps Script engine: " + String(err && err.message ? err.message : err)
+      message: "Apps Script engine error: " + String(err && err.message ? err.message : err)
     });
   }
 }
@@ -7736,15 +7736,15 @@ function setupWebToken() {
   var props = PropertiesService.getScriptProperties(), current = text(props.getProperty("BV2_API_SECRET"));
   var fresh = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "");
   props.setProperty("BV2_API_SECRET", fresh);
-  var msg = "✅ GINAWA NA ANG SECRET TOKEN PARA SA CONTROL CENTER!\n\n" +
-    "Ito ang ilalagay mo sa **Vercel → Project `controlcenter` → Settings → Environment Variables**:\n\n" +
-    "1) Name: `BLOGGER_V2_GAS_TOKEN` (sa Production at Preview)\n   Value: **`" + fresh + "`**\n\n" +
-    "2) Name: `BLOGGER_V2_GAS_URL` — ilagay ang **Web App URL (`/exec`)** mo mula sa `Deploy → Manage deployments` (hal. `https://script.google.com/macros/s/.../exec`)!\n\n" +
-    "⚠️ IMPORTANTE SA DEPLOYMENT MO:\n" +
+  var msg = "✅ SECRET TOKEN FOR CONTROL CENTER GENERATED!\n\n" +
+    "Put these two values in **Vercel → Project `controlcenter` → Settings → Environment Variables**:\n\n" +
+    "1) Name: `BLOGGER_V2_GAS_TOKEN` (for Production and Preview)\n   Value: **`" + fresh + "`**\n\n" +
+    "2) Name: `BLOGGER_V2_GAS_URL` — paste your **Web App URL (`/exec`)** from `Deploy → Manage deployments` (e.g. `https://script.google.com/macros/s/.../exec`)!\n\n" +
+    "⚠️ IMPORTANT FOR YOUR WEB APP DEPLOYMENT:\n" +
     "• `Deploy as` / Type = **Web app**\n" +
-    "• `Execute as` = **Me** (`" + currentEmail() + "` — dapat ang account na ito ay Blog Admin ng `acti-passers.com`!)\n" +
-    "• `Who has access` = **Anyone** (para makapasok ang Vercel server ng Control Center — **protektado pa rin ng token na ito**, walang token ay hindi makakapasok!).\n\n" +
-    "Makikita mo rin itong log entry sa **Execution log** ngayong pag-click mo (`BV2_TOKEN:`).";
+    "• `Execute as` = **Me** (`" + currentEmail() + "` — this account must be Blog Admin on `acti-passers.com`!)\n" +
+    "• `Who has access` = **Anyone** (so the Vercel server of Control Center can reach it — **it stays protected by this secret token**; requests without a valid token are refused!).\n\n" +
+    "This token is also printed in the **Execution log** below (`BV2_TOKEN:`).";
   Logger.log("BV2_TOKEN: " + fresh);
   try { SpreadsheetApp.getUi().alert("Blogger Auto V2 — Web App Token Ready", msg, SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) {}
   return fresh;
@@ -7757,7 +7757,7 @@ function resetWebToken() { return setupWebToken(); }
 function onOpen() {
   try {
     SpreadsheetApp.getUi().createMenu("BLOGGER V2")
-      .addItem("1. Setup Tabs & Headers (V2 lamang)", "bv2SheetSetupTabs")
+      .addItem("1. Setup Tabs & Headers (V2 only)", "bv2SheetSetupTabs")
       .addItem("2. Load SCHOOLS (136) & COURSES (127)", "bv2SheetLoadRefs")
       .addSeparator()
       .addItem("🔗 Setup Web App Token for Control Center", "setupWebToken")

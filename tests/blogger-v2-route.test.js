@@ -260,7 +260,7 @@ test("Full happy path: strips browser token, injects server `BLOGGER_V2_GAS_TOKE
   }
 });
 
-test("Engine `ok:false` JSON (e.g., needsPreview) is forwarded at HTTP 200; Google HTML Sign-in page returns clear `Who has access = Anyone` Taglish help", async () => {
+test("Engine `ok:false` JSON (e.g., needsPreview) is forwarded at HTTP 200; Google HTML Sign-in page returns clear `Who has access = Anyone` English help", async () => {
   let mode = "json";
   const srv = http.createServer((req, res) => {
     req.on("data", () => {});
@@ -292,7 +292,7 @@ test("Engine `ok:false` JSON (e.g., needsPreview) is forwarded at HTTP 200; Goog
     assert.equal(r.body.ok, false);
     assert.equal(r.body.looksHtml, true);
     assert.equal(r.body.engineUnreachable, true);
-    assert.ok(r.body.message.includes("Who has access") && r.body.message.includes("Anyone"), "Taglish fix tells user to set Who has access = Anyone");
+    assert.ok(r.body.message.includes("Who has access") && r.body.message.includes("Anyone"), "English help tells user to set Who has access = Anyone");
   } finally {
     await new Promise(r => srv.close(r));
     delete process.env.BLOGGER_V2_GAS_URL;

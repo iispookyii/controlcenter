@@ -127,19 +127,19 @@ function mailPlanRun(m, tbl, program, batch, chosenFailedRows) {
 
     var reasons = [], em = normEmail(st.email), lk = em + "|" + pCode + "|" + rVal;
     if (!isEmail(em)) reasons.push("Invalid or missing email address");
-    else if (isSharedEmail(em)) reasons.push("Staff/shared inbox pa ang email (`" + em + "`, hal. `operations@actinst.com`) — laging hino-hold para hindi mag-mix ang results!");
-    else if (emailNameSets[em] && Object.keys(emailNameSets[em]).length > 1) reasons.push("Email na ito ay naka-link sa iba't ibang pangalan sa `STUDENTS` (safety hold!)");
+    else if (isSharedEmail(em)) reasons.push("Staff/shared inbox email (`" + em + "`, e.g. `operations@actinst.com`) — always held so student results never get mixed!");
+    else if (emailNameSets[em] && Object.keys(emailNameSets[em]).length > 1) reasons.push("This email is linked to different student names in `STUDENTS` (safety hold!)");
 
     var prog = tbl.programs[pCode];
-    if (!prog) reasons.push("Program `" + pCode + "` ay wala sa `EMAIL PROGRAMS` tab");
+    if (!prog) reasons.push("Program `" + pCode + "` is not set up in the `EMAIL PROGRAMS` tab");
     var tpl = tbl.templates[rVal];
-    if (!tpl || !text(tpl.subject) || !text(tpl.body)) reasons.push("Walang `" + rVal + "` row sa `EMAIL TEMPLATE`");
+    if (!tpl || !text(tpl.subject) || !text(tpl.body)) reasons.push("Missing `" + rVal + "` template row in `EMAIL TEMPLATE`");
 
     var mail = { subject: "", body: "" };
     if (!reasons.length) {
       var ren = renderEmailCc(tpl, buildMailMap(st, tbl, rVal));
       mail = ren;
-      if (ren.missing.length) reasons.push("Kulang sa `EMAIL PROGRAMS`/`EMAIL INSTITUTES` details: " + ren.missing.map(function (x) { return "[" + x + "]"; }).join(", ") + " (ito ang hino-hold kaya hindi makakapadalang sirang email — gaya ng `CFAS` o `QB&XA` habang blank!)");
+      if (ren.missing.length) reasons.push("Missing `EMAIL PROGRAMS` / `EMAIL INSTITUTES` details: " + ren.missing.map(function (x) { return "[" + x + "]"; }).join(", ") + " (these are held so no broken email goes out — for example `CFAS` or `QB&XA` while their fields are blank!)");
     }
     if (appendPw && mail.body) {
       var pw = sanitizePassword(generatePassword(st.lastName, st.certNo) || sVal(m, "MEMBERSHIP_PASSWORD", ""));
@@ -150,9 +150,9 @@ function mailPlanRun(m, tbl, program, batch, chosenFailedRows) {
     if (state === "ready") {
       var sS = up(st.emailStatus);
       if (sS === "SENT" || logK.sent[lk]) { state = "sent"; why = "Already sent for this result (`EMAIL LOG` / `EMAIL STATUS`)."; }
-      else if (/^(SENDING|ERROR)/.test(sS) || logK.unc[lk]) { state = "uncertain"; why = "Previous `SENDING`/`ERROR` attempt — posible nang nakarating kaya hindi awtomatikong inuulit (gamitin ang `confirmResendSingle` checkbox sa UI kung ikaw mismo nag-verify sa Gmail Sent folder)."; }
+      else if (/^(SENDING|ERROR)/.test(sS) || logK.unc[lk]) { state = "uncertain"; why = "Previous `SENDING`/`ERROR` attempt — delivery is uncertain so it is NOT retried automatically (prevents duplicate emails)."; }
     }
-    if (state === "ready" && rVal === "FAILED" && !chSet[st.row]) { state = "held"; why = "FAILED result — held by policy (`FAILED` per-student lang! Sa Send panel sa Control Center, tick mo lang ang estudyanteng gusto mo ipadalan)."; }
+    if (state === "ready" && rVal === "FAILED" && !chSet[st.row]) { state = "held"; why = "FAILED result — held by policy (`FAILED` is per-student only! In the Result Emails tab in Control Center, tick ONLY the specific students you want to email)."; }
 
     items.push({ row: st.row, name: st.fullName, email: em, program: pCode, batch: st.batch, result: rVal, grade: formatGrade(st.grade) || st.grade, state: state, reason: why, subject: mail.subject, body: mail.body });
   });
@@ -177,15 +177,15 @@ function actionPreviewEmails(p) {
   plan.items.filter(function (x) { return x.state === "ready"; }).slice(0, 2).forEach(function (x) { samplesBody.push({ label: x.name + " (" + x.result + " — subject: " + x.subject + ")", body: x.body }); });
 
   return {
-    ok: true, mode: "preview", title: "Preview Result Emails — Dry Run (walang email na ipinadala!)",
+    ok: true, mode: "preview", title: "Preview Result Emails — Dry Run (no email was sent!)",
     summary: { readyToSendNow: c.ready, failedHeldPerStudentOnly: c.held, blockedKulangSaDetails: c.blocked, alreadySent: c.sent, uncertainPriorSendingError: c.uncertain, totalWithResultsInScope: c.total },
-    message: "Preview lang — walang sinu-send! Ang mga `BLOCKED` (" + c.blocked + ") ay **hindi kasasama kahit mag-Send ka** dahil kulang pa ang details nila (hal. `CFAS` o `QB&XA` sa `EMAIL PROGRAMS` — punan mo lang iyon!). Ang mga `FAILED` (" + c.held + ") ay **`HELD`** by default — ang i-send nito ay `PASSED` ang priority, at ang `FAILED` ay **per-student lang** (tick mo ang checkbox sa baba ng card!) at naka-lock pa sa `SEND <count>`.",
+    message: "Preview only — nothing was sent! The `BLOCKED` students (" + c.blocked + ") are **never included even when you click Send** because their program email details are missing (e.g. `CFAS` or `QB&XA` in `EMAIL PROGRAMS` — fill them in first!). The `FAILED` students (" + c.held + ") are **`HELD`** by default — sending prioritizes `PASSED`, and `FAILED` is **per-student only** (tick individual checkboxes in the box below this card!) with a `SEND <count>` typed lock.",
     columns: ["Ready student", "Email", "Result", "Grade", "Subject"], rows: readySample,
-    extraColumns: blockedList.length ? ["BLOCKED student", "Result", "Bakit BLOCKED (kulang na details / reason)"] : [], extraRows: blockedList,
+    extraColumns: blockedList.length ? ["BLOCKED student", "Result", "Why BLOCKED (missing details / reason)"] : [], extraRows: blockedList,
     mailHeldForUi: { p: p.program || "", b: p.batch || "", counts: c, held: heldList.slice(0, 300), baseReadyCount: baseReadyRows.length },
     mailSamples: samplesBody,
     links: [
-      { label: "Punan ang EMAIL PROGRAMS (`CFAS` / `QB&XA` details dito!)", url: v2TabUrl("EMAIL PROGRAMS") },
+      { label: "Open V2 `EMAIL PROGRAMS` (fill in `CFAS` / `QB&XA` details here!)", url: v2TabUrl("EMAIL PROGRAMS") },
       { label: "Open EMAIL TEMPLATE", url: v2TabUrl("EMAIL TEMPLATE") }, { label: "Open EMAIL LOG", url: v2TabUrl("EMAIL LOG") }
     ]
   };
@@ -193,10 +193,10 @@ function actionPreviewEmails(p) {
 
 function actionSendEmails(p) {
   var m = settingsMap();
-  if (isPaused()) return { ok: true, done: false, paused: true, nextCursor: p.cursor || 0, summary: {}, message: "`PAUSED = YES` — huminto ang pagse-send ng emails." };
+  if (isPaused()) return { ok: true, done: false, paused: true, nextCursor: p.cursor || 0, summary: {}, message: "`PAUSED = YES` — result email sending is paused." };
 
   var lock = spGet("BV2_MAIL_LOCK");
-  if (!lock) return { ok: false, needsPreview: true, error: "Walang naka-ready na `Preview Result Emails` lock! I-click muna ang `Preview Result Emails` (isang click lang — hindi nagse-send) bago pindutin ang Send." };
+  if (!lock) return { ok: false, needsPreview: true, error: "There is no active Preview Result Emails lock! Click Preview Result Emails first (one click — sends nothing) before clicking Send." };
 
   var tbl = readEmailTables(), t0 = Date.now(), queueRows = [];
   var startIdx = 0, doneTot = 0, failTot = 0, forceResendSingle = false, resendTarget = 0;
@@ -232,7 +232,7 @@ function actionSendEmails(p) {
     if (text(p.typedConfirm || "") !== expectTxt) {
       return {
         ok: false, needConfirmText: true, expectTextForUi: expectTxt,
-        error: "Para sa safety, type eksaktong `" + expectTxt + "` sa confirmation box mo para makapagsend (" + willSendCount + " email(s): " + plan0.counts.ready + " ready PASSED" + (Object.keys(chSet).length ? " + ang mga naka-tick na FAILED na handa nang ipadala" : "") + (resendTarget ? " + single resend request" : "") + "). Ang mga hindi kumpletong details ay naka-block parin at hindi kasama."
+        error: "For safety, type exactly `" + expectTxt + "` in the confirmation box to send (" + willSendCount + " email(s): " + plan0.counts.ready + " ready PASSED" + (Object.keys(chSet).length ? " + your individually ticked ready FAILED students" : "") + (resendTarget ? " + single resend request" : "") + "). Students with incomplete details remain BLOCKED and are never included."
       };
     }
     lock.queueRows = queueTmp;
@@ -294,17 +294,17 @@ function actionSendEmails(p) {
     return {
       ok: true, mode: "progress", done: false, nextCursor: { idx: idx, done: doneTot, fail: failTot },
       summary: { sentSoFarInThisRun: doneTot, errorsSoFar: failTot, remainingToProcess: remaining, totalQueueRows: queueRows.length },
-      message: "Sending result emails via `MailApp`... (" + (queueRows.length - remaining) + "/" + queueRows.length + " queue items processed — awtomatikong nagpapatuloy hangga't tapos!)"
+      message: "Sending result emails via `MailApp`... (" + (queueRows.length - remaining) + "/" + queueRows.length + " queue items processed — auto-continuing until finished!)"
     };
   }
 
   spDel("BV2_MAIL_LOCK"); // isang beses lang magagamit ang bawat Preview lock — bago ulit mag-send ay gumawa ng bagong Preview!
-  logRow(p.by || "email", "SEND RESULT EMAILS", "Sent batch (`" + lock.p + "` / `" + lock.b + "`): " + doneTot + " SENT, " + failTot + " ERROR. Fixed `queueRows` (" + queueRows.length + " STUDENTS row IDs) sinunod nang hindi na-s-skip kahit nagbabago ang state habang nagse-send.");
+  logRow(p.by || "email", "SEND RESULT EMAILS", "Sent batch (`" + lock.p + "` / `" + lock.b + "`): " + doneTot + " SENT, " + failTot + " ERROR. Locked `queueRows` (" + queueRows.length + " STUDENTS row IDs) were followed exactly without re-filtering as state changed.");
   flushLogs();
   return {
     ok: true, done: true, mode: "done", title: "Send Result Emails — DONE",
     summary: { sent: doneTot, errors: failTot, remainingUnprocessed: 0 },
-    message: "Nag-send tayo ng **" + doneTot + "** email(s) gamit ang Apps Script `MailApp` (Sender name: `" + fromName + "`" + (text(replyTo) ? (", Reply-To: `" + replyTo + "`") : "") + " — ito ang `script.send_mail` scope!). Ang mga `FAILED` na hindi mo ni-tick ay hindi naipadala, at ang mga `BLOCKED` ay hindi kailanman sinama. Makikita sa tab na `EMAIL LOG` at sa V2 `STUDENTS` cols `AD`–`AE`. Para mag-send ng bago, gumawa muna ng bagong `Preview Result Emails`.",
+    message: "Sent **" + doneTot + "** email(s) via Apps Script `MailApp` (Sender name: `" + fromName + "`" + (text(replyTo) ? (", Reply-To: `" + replyTo + "`") : "") + " — using the `script.send_mail` scope!). `FAILED` students you did not tick were not emailed, and `BLOCKED` students were never included. Logged in `EMAIL LOG` and V2 `STUDENTS` cols `AD`–`AE`. To send another batch, run Preview Result Emails again (locks are single-use).",
     links: [{ label: "Open V2 `EMAIL LOG` tab", url: v2TabUrl("EMAIL LOG") }, { label: "Open V2 `STUDENTS` tab", url: v2TabUrl("STUDENTS") }]
   };
 }
