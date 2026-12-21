@@ -115,6 +115,8 @@ async function canAccessModule(user, moduleKey, adminRecord) {
   const permissions = admin.permissions;
   if (!Array.isArray(permissions) || permissions.length === 0 || permissions.includes("*")) return true;
   if (moduleKey === "leave") return permissions.includes("leave") || permissions.includes("staff");
+  // Blogger Auto V2 (V2 Workbook + Apps Script engine): pwede sa mga admins na may Blogger module access o `bloggerv2`:
+  if (moduleKey === "bloggerv2") return permissions.includes("bloggerv2") || permissions.includes("blogger");
   return permissions.includes(moduleKey);
 }
 
