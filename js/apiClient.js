@@ -27,6 +27,21 @@ async function apiFetch(path, opts = {}) {
   }
 }
 
+/* Blogger V2 is allowed to answer with 4xx/5xx and a readable body; that body
+   is the message the page shows. */
+async function bloggerV2Fetch(path, opts = {}) {
+  const res = await fetch(API_BASE + path, {
+    ...opts,
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+    credentials: "include"
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return { ...body, ok: false, status: res.status, error: body.error || "Request failed (" + res.status + ")" };
+  }
+  return body;
+}
+
 // LocalStorage fallback mirrors
 const LS_PREFIX = "cc_";
 function lsKey(k) { return LS_PREFIX + k; }
@@ -300,6 +315,22 @@ export class ApiClient {
   }
 
   /* The office's own words for the tracking notice */
+  /* Blogger Auto V2: the Apps Script owns the spreadsheet, the page only asks.
+     The answers are passed through as the script sent them. */
+  /* Blogger V2 answers with a code on purpose ("no script wired",
+     "the script refused"). Read the body whatever the status, so the page can
+     show the reason instead of a generic failure. */
+  async bloggerV2Status() {
+    return bloggerV2Fetch("/api/blogger-v2");
+  }
+
+  async bloggerV2Run(action, payload, dryRun) {
+    return bloggerV2Fetch("/api/blogger-v2", {
+      method: "POST",
+      body: JSON.stringify({ action, payload: payload || {}, dryRun: dryRun === true })
+    });
+  }
+
   async trackingTemplate() {
     return apiFetch("/api/applications/tracking-template");
   }

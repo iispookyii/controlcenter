@@ -569,6 +569,7 @@ const MODULES = [
   { key: "cashflow", label: "Cash Flow + SOA", hash: "#/cashflow", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 6v12M17 10h-7a2.5 2.5 0 000 5h5a2.5 2.5 0 010 5H7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "payroll", label: "Auto Payroll", hash: "#/autopayroll", svg: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="2" y1="10" x2="22" y2="10" stroke="currentColor" stroke-width="2.2"/><circle cx="7" cy="15" r="1" fill="currentColor"/></svg>' },
   { key: "blogger", label: "Blogger Automation", hash: "#/blogger", svg: '<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+  { key: "blogger2", label: "Blogger Auto V2", hash: "#/bloggerauto2", svg: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
   { key: "examapplications", prototype: true, label: "Exam Applications", hash: "#/examapplications", svg: '<svg viewBox="0 0 24 24"><path d="M8 3h8l4 4v14H4V3h4zM8 12h8M8 16h8M8 8h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
   { key: "membershipapplications", prototype: true, label: "Membership Applications", hash: "#/membershipapplications", svg: '<svg viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 12l2.5 2.5L16 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
   { key: "makecanvaposter", prototype: true, label: "Make Canva Poster · Future", hash: "#/makecanvaposter", svg: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="8.5" r="1.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M21 15l-5-5L5 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
@@ -675,6 +676,7 @@ function renderModule(key) {
     cashflow: "Cash Flow + SOA",
     payroll: "Auto Payroll",
     blogger: "Blogger Automation",
+    blogger2: "Blogger Auto V2",
     examapplications: "Exam Applications · Prototype",
     membershipapplications: "Membership Applications · Prototype",
     makecanvaposter: "Make Canva Poster · Future Project",
@@ -694,12 +696,17 @@ function renderModule(key) {
   // A module that keeps working in the background (Blogger Automation) stops
   // painting as soon as another module takes its place.
   if (window.ACTIBlogger) window.ACTIBlogger.unmount();
+  if (window.ACTIBloggerV2 && key !== "blogger2") window.ACTIBloggerV2.unmount();
   content.innerHTML = "";
   if (key === "dashboard") renderDashboard(content);
   else if (key === "voucher") renderVoucher(content);
   else if (key === "cashflow") renderCashFlow(content);
   else if (key === "payroll") renderPayroll(content);
   else if (key === "blogger") renderBlogger(content);
+  else if (key === "blogger2") {
+    if (window.ACTIBloggerV2) window.ACTIBloggerV2.mount(content, api);
+    else content.innerHTML = `<div class="empty-state"><div class="empty-icon">⚡</div><h3>Blogger Auto V2 did not load</h3><p>js/bloggerV2.js is missing from this page, so there is nothing to ask the script.</p></div>`;
+  }
   else if (key === "examapplications" && window.ACTIApplications) renderApplicationsModule("exam", content);
   else if (key === "membershipapplications" && window.ACTIApplications) renderApplicationsModule("membership", content);
   else if (key === "makecanvaposter" && window.ACTIApplications) window.ACTIApplications.renderCanva(content);
@@ -6494,6 +6501,7 @@ const HASH_TO_MODULE = {
   "#/cashflow": "cashflow",
   "#/autopayroll": "payroll",
   "#/blogger": "blogger",
+  "#/bloggerauto2": "blogger2",
   "#/examapplications": "examapplications",
   "#/membershipapplications": "membershipapplications",
   "#/makecanvaposter": "makecanvaposter",
@@ -6514,6 +6522,7 @@ const MODULE_TO_HASH = {
   "cashflow": "#/cashflow",
   "payroll": "#/autopayroll",
   "blogger": "#/blogger",
+  "blogger2": "#/bloggerauto2",
   "examapplications": "#/examapplications",
   "membershipapplications": "#/membershipapplications",
   "makecanvaposter": "#/makecanvaposter",
