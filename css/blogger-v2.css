@@ -188,3 +188,52 @@
   .bv2-topbar { flex-direction: column; }
   .bv2-table { min-width: 540px; }
 }
+
+/* ==========================================================================
+   Clean Button-First Mode (zero idle prose — data appears only after you run)
+   ========================================================================== */
+.bv2-topcard { padding: 11px 14px; margin-bottom: 10px; }
+.bv2-topbar { align-items: center; gap: 10px; }
+.bv2-head-left { flex: 1 1 auto; }
+.bv2-topchips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
+.bv2-topchips .bv2-badge { font-size: 0.7rem; padding: 4px 10px; }
+.bv2-linkbar .bv2-a-link { font-size: 0.73rem; font-weight: 600; padding: 6px 11px; border-radius: 8px; }
+
+.bv2-tabs { gap: 6px; margin-bottom: 10px; }
+.bv2-tab { padding: 8px 14px; font-size: 0.76rem; }
+
+.bv2-card { margin-bottom: 10px; border-radius: 11px; }
+.bv2-card-head { padding: 8px 12px; }
+.bv2-card-head h3 { font-size: 0.81rem; font-weight: 600; letter-spacing: -0.1px; }
+.bv2-card-head-right { display: inline-flex; align-items: center; gap: 8px; }
+.bv2-card-body { padding: 10px 12px 12px 12px; }
+
+.bv2-help-btn {
+  width: 24px; height: 24px; min-width: 24px; padding: 0; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; border: 1px solid #dbe3ec; background: #f4f7fa;
+  color: var(--teal-dark, #0a707e); font-size: 0.8rem; font-weight: 700; line-height: 1;
+  cursor: pointer; font-family: inherit; transition: 140ms ease;
+}
+.bv2-help-btn:hover { background: var(--teal-pale, #e4f7fa); border-color: var(--teal, #0e90a2); }
+.bv2-help-btn:disabled { opacity: 1; cursor: pointer; }
+
+.bv2-grid { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px 10px; margin-bottom: 8px; }
+.bv2-field label { text-transform: none; letter-spacing: 0; font-size: 0.69rem; font-weight: 600; color: #475569; margin-bottom: 3px; }
+.bv2-input, .bv2-select { min-height: 35px; padding: 6px 10px; font-size: 0.76rem; }
+.bv2-ta-field { margin-bottom: 8px !important; }
+.bv2-textarea { min-height: 56px; }
+
+.bv2-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 4px 0; }
+.bv2-root .btn-bv2-main, .bv2-root .btn-bv2-sec, .bv2-root .btn-bv2-danger {
+  min-height: 36px; padding: 8px 15px; border-radius: 9px; font-size: 0.76rem; font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); transition: 140ms ease;
+}
+.bv2-root .btn-bv2-sec { font-weight: 500; }
+.bv2-out { margin-top: 10px; }
+
+.bv2-check { font-size: 0.74rem; align-items: center; padding: 3px 0; }
+.bv2-check input[type="checkbox"] { margin-top: 0; }
+.bv2-radio { padding: 6px 12px; font-size: 0.74rem; font-weight: 600; }
+.bv2-pchips { margin: 4px 0 8px 0; gap: 6px; }
+

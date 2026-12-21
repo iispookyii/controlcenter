@@ -1182,3 +1182,50 @@ test("Unmounting Blogger Auto V2 halts cursor-chains immediately and removes roo
   await t.settle();
   assert.equal(t.calls.length, callsBeforeUnmount, "All delegated listeners removed from root on `unmount()`");
 });
+
+
+test("Button-First clean mode: NO prose/notes/Run Log table on mount across all 10 views, output boxes hidden until data arrives, and (i) details popup loads zero network calls", async () => {
+  const t = loadApp({});
+  await t.mountFresh();
+
+  // Run Log must NOT auto-load on mount (letters/tables only appear when user asks):
+  assert.equal(t.countAction("openRunLog"), 0, "Run Log is NOT fetched automatically on page open");
+  assert.equal(t.outHtml("tlRunLog"), "", "tlRunLog box stays empty on mount");
+
+  const rootOuts = t.root.querySelectorAll(".bv2-out");
+  assert.ok(rootOuts.length >= 9, "Output slots exist for results");
+  for (const b of rootOuts) {
+    assert.equal(b.innerHTML, "", "Idle result box has no letters");
+    assert.ok((b.style && b.style.display === "none") || /display:\s*none/.test(String(b.getAttribute("style") || "")), "Idle result box is hidden (display:none)");
+  }
+
+  for (const view of ["setup", "poster", "phase2", "qr", "results", "emails", "bu", "dates", "phase5", "phase6"]) {
+    t.openView(view);
+    const h = t.mainHtml();
+    assert.ok(!h.includes("bv2-note"), view + " has no visible prose notes");
+    assert.ok(!h.includes("bv2-panel-title"), view + " has no long panel intro sentences");
+  }
+
+  // (i) Details button opens a modal with the full explanation WITHOUT calling the server:
+  t.openView("setup");
+  const callsBefore = t.calls.length;
+  const infoBtn = t.root.querySelector("[data-bv2-help-card]");
+  assert.ok(infoBtn, "(i) Details icon button is rendered on cards");
+  t.dispatchRoot("click", infoBtn);
+  assert.equal(t.calls.length, callsBefore, "Clicking (i) makes ZERO network calls");
+  const modals = t.openModals();
+  assert.equal(modals.length, 1, "One details modal opened on click");
+  assert.ok(modals[0].innerHTML.length > 200, "Details modal shows full explanation on demand");
+  assert.ok(modals[0].querySelector("#bv2ModalOk"), "Info modal has Close/OK button");
+  modals[0].querySelector("#bv2ModalOk").fire("click");
+  assert.equal(t.openModals().length, 0, "Details modal closes cleanly");
+
+  // Data appears ONLY once user clicks a button and data comes back:
+  t.clickButton("data-bv2-run", "openRunLog");
+  await t.settle();
+  assert.equal(t.countAction("openRunLog"), 1, "Run Log fetched once after clicking Run Log");
+  assert.ok(t.outHtml("tlRunLog").length > 0, "Run Log data renders in output slot after clicking");
+  assert.equal(t.root.querySelector("#bv2Out_tlRunLog").style.display, "block", "Output slot becomes visible when populated");
+
+  t.api.unmount();
+});
