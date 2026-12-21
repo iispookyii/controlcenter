@@ -31,6 +31,10 @@
      off or this page has no session; the screens then stay on demo data. */
   let recordApi = null;
   let saved = { exam: [], membership: [], totals: { exam: 0, membership: 0 }, state: "unknown", message: "" };
+  /* The people allowed into the Control Center, read from /api/admins when this
+     session may see them. Read-only on this page: adding, blocking and menu
+     permissions stay in Admin Controls, so one place decides who opens what. */
+  let office = { admins: [], state: "unknown", message: "" };
   let membershipPassers = sampleMembershipPreview();
   /* The courier export, parsed but not yet written: a preview the staff reads
      before a single tracking number lands on a record. */
@@ -41,7 +45,7 @@
   /* The tracking e-mail's words, as the office last loaded them. The editor reads
      this; nothing is written until Save. */
   let trackingForm = { state: "unknown", subject: "", body: "", defaults: { subject: "", body: "" }, placeholders: [], preview: null, message: "" };
-  let activeTab = { exam: "roster", membership: "passers" };
+  let activeTab = { exam: "roster", membership: "membershipApps" };
   let viewMode = { exam: "admin", membership: "admin" };
   let formDraft = { firstName: "ACTI", middleName: "", lastName: "ADMIN DEMO", consent: false };
 
@@ -436,6 +440,24 @@
   const RECORD_METHODS = ["applications", "application", "createApplication", "setApplicationStatus", "askApplicationCorrection", "decideApplicationCorrection", "reuseApplicationProfile", "applicationSignIn", "uploadApplicationPdf", "studentSignIn", "studentApplications", "studentAskCorrection"];
   function setRecordApi(client) {
     recordApi = client && RECORD_METHODS.some(name => typeof client[name] === "function") ? client : null;
+  }
+
+  /* The staff list. A page without an admin session is told so plainly instead
+     of being shown a list it is not allowed to read. */
+  async function refreshOffice(force) {
+    if (!force && office.state !== "unknown") return office;
+    const client = recordApi;
+    if (!client || typeof client.listAdmins !== "function") {
+      office = { admins: [], state: "off", message: "" };
+      return office;
+    }
+    try {
+      const list = await client.listAdmins();
+      office = { admins: Array.isArray(list) ? list : [], state: "on", message: "" };
+    } catch (error) {
+      office = { admins: [], state: "error", message: String((error && error.message) || error || "Unknown error") };
+    }
+    return office;
   }
 
   async function refreshSaved(force) {
@@ -1332,7 +1354,7 @@
     setRecordApi(client);
     const draw = () => (area === "membership" ? renderMembership(el) : renderExam(el));
     draw();
-    await refreshSaved(true);
+    await Promise.all([refreshSaved(true), refreshOffice(true)]);
     draw();
     return savedState();
   }
@@ -1500,6 +1522,101 @@
     return `<div class="appx-status-cards">${cards.map(card => `<div class="appx-status-card ${card.tone}"><span>${esc(card.label)}</span><b>${count(card)}</b></div>`).join("")}<div class="appx-status-card total"><span>All saved</span><b>${rows.length}</b></div></div>`;
   }
 
+  /* The staff tabs, in the order the office asked for: the queue first, then
+     who still has to apply, then the people who work the page, then what has
+     happened on it. The layout sample stays last. */
+  const MEMBERSHIP_TABS = [
+    ["membershipApps", "Applications"],
+    ["passers", "Not Yet Applied (Passed)"],
+    ["admins", "Admins"],
+    ["activity", "Activity log"],
+    ["membershipPdf", "PDF sample"]
+  ];
+
+  function membershipTabs() {
+    return `<div class="appx-tabs" role="tablist" aria-label="Membership staff tabs">${MEMBERSHIP_TABS
+      .map(([key, label]) => `<button data-tab="${key}" class="${activeTab.membership === key ? "active" : ""}">${label}</button>`)
+      .join("")}</div>`;
+  }
+
+  /* A page that was never handed the records client (the standalone preview,
+     for one) is not "still reading" — it simply has nothing to read. */
+  function officeView() {
+    if (!recordApi || typeof recordApi.listAdmins !== "function") return { admins: [], state: "off", message: "" };
+    return office;
+  }
+  function savedView() {
+    return recordApi ? saved : { ...saved, state: "off", message: "" };
+  }
+
+  /* Admins: the same people the Admin Controls page lists, read here and
+     nothing more. One row per e-mail address, whatever the records say. */
+  function adminsPanel() {
+    const view = officeView();
+    const manage = `<div class="appx-form-actions"><button class="appx-btn secondary" data-action="open-admin-controls">Open Admin Controls</button><span class="appx-muted">These are the people who may open the Control Center, not the students.</span></div>`;
+    const head = `<div class="appx-panel-head"><div><h2>Admins</h2><p>Who may open the staff dashboard and this Membership page.</p></div><span class="appx-pill">${view.state === "on" ? `${view.admins.length} LISTED` : "NOT READ"}</span></div>`;
+    const note = `<div class="appx-note"><b>Read-only here.</b> Adding an admin, blocking one and choosing their menus happen in <b>Admin Controls</b>, so there is one place that decides who opens what.</div>`;
+    if (view.state === "off") {
+      return `${head}<div class="appx-empty"><div class="appx-empty-icon">🔐</div><b>No staff list</b><span>The list is read from <code>/api/admins</code>; this page has no staff session, or the records API is switched off. The demo rows above are not a staff list.</span></div>${manage}`;
+    }
+    if (view.state === "error") {
+      return `${head}<div class="appx-alert warning">The staff list could not be read: ${esc(view.message)}</div>${manage}`;
+    }
+    if (view.state !== "on") return `${head}<div class="appx-empty"><b>Reading the staff list…</b><span>This takes a moment after the page opens.</span></div>`;
+    if (!view.admins.length) {
+      return `${head}<div class="appx-empty"><div class="appx-empty-icon">▤</div><b>No admin listed</b><span>The server answered, and the list is empty.</span></div>${manage}`;
+    }
+    const seen = new Set();
+    const people = view.admins.filter(admin => {
+      const key = String(admin.email || "").trim().toLowerCase() || String(admin.id || "");
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const line = admin => {
+      const blocked = String(admin.status || "").toLowerCase() === "blocked";
+      const menus = Array.isArray(admin.permissions) && admin.permissions.length
+        ? admin.permissions.map(name => String(name === "staff" ? "leave" : name)).join(", ")
+        : "All menus";
+      return `<tr><td><strong>${esc(admin.name || admin.email || "—")}</strong><small>${esc(admin.id || "")}</small></td><td>${esc(admin.email || "—")}</td><td><span class="appx-status ${blocked ? "warning" : "success"}">${esc(blocked ? "BLOCKED" : String(admin.status || "active").toUpperCase())}</span></td><td>${esc(admin.role || "staff")}</td><td>${esc(menus)}</td><td>${esc(admin.createdAt || admin.joinedAt || "—")}</td></tr>`;
+    };
+    return `${head}<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Name</th><th>E-mail</th><th>Status</th><th>Role</th><th>Allowed menus</th><th>Added</th></tr></thead><tbody>${people.map(line).join("")}</tbody></table></div>${manage}${note}`;
+  }
+
+  /* Activity log: every move the saved records carry, newest first, so a
+     question about "who approved this" is answered from the records
+     themselves rather than from memory. */
+  function activityLogPanel() {
+    const head = `<div class="appx-panel-head"><div><h2>Activity log</h2><p>Every status move, correction and courier detail saved on a record, newest first.</p></div></div>`;
+    const view = savedView();
+    if (view.state === "off") {
+      return `${head}<div class="appx-empty"><div class="appx-empty-icon">🕘</div><b>Nothing to read</b><span>The log is built from the saved records, and the records API is switched off or this page has no staff session.</span></div>`;
+    }
+    if (view.state === "error") {
+      return `${head}<div class="appx-alert warning">The saved records could not be read, so the log is empty: ${esc(view.message)}</div>`;
+    }
+    if (view.state !== "on") return `${head}<div class="appx-empty"><b>Reading the records…</b><span>The log appears once the saved records are in.</span></div>`;
+    const entries = [];
+    [["membership", "Membership"], ["exam", "Exam"]].forEach(([key, label]) => {
+      (saved[key] || []).forEach(row => {
+        (Array.isArray(row.history) ? row.history : []).forEach(entry => entries.push({ label, row, entry }));
+      });
+    });
+    if (!entries.length) {
+      return `${head}<div class="appx-empty"><div class="appx-empty-icon">🕘</div><b>No move recorded yet</b><span>A record writes its first line here when it is saved, approved, corrected or shipped.</span></div>`;
+    }
+    entries.sort((a, b) => String(b.entry.at || "").localeCompare(String(a.entry.at || "")));
+    const shown = entries.slice(0, 200);
+    const line = ({ label, row, entry }) => {
+      const name = [row.firstName, row.middleName, row.lastName].filter(Boolean).join(" ") || "Application";
+      const move = entry.from || entry.to
+        ? `${esc(String(entry.from || "—").replace(/_/g, " "))} → ${esc(String(entry.to || "—").replace(/_/g, " "))}`
+        : "—";
+      return `<tr><td>${esc(entry.at || "—")}</td><td><strong>${esc(name)}</strong><small>${esc(row.email || "")}</small></td><td>${esc(label)}</td><td>${move}</td><td>${esc(entry.note || "—")}<small>${esc(entry.by || "")}</small></td><td>${esc(row.id || "")}</td></tr>`;
+    };
+    return `${head}<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>When</th><th>Student</th><th>Type</th><th>Move</th><th>Note</th><th>Record</th></tr></thead><tbody>${shown.map(line).join("")}</tbody></table></div>${entries.length > shown.length ? `<div class="appx-note"><b>Showing ${shown.length} of ${entries.length}.</b> Older moves are still on each record — open it and press <b>History</b>.</div>` : `<div class="appx-note"><b>From the records.</b> Every line here was written by the server when the change was saved; nothing is kept twice.</div>`}`;
+  }
+
   function renderMembership(el) {
     const rows = membershipPassers.length ? membershipPassers : [];
     const isStudentView = viewMode.membership === "student";
@@ -1513,10 +1630,10 @@
       ${isStudentView ? "" : instituteStrip()}
       <div class="appx-view-switch" role="tablist" aria-label="Membership app preview mode"><button data-view="admin" class="${isStudentView ? "" : "active"}">Admin dashboard</button><button data-view="student" class="${isStudentView ? "active" : ""}">Student view</button></div>
       ${isStudentView ? membershipStudentPortal(demoPasser) : `<div class="appx-stats"><div><span>Passers imported</span><b>${rows.length}</b></div><div><span>Invites ready</span><b>${rows.filter(r => r.status === "Invite ready").length}</b></div><div><span>Applications submitted</span><b>0</b></div><div><span>Needs review</span><b>0</b></div></div>
-      <div class="appx-tabs"><button data-tab="passers" class="${activeTab.membership === "passers" ? "active" : ""}">Not yet applied · Passed</button><button data-tab="membershipApps" class="${activeTab.membership === "membershipApps" ? "active" : ""}">Membership queue</button><button data-tab="membershipPdf" class="${activeTab.membership === "membershipPdf" ? "active" : ""}">PDF sample</button></div>
-      <section class="appx-panel">${activeTab.membership === "membershipPdf" ? "" : filterBar("membership", rows, visiblePassers)}${activeTab.membership === "passers" ? `${saved.state === "on" ? `<div class="appx-form-actions"><button class="appx-btn primary" data-action="save-all" data-type="membership">Save all ${rows.length} passer(s)</button><span class="appx-muted">Only a PASSED Phase 2 result can become a membership record; the certificate number comes from the batch.</span></div>` : ""}<div class="appx-panel-head"><div><h2>Import passers from Phase 2</h2><p>Only confirmed PASSED results are imported. This prototype starts with the provided email as a demo passer.</p></div><button class="appx-btn primary" data-action="phase2-import">Import Phase 2 passers (demo)</button></div>
+      ${membershipTabs()}
+      <section class="appx-panel">${["membershipPdf", "admins", "activity"].includes(activeTab.membership) ? "" : filterBar("membership", rows, visiblePassers)}${activeTab.membership === "admins" ? adminsPanel() : activeTab.membership === "activity" ? activityLogPanel() : ""}${activeTab.membership === "passers" ? `${saved.state === "on" ? `<div class="appx-form-actions"><button class="appx-btn primary" data-action="save-all" data-type="membership">Save all ${rows.length} passer(s)</button><span class="appx-muted">Only a PASSED Phase 2 result can become a membership record; the certificate number comes from the batch.</span></div>` : ""}<div class="appx-panel-head"><div><h2>Import passers from Phase 2</h2><p>Only confirmed PASSED results are imported. This prototype starts with the provided email as a demo passer.</p></div><button class="appx-btn primary" data-action="phase2-import">Import Phase 2 passers (demo)</button></div>
         ${rows.length ? `<div class="appx-import-footer"><span>${rows.length} passers in demo memory · failed result excluded · not saved.</span><button class="appx-btn secondary" data-action="clear-membership">Clear demo import</button></div>` : `<div class="appx-empty"><div class="appx-empty-icon">⇣</div><b>No passers imported yet</b><span>Use “Import Phase 2 passers” to test the handoff. Failed and duplicate results are excluded.</span></div>`}
-        ${rows.length ? membershipTable(visiblePassers) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${postagePanel()}${trackingTemplatePanel()}${rows.length ? membershipTable(visiblePassers) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>`}</section>`}
+        ${rows.length ? membershipTable(visiblePassers) : ""}` : activeTab.membership === "membershipApps" ? `<div class="appx-panel-head"><div><h2>Membership application queue</h2><p>Student invitations and submitted forms will be monitored here. Name corrections wait for a decision.</p></div></div>${postagePanel()}${trackingTemplatePanel()}${rows.length ? membershipTable(visiblePassers) : `<div class="appx-empty"><b>Queue is empty</b><span>Import saved Phase 2 passers first.</span></div>`}${rows.length ? `<div class="appx-correction-wrap"><h3 class="appx-subhead">Name corrections</h3>${membershipCorrectionPanel(rows)}</div>` : ""}` : activeTab.membership === "membershipPdf" ? `<div class="appx-panel-head"><div><h2>Membership Application · sample PDF</h2><p>Open a fictional layout sample now, then mark any fields you want changed.</p></div><button class="appx-btn primary" data-action="membership-pdf-preview">Open sample PDF preview</button></div><div class="appx-locked-callout"><b>Profile reuse proposal</b><span>The reviewed example includes personal and education details already collected in the Exam workflow. This draft previews those fields as reused profile data—not a second data-entry form. Please confirm which are needed for Membership. No fee, payment condition, or bank details are invented here.</span></div><div class="appx-note"><b>Review status:</b> fictional sample for visual review only. Exact official Membership form wording and final field list still need confirmation. Font: Poppins throughout.</div>` : ""}</section>`}
       ${isStudentView ? "" : savedStatusCards("membership")}
       ${isStudentView ? "" : savedRecordsPanel("membership")}
       <div class="appx-note"><b>Preview only:</b> the provided email is not actually registered or written to Phase 2. This test does not send email or save data to Drive/Sheets/database.</div></div>`;
@@ -1740,6 +1857,10 @@
     el.querySelectorAll("[data-action]").forEach(button => button.addEventListener("click", async () => {
       const action = button.getAttribute("data-action");
       if (action === "phase2-import") { membershipPassers = sampleMembershipPreview(); renderMembership(el); }
+      if (action === "open-admin-controls") {
+        if (typeof window !== "undefined" && typeof window.appNavigate === "function") window.appNavigate("admin");
+        return;
+      }
       if (action === "jt-clear") { jtPreview = []; renderMembership(el); }
       if (action === "tmpl-default") {
         trackingForm = { ...trackingForm, subject: trackingForm.defaults.subject || trackingForm.subject, body: trackingForm.defaults.body || trackingForm.body, message: `<div class="appx-alert success">The default wording is in the boxes. Press <b>Save the template</b> to keep it.</div>` };
@@ -1946,5 +2067,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, bulkSaveApplications, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter, setActiveTab, loadTrackingTemplate, mapCourierRows, matchCourierRows, nameTokens, shippingBlock, SHIP_COURIERS, readTabularFile, parseLooseTable };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, bulkSaveApplications, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter, setActiveTab, membershipTabs, adminsPanel, activityLogPanel, refreshOffice, loadTrackingTemplate, mapCourierRows, matchCourierRows, nameTokens, shippingBlock, SHIP_COURIERS, readTabularFile, parseLooseTable };
 });
