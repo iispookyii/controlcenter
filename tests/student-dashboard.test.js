@@ -407,3 +407,44 @@ test("a membership record names the institute that awards it", () => {
   assert.match(html, /National Certified Bookkeepers Institute, Inc\./);
   assert.match(html, /assets\/institutes\/ncbi\.png/);
 });
+
+test("the membership form says which institute to pay, from that institute's own row", () => {
+  const base = {
+    id: "app_pay", type: "membership", email: "ana@example.invalid", status: "invite_ready",
+    resultSource: { source: "phase2" }, firstName: "Ana", lastName: "Cruz", program: "NCB", batch: "NCB BATCH 99"
+  };
+  const awarding = require(path.join(__dirname, "..", "api/_awarding.js"));
+
+  const ncb = student.paymentPanel({ ...base, awarding: awarding.forProgram("NCB") });
+  assert.match(ncb, /Where to pay the ₱350/);
+  assert.match(ncb, /National Certified Bookkeepers Institute Inc\. or NCBI/, "the payee is the institute");
+  assert.match(ncb, /2000 5657 3398/);
+  assert.match(ncb, /EastWest/);
+  assert.doesNotMatch(ncb, /ACTI account/);
+
+  /* a different program pays a different institute */
+  const cfma = student.paymentPanel({ ...base, program: "CFMA", awarding: awarding.forProgram("CFMA") });
+  assert.match(cfma, /Institute of Accounting Technologists/);
+  assert.match(cfma, /2000 5750 7143/);
+
+  /* an exam application has nothing to pay here, and a program with no bank row
+     shows no panel rather than an invented account */
+  assert.equal(student.paymentPanel({ ...base, type: "exam", awarding: awarding.forProgram("NCB") }), "");
+  assert.equal(student.paymentPanel({ ...base, awarding: { institute: "X", bank: {} } }), "");
+
+  /* the account is on the record the page reads, so the student sees it */
+  const form = student.detailsForm({ ...base, awarding: awarding.forProgram("NCB") }, { consentText: "I agree." });
+  assert.match(form, /2000 5657 3398/);
+});
+
+test("the student sees their membership number once the institute issues it", () => {
+  const record = {
+    id: "app_num", type: "membership", email: "ana@example.invalid", status: "approved",
+    resultSource: { source: "phase2" }, firstName: "Ana", lastName: "Cruz",
+    program: "NCB", batch: "NCB BATCH 99", certificateNumber: "NCB-77"
+  };
+  assert.doesNotMatch(student.recordCard(record), /Membership no\./, "nothing to show before it is issued");
+  const card = student.recordCard({ ...record, membershipNumber: "NCBI-2026-0017" });
+  assert.match(card, /Membership no\./);
+  assert.match(card, /NCBI-2026-0017/);
+});

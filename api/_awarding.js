@@ -9,6 +9,10 @@
 
 const email = require("./_email.js");
 
+/* What the membership costs, stated by the office: it covers the certificate,
+   the ID and the courier. Nothing here collects or checks a payment. */
+const FEE = 350;
+
 const SEALS = {
   NCBI: "assets/institutes/ncbi.png",
   IAT: "assets/institutes/iat.png",
@@ -30,14 +34,25 @@ function institutes() {
     byKey[key] = {
       key,
       name: String(row.instituteName || key).trim(),
-      seal: SEALS[key] || ""
+      seal: SEALS[key] || "",
+      /* The institute's own account, from the same EMAIL INSTITUTES row the
+         result letters read. The member pays the institute that awards the
+         designation, never a generic ACTI account. */
+      bank: {
+        bankName: String(row.bankName || "").trim(),
+        accountName: String(row.accountName || "").trim(),
+        accountNumber: String(row.accountNumber || "").trim()
+      },
+      fee: FEE
     };
   }
   /* A program may name an institute the institute table does not hold: it still
      gets its key, and the page then shows the key as a word instead of a seal. */
   for (const row of email.DEFAULT_PROGRAMS || []) {
     const key = keyOf(row.institute);
-    if (key && !byKey[key]) byKey[key] = { key, name: key, seal: SEALS[key] || "" };
+    if (key && !byKey[key]) {
+      byKey[key] = { key, name: key, seal: SEALS[key] || "", bank: { bankName: "", accountName: "", accountNumber: "" }, fee: FEE };
+    }
   }
   return byKey;
 }
@@ -60,7 +75,9 @@ function forProgram(program) {
       membershipEmail: String(row.membershipEmail || "").trim(),
       institute: institute.key,
       instituteName: institute.name,
-      seal: institute.seal
+      seal: institute.seal,
+      bank: institute.bank,
+      fee: institute.fee
     };
   }
   return null;

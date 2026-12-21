@@ -1173,3 +1173,36 @@ test("the tracking e-mail's words are the office's own, saved and read back", as
   assert.equal(empty.status, 400);
   assert.match(empty.body.error, /cannot be empty/);
 });
+
+test("the institute's membership number is recorded once the card exists", async () => {
+  const m = await setup();
+  const created = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "number@example.invalid", program: "NCB", batch: "NCB BATCH 99",
+    firstName: "Ana", lastName: "Cruz", certificateNumber: "NCB-77"
+  });
+  const record = created.body.application;
+  const id = record.id;
+
+  /* the awarding institute's own account travels with the record */
+  assert.equal(record.awarding.institute, "NCBI");
+  assert.equal(record.awarding.bank.accountNumber, "2000 5657 3398");
+  assert.equal(record.awarding.fee, 350);
+
+  /* no card yet, so no number */
+  const early = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { membershipNumber: "NCBI-2026-0017" });
+  assert.equal(early.status, 409);
+  assert.match(early.body.error, /no card yet/);
+
+  await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { status: "submitted" });
+  await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { status: "approved" });
+  const recorded = await call(m.handler, "PATCH", `/api/applications/${id}`, OWNER, { membershipNumber: "NCBI-2026-0017" });
+  assert.equal(recorded.status, 200);
+  assert.equal(recorded.body.application.membershipNumber, "NCBI-2026-0017");
+  assert.match(recorded.body.application.history.at(-1).note, /membership no\. recorded: NCBI-2026-0017/);
+
+  /* an exam application has no membership number */
+  const exam = await call(m.handler, "POST", "/api/applications", OWNER, { ...EXAM, email: "notmember@example.invalid" });
+  const examNumber = await call(m.handler, "PATCH", `/api/applications/${exam.body.application.id}`, OWNER, { membershipNumber: "X-1" });
+  assert.equal(examNumber.status, 400);
+  assert.match(examNumber.body.error, /Only a membership card/);
+});

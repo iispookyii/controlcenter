@@ -50,7 +50,8 @@
 - Adopted handoff: **Import passers from Blogger Phase 2**. Only official `PASSED` rows are eligible; failed rows are skipped. The prototype starts with the user-provided email preloaded as a fictional Phase 2 passer so the student view is immediately testable; it is not written to production.
 - Membership eligibility is locked and not student-editable. Student name corrections may be proposed for staff review; names do not change the verified result.
 - Official membership form wording, payment conditions, fees, account display rules and final Membership PDF layout remain unfinalized until the official sample and terms are confirmed.
-- Account/title configuration must be program-specific and staff-managed. The prototype does not display or transmit bank details.
+- Account/title configuration must be program-specific and staff-managed. The membership form now *shows* the account of the institute that awards the program's designation (see below); it never collects, charges or verifies a payment, and no bank detail leaves the office's own pages.
+- The form opens with **Where to pay the ₱350** — pay to / bank / account number — read from that institute's row in the same `EMAIL INSTITUTES` table the result letters use, so the member is never sent to a generic ACTI account. The ₱350 covers the certificate, the membership ID and the courier. A program whose institute has no account row shows no block instead of an invented one.
 
 ## Name correction (membership)
 
@@ -143,6 +144,26 @@ seals, and above the saved table a row of counters — invite ready, submitted,
 needs correction, approved, rejected, all saved — read from the records the list
 already carries, so nothing is counted twice or guessed. The Exam page wears the
 same hero. A program whose institute is not in the table simply has no seal.
+
+## The membership number
+
+The institute that awards the designation issues the card, and its number is
+recorded by the office, never generated here. Open an approved or shipped saved
+membership record: the postage block carries **Membership no.** beside the
+courier and the tracking number, and **Save courier details** writes it
+(`PATCH /api/applications/:id { membershipNumber }`).
+
+- Only a membership has one: an exam application is refused with **400**
+  (*Only a membership card*).
+- Only after approval, or once it is on its way: before that the API answers
+  **409** (*no card yet*), because the card does not exist while the form is
+  still with the student.
+- The number is kept on the record, repeated in its history as
+  *membership no. recorded: …*, printed as **Membership no.** on the record
+  sheet and in the tracking e-mail, offered as `{{membershipNumber}}` in the
+  template, and shown to the student on their own card.
+- The office may write it before or after the courier block; each save only
+  sends the field that changed.
 
 ## The student portal (`/student`)
 
