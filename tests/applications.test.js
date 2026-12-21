@@ -1450,3 +1450,31 @@ test("a page with no records client says so, instead of waiting forever", () => 
   assert.match(log, /records API is switched off/);
   assert.doesNotMatch(log, /Reading the records/);
 });
+
+test("the passer list says whether the exam list holds that program and batch", async () => {
+  applications.setRecordApi({
+    applications: type => Promise.resolve({
+      ok: true, type,
+      applications: type === "exam" ? [
+        { id: "app_exam_cfma", type: "exam", email: "listed@example.invalid", program: "CFMA", batch: "CFMA BATCH 42" },
+        { id: "app_exam_ncb", type: "exam", email: "moved@example.invalid", program: "NCB", batch: "NCB BATCH 99" }
+      ] : [],
+      total: 2
+    })
+  });
+  await applications.refreshSaved(true);
+
+  assert.match(applications.examListNote({ email: "listed@example.invalid", program: "CFMA", batch: "CFMA BATCH 42" }), /batch on the exam list/);
+
+  /* a passer row whose batch the list disagrees with is shown, not hidden */
+  const wrong = applications.examListNote({ email: "moved@example.invalid", program: "NCB", batch: "NCB BATCH 98" });
+  assert.match(wrong, /exam list says NCB · NCB BATCH 99/);
+  assert.match(wrong, /class="appx-batch-source warn"/);
+
+  /* a student with no exam application is marked as relying on Phase 2 */
+  assert.match(applications.examListNote({ email: "nolist@example.invalid", program: "CFMA", batch: "CFMA BATCH 42" }), /not on the exam list · batch from Phase 2/);
+
+  /* and with the API off there is nothing to compare, so nothing is claimed */
+  applications.setRecordApi(null);
+  assert.equal(applications.examListNote({ email: "listed@example.invalid", program: "CFMA", batch: "CFMA BATCH 42" }), "");
+});

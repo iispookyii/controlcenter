@@ -297,6 +297,36 @@ async function create(req, res) {
 
   /* ---- a membership record only exists for a confirmed passer ---- */
   if (record.type === "membership") {
+    /* The exam list the office uploaded is the source of truth for the program
+       and the batch: a membership is made for the program and batch the student
+       actually sat, and the record names the exam application it came from. A
+       request naming another program or batch is refused, never quietly
+       rewritten — a wrong batch is a wrong certificate. */
+    const exams = existing.filter(row => row && row.type === "exam" &&
+      String(row.email || "").toLowerCase() === record.email);
+    if (exams.length) {
+      const same = exams.find(row =>
+        String(row.program || "").toLowerCase() === record.program.toLowerCase() &&
+        String(row.batch || "").toLowerCase() === record.batch.toLowerCase());
+      if (!same) {
+        return json(res, 409, {
+          ok: false,
+          error: "This program and batch are not on the student's exam application",
+          detail: `On the exam list: ${exams.map(row => `${row.program} · ${row.batch}`).join("; ")}`
+        });
+      }
+      record.program = same.program;
+      record.batch = same.batch;
+      record.batchSource = {
+        source: "exam-list",
+        applicationId: same.id,
+        program: same.program,
+        batch: same.batch,
+        verifiedAt: new Date().toISOString()
+      };
+    } else if (record.batchSource === undefined) {
+      record.batchSource = { source: "phase2", note: "No exam application for this student; the batch comes from the Phase 2 result" };
+    }
     const proof = await phaseTwoResult(record.email, record.program, record.batch);
     if (proof.student) {
       if (proof.student.result !== "PASSED") {

@@ -656,6 +656,20 @@
     return `<span class="appx-docs"><span class="appx-doc missing" title="${note}">${esc(known.label)}</span></span>`;
   }
 
+  /* Where the program and batch came from. A membership is made for the program
+     and batch on the student's exam application, so the row says so; a record
+     with no exam list behind it says that instead of pretending. */
+  function batchChip(row) {
+    const source = row && row.batchSource && row.batchSource.source;
+    if (source === "exam-list") {
+      return `<span class="appx-docs"><span class="appx-doc" title="Program and batch read from exam application ${esc(row.batchSource.applicationId || "")}">exam list</span></span>`;
+    }
+    if (source === "phase2") {
+      return `<span class="appx-docs"><span class="appx-doc missing" title="${esc(row.batchSource.note || "No exam application for this student")}">no exam list</span></span>`;
+    }
+    return "";
+  }
+
   /* The same thing in words, for the printed sheet: the staff must be able to
      read on paper that this result was not confirmed by a Phase 2 batch. */
   function resultSourceNote(record) {
@@ -1391,7 +1405,7 @@
       }
       return `<span class="appx-status ${correction.status === "approved" ? "success" : ""}">${esc(String(correction.status).toUpperCase())}</span><small>${name}</small>`;
     };
-    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small>${awardingLine(row)}</td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span>${documentChips(row)}${resultChip(row)}</td><td>${correctionCell(row)}</td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
+    const line = row => `<tr><td><strong>${esc([row.firstName, row.middleName, row.lastName].filter(Boolean).join(" "))}</strong><small>${esc(row.email)}</small></td><td>${esc(row.program)}<small>${esc(row.batch)}</small>${awardingLine(row)}</td><td><span class="appx-status ${statusClass(row.status)}">${esc(String(row.status || "").replace(/_/g, " "))}</span>${documentChips(row)}${resultChip(row)}${batchChip(row)}</td><td>${correctionCell(row)}</td><td>${savedActionButtons(row)}<input class="appx-row-note" data-note="${esc(row.id)}" placeholder="note (optional)" aria-label="Note for this change"></td><td>${esc(row.updatedAt || row.createdAt || "")}<small>${esc(row.id)}</small></td></tr>`;
     return `<div class="appx-saved"><div class="appx-panel-head"><div><h2>Saved ${label.toLowerCase()} records</h2><p>Read from <code>/api/applications</code> — the server copy, not the demo rows. A note typed beside a record travels with the change.</p></div><span class="appx-pill">${rows.length} SAVED${total > rows.length ? ` OF ${total}` : ""}</span></div><div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Student</th><th>Program / batch</th><th>Status</th><th>Name correction</th><th>Move</th><th>Updated</th></tr></thead><tbody>${rows.map(line).join("")}</tbody></table></div>${total > rows.length ? `<div class="appx-note"><b>Showing ${rows.length} of ${total}.</b> One list answer carries up to 500 records; narrow this list with the search box to reach the rest.</div>` : ""}<div id="savedRecordsMessage" aria-live="polite"></div></div>`;
   }
 
@@ -1674,8 +1688,22 @@
     return `<div class="appx-table-wrap appx-correction-table"><table class="appx-table"><thead><tr><th>Proposed name</th><th>Verified result</th><th>State</th><th>Decision</th></tr></thead><tbody>${[...waiting, ...decided].map(line).join("")}</tbody></table></div><div class="appx-note"><b>Rule:</b> approving a correction changes the name on the membership record only; the Phase 2 result, program and batch stay as they are. No e-mail is sent in this prototype.</div>`;
   }
 
+  /* What the exam list holds for this student, so a wrong batch is visible
+     before Save is pressed rather than after the server refuses it. */
+  function examListNote(row) {
+    const email = String((row && row.email) || "").toLowerCase();
+    if (!email || savedView().state !== "on") return "";
+    const exams = saved.exam.filter(exam => String((exam && exam.email) || "").toLowerCase() === email);
+    if (!exams.length) return `<small class="appx-batch-source">not on the exam list · batch from Phase 2</small>`;
+    const same = exams.find(exam =>
+      String(exam.program || "").toLowerCase() === String(row.program || "").toLowerCase() &&
+      String(exam.batch || "").toLowerCase() === String(row.batch || "").toLowerCase());
+    if (same) return `<small class="appx-batch-source">batch on the exam list</small>`;
+    return `<small class="appx-batch-source warn">exam list says ${esc(exams.map(exam => `${exam.program} · ${exam.batch}`).join("; "))}</small>`;
+  }
+
   function membershipTable(rows) {
-    return `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Passer</th><th>Program / batch</th><th>Official result ID</th><th>Membership eligibility <span class="lock-tag">LOCKED</span></th><th>Status</th><th>Records API</th></tr></thead><tbody>${rows.map(r => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong><small>${esc(r.email)}</small></td><td>${esc(r.program)}<small>${esc(r.batch)}</small></td><td>${esc(r.certificateNumber || "—")}</td><td><span class="appx-status success">PASSED · Phase 2</span></td><td><span class="appx-status">${esc(r.status || "Invite ready")}</span></td><td>${saved.state === "on" ? `<button class="appx-text-btn" data-action="save-application" data-email="${esc(r.email)}">Save record</button>` : `<span class="appx-muted">API off</span>`}</td></tr>`).join("")}</tbody></table></div>`;
+    return `<div class="appx-table-wrap"><table class="appx-table"><thead><tr><th>Passer</th><th>Program / batch</th><th>Official result ID</th><th>Membership eligibility <span class="lock-tag">LOCKED</span></th><th>Status</th><th>Records API</th></tr></thead><tbody>${rows.map(r => `<tr><td><strong>${esc([r.firstName, r.middleName, r.lastName].filter(Boolean).join(" "))}</strong><small>${esc(r.email)}</small></td><td>${esc(r.program)}<small>${esc(r.batch)}</small>${examListNote(r)}</td><td>${esc(r.certificateNumber || "—")}</td><td><span class="appx-status success">PASSED · Phase 2</span></td><td><span class="appx-status">${esc(r.status || "Invite ready")}</span></td><td>${saved.state === "on" ? `<button class="appx-text-btn" data-action="save-application" data-email="${esc(r.email)}">Save record</button>` : `<span class="appx-muted">API off</span>`}</td></tr>`).join("")}</tbody></table></div>`;
   }
 
   function renderCanva(el) {
@@ -2067,5 +2095,5 @@
     else renderExam(el);
   }
 
-  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, bulkSaveApplications, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter, setActiveTab, membershipTabs, adminsPanel, activityLogPanel, refreshOffice, loadTrackingTemplate, mapCourierRows, matchCourierRows, nameTokens, shippingBlock, SHIP_COURIERS, readTabularFile, parseLooseTable };
+  return { EXAM_HEADERS, parseCsv, parseXlsx, sheetPathFor, firstSheetWithData, rosterSheetScore, pickRosterSheet, readTabularFile, setExamRoster, setDemoEmail, setRecordApi, refreshSaved, savedState, mountWithRecords, saveApplication, bulkSaveApplications, changeApplicationStatus, askCorrectionRecord, decideCorrectionRecord, applicationPayload, historySheet, buildApplicationPdf, downloadApplicationPdf, pdfFileName, pdfBase64, storeRecordPdf, studentAuthPanel, studentRecordRows, handleStudentAction, readStudentSession, writeStudentSession, mapExamRoster, sampleMembershipPreview, proposeCorrection, decideCorrection, excelSerialToIso, formatIsoDate, renderExam, renderMembership, renderCanva, mountStandalone, filterRows, statusOptions, setListFilter, listFilter, setActiveTab, membershipTabs, batchChip, examListNote, adminsPanel, activityLogPanel, refreshOffice, loadTrackingTemplate, mapCourierRows, matchCourierRows, nameTokens, shippingBlock, SHIP_COURIERS, readTabularFile, parseLooseTable };
 });

@@ -1206,3 +1206,57 @@ test("the institute's membership number is recorded once the card exists", async
   assert.equal(examNumber.status, 400);
   assert.match(examNumber.body.error, /Only a membership card/);
 });
+
+test("the exam list decides the program and batch a membership is made for", async () => {
+  const m = await setup();
+  const exam = await call(m.handler, "POST", "/api/applications", OWNER, {
+    ...EXAM, email: "listed@example.invalid", program: "CFMA", batch: "CFMA BATCH 42"
+  });
+  assert.equal(exam.status, 201);
+
+  /* a membership for another program is refused, and says what the list holds */
+  const wrong = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "listed@example.invalid", program: "NCB", batch: "NCB BATCH 99",
+    firstName: "Ana", lastName: "Cruz"
+  });
+  assert.equal(wrong.status, 409);
+  assert.match(wrong.body.error, /not on the student's exam application/);
+  assert.match(wrong.body.detail, /CFMA · CFMA BATCH 42/);
+
+  /* the batch on the exam list is the one refused when it is not the one asked for */
+  const otherBatch = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "listed@example.invalid", program: "CFMA", batch: "CFMA BATCH 41",
+    firstName: "Ana", lastName: "Cruz"
+  });
+  assert.equal(otherBatch.status, 409);
+
+  /* the pair on the list is accepted, and the record names the exam application */
+  const right = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "listed@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+    firstName: "Ana", lastName: "Cruz"
+  });
+  assert.equal(right.status, 201);
+  const record = right.body.application;
+  assert.equal(record.program, "CFMA");
+  assert.equal(record.batch, "CFMA BATCH 42");
+  assert.equal(record.batchSource.source, "exam-list");
+  assert.equal(record.batchSource.applicationId, exam.body.application.id);
+  assert.equal(record.result, "PASSED");
+
+  /* a student with no exam application is marked, not silently treated as listed */
+  const unlisted = await call(m.handler, "POST", "/api/applications", OWNER, {
+    type: "membership", email: "nolist@example.invalid", program: "CFMA", batch: "CFMA BATCH 42",
+    firstName: "Ben", lastName: "Diaz"
+  });
+  assert.equal(unlisted.status, 201);
+  assert.equal(unlisted.body.application.batchSource.source, "phase2");
+  assert.match(unlisted.body.application.batchSource.note, /No exam application for this student/);
+});
+
+test("the exam-list provenance is readable on the page, and absent when there is none", () => {
+  const applications = require(path.join(ROOT, "js/applications.js"));
+  assert.match(applications.batchChip({ batchSource: { source: "exam-list", applicationId: "app_1" } }), /exam list/);
+  assert.match(applications.batchChip({ batchSource: { source: "phase2", note: "No exam application for this student" } }), /no exam list/);
+  assert.equal(applications.batchChip({}), "");
+  assert.equal(applications.batchChip(null), "");
+});

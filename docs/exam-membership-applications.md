@@ -120,6 +120,34 @@ What the screens still do not do: create a record as a student, attach a PDF, or
 | The receipt is stored before the application is filed | n/a | **done** — the page sends the proof of payment first (one document per request, into the **PROOF OF PAYMENT** folder); it then files the application, and the API refuses a submission with no `payment` file on the record, so a Drive failure stops the application instead of losing the receipt | whether the office confirms the payment itself (still a staff decision) |
 | Student sign-in | **Google sign-in is the default** (`/api/google/student`, identity scopes only, same registered callback); the claim code stays as the fallback. No application, no sign-in | same | nothing |
 
+## The exam list decides the program and batch
+
+The list the office uploads on the Exam page is the source of truth for what a
+student sat. A membership record is made for the program and batch on that
+student's **saved exam application**, and the record keeps the exam application
+it came from in `batchSource`:
+
+```
+batchSource: { source: "exam-list", applicationId: "app_…", program: "CFMA", batch: "CFMA BATCH 42" }
+```
+
+- The **program and batch on the exam application win**: they are copied onto the
+  membership record, so the two can never drift apart.
+- A membership request naming **another program or batch** is refused with
+  **409** — *This program and batch are not on the student's exam application* —
+  and the answer carries what the list holds (`CFMA · CFMA BATCH 42`). Nothing is
+  quietly rewritten: a wrong batch is a wrong certificate.
+- A student with **no exam application** is not silently treated as listed. The
+  record is still created on the Phase 2 result, and says so:
+  `batchSource: { source: "phase2", note: "No exam application for this student…" }`.
+- The passer table on the Membership page says which of these applies before
+  anything is saved: **batch on the exam list**, **exam list says …** (with the
+  batch it holds) or **not on the exam list · batch from Phase 2**. A saved
+  record carries the same word as a chip beside its status.
+
+A PASSED result still comes from Blogger Phase 2, as before; the exam list only
+decides which program and batch the membership is for.
+
 ## The staff tabs
 
 The Membership page is one page with five tabs, in this order:
