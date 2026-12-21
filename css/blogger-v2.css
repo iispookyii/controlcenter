@@ -237,3 +237,43 @@
 .bv2-radio { padding: 6px 12px; font-size: 0.74rem; font-weight: 600; }
 .bv2-pchips { margin: 4px 0 8px 0; gap: 6px; }
 
+
+/* ==========================================================================
+   `▶ Start Here` guided walkthrough (only visible while the user opens it)
+   ========================================================================== */
+.bv2-guidebar {
+  background: linear-gradient(180deg, #f0fdfa 0%, #ecfdf5 100%);
+  border: 2px solid var(--teal, #0e90a2);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin: 0 0 10px 0;
+  box-shadow: 0 6px 20px rgba(14, 144, 162, 0.12);
+}
+.bv2-guide-topline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+.bv2-guide-badge {
+  background: var(--teal, #0e90a2); color: #fff; font-size: 0.7rem; font-weight: 700;
+  padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+}
+.bv2-guide-title { font-size: 0.88rem; font-weight: 700; color: #0f172a; }
+.bv2-guide-text { font-size: 0.8rem; color: #1e293b; line-height: 1.5; margin-bottom: 8px; }
+.bv2-guide-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bv2-root .bv2-guide-small {
+  min-height: 33px; padding: 6px 14px; border-radius: 8px; font-size: 0.76rem;
+  font-weight: 600; cursor: pointer; font-family: inherit;
+}
+@keyframes bv2GuidePulse {
+  0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.6); }
+  70% { box-shadow: 0 0 0 11px rgba(245, 158, 11, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+}
+.bv2-root button.bv2-guide-hl {
+  outline: 3px solid #f59e0b !important;
+  outline-offset: 2px;
+  animation: bv2GuidePulse 1.6s ease-out infinite;
+  position: relative;
+  z-index: 2;
+  background: #f59e0b !important;
+  color: #fff !important;
+  border-color: #d97706 !important;
+}
+.bv2-root button.bv2-guide-hl:disabled { opacity: 0.72; }

@@ -570,7 +570,7 @@ const MODULES = [
   { key: "voucher", label: "Auto Voucher", hash: "#/autovoucher", svg: '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="14 2 14 8 20 8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
   { key: "cashflow", label: "Cash Flow + SOA", hash: "#/cashflow", svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 6v12M17 10h-7a2.5 2.5 0 000 5h5a2.5 2.5 0 010 5H7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' },
   { key: "payroll", label: "Auto Payroll", hash: "#/autopayroll", svg: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><line x1="2" y1="10" x2="22" y2="10" stroke="currentColor" stroke-width="2.2"/><circle cx="7" cy="15" r="1" fill="currentColor"/></svg>' },
-  { key: "blogger", label: "Blogger Automation", hash: "#/blogger", svg: '<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+  { key: "blogger", hiddenFromNav: true, label: "Blogger Automation", hash: "#/blogger", svg: '<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
   { key: "bloggerv2", label: "Blogger Auto V2", hash: "#/blogger-v2", svg: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 8h10M7 12h5M7 16h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' },
   { key: "examapplications", prototype: true, label: "Exam Applications", hash: "#/examapplications", svg: '<svg viewBox="0 0 24 24"><path d="M8 3h8l4 4v14H4V3h4zM8 12h8M8 16h8M8 8h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
   { key: "membershipapplications", prototype: true, label: "Membership Applications", hash: "#/membershipapplications", svg: '<svg viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 12l2.5 2.5L16 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
@@ -590,7 +590,8 @@ function renderSidebar() {
   if (!list) return;
 
   list.innerHTML = "";
-  MODULES.forEach(m => {
+  // Blogger Auto V2 has replaced V1 (`hiddenFromNav` skips V1 in the sidebar only; MODULES & permissions stay intact).
+  MODULES.filter(m => !m.hiddenFromNav).forEach(m => {
     if (!hasModuleAccess(m.key)) return;
     const li = document.createElement("li");
     li.className = "nav-item";
@@ -777,7 +778,7 @@ function renderDashboard(el) {
           <button class="btn-sm" onclick="appNavigate('leave')">File Leave</button>
           <button class="btn-sm" onclick="appNavigate('overtime')">OT Request</button>
           <button class="btn-sm" onclick="appNavigate('invoice')">Student Invoices</button>
-          <button class="btn-sm" onclick="appNavigate('blogger')">New Blog Post</button>
+          ${hasModuleAccess("bloggerv2") ? `<button class="btn-sm" onclick="appNavigate('bloggerv2')">Blogger Auto V2</button>` : ""}
           ${hasModuleAccess("studentconcerns") ? `<button class="btn-sm" onclick="appNavigate('studentconcerns')">Student Concerns</button>` : ""}
         </div>
       </div>
