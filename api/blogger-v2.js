@@ -150,12 +150,11 @@ module.exports = async function handler(req, res) {
       missingConfig: true,
       error: "`BLOGGER_V2_GAS_URL` and/or `BLOGGER_V2_GAS_TOKEN` is missing from the Vercel Environment Variables of Control Center.",
       message:
-        "Follow these 4 steps to connect Control Center to your **Blogger Auto V2** Apps Script engine:\n\n" +
-        "1. **Paste `Code.gs` into your V2 Google Sheet:** Open your V2 workbook (`1xaW06...` — link button is above) → `Extensions` → `Apps Script` → replace `Code.gs` with the contents of `blogger-v2-deliverables/Code.gs`. In Apps Script Project Settings, tick `Show \"appsscript.json\" manifest file` and replace its contents with `blogger-v2-deliverables/appsscript.json` too, then Save.\n" +
-        "2. **Generate the secret token:** In the function dropdown at the top of Apps Script, select **`setupWebToken`** and click **`▶ Run`** (authorize the permissions — run this from the account that is Blog Admin on `acti-passers.com`). Copy the token shown in the popup.\n" +
-        "3. **Deploy as a Web App:** `Deploy` → `New deployment` → type **`Web app`** → `Execute as` = **Me** → `Who has access` = **Anyone** → Deploy → copy the **`/exec` URL** (`https://script.google.com/macros/s/.../exec`).\n" +
-        "4. **In Vercel Project Settings → Environment Variables (for Production and Preview):** add `BLOGGER_V2_GAS_URL` (your `/exec` URL) and `BLOGGER_V2_GAS_TOKEN` (the token from `setupWebToken`), then click **Redeploy** in Vercel.\n\n" +
-        "✓ Both values stay strictly on the server — your secret token is never shown or sent to the browser."
+        "Do the 3 browser steps on the Blogger Auto V2 guide (or the START HERE tab of the V2 sheet — sign in as management@actinst.com):\n\n" +
+        "1. **Paste `Code.gs` + `appsscript.json`:** Open the V2 workbook (`https://docs.google.com/spreadsheets/d/1xaW06oAS7CbrbIGk-Bkg6EWedyHK3m0l4GSwOUURWVY/edit`) → `Extensions` → `Apps Script` → paste all of `blogger-v2-deliverables/Code.gs` into `Code.gs` (plain-text link: `https://raw.githubusercontent.com/iispookyii/controlcenter/main/blogger-v2-deliverables/Code.gs`), and paste `blogger-v2-deliverables/appsscript.json` into `appsscript.json` (Project Settings → Show appsscript.json), then Save.\n" +
+        "2. **Run `setupBridge` once (`▶ Run`):** Approve permissions (`Review permissions` → `Advanced` → `Allow`). It saves the `BV2_API_SECRET` token automatically (the same secret `setupWebToken` creates), fills the V2 `SOURCE` and `PROGRAM` (`GROUPS`) mirrors inside your V2 workbook (external sheets stay strictly read-only), and runs `Health Check`.\n" +
+        "3. **Deploy & paste the `/exec` URL into `SETTINGS!F3`:** `Deploy` → `New deployment` → `Web app` → `Execute as` = **Me** (`management@actinst.com`, Blog Admin on `acti-passers.com`) → `Who has access` = **Anyone** → `Deploy`. Copy `https://script.google.com/macros/s/.../exec` and paste it into cell **`SETTINGS!F3`** (yellow box on `SETTINGS`) — or give it to your assistant.\n\n" +
+        "Your assistant (or you in Vercel) sets `BLOGGER_V2_GAS_URL` (that `/exec` URL) and `BLOGGER_V2_GAS_TOKEN` (from `SETTINGS!F2`) in Vercel Environment Variables (Production and Preview) and redeploys once. Both values stay strictly on the server — never sent to the browser."
     });
   }
 
