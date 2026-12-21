@@ -75,11 +75,29 @@
     checkedCount: "Checked", matchedPages: "Matched pages", linkedToStudents: "Linked to STUDENTS"
   };
 
+  // Guided walkthrough (`▶ Start Here` button — OFF by default on mount so idle screen stays button-first):
+  var GUIDE_STEPS = [
+    { view: "setup", title: "Sync Students & Batches", text: 'Click "Sync SOURCE & PROGRAM" to pull the latest student registrations and batch groups, then press Next →.', targets: ["syncSource"] },
+    { view: "setup", title: "Check Exam Dates (optional)", text: 'Exam dates come from the V2 SCHEDULE tab. Click "SCHEDULE ↓" to view them below, or just press Next →.', targets: [{ openTab: "SCHEDULE" }] },
+    { view: "poster", title: "Build the Poster List", text: 'Pick your batch above, then click "Preview Poster" and "Build FOR POSTER". Press Next when finished (or to skip).', targets: ["previewPoster", "buildPoster"] },
+    { view: "poster", title: "This Week Poster List (optional)", text: 'For Canva posters due soon: click "Build THIS WEEK". Otherwise just press Next → to go to Blogger pages.', targets: ["buildThisWeek"] },
+    { view: "phase2", title: "Build STUDENTS & FOR BLOGGER", text: 'Choose your batch above, click "Preview List", then "Build STUDENTS" to fill V2 STUDENTS and FOR BLOGGER.', targets: ["previewForBloggerList", "applyForBloggerList"] },
+    { view: "phase2", title: "Link Existing Pages First", text: 'Click "Sync Pages" so pages already on the blog get linked to students (so no duplicates are made).', targets: ["syncPages"] },
+    { view: "phase2", title: "Create New Blogger Pages", text: 'Click "Preview Create", then "Create Pages". DRAFT is selected by default so pages stay private until you publish.', targets: ["previewCreatePages", "createPages"] },
+    { view: "qr", title: "Create QR Codes", text: 'Click "Preview QR", then "Create QRs". This saves 600×600 QR images in your Drive QR folder.', targets: ["previewQr", "createQr"] },
+    { view: "results", title: "Import Exam Results", text: 'After the exam, paste your results Sheet link above. Click "Preview Results", then "Import Results".', targets: ["previewResults", "importResults"] },
+    { view: "emails", title: "Preview Result Emails", text: 'Click "Preview Emails" to check who is ready. Missing program details = BLOCKED, and FAILED stays HELD by default.', targets: ["previewEmails"] },
+    { view: "emails", title: "Send Result Emails", text: 'After checking the preview above (click Preview Emails again after changes), click "Send Emails" and type SEND N.', targets: [{ special: "sendEmails" }] },
+    { view: "phase6", title: "Certificate & ID Lists (.xlsx)", text: 'Click "Run Cert Check (read-only preview)" to check passers, then "Download .xlsx" for your list.', targets: ["certCheck", "certExport"] }
+  ];
+
   var state = {
     active: false,
     root: null,
     deps: {},
     view: "setup",
+    guideOn: false,
+    guideIdx: 0,
     opts: null,
     optsError: "",
     optsMissingConfig: false,
@@ -1150,6 +1168,7 @@
             "</div>" +
           "</div>" +
           '<div class="bv2-topbtns">' +
+            '<button type="button" class="btn-bv2-main" id="bv2StartGuideBtn" data-bv2-special="startGuide" title="Guide me from step 1 to finish, one step at a time" aria-expanded="false">▶ Start Here</button>' +
             '<button type="button" class="btn-bv2-sec" data-bv2-special="reloadOptions" id="bv2ReloadOptsBtn" title="Refresh connection and group options">⟳</button>' +
             '<button type="button" class="btn-bv2-sec" data-bv2-special="scrollRunLog" title="Open RUN LOG">Run Log</button>' +
           "</div>" +
@@ -1167,6 +1186,7 @@
         "</div>" +
       "</div>" +
 
+      '<div id="bv2GuideBar" class="bv2-guidebar" style="display:none"></div>' +
       '<div class="bv2-tabs">' + tabsBtns + "</div>" +
       '<div id="bv2MainArea">' + tabContentHtml(state.view) + "</div>" +
 
@@ -1942,6 +1962,93 @@
     }
   }
 
+  // ---------- `▶ Start Here` guided walkthrough (OFF by default on mount) ----------
+  function guideButtonsMatching(areaEl, target) {
+    var found = [];
+    if (!areaEl || !target) return found;
+    walkNodes(areaEl, function (n) {
+      if (!n || !n.getAttribute || String(n.tagName || "").toLowerCase() !== "button") return;
+      if (typeof target === "string") {
+        if (n.getAttribute("data-bv2-run") === target) found.push(n);
+      } else if (target.openTab) {
+        if (n.getAttribute("data-bv2-open-tab") === target.openTab) found.push(n);
+      } else if (target.special) {
+        if (n.getAttribute("data-bv2-special") === target.special) found.push(n);
+      }
+    });
+    return found;
+  }
+
+  function setGuideHighlight(el, on) {
+    if (!el) return;
+    var parts = String(el.className || "").split(/\s+/).filter(function (c) { return c && c !== "bv2-guide-hl"; });
+    if (on) parts.push("bv2-guide-hl");
+    var next = parts.join(" ");
+    el.className = next;
+    if (el.setAttribute) el.setAttribute("class", next);
+  }
+
+  function paintGuide(doScroll) {
+    if (!state.root) return;
+    walkNodes(state.root, function (n) {
+      if (n && n.className && String(n.className).indexOf("bv2-guide-hl") >= 0) setGuideHighlight(n, false);
+    });
+    var startBtn = byId("bv2StartGuideBtn");
+    if (startBtn) startBtn.setAttribute("aria-expanded", state.guideOn ? "true" : "false");
+    var bar = byId("bv2GuideBar");
+    if (!bar) return;
+    if (!state.guideOn) {
+      bar.innerHTML = "";
+      bar.style.display = "none";
+      return;
+    }
+    var idx = Math.max(0, Math.min(GUIDE_STEPS.length - 1, Number(state.guideIdx) || 0));
+    state.guideIdx = idx;
+    var st = GUIDE_STEPS[idx], total = GUIDE_STEPS.length, isLast = idx === total - 1;
+    bar.innerHTML =
+      '<div class="bv2-guide-topline">' +
+        '<span class="bv2-guide-badge">Step ' + (idx + 1) + " of " + total + "</span>" +
+        '<strong class="bv2-guide-title">' + esc(st.title) + "</strong>" +
+      "</div>" +
+      '<div class="bv2-guide-text">' + esc(st.text) + "</div>" +
+      '<div class="bv2-guide-btns">' +
+        '<button type="button" class="btn-bv2-sec bv2-guide-small" data-bv2-guide="prev"' + (idx === 0 ? " disabled" : "") + ">← Back</button>" +
+        '<button type="button" class="btn-bv2-main bv2-guide-small" data-bv2-guide="next">' + (isLast ? "Done ✓" : "Next →") + "</button>" +
+        '<button type="button" class="btn-bv2-sec bv2-guide-small" data-bv2-guide="close" title="Close guide">Close ✕</button>' +
+      "</div>";
+    bar.style.display = "block";
+
+    var mainArea = byId("bv2MainArea"), firstBtn = null;
+    if (mainArea && state.view === st.view) {
+      (st.targets || []).forEach(function (t) {
+        var els = guideButtonsMatching(mainArea, t);
+        els.forEach(function (el) { setGuideHighlight(el, true); if (!firstBtn) firstBtn = el; });
+      });
+    }
+    if (doScroll && firstBtn && typeof firstBtn.scrollIntoView === "function") {
+      try { firstBtn.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+    }
+  }
+
+  function goGuideStep(i, doScroll) {
+    state.guideOn = true;
+    state.guideIdx = Math.max(0, Math.min(GUIDE_STEPS.length - 1, Number(i) || 0));
+    var st = GUIDE_STEPS[state.guideIdx];
+    if (state.view !== st.view) switchView(st.view);
+    paintGuide(doScroll === true);
+  }
+
+  function notifyGuideDone() {
+    notify("Guide finished — all 12 main steps covered! Extra tabs only when needed: **Blogger Updates** (fix photo/name on pages), **Blog Dates** (renewal dates), **Phase 5 Trash** (trash failed pages).", "info");
+    var stamp = Date.now();
+    state.lastGuideFlash = stamp;
+    setTimeout(function () {
+      if (!state.active || state.lastGuideFlash !== stamp) return;
+      var b = byId("bv2Flash");
+      if (b) b.innerHTML = "";
+    }, 12000);
+  }
+
   function switchView(key) {
     if (!TABS.some(function (t) { return t.key === key; })) return;
     syncFormFromRoot();
@@ -1962,6 +2069,7 @@
         area.innerHTML = tabContentHtml(key);
         restoreMainSlots();
       }
+      paintGuide(false);
     }
   }
 
@@ -1983,11 +2091,40 @@
       return;
     }
 
-    // A. Tab switch
+    // Guided walkthrough controls (`← Back`, `Next →` / `Done ✓`, `Close ✕`):
+    var guideBtn = closestByAttr(target, "data-bv2-guide", state.root);
+    if (guideBtn) {
+      if (e.preventDefault) e.preventDefault();
+      if (guideBtn.disabled) return;
+      var gAct = guideBtn.getAttribute("data-bv2-guide");
+      if (gAct === "next") {
+        if (state.guideIdx >= GUIDE_STEPS.length - 1) {
+          state.guideOn = false;
+          paintGuide(false);
+          notifyGuideDone();
+        } else {
+          goGuideStep(state.guideIdx + 1, true);
+        }
+      } else if (gAct === "prev") {
+        goGuideStep(Math.max(0, state.guideIdx - 1), true);
+      } else if (gAct === "close") {
+        state.guideOn = false;
+        paintGuide(false);
+      }
+      return;
+    }
+
+    // A. Tab switch (when guide is open and user clicks a guided tab by hand, point the guide at that tab's first step):
     var tabBtn = closestByAttr(target, "data-bv2-view", state.root);
     if (tabBtn) {
       if (e.preventDefault) e.preventDefault();
-      switchView(tabBtn.getAttribute("data-bv2-view"));
+      var manualView = tabBtn.getAttribute("data-bv2-view");
+      if (state.guideOn) {
+        for (var gi = 0; gi < GUIDE_STEPS.length; gi++) {
+          if (GUIDE_STEPS[gi].view === manualView) { state.guideIdx = gi; break; }
+        }
+      }
+      switchView(manualView);
       return;
     }
 
@@ -2019,6 +2156,10 @@
           zeroMessage: "The exact phrase from the server is `SEND 0` — meaning 0 emails are ready to send right now (`HELD` FAILED students you did not tick and `BLOCKED` students missing details are NOT in the send queue). Fill in the missing details in `EMAIL PROGRAMS` / `EMAIL INSTITUTES` or tick specific FAILED students and run Preview again.",
           message: "Apps Script will send via `MailApp` the ready emails in your last Preview lock (ready `PASSED` emails + only the specific `FAILED` students you personally ticked below). `BLOCKED` students missing `EMAIL PROGRAMS` / `EMAIL INSTITUTES` details (for example `CFAS` / `QB&XA` if not yet set up) are never included in the count or sent.",
         });
+        return;
+      }
+      if (sp === "startGuide") {
+        goGuideStep(0, true);
         return;
       }
       if (sp === "reloadOptions") {
@@ -2165,6 +2306,8 @@
     state.guardLock = null;
     state.lastPrev = {};
     state.formTouched = {};
+    state.guideOn = false;
+    state.guideIdx = 0;
 
     if (!state.root) return null;
 
@@ -2189,6 +2332,7 @@
         area.innerHTML = tabContentHtml(state.view);
         restoreMainSlots();
       }
+      paintGuide(false);
     });
     return state.root;
   }
@@ -2205,6 +2349,8 @@
     }
     state.root = null;
     state.busy = false;
+    state.guideOn = false;
+    state.guideIdx = 0;
     state.deps = {};
   }
 

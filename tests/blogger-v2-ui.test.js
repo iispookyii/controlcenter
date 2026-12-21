@@ -1229,3 +1229,162 @@ test("Button-First clean mode: NO prose/notes/Run Log table on mount across all 
 
   t.api.unmount();
 });
+
+
+test("`▶ Start Here` button is in the top bar, guide is OFF on mount (button-first clean idle), and clicking Start Here opens Step 1 on Setup & Sync with zero API calls", async () => {
+  const t = loadApp({});
+  await t.mountFresh();
+
+  const startBtn = t.root.querySelector("#bv2StartGuideBtn");
+  assert.ok(startBtn, "`#bv2StartGuideBtn` Start Here button is rendered");
+  assert.equal(startBtn.getAttribute("data-bv2-special"), "startGuide");
+
+  const bar = t.root.querySelector("#bv2GuideBar");
+  assert.ok(bar, "`#bv2GuideBar` container exists");
+  assert.equal(bar.style.display, "none", "Guide bar stays hidden on mount");
+  assert.equal(bar.innerHTML, "", "Guide bar has zero letters when idle");
+  assert.equal(t.root.querySelectorAll(".bv2-guide-hl").length, 0, "No buttons highlighted while idle");
+
+  const callsBefore = t.calls.length;
+  t.clickButton("data-bv2-special", "startGuide");
+  await t.settle(2);
+
+  assert.equal(t.calls.length, callsBefore, "Opening the guide makes ZERO network calls");
+  assert.equal(bar.style.display, "block", "Guide bar becomes visible after clicking Start Here");
+  assert.match(bar.innerHTML, /Step 1 of 12/, "Shows Step 1 of 12");
+  assert.match(bar.innerHTML, /Sync Students &amp; Batches|Sync Students & Batches/, "Shows Step 1 title");
+
+  const activeTab = t.root.querySelector(".bv2-tab.active");
+  assert.ok(activeTab && activeTab.getAttribute("data-bv2-view") === "setup", "Opens on `setup` tab");
+
+  const hl = t.root.querySelectorAll(".bv2-guide-hl");
+  assert.equal(hl.length, 1, "Exactly one highlighted button on Step 1");
+  assert.equal(hl[0].getAttribute("data-bv2-run"), "syncSource", "`Sync SOURCE & PROGRAM` button is highlighted");
+
+  const backBtn = t.root.querySelector('[data-bv2-guide="prev"]');
+  assert.ok(backBtn && backBtn.disabled, "Back button is disabled on Step 1");
+
+  t.api.unmount();
+});
+
+test("Guide `Next →` walks all 12 steps in workflow order across tabs, highlights the exact buttons, supports `← Back`, and `Done ✓` closes cleanly", async () => {
+  const t = loadApp({});
+  await t.mountFresh();
+  t.clickButton("data-bv2-special", "startGuide");
+  await t.settle(2);
+
+  const bar = t.root.querySelector("#bv2GuideBar");
+  const expected = [
+    { view: "setup", runs: ["syncSource"], special: [], openTab: [] },
+    { view: "setup", runs: [], special: [], openTab: ["SCHEDULE"] },
+    { view: "poster", runs: ["previewPoster", "buildPoster"], special: [], openTab: [] },
+    { view: "poster", runs: ["buildThisWeek"], special: [], openTab: [] },
+    { view: "phase2", runs: ["previewForBloggerList", "applyForBloggerList"], special: [], openTab: [] },
+    { view: "phase2", runs: ["syncPages"], special: [], openTab: [] },
+    { view: "phase2", runs: ["previewCreatePages", "createPages"], special: [], openTab: [] },
+    { view: "qr", runs: ["previewQr", "createQr"], special: [], openTab: [] },
+    { view: "results", runs: ["previewResults", "importResults"], special: [], openTab: [] },
+    { view: "emails", runs: ["previewEmails"], special: [], openTab: [] },
+    { view: "emails", runs: [], special: ["sendEmails"], openTab: [] },
+    { view: "phase6", runs: ["certCheck", "certExport"], special: [], openTab: [] }
+  ];
+
+  const callsBefore = t.calls.length;
+  for (let i = 0; i < expected.length; i++) {
+    const exp = expected[i];
+    assert.match(bar.innerHTML, new RegExp("Step " + (i + 1) + " of 12"), "Step badge matches step " + (i + 1));
+    const activeTab = t.root.querySelector(".bv2-tab.active");
+    assert.equal(activeTab.getAttribute("data-bv2-view"), exp.view, `Step ${i + 1} is on tab "${exp.view}"`);
+
+    const hl = t.root.querySelectorAll(".bv2-guide-hl");
+    assert.equal(hl.length, exp.runs.length + exp.special.length + exp.openTab.length, `Step ${i + 1} highlights exact button count`);
+    for (const r of exp.runs) assert.ok(hl.some(n => n.getAttribute("data-bv2-run") === r), `Step ${i + 1} highlights run "${r}"`);
+    for (const sp of exp.special) assert.ok(hl.some(n => n.getAttribute("data-bv2-special") === sp), `Step ${i + 1} highlights special "${sp}"`);
+    for (const ot of exp.openTab) assert.ok(hl.some(n => n.getAttribute("data-bv2-open-tab") === ot), `Step ${i + 1} highlights open-tab "${ot}"`);
+
+    if (i < expected.length - 1) assert.match(bar.innerHTML, />Next →</, "Next button says Next →");
+    else assert.match(bar.innerHTML, />Done ✓</, "Last step button says Done ✓");
+
+    if (i === 7) {
+      // Test `← Back` across tabs (Step 8 `qr` → Step 7 `phase2` Create Pages → Step 6 `phase2` Sync Pages), then return to Step 8:
+      t.clickButton("data-bv2-guide", "prev");
+      assert.match(bar.innerHTML, /Step 7 of 12/, "Back from step 8 goes to step 7");
+      assert.ok(t.root.querySelectorAll(".bv2-guide-hl").every(n => ["previewCreatePages", "createPages"].includes(n.getAttribute("data-bv2-run"))));
+      t.clickButton("data-bv2-guide", "prev");
+      assert.match(bar.innerHTML, /Step 6 of 12/, "Back again goes to step 6");
+      t.clickButton("data-bv2-guide", "next");
+      t.clickButton("data-bv2-guide", "next");
+      assert.match(bar.innerHTML, /Step 8 of 12/, "Two Next clicks return cleanly to step 8");
+    }
+
+    t.clickButton("data-bv2-guide", "next");
+  }
+
+  // Loop above clicked Next on step 12 — which finishes the guide! (When i===11 loop pressed Done)
+  assert.equal(bar.style.display, "none", "Done ✓ closes the guide bar");
+  assert.equal(bar.innerHTML, "", "Closed guide bar is empty");
+  assert.equal(t.root.querySelectorAll(".bv2-guide-hl").length, 0, "All highlights cleared after Done ✓");
+  assert.equal(t.calls.length, callsBefore, "Walking the whole guide makes ZERO engine action calls");
+  t.api.unmount();
+});
+
+test("Guide follows manual tab clicks on guided tabs, closes cleanly on Close ✕, survives slow options re-render, and resets after unmount/remount", async () => {
+  let resolveOpts;
+  const slowOpts = new Promise(r => { resolveOpts = r; });
+  const t = loadApp({
+    reply(p) {
+      if (p.action === "options") return slowOpts.then(v => v);
+    }
+  });
+  t.api.mount(t.root, { api: {}, showToast() {} });
+  await t.settle(2);
+
+  // Open Start Here BEFORE slow `options` resolves:
+  t.clickButton("data-bv2-special", "startGuide");
+  assert.match(t.root.querySelector("#bv2GuideBar").innerHTML, /Step 1 of 12/);
+
+  // Async options arrives and re-renders #bv2MainArea — highlights must still be applied!
+  resolveOpts(DEFAULT_OPTIONS);
+  await t.settle(10);
+  const hlAfterOpts = t.root.querySelectorAll(".bv2-guide-hl");
+  assert.equal(hlAfterOpts.length, 1, "Highlight re-applied after async options re-render");
+  assert.equal(hlAfterOpts[0].getAttribute("data-bv2-run"), "syncSource");
+
+  // Manual tab click on `emails` jumps guide to first emails step (Step 10):
+  t.openView("emails");
+  assert.match(t.root.querySelector("#bv2GuideBar").innerHTML, /Step 10 of 12/, "Manual click on `emails` tab syncs guide to Step 10");
+  assert.ok(t.root.querySelectorAll(".bv2-guide-hl").some(n => n.getAttribute("data-bv2-run") === "previewEmails"));
+
+  // Manual tab click on `bu` (maintenance-only tab not in main sequence): guide bar stays on screen, Next still moves forward in sequence
+  t.openView("bu");
+  const bar = t.root.querySelector("#bv2GuideBar");
+  assert.equal(bar.style.display, "block", "Guide bar stays visible if user peeks at an extra tab");
+  assert.equal(t.root.querySelectorAll(".bv2-guide-hl").length, 0, "No foreign-tab highlights shown on peeked tab");
+
+  // Close ✕ turns guide off cleanly:
+  t.clickButton("data-bv2-guide", "close");
+  assert.equal(bar.style.display, "none");
+  assert.equal(t.root.querySelector(".bv2-tab.active").getAttribute("data-bv2-view"), "bu", "Close ✕ does not switch the tab user is on");
+
+  // Unmount and fresh mount -> Start Here is OFF again:
+  t.api.unmount();
+  await t.mountFresh();
+  assert.equal(t.root.querySelector("#bv2GuideBar").style.display, "none", "Fresh mount has guide OFF by default");
+  assert.equal(t.root.querySelectorAll(".bv2-guide-hl").length, 0, "No leftover highlight after remount");
+  t.api.unmount();
+});
+
+test("Retired V1 `Blogger Automation` is hidden from left sidebar & Dashboard shortcut points to Blogger Auto V2, while permission sharing & routes stay intact", async () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, "js/app.js"), "utf8");
+  const modBloggerLine = appSrc.split("\n").find(l => l.includes('key: "blogger"') && l.includes('label: "Blogger Automation"'));
+  assert.ok(modBloggerLine && modBloggerLine.includes("hiddenFromNav: true"), "`blogger` MODULES entry has `hiddenFromNav: true`");
+
+  const modV2Line = appSrc.split("\n").find(l => l.includes('key: "bloggerv2"'));
+  assert.ok(modV2Line && !modV2Line.includes("hiddenFromNav"), "`bloggerv2` stays visible in the sidebar");
+
+  assert.ok(appSrc.includes("MODULES.filter(m => !m.hiddenFromNav).forEach(m => {"), "`renderSidebar` skips `hiddenFromNav` entries only");
+  assert.ok(appSrc.includes('adminRec.permissions.includes("bloggerv2") || adminRec.permissions.includes("blogger")'), "`blogger` permission still grants `bloggerv2` access");
+  assert.ok(appSrc.includes("else if (key === \"blogger\") renderBlogger(content);"), "`#/blogger` direct URL route still works for emergency access (not deleted)");
+  assert.ok(!appSrc.includes("onclick=\"appNavigate('blogger')\""), "No Dashboard quick-action button points to V1 Blogger Automation");
+  assert.ok(appSrc.includes('onclick="appNavigate(\'bloggerv2\')">Blogger Auto V2</button>'), "Dashboard Quick Actions has a guarded `Blogger Auto V2` shortcut button");
+});
