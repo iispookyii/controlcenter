@@ -385,8 +385,8 @@
     if (!state.busy) { box.className = "bv2-progress"; return; }
     box.className = "bv2-progress on";
     var lbl = byId("bv2ProgressLbl"), sub = byId("bv2ProgressSub");
-    if (lbl) lbl.innerHTML = '<span class="bv2-spin"></span><strong>' + esc(state.busyLabel || "Running") + "</strong> — running on Apps Script engine...";
-    if (sub) sub.textContent = state.progressText || "Connecting...";
+    if (lbl) lbl.innerHTML = '<span class="bv2-spin"></span><strong>' + esc(state.busyLabel || "Running") + "</strong>";
+    if (sub) sub.textContent = state.progressText || "";
   }
 
   function storeResult(slot, res, meta, extraErr) {
@@ -433,7 +433,7 @@
 
     // 2) Ngayon saka i-render ang result box sa DOM gamit ang bagong-sync na state:
     var out = byId("bv2Out_" + slot);
-    if (out) out.innerHTML = resultHtml(res, m);
+    if (out) { out.innerHTML = resultHtml(res, m); out.style.display = out.innerHTML ? "block" : "none"; }
     updateActionButtonsState();
     updateDynamicTexts();
   }
@@ -554,8 +554,8 @@
               : "") +
           "</div>" +
           '<div class="bv2-modal-foot">' +
-            '<button type="button" class="btn-bv2-sec" id="bv2ModalCancel">Cancel</button>' +
-            '<button type="button" class="' + (opts.danger ? "btn-bv2-danger" : "btn-bv2-main") + '" id="bv2ModalOk"' + (needTxt ? " disabled" : "") + ">" + esc(opts.okLabel || "Continue") + "</button>" +
+            (opts.infoOnly ? "" : '<button type="button" class="btn-bv2-sec" id="bv2ModalCancel">Cancel</button>') +
+            '<button type="button" class="' + (opts.danger ? "btn-bv2-danger" : "btn-bv2-main") + '" id="bv2ModalOk"' + (needTxt ? " disabled" : "") + ">" + esc(opts.okLabel || (opts.infoOnly ? "Close" : "Continue")) + "</button>" +
           "</div>" +
         "</div>";
       document.body.appendChild(wrap);
@@ -564,7 +564,8 @@
         try { wrap.remove(); } catch (_) {}
         resolve(val);
       }
-      wrap.querySelector("#bv2ModalCancel").addEventListener("click", function () { cleanup(false); });
+      var btnC = wrap.querySelector("#bv2ModalCancel");
+      if (btnC) btnC.addEventListener("click", function () { cleanup(false); });
       btnOk.addEventListener("click", function () {
         if (needTxt) {
           var val = inpM ? String(inpM.value || "").trim() : "";
@@ -592,10 +593,23 @@
   }
 
   // ---------- Form helpers (single source of truth = `state.form[f]`) ----------
+  function shortLabel(raw) {
+    var s = String(raw || "").replace(/\*\*/g, "").replace(/`/g, "").replace(/\s+/g, " ").trim();
+    var cut = -1;
+    [": ", " — ", " (", "):"].forEach(function (sep) {
+      var i = s.indexOf(sep);
+      if (i > 0 && (cut < 0 || i < cut)) cut = i;
+    });
+    if (cut > 0) s = s.slice(0, cut);
+    s = s.replace(/[\s:—\-()]+$/, "").trim();
+    if (!s) s = String(raw || "").slice(0, 24).trim();
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
   function inp(f, label, placeholder, type, extraAttr) {
     var val = state.form[f];
     val = val === undefined || val === null ? "" : val;
-    return '<div class="bv2-field"><label>' + esc(label) + '</label><input class="bv2-input" type="' + esc(type || "text") + '" data-bv2-f="' + esc(f) + '" value="' + esc(val) + '" placeholder="' + esc(placeholder || "") + '"' + (extraAttr || "") + "></div>";
+    return '<div class="bv2-field" title="' + esc(String(label).replace(/`/g, "")) + '"><label>' + esc(shortLabel(label)) + '</label><input class="bv2-input" type="' + esc(type || "text") + '" data-bv2-f="' + esc(f) + '" value="' + esc(val) + '" placeholder="' + esc(placeholder || "") + '"' + (extraAttr || "") + "></div>";
   }
 
   function optHtml(f, label, arr, includeCustom) {
@@ -609,7 +623,7 @@
     if (cur !== "" && !vals.some(function (v) { return String(v.value) === cur; }) && includeCustom !== false) {
       vals.push({ value: cur, label: cur });
     }
-    var h = '<div class="bv2-field"><label>' + esc(label) + '</label><select class="bv2-select" data-bv2-f="' + esc(f) + '" data-bv2-selectkind="' + esc(f) + '">';
+    var h = '<div class="bv2-field" title="' + esc(String(label).replace(/`/g, "")) + '"><label>' + esc(shortLabel(label)) + '</label><select class="bv2-select" data-bv2-f="' + esc(f) + '" data-bv2-selectkind="' + esc(f) + '">';
     vals.forEach(function (o) {
       h += '<option value="' + esc(o.value) + '"' + (String(o.value) === cur ? " selected" : "") + ">" + esc(o.label) + "</option>";
     });
@@ -618,7 +632,7 @@
 
   function chk(f, label) {
     var on = state.form[f] === true ? " checked" : "";
-    return '<label class="bv2-check"><input type="checkbox" data-bv2-f="' + esc(f) + '"' + on + "><span>" + mdLite(label) + "</span></label>";
+    return '<label class="bv2-check" title="' + esc(String(label).replace(/`/g, "")) + '"><input type="checkbox" data-bv2-f="' + esc(f) + '"' + on + "><span>" + esc(shortLabel(label)) + "</span></label>";
   }
 
   function progOptions(withAll, allLabel) {
@@ -649,8 +663,9 @@
     return optHtml(f, f === "group" ? "Group / Batch" : "Group / Batch (from V2 `PROGRAM` GROUPS mirror)", groupOptions(withAll, false), true);
   }
 
+  var CARD_HELP = [];
   function outBox(slot) {
-    return '<div id="bv2Out_' + slot + '" class="bv2-out"></div>';
+    return '<div id="bv2Out_' + slot + '" class="bv2-out" style="display:none"></div>';
   }
 
 
@@ -663,8 +678,11 @@
   state.lastPrev = {};
 
   function cardOpen(title, desc, tag) {
-    return '<div class="bv2-card"><div class="bv2-card-head"><h3>' + esc(title) + "</h3>" + (tag ? '<span class="bv2-badge bv2-badge-muted">' + esc(tag) + "</span>" : "") + '</div><div class="bv2-card-body">' +
-      (desc ? '<div class="bv2-note">' + mdLite(desc) + "</div>" : "");
+    var idx = CARD_HELP.length;
+    CARD_HELP.push({ title: String(title || ""), desc: String(desc || "") });
+    var helpBtn = desc ? ('<button type="button" class="bv2-help-btn" data-bv2-help-card="' + idx + '" title="Details &amp; rules" aria-label="Details">ⓘ</button>') : "";
+    return '<div class="bv2-card"><div class="bv2-card-head"><h3>' + esc(title) + '</h3>' +
+      '<div class="bv2-card-head-right">' + (tag ? '<span class="bv2-badge bv2-badge-muted">' + esc(tag) + "</span>" : "") + helpBtn + '</div></div><div class="bv2-card-body">';
   }
   function cardEnd(slot) { return (slot ? outBox(slot) : "") + "</div></div>"; }
 
@@ -679,7 +697,7 @@
       return (it && typeof it === "object") ? { value: String(it.value), label: String(it.label) } : { value: String(it), label: String(it) };
     });
     if (!norm.some(function (x) { return x.value === cur; })) norm.push({ value: cur, label: cur + " (custom)" });
-    var h = '<div class="bv2-field"><label>' + esc(label) + '</label><select class="bv2-select" data-bv2-f="' + esc(f) + '">';
+    var h = '<div class="bv2-field" title="' + esc(String(label).replace(/`/g, "")) + '"><label>' + esc(shortLabel(label)) + '</label><select class="bv2-select" data-bv2-f="' + esc(f) + '">';
     norm.forEach(function (o) {
       h += '<option value="' + esc(o.value) + '"' + (o.value === cur ? " selected" : "") + ">" + esc(o.label) + "</option>";
     });
@@ -696,8 +714,8 @@
     // Ang lahat ng batches ay mga string labels galing sa V2 `PROGRAM` mirror `GROUPS` col D (+ STUDENTS batches)
     var cfg = optsCfg || {};
     var vals = [];
-    if (cfg.withAll !== false) vals.push({ value: "ALL", label: "ALL batches (no specific batch filter)" });
-    if (state.opts && state.opts.activeBatch) vals.push({ value: state.opts.activeBatch, label: state.opts.activeBatch + " (ACTIVE_BATCH)" });
+    if (cfg.withAll !== false) vals.push({ value: "ALL", label: "ALL batches" });
+    if (state.opts && state.opts.activeBatch) vals.push({ value: state.opts.activeBatch, label: state.opts.activeBatch });
     if (state.opts) {
       (state.opts.groups || []).forEach(function (g) { vals.push({ value: String(g), label: String(g) }); });
       Object.keys(state.opts.scopesOnStudents || {}).forEach(function (b) { vals.push({ value: String(b), label: String(b) + " (V2 STUDENTS)" }); });
@@ -715,31 +733,30 @@
 
   // ---------------- Panel 1 · Setup & Sync ----------------
   function panel_setup() {
-    var h = '<div class="bv2-panel-title">Setup, Health Check, Source Sync (read-only → V2 only), Reference Lists, and maps Suggestions</div>';
+    var h = '';
 
-    h += cardOpen("A · Health Check & V2 Tab / Reference Setup",
+    h += cardOpen("Health & Setup",
       "**Run Health Check** calls the Apps Script `health` action — a read-only check (`openById` / `getDisplayValues`, Blogger `GET` only, Drive folder info, and `MailApp` daily quota). It **does not upload anything, update any page, or send any email**. It checks access to the V2 workbook, the three external sources (`SOURCE` in `1Yzru0`, master `PROGRAM` in `18Rk`, and `16ZF`), the Blogger blog, and the QR Drive folder (it only appends 1 line to the V2 `RUN LOG` tab, like other actions).\n\n• The top status bar refreshes automatically afterwards. If reference lists are missing or incomplete, click **Load 136 SCHOOLS & 127 COURSES** — this refreshes the V2 `SCHOOLS` and `COURSES` tabs from built-in verified reference lists (it does **not** change `maps`).");
     h += '<div class="bv2-actions">' +
       btn("Run Health Check", "health", "sHealth", "btn-bv2-main") +
-      btn("Setup Tabs (non-destructive — creates missing tabs/headers only)", "setupTabs", "sTabs", "btn-bv2-sec") +
-      btn("Load 136 SCHOOLS & 127 COURSES", "loadRefs", "sRefs", "btn-bv2-main") +
+      btn("Setup Tabs", "setupTabs", "sTabs", "btn-bv2-sec", ' title="Creates missing tabs and blank headers only (non-destructive)"') +
+      btn("Load SCHOOLS & COURSES", "loadRefs", "sRefs", "btn-bv2-main", ' title="Loads 136 SCHOOLS and 127 COURSES reference lists into V2"') +
       "</div>" +
       outBox("sHealth") + outBox("sTabs") + outBox("sRefs") + "</div></div>";
 
-    h += cardOpen("B · Sync SOURCE & PROGRAM GROUPS → V2 Mirrors (`syncSource`)",
+    h += cardOpen("Sync SOURCE & PROGRAM",
       "Run this before starting on a new batch!\n\n• **External source spreadsheets are never written to — they stay strictly read-only:**\n   - **V2 `SOURCE` tab (30 columns)** is mirrored from the **Intake `SOURCE` tab (`1Yzru0...` — ACTI Registration)**. If column O (`2X2` photo) or column Y (`SIGNATURE`) holds rich-text links, the engine reads their target URLs so links are not lost. It automatically skips legend rows (like row 2) or rows without a valid email.\n   - **V2 `PROGRAM` tab (7 columns, with `GROUPS` in column D)** is mirrored from **Master sheet `18Rk...` tab `PROGRAM` (column D `GROUPS`)** — `1Yzru0` does not have a `PROGRAM` tab. Group dropdowns read batch labels (such as `CSA BATCH 18`) from V2 `PROGRAM` column D.\n• **`Sync` never modifies the V2 `SCHEDULE` tab.** If `SCHEDULE` is still empty, type the real exam dates in V2 `SCHEDULE` (`PROGRAM CODE` like `CSA`, `BATCH` like `CSA BATCH 18`, and `EXAM DATE` / `EXTENDED DATE`) — Poster & This Week uses those dates!");
-    h += '<div class="bv2-banner bv2-banner-gray" style="font-size:0.72rem;" id="bv2GroupsSourceBanner">' + esc(state.opts ? (state.opts.groupsSourceNote || "") : "Loading groups info...") + "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Sync SOURCE & PROGRAM (GROUPS) to V2 Mirrors", "syncSource", "sSync", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="SCHEDULE">View V2 SCHEDULE ↓</button>' +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG DATES">View V2 BLOG DATES ↓</button>' +
+      btn("Sync SOURCE & PROGRAM", "syncSource", "sSync", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="SCHEDULE" title="View V2 SCHEDULE tab below">SCHEDULE ↓</button>' +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG DATES" title="View V2 BLOG DATES tab below">BLOG DATES ↓</button>' +
       "</div>" + outBox("sSync") + "</div></div>";
 
-    h += cardOpen("C · V2 maps Suggestions (`maps` tab — 6 columns, V2 workbook only)",
+    h += cardOpen("Maps Suggestions",
       "This is the lowercase **`maps`** tab in your V2 workbook, with 6 columns: `KIND` (`SCHOOL` or `COURSE`), `RAW VALUE`, `SUGGESTED OFFICIAL`, `SCORE`, `STATUS` (`REVIEW` or `APPROVED`), and `APPROVED VALUE`.\n\n• Clicking **Refresh Maps Suggestions** lets the engine collect raw school/course names from the working source that do not yet match the 136 `SCHOOLS` / 127 `COURSES`, then fills in `SUGGESTED OFFICIAL` and `SCORE` (school/course names only — no student emails or personal info).\n• **Your existing `APPROVED` rows are kept!** To use a mapping on Posters/Students, edit the row in the V2 `maps` tab in Google Sheets (use the link below) and set **`STATUS` = `APPROVED`** with the right `APPROVED VALUE`.");
     h += '<div class="bv2-actions">' +
-      btn("Refresh Maps Suggestions (saves REVIEW suggestions to V2)", "refreshMaps", "sMaps", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="maps">View V2 maps in the table below ↓</button>' +
+      btn("Refresh Maps", "refreshMaps", "sMaps", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="maps" title="Open V2 maps tab in the table below">maps ↓</button>' +
       "</div>" + outBox("sMaps") + "</div></div>";
 
     return h;
@@ -747,32 +764,31 @@
 
   // ---------------- Panel 2 · Phase 1 Poster ----------------
   function panel_poster() {
-    var h = '<div class="bv2-panel-title">Phase 1 · FOR POSTER (17 columns A–Q, clean REMARKS — signature is not included) &amp; THIS WEEK (16 columns A–P)</div>';
+    var h = '';
 
-    h += cardOpen("1A · FOR POSTER — V2 FOR POSTER (17 columns, for Canva bulk-create)",
+    h += cardOpen("FOR POSTER",
       "Two build modes are available (controlled by the `fromSource` checkbox below):\n\n1. **From the V2 `PROGRAM` `GROUPS` mirror (`fromSource` unchecked — recommended for batch-by-batch work):** looks at students in V2 `PROGRAM` (`GROUPS` column D from master `PROGRAM`) who belong to the selected Group (`" + esc(state.form.posterGroup || (state.opts && state.opts.activeBatch) || "CSA BATCH 18") + "` or `ALL` for all groups) and pulls their registration details from `SOURCE` (`2X2` photo, consent, eligibility, course, school). Each row's program code is taken from the group label (e.g., `CSA` from `CSA BATCH 18`).\n2. **Direct from `SOURCE` by Program code (`fromSource` checked):** pulls **one specific program code** chosen in the Program dropdown below (for example `CSA` — not `ALL` here) from `SOURCE` records (V2 `SOURCE` mirror if available, otherwise the live read-only intake `SOURCE`), with the batch label matched from V2 `PROGRAM`.\n\n**Safety rules:** Exam date comes from V2 `SCHEDULE` (`EXTENDED DATE` if set, otherwise `EXAM DATE`) for `EXAM DATE` (col O) and `WEEK` (col P), with `RESULT` in col Q, `BATCH` in col N, and `PROGRAM` in col M. `REMARKS` (col L) contains only clean flags such as `MISSING: 2X2, CONSENT` or consent notes — **never any signature URL or signature text**. A school not in the 136 list is a warning count only (`schoolNotIn136`), not a blocker.");
     h += '<div class="bv2-grid">' +
       batchSelect("posterGroup", "Batch / Group label (`group` — used in GROUPS mode; ignored when `fromSource` is checked)", { withAll: true }) +
       specProgSelect("posterProgram", "Program code (`program` — used when Build from SOURCE is checked)", null) +
       "</div>";
-    h += '<label class="bv2-check"><input type="checkbox" data-bv2-f="posterFromSource"' + (state.form.posterFromSource === true ? " checked" : "") + '><span><strong>Build from SOURCE for one Program code (`fromSource`)</strong> — leave unchecked to build from the V2 `PROGRAM` GROUPS batch list</span></label>';
+    h += '<label class="bv2-check" title="Checked: pull one Program code from SOURCE. Unchecked: use V2 PROGRAM GROUPS batch list."><input type="checkbox" data-bv2-f="posterFromSource"' + (state.form.posterFromSource === true ? " checked" : "") + '><span>From SOURCE</span></label>';
     h += '<div class="bv2-actions">' +
-      btn("Preview FOR POSTER (zero writes)", "previewPoster", "pPrev", "btn-bv2-main") +
-      btn("Build / Update FOR POSTER in V2 (merge-safe, 17 cols)", "buildPoster", "pBuild", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR POSTER">View V2 FOR POSTER ↓</button>' +
+      btn("Preview Poster", "previewPoster", "pPrev", "btn-bv2-main") +
+      btn("Build FOR POSTER", "buildPoster", "pBuild", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR POSTER" title="View FOR POSTER in table below">FOR POSTER ↓</button>' +
       "</div>";
-    h += '<div class="bv2-muted" style="margin-top:6px;">Note: Building FOR POSTER is **merge-safe** on V2 `FOR POSTER` — rows outside your selected scope stay untouched, and existing `RESULT` (col Q) and manual remarks flags are preserved while incoming rows are cleaned.</div>';
     h += outBox("pPrev") + outBox("pBuild") + "</div></div>";
 
-    h += cardOpen("1B · FOR POSTER (THIS WEEK) — V2 16-column sheet (A–P, no RESULT column)",
+    h += cardOpen("THIS WEEK",
       "Writes to the V2 **`FOR POSTER (THIS WEEK)`** tab (16 columns A–P — no `RESULT` column for that Canva template). It selects students whose `SCHEDULE` exam date (`EXTENDED DATE` if set, otherwise `EXAM DATE`) falls in the window from your start date through `days` days after it.\n\n**Reminder:** This overwrites data rows **A2:P only** on V2 `FOR POSTER (THIS WEEK)` (headers A1:P1 stay in place). Because it relies on `SCHEDULE` dates, if V2 `SCHEDULE` has no exam dates yet you will get **0** rows here — add exam dates in V2 `SCHEDULE` first (use the View button below or the Tab Viewer at the bottom)!");
     h += '<div class="bv2-grid">' +
       inp("twDays", "Window size in days (`days` — default 10)", "10", "number") +
       inp("twFromDate", "Start date (`fromDate` — `YYYY-MM-DD` or leave blank for today Manila date)", "", "text") +
       "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Build FOR POSTER (THIS WEEK) in V2 (16 cols A–P)", "buildThisWeek", "pTw", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR POSTER (THIS WEEK)">View V2 FOR POSTER (THIS WEEK) ↓</button>' +
+      btn("Build THIS WEEK", "buildThisWeek", "pTw", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR POSTER (THIS WEEK)" title="View FOR POSTER (THIS WEEK) in table below">THIS WEEK ↓</button>' +
       "</div>" + outBox("pTw") + "</div></div>";
 
     return h;
@@ -780,48 +796,48 @@
 
   // ---------------- Panel 3 · Phase 2A Students & Pages ----------------
   function panel_phase2() {
-    var h = '<div class="bv2-panel-title">Phase 2A · Build STUDENTS + FOR BLOGGER, Sync Page IDs from Blog, and Create Pages (DRAFT by default)</div>';
+    var h = '';
 
-    h += cardOpen("2A.1 · Build / Refresh FOR BLOGGER List → V2 STUDENTS (33 cols) & V2 FOR BLOGGER (8 cols)",
+    h += cardOpen("Students & FOR BLOGGER",
       "Writes candidate rows into **V2 `STUDENTS`** and **V2 `FOR BLOGGER`** (`TITLE NAME`, `FULL NAME`, `PAGE STATUS`, `PAGE ID`, `LIVE URL`, `EMAIL`, etc.) — **no external sheet is written to!**\n\n• **`fromSource` unchecked (default):** uses V2 `PROGRAM` `GROUPS` rows for the selected Group (batch labels from V2 `PROGRAM` mirror). With `group = ALL`, all batches are included.\n• **`fromSource` checked:** pulls from `SOURCE` rows for the specific Program code selected (for example `CSA`).\n• **Your existing data is protected:** when merging into `STUDENTS`, the engine keeps each existing row's saved `PAGE ID`, `LIVE URL`, `QR`, `RESULT`, `GRADE`, `CERT NO.`, and `SIGNATURE`. Older `STUDENTS` rows outside the new batch are not deleted.");
     h += '<div class="bv2-grid">' +
       batchSelect("stGroup", "Group / Batch (`group` — defaults to your ACTIVE_BATCH; ALL = all groups in the mirror)", { withAll: true }) +
       specProgSelect("stProgram", "Program code (`program` — used as filter when `fromSource` is checked)", null) +
       "</div>";
-    h += '<label class="bv2-check"><input type="checkbox" data-bv2-f="stFromSource"' + (state.form.stFromSource === true ? " checked" : "") + '><span><strong>Use SOURCE rows directly (`fromSource`)</strong> — pull from `SOURCE` for the selected program code above instead of the `PROGRAM` GROUPS mirror</span></label>';
+    h += '<label class="bv2-check" title="Pull directly from SOURCE for the selected program code instead of V2 PROGRAM GROUPS"><input type="checkbox" data-bv2-f="stFromSource"' + (state.form.stFromSource === true ? " checked" : "") + '><span>From SOURCE</span></label>';
     h += '<div class="bv2-actions">' +
-      btn("Preview FOR BLOGGER List (zero writes)", "previewForBloggerList", "stPrev", "btn-bv2-main") +
-      btn("Apply — Write to V2 STUDENTS & FOR BLOGGER", "applyForBloggerList", "stApply", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="STUDENTS">View V2 STUDENTS ↓</button>' +
+      btn("Preview List", "previewForBloggerList", "stPrev", "btn-bv2-main") +
+      btn("Build STUDENTS", "applyForBloggerList", "stApply", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="STUDENTS" title="View V2 STUDENTS below">STUDENTS ↓</button>' +
       "</div>" + outBox("stPrev") + outBox("stApply") + "</div></div>";
 
-    h += cardOpen("2A.2 · Sync Pages from Blogger → V2 (`syncPages` — read-only on Blogger)",
+    h += cardOpen("Sync Pages",
       "Links existing pages on your blog into **V2 `STUDENTS`** and **V2 `FOR BLOGGER`**.\n\n• **How it works:** reads hints from V2 `FOR BLOGGER` and looks up pages on Blogger via `GET` (`pages.list` / `getPage` — **never creates or edits any page in this step**), finds each student's matching `PAGE ID` (with an anti-ambiguity check — students with 2 or more matching pages are not guessed), and writes `PAGE ID`, `PAGE STATUS` (`Published` / `Draft`), and `LIVE URL` into V2 `STUDENTS` plus `PAGE ID` in V2 `FOR BLOGGER`.\n• Runs in **cursor chunks** — the UI auto-continues until `done: true` (use the **Stop after this chunk** button on the progress bar at the top to pause cleanly after the current chunk).");
     h += '<div class="bv2-grid">' +
       batchSelect("syncGroup", "Group / Batch scope (`group` — default ALL to sync pages across STUDENTS)", { withAll: true }) +
       specProgSelect("syncProgram", "Program filter (`program` — optional; ALL = all programs)", "ALL programs (no program filter)", "ALL") +
       "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Sync Pages from Blogger to V2 STUDENTS & FOR BLOGGER", "syncPages", "stSync", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR BLOGGER">View V2 FOR BLOGGER (check PAGE IDs) ↓</button>' +
+      btn("Sync Pages", "syncPages", "stSync", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR BLOGGER" title="View V2 FOR BLOGGER (PAGE IDs) below">FOR BLOGGER ↓</button>' +
       "</div>" + outBox("stSync") + "</div></div>";
 
-    h += cardOpen("2A.3 · Create New Blogger Pages — Preview first, then DRAFT (default) or LIVE",
+    h += cardOpen("Create Pages",
       "Creates new Blogger pages for `STUDENTS` in the selected `group` and optional `program` who **do not have a page yet**.\n\n• **Anti-duplicate guarantee:** Before creating anything, the engine builds a cached index of the entire blog from Blogger `pages.list` (both `LIVE` and `DRAFT` pages, saved in Script Properties in chunks). Any student who already has a matching page goes into `alreadyHavePageSkip` (and gets linked back to V2 `STUDENTS` if `PAGE ID` was missing there) — **no duplicate page is made**.\n• **DRAFT mode (`isDraft: true` — default):** saves pages as Drafts on Blogger; not visible on the public blog yet. **`LIVE` mode (`isDraft: false`):** publishes immediately on the public blog, and skips rows tagged `FOR UPDATE`.\n• **Logo on NEW pages:** uses `NEW_PAGE_LOGO_URL` from V2 `SETTINGS` (default **`https://i.imgur.com/5L3LOXc.png`**). The `LOGO_URL` never-change rule belongs to Phase 4 Blogger Updates.\n• **Consent & DONT POST holds:** Students with missing consent (`YES`) or missing source details show up as `HELD` in the Preview with their reasons, unless you check `allowConsentOverride` below — **but `DONT POST` is ALWAYS HELD even if you tick it**.\n• New `PAGE ID`s are written only to V2 `STUDENTS` and V2 `FOR BLOGGER` — **`16ZF` column G and all other external sheets are never written to!**");
     h += '<div class="bv2-grid">' +
       batchSelect("createGroup", "Target Group / Batch (`group` in V2 STUDENTS — ALL or a specific batch label)", { withAll: true }) +
       specProgSelect("createProgram", "Program filter (`program` — ALL for all programs in that group)", "ALL programs (no program filter)", "ALL") +
       "</div>";
     h += '<div class="bv2-radio-box">' +
-      '<label class="bv2-radio' + (state.form.createMode !== "LIVE" ? " active" : "") + '"><input type="radio" name="bv2_createMode" value="DRAFT" data-bv2-f="createMode"' + (state.form.createMode !== "LIVE" ? " checked" : "") + '><span><strong>DRAFT</strong> (`isDraft=true` — stays private on Blogger for review)</span></label>' +
-      '<label class="bv2-radio bv2-radio-live' + (state.form.createMode === "LIVE" ? " active" : "") + '"><input type="radio" name="bv2_createMode" value="LIVE" data-bv2-f="createMode"' + (state.form.createMode === "LIVE" ? " checked" : "") + '><span><strong>LIVE</strong> (`isDraft=false` — published publicly right away!)</span></label>' +
+      '<label class="bv2-radio' + (state.form.createMode !== "LIVE" ? " active" : "") + '" title="Save as private Draft on Blogger (default)"><input type="radio" name="bv2_createMode" value="DRAFT" data-bv2-f="createMode"' + (state.form.createMode !== "LIVE" ? " checked" : "") + '><span><strong>DRAFT</strong></span></label>' +
+      '<label class="bv2-radio bv2-radio-live' + (state.form.createMode === "LIVE" ? " active" : "") + '" title="Publish publicly right away on Blogger"><input type="radio" name="bv2_createMode" value="LIVE" data-bv2-f="createMode"' + (state.form.createMode === "LIVE" ? " checked" : "") + '><span><strong>LIVE</strong></span></label>' +
       "</div>";
-    h += chk("allowConsentOverride", "**Optional opt-in (`allowConsentOverride`):** allow rows whose consent is still blank — students marked `DONT POST` are never forced!");
+    h += chk("allowConsentOverride", "Allow missing consent (DONT POST always held)");
     h += '<div class="bv2-actions">' +
-      btn("Preview Create Pages (checks LIVE + DRAFT pages — creates nothing)", "previewCreatePages", "crPrev", "btn-bv2-main") +
-      btn("Create Pages Now (uses your last Preview mode & settings)", "createPages", "crApply", "btn-bv2-main") +
+      btn("Preview Create", "previewCreatePages", "crPrev", "btn-bv2-main") +
+      btn("Create Pages", "createPages", "crApply", "btn-bv2-main") +
       "</div>";
-    h += '<div class="bv2-muted" id="bv2CreateModeHint" style="margin-top:4px;"></div>';
+    h += '<div id="bv2CreateModeHint" style="display:none;margin:6px 0;"></div>';
     h += outBox("crPrev") + outBox("crApply") + "</div></div>";
 
     return h;
@@ -829,15 +845,15 @@
 
   // ---------------- Panel 4 · Phase 3 QR ----------------
   function panel_qr() {
-    var h = '<div class="bv2-panel-title">Phase 3 · QR Codes — 600×600 PNG images saved in your Drive folder (`QR UPLOADING`)</div>';
+    var h = '';
 
-    h += cardOpen("Phase 3 · Generate / Save QR Codes to Drive and Link to V2 STUDENTS",
+    h += cardOpen("QR Codes",
       "V2 QR images are **600×600 pixel PNGs** (`QR_SIZE` in V2 `SETTINGS`, default **600**) generated inside the Apps Script engine using its built-in QR library — no third-party QR web service is needed.\n\n• **Who is included:** every student in V2 `STUDENTS` inside the selected `group` who **already has a `PAGE ID`** and whose `PAGE STATUS` is not `TRASHED` (**all students with pages, not just passers**). Students without a `PAGE ID` are counted and skipped.\n• **Where files are saved:** in **Drive folder `135kJ6uzuOXWnLm6hi2FHzJAFOoVI6CT5`** (`QR UPLOADING`), or in **per-batch subfolders** inside it if `QR_SUBFOLDER_BY_BATCH` is `YES` in V2 `SETTINGS` (default `YES`). Each PNG encodes **that student's real Blogger page URL** (read via `getPage` from Blogger).\n• **Where results are recorded:** QR link and `QR FILE ID` / status are written to **V2 `STUDENTS` only** — never to `16ZF` or any external sheet.\n• **Reuses existing QRs:** students who already have a saved `qrFileId` (status `SAVED`) keep or update their existing file in place instead of piling up duplicate files in your folder.");
     h += '<div class="bv2-grid">' + batchSelect("qrGroup", "Group / Batch (`group` in STUDENTS — ALL for all batches with a PAGE ID)", { withAll: true }) + "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Preview QR Pool (no uploads)", "previewQr", "qrPrev", "btn-bv2-main") +
-      btn("Generate & Save QRs to Drive Folder", "createQr", "qrRun", "btn-bv2-main") +
-      '<a class="bv2-a-link" id="bv2QrFolderOpenLink" href="' + esc(DEFAULT_QR_URL) + '" target="_blank" rel="noopener noreferrer">Open Drive Folder `QR UPLOADING` ↗</a>' +
+      btn("Preview QR", "previewQr", "qrPrev", "btn-bv2-main") +
+      btn("Create QRs", "createQr", "qrRun", "btn-bv2-main") +
+      '<a class="bv2-a-link" id="bv2QrFolderOpenLink" href="' + esc(DEFAULT_QR_URL) + '" target="_blank" rel="noopener noreferrer" title="Open Drive QR UPLOADING folder">QR Folder ↗</a>' +
       "</div>" + outBox("qrPrev") + outBox("qrRun") + "</div></div>";
 
     return h;
@@ -846,31 +862,31 @@
   // ---------------- Helpers dagdag para sa Part 2B ----------------
   function ta(f, label, placeholder) {
     var v = state.form[f] === undefined || state.form[f] === null ? "" : String(state.form[f]);
-    return '<div class="bv2-field" style="margin-bottom:10px;"><label>' + esc(label) + '</label><textarea class="bv2-textarea" data-bv2-f="' + esc(f) + '" rows="3" placeholder="' + esc(placeholder || "") + '">' + esc(v) + "</textarea></div>";
+    return '<div class="bv2-field bv2-ta-field" title="' + esc(String(label).replace(/`/g, "")) + '"><label>' + esc(shortLabel(label)) + '</label><textarea class="bv2-textarea" data-bv2-f="' + esc(f) + '" rows="2" placeholder="' + esc(placeholder || "") + '">' + esc(v) + "</textarea></div>";
   }
 
   // ---------------- Panel 5 · Phase 4 Results Import ----------------
   function panel_results() {
-    var h = '<div class="bv2-panel-title">Results Import — Google Sheet link, .xlsx / .csv file upload from your PC, or V2 RESULTS tab</div>';
+    var h = '';
 
     var modeRadios = '<div class="bv2-radio-box">' +
-      '<label class="bv2-radio' + (state.form.resMode !== "all" ? " active" : "") + '"><input type="radio" name="bv2_resMode" value="passers" data-bv2-f="resMode"' + (state.form.resMode !== "all" ? " checked" : "") + '><span><strong>`passers` (Safe default)</strong> — students missing from the file are NOT marked `FAILED`. Only rows present in the result file get their grade, `RESULT`, and cert no.</span></label>' +
-      '<label class="bv2-radio' + (state.form.resMode === "all" ? " active" : "") + '"><input type="radio" name="bv2_resMode" value="all"' + (state.form.resMode === "all" ? " checked" : "") + ' data-bv2-f="resMode"><span><strong>`all` (Full batch)</strong> — students in the chosen program/batch scope who are NOT in the file are marked `FAILED` (`Missing from file`). Requires typing <code>ALL</code> to save.</span></label>' +
+      '<label class="bv2-radio' + (state.form.resMode !== "all" ? " active" : "") + '" title="Safe default: students missing from the file are NOT marked FAILED"><input type="radio" name="bv2_resMode" value="passers" data-bv2-f="resMode"' + (state.form.resMode !== "all" ? " checked" : "") + '><span>Passers only</span></label>' +
+      '<label class="bv2-radio' + (state.form.resMode === "all" ? " active" : "") + '" title="Full batch: students in scope missing from the file are marked FAILED (requires typing ALL)"><input type="radio" name="bv2_resMode" value="all"' + (state.form.resMode === "all" ? " checked" : "") + ' data-bv2-f="resMode"><span>All (mark missing FAILED)</span></label>' +
       "</div>";
 
-    h += cardOpen("4A · Import Results from a Google Sheet Link or .xlsx / .csv File",
+    h += cardOpen("Results Import",
       "Choose your source below (link or file):\n\n• **Link mode:** paste a Google Sheet URL (`https://docs.google.com/spreadsheets/d/...`), a Spreadsheet ID, or a Drive link to an `.xlsx` / `.csv` file. The Apps Script reads it **read-only** (old `.xls` files must be saved as `.xlsx` or `.csv` first).\n• **PC file upload mode (`.xlsx` or `.csv`):** pick a file on your computer (max **2.5 MB** raw size so base64 stays under the Vercel payload cap). The Apps Script decodes and parses it in memory — it does **not** drop stray `.xlsx` copies into your Drive.\n• **RANK / QUIZ tabs are never used to mark anyone FAILED:** `RANK`, `RANKING`, `QUIZ`, and quiz-only tabs are excluded as failure sources.\n• **Plain-text `CERT NO.`:** `CERT NO.` is written to V2 `STUDENTS` col AA as plain text (`@`) so codes like `26SA18D0310` never turn into scientific notation.\n• **Preview first:** the preview table shows `passersFromFile`, `failuresFromFile`, `missingFromFileUnchangedOrMarked`, `certsWrittenOrFound`, `withNameDifference`, `unmatchedRows`, and `ambiguousRows` (ambiguous names are never matched automatically).");
     h += '<div class="bv2-radio-box">' +
-      '<label class="bv2-radio' + (state.form.resMethod !== "file" ? " active" : "") + '"><input type="radio" name="bv2_resMethod" value="link" data-bv2-f="resMethod"' + (state.form.resMethod !== "file" ? " checked" : "") + '><span>Google Sheet link or Spreadsheet ID</span></label>' +
-      '<label class="bv2-radio' + (state.form.resMethod === "file" ? " active" : "") + '"><input type="radio" name="bv2_resMethod" value="file" data-bv2-f="resMethod"' + (state.form.resMethod === "file" ? " checked" : "") + '><span>Upload .xlsx / .csv file from my PC</span></label>' +
+      '<label class="bv2-radio' + (state.form.resMethod !== "file" ? " active" : "") + '"><input type="radio" name="bv2_resMethod" value="link" data-bv2-f="resMethod"' + (state.form.resMethod !== "file" ? " checked" : "") + '><span>Sheet link</span></label>' +
+      '<label class="bv2-radio' + (state.form.resMethod === "file" ? " active" : "") + '"><input type="radio" name="bv2_resMethod" value="file" data-bv2-f="resMethod"' + (state.form.resMethod === "file" ? " checked" : "") + '><span>Upload file</span></label>' +
       "</div>";
     h += '<div id="bv2ResLinkRow" style="' + (state.form.resMethod === "file" ? "display:none;" : "") + '">' +
       inp("resLink", "Google Sheet link or Spreadsheet ID (`link`)", "https://docs.google.com/spreadsheets/d/.../edit", "text") +
       "</div>";
     h += '<div id="bv2ResFileRow" style="margin-bottom:10px;' + (state.form.resMethod === "file" ? "" : "display:none;") + '">' +
-      '<label style="display:block;font-size:0.66rem;font-weight:600;text-transform:uppercase;color:var(--ink-dim);margin-bottom:5px;">Choose an .xlsx or .csv file (max 2.5 MB — not saved to Drive!)</label>' +
+      '<label style="display:block;font-size:0.66rem;font-weight:600;text-transform:uppercase;color:var(--ink-dim);margin-bottom:5px;" title="Max 2.5 MB — read in memory only, never saved to Drive">File (.xlsx / .csv)</label>' +
       '<input type="file" id="bv2ResFileInput" class="bv2-input" accept=".xlsx,.csv" style="padding:7px;">' +
-      '<div class="bv2-muted" id="bv2ResFileNote" style="margin-top:6px;">' + resFileNoteText() + "</div></div>";
+      '<div id="bv2ResFileNote" style="margin-top:6px;display:none;"></div></div>';
     h += '<div class="bv2-grid">' +
       specProgSelect("resProgram", "Program scope (`program` — ALL = all programs)", "ALL programs (no program filter)", "ALL") +
       batchSelect("resBatch", "Batch scope (`batch` parameter — ALL = all batches)", { withAll: true }) +
@@ -879,23 +895,23 @@
     h += modeRadios;
     h += chk("resAddMissing", "**Add missing passers (`addMissing`):** add passers found in the result file who are not yet in V2 `STUDENTS` as new rows (existing rows of other students are not overwritten).");
     h += '<div class="bv2-actions">' +
-      btn("Preview Results (zero writes to STUDENTS)", "previewResults", "rsPrev", "btn-bv2-main") +
-      btn("Import & Save Results to V2 STUDENTS", "importResults", "rsImport", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="RESULT LINKS">View V2 RESULT LINKS ↓</button>' +
+      btn("Preview Results", "previewResults", "rsPrev", "btn-bv2-main") +
+      btn("Import Results", "importResults", "rsImport", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="RESULT LINKS" title="View V2 RESULT LINKS below">RESULT LINKS ↓</button>' +
       "</div>" + outBox("rsPrev") + outBox("rsImport") + "</div></div>";
 
-    h += cardOpen("4B · Import from the Pasted V2 RESULTS Tab (`previewResultsTab` / `importResultsTab`)",
+    h += cardOpen("V2 RESULTS Tab",
       "Prefer pasting the results table directly into your own V2 workbook on tab **`RESULTS`** (12 columns in header row 1)? Preview and import it from there into V2 `STUDENTS`. The `RESULTS` tab itself is read-only — only grade, result, cert no., and name-difference fields on V2 `STUDENTS` are updated. Always runs in `passers` mode here.");
     h += '<div class="bv2-grid">' +
       specProgSelect("resTabProgram", "Program scope (`program`)", "ALL programs", "ALL") +
       batchSelect("resTabBatch", "Batch scope (`batch`)", { withAll: true }) +
       inp("resTabPassing", "Passing grade (`passing` — default 75)", "75", "number") +
       "</div>";
-    h += chk("resTabAddMissing", "Also add missing passers from the V2 `RESULTS` tab as new rows in `STUDENTS` (`addMissing`).");
+    h += chk("resTabAddMissing", "Add missing passers");
     h += '<div class="bv2-actions">' +
-      btn("Preview from V2 RESULTS Tab", "previewResultsTab", "rtPrev", "btn-bv2-main") +
-      btn("Import from V2 RESULTS Tab to STUDENTS", "importResultsTab", "rtImport", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="RESULTS">View V2 RESULTS ↓</button>' +
+      btn("Preview Tab", "previewResultsTab", "rtPrev", "btn-bv2-main") +
+      btn("Import from Tab", "importResultsTab", "rtImport", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="RESULTS" title="View V2 RESULTS tab below">RESULTS ↓</button>' +
       "</div>" + outBox("rtPrev") + outBox("rtImport") + "</div></div>";
 
     return h;
@@ -904,30 +920,36 @@
   function resFileNoteText() {
     if (state.resFile) {
       var kb = Math.round(state.resFile.b64.length * 0.75 / 1024);
-      return "Selected: <strong>" + esc(state.resFile.name) + "</strong> (~" + kb + " KB — within the Vercel payload limit!)";
+      return '<span class="bv2-badge bv2-badge-ok">' + esc(state.resFile.name) + " (~" + kb + " KB)</span>";
     }
-    return "No file selected yet. For files larger than <strong>2.5 MB</strong>, use the Google Sheet link option above instead (so you do not exceed the serverless request size limit).";
+    return "";
+  }
+
+  function setMiniNote(id, html) {
+    var el = byId(id);
+    if (!el) return;
+    el.innerHTML = html || "";
+    el.style.display = (html && el.innerHTML) ? "block" : "none";
   }
 
   // ---------------- Panel 6 · Phase 4 Result Emails ----------------
   function panel_emails() {
-    var h = '<div class="bv2-panel-title">Result Emails — PASSED priority, FAILED held per-student only, missing program details = BLOCKED</div>';
+    var h = '';
 
-    h += cardOpen("Preview & Send Result Emails (`previewEmails` → `sendEmails` via MailApp)",
+    h += cardOpen("Result Emails",
       "This is the safest flow in the system (`apps_script_v2/src/09_email.js`):\n\n1. **`PASSED` priority, `FAILED` HELD by default:** ready `PASSED` students in your Preview scope are included in the lock (`baseReadyRows`). All **`FAILED` students are HELD** — you must **tick each student's specific checkbox yourself** in the list below the Preview before any FAILED email can go out (`selectedFailedRows`, re-verified by the engine against `lock.heldRows`!).\n2. **Missing program details = BLOCKED:** if `EMAIL PROGRAMS` in V2 is missing fields like `EXAM NAME`, `DESIGNATION`, `FORMS LINK`, membership email, or application subject (check the status chips below — for example `CFAS` and `QB&XA` if not yet set up!), students in that program are **`BLOCKED`** and are **never sent**, even if you try to confirm. Fill V2 `EMAIL PROGRAMS` and `EMAIL INSTITUTES`, then run Preview again.\n3. **`SEND N` typed confirmation + crash-safe queue:** clicking Send first runs a zero-send probe so the server tells you the exact `N` to type (`SEND <count>`). While sending, each student's status is marked `SENDING` in V2 `STUDENTS` before `MailApp.sendEmail` (crash-safe dedupe) and logged to V2 `EMAIL LOG`. Once a send finishes, **`BV2_MAIL_LOCK` is deleted (single-use)** — you must click **Preview** again before sending another batch!\n4. **Sender:** `MailApp` from the Google account that deployed the Apps Script Web App (`replyTo` from `EMAIL_REPLY_TO`, default `examresults@acti.ph`) — **no Gmail inbox read scope needed**.");
     h += '<div class="bv2-grid">' +
       specProgSelect("mailProgram", "Program (`program` — choose one code or ALL programs)", "ALL programs (all programs with results)", "ALL") +
       batchSelect("mailBatch", "Batch (`batch` — ALL for all batches of the program, or a specific batch)", { withAll: true }) +
       "</div>";
-    h += '<div style="font-size:0.7rem;font-weight:600;color:#475569;margin-bottom:3px;">EMAIL PROGRAMS setup status (click a chip to pick that program):</div>';
-    h += '<div class="bv2-pchips" id="bv2MailChips">' + mailChipsHtml() + "</div>";
+    h += '<div class="bv2-pchips" id="bv2MailChips" title="Email setup per program — click a chip to select that program" style="' + (mailChipsHtml() ? "" : "display:none;") + '">' + mailChipsHtml() + "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Preview Result Emails (sends nothing)", "previewEmails", "emPrev", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-main" id="bv2SendMailBtn" data-bv2-special="sendEmails" disabled>Send Ready Emails (FAILED held unless ticked)</button>' +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL PROGRAMS">View V2 EMAIL PROGRAMS ↓</button>' +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL INSTITUTES">View V2 EMAIL INSTITUTES ↓</button>' +
+      btn("Preview Emails", "previewEmails", "emPrev", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-main" id="bv2SendMailBtn" data-bv2-special="sendEmails" title="Send emails from last Preview (FAILED held unless ticked)" disabled>Send Emails</button>' +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL PROGRAMS" title="View EMAIL PROGRAMS below">PROGRAMS ↓</button>' +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL INSTITUTES" title="View EMAIL INSTITUTES below">INSTITUTES ↓</button>' +
       "</div>";
-    h += '<div class="bv2-muted" id="bv2MailSendHint" style="margin-top:4px;">' + esc(mailSendHintText()) + "</div>";
+    h += '<div id="bv2MailSendHint" style="display:none;margin:4px 0;"></div>';
     h += outBox("emPrev") + outBox("emSend") + "</div></div>";
 
     return h;
@@ -935,59 +957,57 @@
 
   function mailChipsHtml() {
     if (!state.opts || !Array.isArray(state.opts.emailProgramsSummary) || !state.opts.emailProgramsSummary.length) {
-      return '<span class="bv2-muted">Loading `emailProgramsSummary` from `options`... (if still blank here, click **Refresh status** at the top.)</span>';
+      return "";
     }
     var cur = String(state.form.mailProgram || "");
     return state.opts.emailProgramsSummary.map(function (p) {
       var okP = !!p.readyForEmails && !(p.missingCount > 0);
       var bg = okP ? "#dcfce7" : "#fee2e2", col = okP ? "#166534" : "#991b1b";
       var border = cur === p.code ? "border:2px solid var(--teal-dark);font-weight:700;" : "";
-      var lab = p.code + (okP ? " ✓ setup ready" : " ✖ BLOCKED (" + p.missingCount + " missing)");
-      return '<button type="button" class="bv2-pchip" data-bv2-pick-mailprog="' + esc(p.code) + '" style="background:' + bg + ';color:' + col + ";" + border + ' cursor:pointer;border-radius:999px;padding:4px 10px;border:1px solid transparent;" title="' + esc(p.name || p.code) + '">' + esc(lab) + "</button>";
+      var lab = p.code + (okP ? " ✓" : " ✖");
+      var tTip = (p.name ? p.name + " — " : "") + (okP ? "Email setup ready" : (p.missingCount + " field(s) missing in EMAIL PROGRAMS — click to select")) + (p.missingFields ? (" (" + p.missingFields.join(", ") + ")") : "");
+      return '<button type="button" class="bv2-pchip" data-bv2-pick-mailprog="' + esc(p.code) + '" style="background:' + bg + ';color:' + col + ";" + border + ' cursor:pointer;border-radius:999px;padding:5px 11px;border:1px solid transparent;" title="' + esc(tTip) + '">' + esc(lab) + "</button>";
     }).join("");
   }
 
   function mailSendHintText() {
-    if (!state.mailHeld) return "Click Preview Result Emails first to get `BV2_MAIL_LOCK` from the engine. The Send button stays disabled until you run Preview.";
+    if (!state.mailHeld) return "";
     var b = Number(state.mailHeld.baseReadyCount || 0), t = mailTickCount();
-    if (b + t === 0) return "0 emails can be sent right now (everyone in scope is `HELD`, `BLOCKED`, already `SENT`, or has no results yet — or tick specific FAILED students below if you want to send to them).";
-    return "Locked and ready for Send: " + b + " base ready PASSED" + (t ? " + " + t + " ticked FAILED" : "") + ". After sending, you will need to run Preview again before sending another batch.";
+    return '<span class="bv2-badge bv2-badge-info">Ready: ' + (b + t) + " (" + b + " PASSED" + (t ? " + " + t + " FAILED" : "") + ")</span>";
   }
 
   // ---------------- Panel 7 · Phase 4 Blogger Updates ----------------
   function panel_bu() {
-    var h = '<div class="bv2-panel-title">Blogger Updates — inner NAME: cleanup, grade, cert no., photo — URL SLUG and DATES are NEVER changed here</div>';
+    var h = '';
 
-    h += cardOpen("Preview & Apply Blogger Page Content Updates",
+    h += cardOpen("Blogger Updates",
       "Updates page content on Blogger with `PUT` sending only `{title, content}` at `?publish=false`.\n\n**What this guarantees (verified by tests):**\n• **URL slug never changes:** no `url` field is sent in the PUT body, and post-update verification checks that the page URL is unchanged. `publish=false` also means **DRAFT pages stay DRAFT and LIVE pages stay LIVE**.\n• **No dates changed here:** `SINCE`, `VALID UNTIL`, and `DATE OF MEMBERSHIP` are untouched — only the **Blog Dates** tab changes dates.\n• **Logo safety:** the existing logo **`5L3LOXc.png`** is never replaced (when `LOGO_URL` in `SETTINGS` is blank, the logo already on the page is kept).\n• **Inner `NAME:` cleanup:** when `cleanInnerName` is on, an incorrect inner `NAME:` inside the page body (like the Mary Joy Escala page that had another student's name written in inner `NAME:`) is replaced with the clean student name.\n• **Mary Joy name rule (`nameSource`):** default (`reg`) uses the clean registration/`STUDENTS` name (`MARY JOY TABARNILLA` and the `STUDENTS` `lastName` for the password helper), and the Preview highlights the `MARY JOY ESCALA` note for review. Only choosing `16ZF` (`nameSource: \"16ZF\"`) uses `16ZF` column A (`MARY JOY ESCALA`).\n• **Photo priority (Mary Joy rule!):** first uses the photo link on the source row (`16ZF` col C `DRIVE LINK` or `STUDENTS` photo), then a matching file in your optional `photoFolderUrl` Drive folder (`DONT POST` filenames are **always skipped**, and ambiguous multiple matches are reported only — never guessed!). Student photos on the page get `height: auto !important` so they do not stretch tall. The V2 `STUDENTS` photo fallback (`photoStu2x2` — e.g., the registration 2X2 `1KUb...` when `16ZF` col C is blank) is **NOT added automatically** — it is **opt-in only** via the `allowStuPhotoFallback` checkbox below!");
     h += '<div class="bv2-grid">' +
       optHtmlPlain("buSource", "Student source (`source` parameter)", [
-        { value: "16ZF", label: "`16ZF` Sheet1 (read-only — photo links in col C DRIVE LINK, PAGE ID from col G or V2 STUDENTS)" },
-        { value: "STUDENTS", label: "V2 STUDENTS passers (RESULT = PASSED or has CERT NO. and not FAILED, with a PAGE ID)" },
-        { value: "BLOG UPDATES", label: "V2 BLOG UPDATES tab (rows inside your V2 workbook)" }
+        { value: "16ZF", label: "16ZF Sheet1" },
+        { value: "STUDENTS", label: "V2 STUDENTS" },
+        { value: "BLOG UPDATES", label: "BLOG UPDATES" }
       ]) +
       optHtmlPlain("buProgram", "Program (`program` — for `16ZF` scope or `STUDENTS` program filter)", [{ value: "ACTIVE", label: "Use ACTIVE_PROGRAM from SETTINGS (default: CSA)" }].concat(progOptions(false, ""))) +
       batchSelect("buBatch", "Batch filter (`batch` — used for STUDENTS source only; ALL = all batches)", { withAll: true }) +
       "</div>";
-    h += '<div class="bv2-note" id="bv2BuSourceNote" style="font-size:0.72rem;padding:8px 10px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;">' + mdLite(buSourceNoteText()) + "</div>";
     h += '<div class="bv2-radio-box">' +
-      '<label class="bv2-radio' + (state.form.buNameSource !== "16ZF" ? " active" : "") + '"><input type="radio" name="bv2_buNameSource" value="reg" data-bv2-f="buNameSource"' + (state.form.buNameSource !== "16ZF" ? " checked" : "") + '><span><strong>Clean Registration / STUDENTS name</strong> (`nameSource` default — e.g. `MARY JOY TABARNILLA`)</span></label>' +
-      '<label class="bv2-radio' + (state.form.buNameSource === "16ZF" ? " active" : "") + '"><input type="radio" name="bv2_buNameSource" value="16ZF" data-bv2-f="buNameSource"' + (state.form.buNameSource === "16ZF" ? " checked" : "") + '><span>Use `16ZF` column A name (`nameSource: "16ZF"` — opt-in only, e.g. `MARY JOY ESCALA`)</span></label>' +
+      '<label class="bv2-radio' + (state.form.buNameSource !== "16ZF" ? " active" : "") + '" title="Default: use registration / STUDENTS name (e.g. MARY JOY TABARNILLA)"><input type="radio" name="bv2_buNameSource" value="reg" data-bv2-f="buNameSource"' + (state.form.buNameSource !== "16ZF" ? " checked" : "") + '><span>STUDENTS name</span></label>' +
+      '<label class="bv2-radio' + (state.form.buNameSource === "16ZF" ? " active" : "") + '" title="Opt-in: use 16ZF col A name instead (e.g. MARY JOY ESCALA)"><input type="radio" name="bv2_buNameSource" value="16ZF" data-bv2-f="buNameSource"' + (state.form.buNameSource === "16ZF" ? " checked" : "") + '><span>16ZF name</span></label>' +
       "</div>";
-    h += chk("buCleanInnerName", "**Clean inner `NAME:` (`cleanInnerName` — ON by default):** sets the inner page `NAME:` text to the clean student name (uncheck to leave inner `NAME:` as-is)");
-    h += chk("buCleanTitle", "**Clean page title (`cleanTitle` — ON by default)**");
-    h += chk("buSyncStudents", "**Sync back to V2 STUDENTS (`syncStudents` — ON by default):** updates V2 `STUDENTS` columns 11–12 only — never `16ZF`");
-    h += chk("buModePending", "For `BLOG UPDATES` source only: **skip rows already marked `UPDATED` in column K `STATUS`** (`mode: \"pending\"` — ON by default)");
-    h += chk("buAllWithCert", "For `STUDENTS` source only (`allWithCert`): include rows that have a `CERT NO.`; leave unchecked for the default passer rule (`RESULT = PASSED` or has `CERT NO.` and not `FAILED`)");
-    h += chk("buAllowStuPhotoFallback", "**Opt-in (OFF by default) — `allowStuPhotoFallback`:** allow the V2 `STUDENTS` photo (`photoStu2x2`) as fallback when no photo link comes from `16ZF` col C `DRIVE LINK`. Leave unchecked to use only the source link photo or the Photo Folder.");
+    h += chk("buCleanInnerName", "Clean inner NAME (ON by default)");
+    h += chk("buCleanTitle", "Clean title (ON by default)");
+    h += chk("buSyncStudents", "Sync STUDENTS (cols 11–12)");
+    h += chk("buModePending", "Skip UPDATED rows");
+    h += chk("buAllWithCert", "All with CERT NO.");
+    h += chk("buAllowStuPhotoFallback", "Allow photo fallback");
     h += inp("buPhotoFolderUrl", "Optional Photo Folder URL (`photoFolderUrl` — Google Drive folder of 2X2 ID photos; subfolders are checked too)", "https://drive.google.com/drive/folders/...", "text");
     h += '<div class="bv2-actions">' +
-      btn("Preview Blogger Updates (reads pages — zero PUT writes)", "previewBloggerUpdates", "buPrev", "btn-bv2-main") +
-      btn("Apply Blogger Updates (publish=false — slug & dates safe)", "applyBloggerUpdates", "buRun", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG UPDATES">View V2 BLOG UPDATES ↓</button>' +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="UPDATES IMPORT">View V2 UPDATES IMPORT (reference only) ↓</button>' +
+      btn("Preview Updates", "previewBloggerUpdates", "buPrev", "btn-bv2-main") +
+      btn("Apply Updates", "applyBloggerUpdates", "buRun", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG UPDATES" title="View V2 BLOG UPDATES tab below">BLOG UPDATES ↓</button>' +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="UPDATES IMPORT" title="View V2 UPDATES IMPORT tab below">UPDATES IMPORT ↓</button>' +
       "</div>";
-    h += '<div class="bv2-muted" style="margin-top:6px;">Notes on `16ZF`: the Preview summary tells you how many `16ZF` rows were skipped because they belong to another program (for example `CAS` while `ACTIVE_PROGRAM` is `CSA`) or have a blank name. The V2 `UPDATES IMPORT` tab is reference-only for viewing — the Blogger Updates engine reads from `16ZF`, V2 `STUDENTS`, or V2 `BLOG UPDATES`.</div>';
     h += outBox("buPrev") + outBox("buRun") + "</div></div>";
 
     return h;
@@ -1002,21 +1022,21 @@
 
   // ---------------- Panel 8 · Dates Update ----------------
   function panel_dates() {
-    var h = '<div class="bv2-panel-title">Blog Dates — the ONLY step that changes SINCE and VALID UNTIL on Blogger pages</div>';
+    var h = '';
 
-    h += cardOpen("Update Page Dates (`previewDates` / `applyDates`) — automatic VALID UNTIL = SINCE + 2 years",
+    h += cardOpen("Blog Dates",
       "This is the **only** phase that edits `SINCE` (or `DATE OF MEMBERSHIP`) and `VALID UNTIL` inside Blogger page HTML using `replaceDatesOnly` — **logo, photo, inner `NAME:`, grade, and URL slug are left alone**, and updates run with `?publish=false` plus a post-verify that the page `url` did not change.\n\n**Where target dates come from:**\n• **When the `since` box has a date:** that `since` is used. If `validUntil` is left **blank**, it automatically becomes **`SINCE + 2 years`** (leap-year safe — for example Feb 29 → Feb 28). You can also type a custom `validUntil`.\n• **When the `since` box is blank:** the engine looks up the matching row in the V2 **`BLOG DATES`** tab (`PROGRAM`, `BATCH`, `SINCE (DATE OF MEMBERSHIP)`, `VALID UNTIL`). Because V2 `BLOG DATES` data rows are **blank by default** (so no guessed dates get applied!), you will get a clear message and a link to V2 `BLOG DATES` if they are still empty — fill them first!\n• **Batch matching safety:** strict batch matching (`normBatch` / `sameBatch`) ensures a plain `BATCH` label never matches `BATCH 09`. Pick **`ALL` batches** in the dropdown when you want all batches in that program scope.\n• **Manual Page IDs:** pasting specific numeric `PAGE IDs` makes **those exact IDs only** the targets (bypassing the program/batch filter on target students, while still getting `SINCE` / `VALID UNTIL` from the `since` box or matching `BLOG DATES` row).");
     h += '<div class="bv2-grid">' +
-      optHtmlPlain("datesProgram", "Program scope (`program` — ACTIVE_PROGRAM from SETTINGS by default)", [{ value: "", label: "ACTIVE_PROGRAM from SETTINGS (default: CSA)" }].concat(progOptions(false, ""))) +
+      optHtmlPlain("datesProgram", "Program (`program`)", [{ value: "", label: "ACTIVE_PROGRAM (CSA)" }].concat(progOptions(false, ""))) +
       batchSelect("datesBatch", "Batch scope (`batch` — defaults to your ACTIVE_BATCH; ALL = all batches)", { withAll: true }) +
       inp("datesSince", "`since` (`SINCE` date — e.g. `2026-11-30` or `November 30, 2026`; blank = look up V2 `BLOG DATES`)", "", "text") +
       inp("datesValidUntil", "`validUntil` (optional — blank = automatic `SINCE + 2 years`)", "", "text") +
       "</div>" +
       ta("datesManualIds", "Optional manual Blogger `PAGE IDs` (`pageIdsText` — numeric page IDs separated by comma, space, or newline; not the Blog ID)", "Example: 7503347554170772155, 5312806388103000852");
     h += '<div class="bv2-actions">' +
-      btn("Preview Dates (read-only `getPage` check)", "previewDates", "dPrev", "btn-bv2-main") +
-      btn("Apply Dates to Locked Pages (type `UPDATE N` to confirm)", "applyDates", "dRun", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG DATES">View V2 BLOG DATES ↓</button>' +
+      btn("Preview Dates", "previewDates", "dPrev", "btn-bv2-main") +
+      btn("Apply Dates", "applyDates", "dRun", "btn-bv2-main", ' title="Updates locked dates after typing UPDATE N (publish=false)"') +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="BLOG DATES" title="View V2 BLOG DATES tab below">BLOG DATES ↓</button>' +
       "</div>" + outBox("dPrev") + outBox("dRun") + "</div></div>";
 
     return h;
@@ -1024,9 +1044,9 @@
 
   // ---------------- Panel 9 · Phase 5 Delete Failed & Guarded Trash ----------------
   function panel_phase5() {
-    var h = '<div class="bv2-panel-title">Phase 5 · Guarded Trash — protected scopes, Preview locks, and typed TRASH N confirmations</div>';
+    var h = '';
 
-    h += cardOpen("5A · Delete FAILED Pages (STUDENTS RESULT = FAILED) — HTML backup before Trash",
+    h += cardOpen("Trash FAILED",
       "Built to prevent accidental deletes:\n\n• **Who can qualify:** V2 `STUDENTS` rows with `RESULT` = `FAILED` in the selected Group (`ALL` allowed) and optional Program filter — and whose grade is **below passing grade (`75` default)**. Students with grade ≥ passing, `RESULT` not `FAILED`, blank/non-numeric grade (unless `allowMissingGrade` is on), already `TRASHED` pages, or no page are excluded.\n• **Extra safety guards:** rows sharing one `PAGE ID` with other students, pages with a blank inner `NAME:`, or pages whose inner `NAME:` does not match the student's name are **skipped and listed in Preview with the reason**. `DRAFT` pages are skipped unless you opt in with `allowDrafts`.\n• **Backup first — always:** during Apply, **the full page HTML is saved as a `.html` file in your private Google Drive folder `ACTI V2 Page Backups` BEFORE trashing**. If saving the backup fails for a page, **that page is NOT deleted**. LIVE pages go to **Blogger Trash (`useTrash=true` — recoverable)**. Locked unused QR files in Drive are also moved to Drive Trash.\n• **About DRAFTs (opt-in `allowDrafts` — OFF by default):** DRAFTs do not go into Blogger Trash — when you explicitly tick `allowDrafts`, locked DRAFT pages are permanently deleted (`bDeletePermanentDraft`) **only after their `.html` backup has been saved in Drive**. Keep it unchecked unless you really mean to delete drafts.");
     h += '<div class="bv2-grid">' +
       batchSelect("delFailGroup", "Group / Batch of FAILED rows (`group` in V2 STUDENTS)", { withAll: true }) +
@@ -1035,16 +1055,16 @@
     h += chk("delFailAllowDrafts", "**Include DRAFT pages (`allowDrafts` — OFF by default):** locked DRAFT pages are permanently deleted on Blogger **only after** their `.html` backup is saved to Drive");
     h += chk("delFailAllowMissingGrade", "**Allow missing grade (`allowMissingGrade` — OFF by default):** also include `FAILED` students whose `GRADE` cell in STUDENTS is blank or not numeric");
     h += '<div class="bv2-actions">' +
-      btn("Preview Phase 5 (verifies pages — zero deletes)", "previewDeleteFailed", "fPrev", "btn-bv2-main") +
-      btn("Trash Locked FAILED Pages (HTML backup first — type `TRASH N`)", "applyDeleteFailed", "fRun", "btn-bv2-danger") +
+      btn("Preview Trash", "previewDeleteFailed", "fPrev", "btn-bv2-main") +
+      btn("Trash FAILED", "applyDeleteFailed", "fRun", "btn-bv2-danger", ' title="Backs up HTML to Drive first, then moves to Blogger Trash (type TRASH N)"') +
       "</div>" + outBox("fPrev") + outBox("fRun") + "</div></div>";
 
-    h += cardOpen("5B · Guarded Trash by Manual Page IDs — LIVE pages only (move to Blogger Trash)",
+    h += cardOpen("Trash by Page ID",
       "Use this card when you have specific Blogger **`PAGE ID`s** you want moved straight to **Blogger Trash**:\n\n• Paste numeric Page IDs in the box below (`pageIdsText` — numbers only, not the Blog ID).\n• In Preview, the engine fetches each ID via `getPage`. **Only `LIVE` pages** are locked (`lockedLiveTargets`); **`DRAFT` pages and `NOT FOUND` / non-LIVE IDs are skipped** with the reason shown (`skippedDraftsOrNotFound`). Duplicate IDs you paste are deduplicated automatically.\n• During Apply, you confirm with **`TRASH N`** and only pages re-verified as `LIVE` right before trashing are moved to **Blogger Trash (`useTrash=true` — recoverable in Blogger Trash for about 30 days, no permanent deletes)**.\n• **Difference from 5A above:** 5B does **not** save `.html` backups to Drive and **does not touch Drive QR files** (if you want automatic `.html` backups to Drive first, back up manually or use 5A).");
     h += ta("guardIdsText", "Blogger Page IDs to preview for Guarded Trash (`pageIdsText` — deduplicated automatically)", "7503347554170772155\n5312806388103000852");
     h += '<div class="bv2-actions">' +
-      btn("Preview Guarded Trash (checks each ID — moves nothing yet)", "previewGuardedTrash", "gPrev", "btn-bv2-main") +
-      btn("Trash Locked LIVE Pages (`useTrash=true` — type `TRASH N`)", "applyGuardedTrash", "gRun", "btn-bv2-danger") +
+      btn("Preview IDs", "previewGuardedTrash", "gPrev", "btn-bv2-main") +
+      btn("Trash LIVE IDs", "applyGuardedTrash", "gRun", "btn-bv2-danger", ' title="Moves locked LIVE pages to Blogger Trash — recoverable ~30 days (type TRASH N)"') +
       "</div>" + outBox("gPrev") + outBox("gRun") + "</div></div>";
 
     return h;
@@ -1052,26 +1072,25 @@
 
   // ---------------- Panel 10 · Phase 6 Cert & ID Lists ----------------
   function panel_phase6() {
-    var h = '<div class="bv2-panel-title">Phase 6 · Certificate & Membership .xlsx Lists — downloads straight to your computer (never opens a Google Sheet)</div>';
+    var h = '';
 
-    h += cardOpen("Step 1: Run Cert Check → Step 2: Choose passers & download your .xlsx file",
+    h += cardOpen("Cert & ID Lists",
       "**Step 1 — Click Run Cert Check:** checks passers in V2 `STUDENTS` (`RESULT` is `PASSED`, or grade ≥ passing grade and not marked `FAILED`) in your chosen Program/Batch. You see who they are, their certificate name (clean proper case), their `CERT NO.`, and who has a **missing `CERT NO.` / `FOR UPDATE`** (col AA) or a `NAME DIFFERENCE` note (col AC).\n\n**Step 2 — Pick who to include and download:**\n• Passers who already have a `CERT NO.` are **ticked automatically**; passers with missing `CERT NO.` or `FOR UPDATE` start **unticked** so they do not block your file! Unticked rows are sent as `excludeRows`.\n• If a ticked row still has no `CERT NO.` (`FOR UPDATE` or blank), **the engine refuses the export (`missingCertNumbers`)** so no certificate goes out with a blank/for-update number — fill V2 `STUDENTS` col AA or leave them unticked.\n• Names printed on the list use the **student's registration name** (not altered by result-file spelling). If included passers have `NAME DIFFERENCE` notes, you must tick **`Confirm name differences`** below.\n\n**Exact .xlsx formats:**\n• **Certificate list (`kind: \"certificate\"` — default):** sheet name `Certificate`, columns `NAME` (width 36) and `CERT. NO.` (width 18, plain text).\n• **Membership list (`kind: \"membership\"`):** sheet name `Membership`, columns `FIRST NAME`, `MIDDLE NAME`, `LAST NAME` (CAPS, width 26 each) and `CERT. NO.` (width 18).\n• **How it arrives:** the Apps Script returns the `.xlsx` file bytes (base64) and **your browser downloads it directly as `.xlsx` — it never opens a Google Sheet**. A private backup copy is also kept in your Drive folder `ACTI V2 ID & Cert Lists` (a link appears below for you to click only if you want it).");
     h += '<div class="bv2-grid">' +
       specProgSelect("certProgram", "Program filter (`program` — specific code or ALL programs)", "ALL programs (no program filter)", "ALL") +
       batchSelect("certBatch", "Batch filter (`batch` — ALL batches or a specific batch label)", { withAll: true }) +
       "</div>";
     h += '<div class="bv2-actions">' + btn("Run Cert Check (read-only preview)", "certCheck", "cPrev", "btn-bv2-main") + "</div>" + outBox("cPrev");
-    h += '<hr style="border:none;border-top:1px solid #eef2f7;margin:14px 0 10px 0;">';
-    h += '<div class="bv2-note" style="font-weight:600;margin-bottom:6px;">Choose the .xlsx format to download (using your ticks from Cert Check above):</div>';
+    h += '<hr style="border:none;border-top:1px solid #eef2f7;margin:12px 0 10px 0;">';
     h += '<div class="bv2-radio-box">' +
-      '<label class="bv2-radio' + (state.form.certKind !== "membership" ? " active" : "") + '"><input type="radio" name="bv2_certKind" value="certificate" data-bv2-f="certKind"' + (state.form.certKind !== "membership" ? " checked" : "") + '><span><strong>Certificate List .xlsx</strong> — `NAME` (w36) + `CERT. NO.` (w18)</span></label>' +
-      '<label class="bv2-radio' + (state.form.certKind === "membership" ? " active" : "") + '"><input type="radio" name="bv2_certKind" value="membership" data-bv2-f="certKind"' + (state.form.certKind === "membership" ? " checked" : "") + '><span><strong>Membership List .xlsx</strong> — `FIRST / MIDDLE / LAST` CAPS (w26) + `CERT. NO.` (w18)</span></label>' +
+      '<label class="bv2-radio' + (state.form.certKind !== "membership" ? " active" : "") + '" title="Columns: NAME + CERT. NO."><input type="radio" name="bv2_certKind" value="certificate" data-bv2-f="certKind"' + (state.form.certKind !== "membership" ? " checked" : "") + '><span>Certificate .xlsx</span></label>' +
+      '<label class="bv2-radio' + (state.form.certKind === "membership" ? " active" : "") + '" title="Columns: FIRST NAME, MIDDLE NAME, LAST NAME, CERT. NO."><input type="radio" name="bv2_certKind" value="membership" data-bv2-f="certKind"' + (state.form.certKind === "membership" ? " checked" : "") + '><span>Membership .xlsx</span></label>' +
       "</div>";
-    h += chk("certConfirmDiff", "**Confirm name differences (`confirmNameDiff`):** use registration names even for passers with a `NAME DIFFERENCE` note (required to include them)");
-    h += chk("certFillForIdList", "**Also fill the V2 `FOR ID LIST` tab (`fillForIdList`):** writes the 12-column ID list (including `SIGNATURE` from V2 `STUDENTS`) before download — optional, V2 tab only");
+    h += chk("certConfirmDiff", "Confirm name differences");
+    h += chk("certFillForIdList", "Fill FOR ID LIST tab");
     h += '<div class="bv2-actions">' +
-      btn("Download .xlsx Now (uses your Cert Check ticks)", "certExport", "cExport", "btn-bv2-main") +
-      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR ID LIST">View V2 FOR ID LIST ↓</button>' +
+      btn("Download .xlsx", "certExport", "cExport", "btn-bv2-main") +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR ID LIST" title="View V2 FOR ID LIST below">FOR ID LIST ↓</button>' +
       "</div>" + outBox("cExport") + "</div></div>";
 
     return h;
@@ -1079,25 +1098,23 @@
 
   // ---------------- Persistent bottom tools: Run Log + Pause/Resume + Tab Viewer ----------------
   function sideToolsHtml() {
-    var h = '<div class="bv2-panel-title">V2 Tools — RUN LOG · Queue PAUSED switch · Built-in V2 Tab Viewer (no Google Sheet tabs opened automatically)</div>';
-
-    h += cardOpen("Run Log & Engine Queue Controls",
-      "Engine actions write an audit trail to the **V2 `RUN LOG` tab** (only in your V2 workbook, never in another spreadsheet). **Pause Queue / Resume Queue** sets `PAUSED` in V2 `SETTINGS` — this pauses queue loops such as `Create Pages`, `QR`, `Sync Pages`, `Blogger Updates`, and `sendEmails` at a safe chunk boundary.");
+    var h = cardOpen("Run Log & Queue",
+      "Engine actions write an audit trail to V2 `RUN LOG` (V2 workbook only). **Pause Queue / Resume Queue** sets `PAUSED` in V2 `SETTINGS` — pauses loop queues (`Create Pages`, `QR`, `Sync Pages`, `Blogger Updates`, `sendEmails`) at a safe chunk boundary. Run Log loads ONLY when you click a button.");
     h += '<div class="bv2-actions">' +
-      btn("Load / Refresh RUN LOG", "openRunLog", "tlRunLog", "btn-bv2-main") +
-      btn("Pause Queue (`PAUSED = YES`)", "pauseQueue", "tlPause", "btn-bv2-sec") +
-      btn("Resume Queue (`PAUSED = NO`)", "resumeQueue", "tlResume", "btn-bv2-main") +
+      btn("Run Log", "openRunLog", "tlRunLog", "btn-bv2-main") +
+      btn("Pause", "pauseQueue", "tlPause", "btn-bv2-sec") +
+      btn("Resume", "resumeQueue", "tlResume", "btn-bv2-main") +
       "</div>" + outBox("tlPause") + outBox("tlResume") + outBox("tlRunLog") + "</div></div>";
 
-    var tabList = VIEW_TABS.map(function (t) { return { value: t, label: t + (t === "maps" ? " (school/course approval mappings)" : "") }; });
-    h += cardOpen("V2 Tab Viewer (30 rows per page — search and Prev/Next built in)",
-      "Read any tab in your V2 workbook right here on this page (22 tabs — all except the `START HERE` guide tab) without opening extra Google Sheets tabs.\n\nThis viewer is **read-only**. To edit cells in `SCHEDULE`, `BLOG DATES`, `maps` (`STATUS = APPROVED` and `APPROVED VALUE`), or `EMAIL PROGRAMS` / `EMAIL INSTITUTES`, use the link below a view — it opens that exact V2 tab in Google Sheets only when you click it.");
+    var tabList = VIEW_TABS.map(function (t) { return { value: t, label: t }; });
+    h += cardOpen("Tab Viewer",
+      "Read any of the 22 data tabs in V2 (all except `START HERE`) right here without opening extra Google Sheets tabs. Read-only (`30` rows per page, search and Prev/Next built in). To edit cells (`SCHEDULE`, `BLOG DATES`, `maps` `APPROVED`, `EMAIL PROGRAMS`, etc.), click a V2 sheet link.");
     h += '<div class="bv2-grid">' +
-      optHtmlPlain("viewerTab", "V2 tab to view (`tab` — one of the 22 non-guide tabs)", tabList) +
-      inp("viewerSearch", "Search text (`search` — matched across the whole row)", "For example a last name, batch, or status...", "text") +
+      optHtmlPlain("viewerTab", "V2 tab (`tab`)", tabList) +
+      inp("viewerSearch", "Search (`search`)", "", "text") +
       "</div>";
     h += '<div class="bv2-actions">' +
-      btn("Load / Refresh Tab", "readTab", "tlTab", "btn-bv2-main") +
+      btn("View Tab", "readTab", "tlTab", "btn-bv2-main") +
       "</div>" + outBox("tlTab") + "</div></div>";
 
     return h;
@@ -1125,27 +1142,25 @@
     return '<div class="bv2-root" id="bv2Root">' +
       '<div class="bv2-topcard">' +
         '<div class="bv2-topbar">' +
-          "<div>" +
-            "<h2>Blogger Auto V2 — Control Center UI + Apps Script Engine</h2>" +
-            '<div class="bv2-sub">Control Center is the <strong>front-end only</strong> (forms, buttons, checkboxes, progress bar, tables). The actual engine (Sheets, Drive QRs/photos/backups, Blogger pages/updates/dates/trash, result `.xlsx` parsing, `MailApp` result emails, cert `.xlsx` writer) runs inside the <strong>Google Apps Script Web App</strong> attached to your V2 workbook — so there is no browser CORS problem, and <strong>external spreadsheets stay strictly read-only</strong>!</div>' +
-            '<div class="bv2-linkbar">' +
-              '<a class="bv2-a-link" href="' + esc(DEFAULT_V2_URL) + '" target="_blank" rel="noopener noreferrer">Open V2 Workbook ↗</a>' +
-              '<a class="bv2-a-link" href="' + esc(DEFAULT_QR_URL) + '" target="_blank" rel="noopener noreferrer">Open Drive QR Folder ↗</a>' +
-              '<a class="bv2-a-link" href="https://www.blogger.com/blog/posts/7849997954804289339" target="_blank" rel="noopener noreferrer">Open Blogger Admin ↗</a>' +
+          '<div class="bv2-head-left">' +
+            '<div class="bv2-linkbar" style="margin-top:0;">' +
+              '<a class="bv2-a-link" href="' + esc(DEFAULT_V2_URL) + '" target="_blank" rel="noopener noreferrer" title="Open ACTI BLOGGER V2 workbook">V2 Sheet ↗</a>' +
+              '<a class="bv2-a-link" href="' + esc(DEFAULT_QR_URL) + '" target="_blank" rel="noopener noreferrer" title="Open Drive QR Folder">QR Folder ↗</a>' +
+              '<a class="bv2-a-link" href="https://www.blogger.com/blog/posts/7849997954804289339" target="_blank" rel="noopener noreferrer" title="Open Blogger Admin">Blogger ↗</a>' +
             "</div>" +
           "</div>" +
           '<div class="bv2-topbtns">' +
-            '<button type="button" class="btn-bv2-sec" data-bv2-special="reloadOptions" id="bv2ReloadOptsBtn">Refresh status</button>' +
-            '<button type="button" class="btn-bv2-sec" data-bv2-special="scrollRunLog">Run Log</button>' +
+            '<button type="button" class="btn-bv2-sec" data-bv2-special="reloadOptions" id="bv2ReloadOptsBtn" title="Refresh connection and group options">⟳</button>' +
+            '<button type="button" class="btn-bv2-sec" data-bv2-special="scrollRunLog" title="Open RUN LOG">Run Log</button>' +
           "</div>" +
         "</div>" +
-        '<div id="bv2TopStatus" style="margin-top:10px;"></div>' +
+        '<div id="bv2TopStatus" style="margin-top:8px;"></div>' +
       "</div>" +
 
       '<div id="bv2Flash"></div>' +
 
       '<div class="bv2-progress" id="bv2Progress">' +
-        '<div style="font-size:0.77rem;" id="bv2ProgressLbl">Working...</div>' +
+        '<div style="font-size:0.77rem;" id="bv2ProgressLbl"></div>' +
         '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
           '<span class="bv2-muted" id="bv2ProgressSub"></span>' +
           '<button type="button" class="btn-bv2-sec" data-bv2-special="stopRun" style="padding:4px 10px;font-size:0.7rem;">Stop after this chunk</button>' +
@@ -1155,10 +1170,7 @@
       '<div class="bv2-tabs">' + tabsBtns + "</div>" +
       '<div id="bv2MainArea">' + tabContentHtml(state.view) + "</div>" +
 
-      '<hr style="border:none;border-top:1px solid var(--line,#e2e8f0);margin:20px 0 14px 0;">' +
-      '<div id="bv2ToolsArea">' + sideToolsHtml() + "</div>" +
-
-      '<div style="margin:8px 0 16px;font-size:0.68rem;color:#64748b;line-height:1.5;">Quick reminders: (1) External spreadsheets `1Yzru0...` (registration), `18Rk...` (master program), and `16ZF...` (blog updates) are <strong>always read-only</strong> — every write made by the engine goes only to your V2 workbook (`1xaW06...`), your Drive output folders, and (when you click Apply) Blogger itself. (2) Do not close your browser tab while a multi-chunk task is running — if you want to stop cleanly, click <strong>Stop after this chunk</strong> (it stops right after the current ~20–25s engine chunk). (3) Nothing here automatically opens new browser tabs — only links you personally click open in a new tab.</div>' +
+      '<div id="bv2ToolsArea" style="margin-top:6px;">' + sideToolsHtml() + "</div>" +
     "</div>";
   }
 
@@ -1222,27 +1234,22 @@
       return;
     }
     if (state.optsError) {
-      box.innerHTML = '<div class="bv2-banner bv2-banner-danger"><strong>Could not load `options` from the engine:</strong><br>' + mdLite(state.optsError) +
-        '<div style="margin-top:6px;font-size:0.71rem;">Tip: check `SETUP-GUIDE.md`. If your Apps Script Web App is set to <code>Only myself</code> instead of <code>Anyone</code>, Google returns a Sign-in page — fix <strong>Who has access: Anyone</strong> via <code>Deploy → Manage deployments</code> (<strong>New version</strong>).</div></div>';
+      box.innerHTML = '<div class="bv2-banner bv2-banner-danger" style="margin-bottom:0;">' + mdLite(state.optsError) + "</div>";
       return;
     }
     if (state.opts) {
       var o = state.opts;
       var groupsN = (o.groups || []).length;
       var paused = !!o.paused;
-      var chips = '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
-        '<span class="bv2-badge bv2-badge-ok">Engine Connected ✓</span>' +
-        '<span class="bv2-badge bv2-badge-muted">Active: ' + esc(o.activeProgram || "CSA") + " · " + esc(o.activeBatch || "—") + "</span>" +
-        '<span class="bv2-badge ' + (groupsN ? "bv2-badge-ok" : "bv2-badge-warn") + '">Batches in V2 `GROUPS` options: ' + groupsN + "</span>" +
-        (paused
-          ? '<span class="bv2-badge bv2-badge-bad" style="padding:4px 10px;">PAUSED = YES — queues are paused (click Resume Queue in V2 Tools below!)</span>'
-          : '<span class="bv2-badge bv2-badge-ok">Queue: Active (`PAUSED = NO`)</span>') +
+      box.innerHTML = '<div class="bv2-topchips">' +
+        '<span class="bv2-badge bv2-badge-ok">Connected ✓</span>' +
+        '<span class="bv2-badge bv2-badge-muted">' + esc(o.activeProgram || "CSA") + " · " + esc(o.activeBatch || "—") + "</span>" +
+        '<span class="bv2-badge ' + (groupsN ? "bv2-badge-muted" : "bv2-badge-warn") + '">' + groupsN + " batches</span>" +
+        (paused ? '<span class="bv2-badge bv2-badge-bad">Paused</span>' : "") +
         "</div>";
-      var gNote = groupsN ? "" : ('<div class="bv2-banner bv2-banner-info" style="margin-bottom:0;">' + mdLite(o.groupsSourceNote || "No batch groups in `groups` list yet — run Sync SOURCE & PROGRAM on the Setup tab to mirror `PROGRAM` `GROUPS` into V2!") + "</div>");
-      box.innerHTML = chips + gNote;
       return;
     }
-    box.innerHTML = '<div class="bv2-muted" style="font-size:0.75rem;"><span class="bv2-spin"></span>Connecting to the Apps Script engine via `/api/blogger-v2` (`options`)...</div>';
+    box.innerHTML = '<span class="bv2-spin" style="margin-right:0;"></span>';
   }
 
   function syncSelectOptions() {
@@ -1251,7 +1258,7 @@
   }
   function paintMailChips() {
     var c = byId("bv2MailChips");
-    if (c) c.innerHTML = mailChipsHtml();
+    if (c) { c.innerHTML = mailChipsHtml(); if (c.style) c.style.display = c.innerHTML ? "" : "none"; }
   }
   function updateProgramChips() { paintMailChips(); }
 
@@ -1288,26 +1295,17 @@
       }
     });
 
-    var hint = byId("bv2MailSendHint");
-    if (hint) {
-      if (state.busy) hint.textContent = "A task is currently running on Apps Script — wait for it to finish or click Stop after this chunk.";
-      else if (!state.mailHeld) hint.textContent = mailSendHintText();
-      else if (!mailFormMatchesLock()) hint.textContent = "You changed Program or Batch in the dropdowns since your last Preview! Click Preview Result Emails again for the new program/batch scope before you can click Send (locks are always preview-first).";
-      else hint.textContent = mailSendHintText();
+    if (typeof state.form.mailProgram !== "undefined") {
+      if (state.mailHeld && !mailFormMatchesLock()) setMiniNote("bv2MailSendHint", '<span class="bv2-badge bv2-badge-warn">Preview again</span>');
+      else setMiniNote("bv2MailSendHint", mailSendHintText());
     }
     paintCreateModeHint();
   }
 
   function paintCreateModeHint() {
-    var el = byId("bv2CreateModeHint");
-    if (!el) return;
     var cr = state.lastPrev.cr;
-    if (cr) {
-      el.textContent = "Last previewed: Group = `" + (cr.group || "ALL") + "`, Program = `" + (cr.program || "ALL") + "`, Mode = `" + (cr.mode || "DRAFT") + "`" +
-        (cr.allowConsentOverride ? ", with consent override." : ".") + " Create Pages uses these exact settings from your last Preview.";
-    } else {
-      el.textContent = "Your current selection: `" + (state.form.createMode || "DRAFT") + "` — after you click Preview Create Pages, the exact locked mode and scope for the Create Pages button will show on this line.";
-    }
+    if (!cr) { setMiniNote("bv2CreateModeHint", ""); return; }
+    setMiniNote("bv2CreateModeHint", '<span class="bv2-badge bv2-badge-muted">' + esc(cr.group || "ALL") + " · " + esc(cr.program || "ALL") + " · " + esc(cr.mode || "DRAFT") + "</span>");
   }
 
   function renderGuardStatusTexts() {}
@@ -1318,6 +1316,7 @@
       if (box) {
         var saved = state.results[slot];
         box.innerHTML = resultHtml(saved.data, Object.assign({}, saved.meta || {}, { slot: slot }));
+        box.style.display = box.innerHTML ? "block" : "none";
       }
     });
     updateActionButtonsState();
@@ -1327,7 +1326,7 @@
     var res = { ok: false, title: title || "Notice", error: message || "", message: message || "" };
     state.results[slot] = { data: res, meta: { isLocalNotice: true } };
     var box = byId("bv2Out_" + slot);
-    if (box) box.innerHTML = resultHtml(res, { title: title, isPreview: false });
+    if (box) { box.innerHTML = resultHtml(res, { title: title, isPreview: false }); box.style.display = "block"; }
   }
 
   // Extract exact typed-confirm phrase mula sa server response o lock fallback:
@@ -1834,7 +1833,7 @@
       if (!state.active || !res) return;
       state.results.tlRunLog = { data: res, meta: { isPreview: true } };
       var box = byId("bv2Out_tlRunLog");
-      if (box && !state.busy) box.innerHTML = resultHtml(res, { slot: "tlRunLog", isPreview: true });
+      if (box && !state.busy) { box.innerHTML = resultHtml(res, { slot: "tlRunLog", isPreview: true }); box.style.display = "block"; }
     });
   }
 
@@ -1885,10 +1884,6 @@
         if (lr && lr.style) lr.style.display = isFile ? "none" : "";
         if (fr && fr.style) fr.style.display = isFile ? "" : "none";
       }
-      if (f === "buSource") {
-        var bn = byId("bv2BuSourceNote");
-        if (bn) bn.innerHTML = mdLite(buSourceNoteText());
-      }
       if (f === "mailProgram" || f === "mailBatch") {
         paintMailChips();
       }
@@ -1921,12 +1916,12 @@
     if (size > MAX_UPLOAD_BYTES) {
       state.resFile = null;
       var mb = (size / (1024 * 1024)).toFixed(2);
-      if (note) note.innerHTML = '<span style="color:#b91c1c;font-weight:600;">⚠️ Your file is ' + esc(mb) + ' MB — too big for direct upload! Limit here is 2.5 MB (because Vercel serverless requests cap around ~4.5 MB after JSON base64 encoding).</span><br>Please use the <strong>Google Sheet link</strong> option above instead (upload your `.xlsx` to your Google Drive as a Google Sheet — the engine only reads it, it never writes to it!).';
+      if (note) { note.innerHTML = '<span class="bv2-badge bv2-badge-bad">' + esc(mb) + " MB &gt; 2.5 MB — use Sheet link</span>"; note.style.display = "block"; }
       try { el.value = ""; } catch (_) {}
       return;
     }
     if (typeof FileReader === "undefined" && !(global && global.FileReader)) {
-      if (note) note.textContent = "Your browser does not support the FileReader API — please use the Google Sheet link option.";
+      if (note) { note.textContent = "Use Sheet link (no FileReader)"; note.style.display = "block"; }
       return;
     }
     var FR = global.FileReader || FileReader;
@@ -1936,14 +1931,14 @@
       var out = String(reader.result || "");
       var comma = out.indexOf(",");
       state.resFile = { name: String(file.name || "results.xlsx"), b64: comma >= 0 ? out.slice(comma + 1) : out };
-      if (note) note.innerHTML = '<span style="color:#166534;font-weight:600;">✓ File ready: `' + esc(state.resFile.name) + '` (~' + Math.round(size / 1024) + ' KB) — you can now click **Preview Results**!</span>';
+      if (note) { note.innerHTML = resFileNoteText(); note.style.display = "block"; }
     };
     reader.onerror = function () {
       state.resFile = null;
-      if (note) note.innerHTML = '<span style="color:#b91c1c;">Could not read your file in the browser — please try again or use the Google Sheet link option.</span>';
+      if (note) { note.innerHTML = '<span class="bv2-badge bv2-badge-bad">Read failed — use Sheet link</span>'; note.style.display = "block"; }
     };
     try { reader.readAsDataURL(file); } catch (_) {
-      if (note) note.textContent = "Could not read the selected file — please use the Google Sheet link option.";
+      if (note) { note.textContent = "Read failed — use Sheet link"; note.style.display = "block"; }
     }
   }
 
@@ -1974,6 +1969,19 @@
     if (!state.active) return;
     var target = e && e.target ? e.target : null;
     if (!target || !state.root) return;
+
+    // 0. Details icon (`ⓘ`) — shows instructions ONLY inside a popup on demand:
+    var helpBtn = closestByAttr(target, "data-bv2-help-card", state.root);
+    if (helpBtn) {
+      if (e.preventDefault) e.preventDefault();
+      var info = CARD_HELP[Number(helpBtn.getAttribute("data-bv2-help-card"))];
+      if (info) {
+        var body = info.desc || "";
+        if (info.title === "Blogger Updates") body += "\n\n---\n\n" + buSourceNoteText();
+        confirmDialog({ infoOnly: true, title: info.title, okLabel: "Close", message: body });
+      }
+      return;
+    }
 
     // A. Tab switch
     var tabBtn = closestByAttr(target, "data-bv2-view", state.root);
@@ -2027,10 +2035,10 @@
         var rBtn = byId("bv2ToolsArea");
         var runBox = byId("bv2Out_tlRunLog");
         var targetBox = runBox || rBtn;
+        loadRunLogSilent();
         if (targetBox && typeof targetBox.scrollIntoView === "function") {
           try { targetBox.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (_) {}
         }
-        if (!state.results.tlRunLog) loadRunLogSilent();
         return;
       }
     }
@@ -2182,7 +2190,6 @@
         restoreMainSlots();
       }
     });
-    loadRunLogSilent();
     return state.root;
   }
 
