@@ -72,8 +72,45 @@
     qrFilesToTrash: "QR files → Drive Trash", htmlBackupsSavedFirst: "HTML backups saved first", movedToBloggerTrash: "Moved to Blogger Trash", qrFilesMovedToDriveTrash: "QRs in Drive Trash",
     passersInScope: "Passers in scope", withCertNumber: "With CERT. NO.", missingOrForUpdateCert: "Missing / FOR UPDATE cert", withNameDiffNotes: "With name diff notes",
     rowsExported: "Rows exported", passers: "Passers", missing: "Missing cert", discrepancies: "Name discrepancies",
-    checkedCount: "Checked", matchedPages: "Matched pages", linkedToStudents: "Linked to STUDENTS"
+    checkedCount: "Checked", matchedPages: "Matched pages", linkedToStudents: "Linked to STUDENTS",
+    totalRows: "Examinees in file", matchedInRegistration: "Matched in registration (SOURCE)", notInRegistration: "Not matched in SOURCE",
+    missing2x2: "Missing 2X2 photo", missingConsent: "Missing consent", willAddStudents: "New to STUDENTS", willUpdateStudents: "Already in STUDENTS (update)",
+    newProgramMirrorRows: "Add to PROGRAM (GROUPS)", updatedProgramGroupLabels: "Update PROGRAM GROUPS label", batchesFound: "Batches (GROUPS) in file",
+    totalSaved: "Examinees saved", studentsAdded: "Added to STUDENTS", studentsUpdated: "Updated in STUDENTS", programGroupRowsAdded: "Added to PROGRAM GROUPS",
+    programGroupRowsUpdated: "PROGRAM GROUPS labels updated", forPosterAdded: "Added to FOR POSTER", forPosterUpdated: "Updated on FOR POSTER",
+    scheduleRowsAdded: "SCHEDULE rows added", scheduleRowsUpdated: "SCHEDULE dates updated", reappliedCount: "Uploaded examinees checked",
+    addedToProgramGroups: "Added back to PROGRAM GROUPS", updatedGroupLabels: "PROGRAM GROUPS labels updated"
   };
+
+  var FALLBACK_PLACEHOLDERS = [
+    { name: "Name", token: "[Name]" }, { name: "First Name", token: "[First Name]" },
+    { name: "Grade", token: "[Grade]" }, { name: "Exam Date", token: "[Exam Date]" },
+    { name: "Result", token: "[Result]" }, { name: "Program", token: "[Program]" },
+    { name: "Program Name", token: "[Program Name]" }, { name: "Exam Name", token: "[Exam Name]" },
+    { name: "Designation", token: "[Designation]" }, { name: "Forms Link", token: "[Forms Link]" },
+    { name: "Membership Email", token: "[Membership Email]" }, { name: "Application Subject", token: "[Application Subject]" },
+    { name: "FB Group", token: "[FB Group]" }, { name: "Institute", token: "[Institute]" },
+    { name: "Institute Name", token: "[Institute Name]" }, { name: "Bank Name", token: "[Bank Name]" },
+    { name: "Account Name", token: "[Account Name]" }, { name: "Account Number", token: "[Account Number]" }
+  ];
+  var EP_UI_FIELDS = [
+    { k: "program", label: "PROGRAM", f: "epProgram", ph: "Program code e.g. CFAS or QB&XA" },
+    { k: "programName", label: "PROGRAM NAME", f: "epProgramName", ph: "Official program name — fill in yourself (never auto-invented)" },
+    { k: "examName", label: "EXAM NAME", f: "epExamName", ph: "Exact exam title printed in the email" },
+    { k: "designation", label: "DESIGNATION", f: "epDesignation", ph: "Title / designation earned" },
+    { k: "institute", label: "INSTITUTE", f: "epInstitute", ph: "Institute code (links to EMAIL INSTITUTES tab)" },
+    { k: "formsLink", label: "FORMS LINK", f: "epFormsLink", ph: "https://..." },
+    { k: "membershipEmail", label: "MEMBERSHIP EMAIL", f: "epMembershipEmail", ph: "email@example.com" },
+    { k: "applicationSubject", label: "APPLICATION SUBJECT", f: "epApplicationSubject", ph: "Email subject for membership application" },
+    { k: "fbGroupLink", label: "FB GROUP LINK (optional)", f: "epFbGroupLink", ph: "https://www.facebook.com/groups/... (optional [FB Group])" }
+  ];
+  var EI_UI_FIELDS = [
+    { k: "institute", label: "INSTITUTE (CODE)", f: "eiInstitute", ph: "Institute code — e.g. short uppercase code" },
+    { k: "instituteName", label: "INSTITUTE NAME", f: "eiInstituteName", ph: "Full official name of the institute" },
+    { k: "bankName", label: "BANK NAME", f: "eiBankName", ph: "Bank name" },
+    { k: "accountName", label: "ACCOUNT NAME", f: "eiAccountName", ph: "Bank account name" },
+    { k: "accountNumber", label: "ACCOUNT NUMBER", f: "eiAccountNumber", ph: "Account number (saved as plain text)" }
+  ];
 
   // Guided walkthrough (`▶ Start Here` button — OFF by default on mount so idle screen stays button-first):
   var GUIDE_STEPS = [
@@ -117,7 +154,10 @@
     delFailLock: null,       // `{ count, phrase, scope }`
     datesLock: null,         // `{ count, phrase, since, until }`
     guardLock: null,         // `{ count, phrase }`
-    tabView: { tab: "STUDENTS", search: "", page: 0 }
+    tabView: { tab: "STUDENTS", search: "", page: 0 },
+    examFile: null,          // `{ filename, base64, size }` — Step 1 pre-exam examinee upload
+    examSheets: [],          // workbook tab names from last `previewExamList`
+    emailTpl: { open: false, tab: "templates", loading: false, loaded: false, loadError: "", placeholders: [], programs: [], institutes: [], readiness: [], instituteReady: {} }
   };
 
   function esc(s) {
@@ -753,6 +793,29 @@
   function panel_setup() {
     var h = '';
 
+    h += cardOpen("Upload Examinee List (Step 1 — Before Exam)",
+      "Upload the **pre-exam examinee list** (`-EXAMLIST` `.xlsx` or `.csv`) here BEFORE the exam — like Phase 1 of the old flow.\n\n• **Expected headers:** `FIRST NAME` (can include middle initial like `MAXENE FLOR O.`), `LAST NAME`, `EMAIL ADDRESS`, and `GROUPS` (like `NCB BATCH 155`, `CFAS BATCH 02`, or `CAS BATCH`). Files with `Full Name` / `Name` (`Last, First M.`) or `Middle Name` / `PROGRAM` / `EXAM DATE` columns work too!\n• **Where data comes from:** For every examinee, non-blank columns in your file win; anything missing is pulled automatically from **ACTI Registration (`SOURCE`)** — `2X2` photo, `Course`, `School`, `School Address`, `Title / Eligibility`, `Consent`, and `Signature` (signature goes ONLY to `STUDENTS` col N — never into poster `REMARKS`).\n• **Which V2 tabs get written (ONLY in your `Blogger Auto V2` workbook — external sheets like `1Yzru0`, `18Rk`, `16ZF` are strictly read-only):**\n   1. **`STUDENTS`** — adds or updates examinees cleanly so Pages, QR, Results, and Result Emails all see them. Existing `PAGE ID`, `LIVE URL`, `RESULT`, `GRADE`, `CERT NO.` and QR columns on existing rows are **never overwritten**.\n   2. **`PROGRAM` mirror (`GROUPS` in col D)** — puts the batch label (`CFAS BATCH 02`, `CAS BATCH`, etc.) into `GROUPS` so every `Group / Batch` dropdown in Poster, Pages, QR, Results, and Emails lists it right away, and `Preview Poster` / `Build FOR POSTER` (`fromSource` unchecked) and `Preview FOR BLOGGER List` work with it. Existing `CERT NUMBER` and manual columns E–G on `PROGRAM` rows are never overwritten.\n   3. **`FOR POSTER`** — merged safely by `Program + Batch + Name` (keeps existing `RESULT` in col Q and manual notes).\n   4. **`SCHEDULE`** — only if you enter an **Exam Date** above (or your file has an `EXAM DATE` column). Existing `EXTENDED DATE` (col G) is never overwritten.\n• **Batch survives future `Sync SOURCE & PROGRAM`:** uploaded rows are also recorded on a small V2-only tab `EXAM LIST UPLOADS` (created automatically on first save). Whenever `Sync SOURCE & PROGRAM` runs, Blogger Auto V2 automatically re-checks `PROGRAM` (`GROUPS` col D) and re-adds your uploaded `GROUPS` rows if the master `PROGRAM` mirror replaced them (`STUDENTS` and `FOR POSTER` are never wiped by Sync anyway).\n• **Multi-tab workbooks (`-EXAMLIST` vs `PASSED`/`QUIZ` tabs):** `-EXAMLIST` tabs are auto-preferred and `PASSED`/`FAILED`/`RANK`/`QUIZ` result grids are never auto-picked as an examinee list. After clicking Preview once, you can also pick a specific tab from the **Workbook Tab** dropdown.\n• **Preview locks Save:** Preview makes **zero sheet writes**. If you change the file, tab, Program, Batch, or Exam Date after Preview, you must Preview again before Save is allowed. Max file size: 2.5 MB.");
+    h += '<div style="margin-bottom:10px;">' +
+      '<label for="bv2ExamFileInput" style="display:block;font-size:0.68rem;font-weight:600;text-transform:uppercase;color:var(--ink-dim);margin-bottom:5px;">Examinee List File (.xlsx or .csv)</label>' +
+      '<input type="file" id="bv2ExamFileInput" class="bv2-input" accept=".xlsx,.csv">' +
+      (state.examFile
+        ? '<div id="bv2ExamFileBadge" style="margin-top:6px;">' + examFileBadgeText() + '</div>'
+        : '<div id="bv2ExamFileBadge" style="display:none;margin-top:6px;"></div>') +
+      "</div>";
+    h += '<div class="bv2-grid">' +
+      optHtml("examUpProgram", "Fallback Program Code (only for rows with no GROUPS / PROGRAM in file)", [{ value: "", label: "Auto (from GROUPS or PROGRAM column in the file)" }].concat(progOptions(false)), false) +
+      inp("examUpBatch", "Batch / GROUPS Fill or Override (optional)", "e.g. NCB BATCH 155 or CFAS BATCH 02 (optional — file GROUPS wins unless typed)") +
+      inp("examUpDate", "Exam Date (optional — writes to V2 SCHEDULE)", "YYYY-MM-DD (optional)", "text") +
+      optHtml("examUpSheet", "Workbook Tab (optional)", [{ value: "", label: "Auto — pick -EXAMLIST / examinee name tab (never PASSED or QUIZ grids)" }].concat((state.examSheets || []).map(function (sn) { return { value: String(sn), label: String(sn) }; })), true) +
+      "</div>";
+    h += '<div class="bv2-actions">' +
+      btn("Preview Examinee List", "previewExamList", "exPrev", "btn-bv2-main") +
+      btn("Save Examinee List to V2", "applyExamList", "exApply", "btn-bv2-main") +
+      btn("Reapply Uploaded GROUPS", "reapplyExamList", "exReapply", "btn-bv2-sec", ' title="Re-add uploaded batches into V2 PROGRAM col D GROUPS if Sync SOURCE overwrote them"') +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="STUDENTS" title="View V2 STUDENTS below">STUDENTS ↓</button>' +
+      '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="PROGRAM" title="View V2 PROGRAM (GROUPS) below">PROGRAM ↓</button>' +
+      "</div>" + outBox("exPrev") + outBox("exApply") + outBox("exReapply") + "</div></div>";
+
     h += cardOpen("Health & Setup",
       "**Run Health Check** calls the Apps Script `health` action — a read-only check (`openById` / `getDisplayValues`, Blogger `GET` only, Drive folder info, and `MailApp` daily quota). It **does not upload anything, update any page, or send any email**. It checks access to the V2 workbook, the three external sources (`SOURCE` in `1Yzru0`, master `PROGRAM` in `18Rk`, and `16ZF`), the Blogger blog, and the QR Drive folder (it only appends 1 line to the V2 `RUN LOG` tab, like other actions).\n\n• The top status bar refreshes automatically afterwards. If reference lists are missing or incomplete, click **Load 136 SCHOOLS & 127 COURSES** — this refreshes the V2 `SCHOOLS` and `COURSES` tabs from built-in verified reference lists (it does **not** change `maps`).");
     h += '<div class="bv2-actions">' +
@@ -885,7 +948,8 @@
 
   // ---------------- Panel 5 · Phase 4 Results Import ----------------
   function panel_results() {
-    var h = '';
+    var h = '<div style="margin-bottom:14px;"><p style="margin:0 0 8px 0;line-height:1.45;">Upload on this tab is for <strong>post-exam grades / PASSED–FAILED / CERT NO.</strong> only. The pre-exam examinee list belongs in <strong>Setup Step 1</strong>.</p>' +
+      '<div class="bv2-actions" style="margin-bottom:0;"><button type="button" class="btn-bv2-sec" data-bv2-special="goExamUpload">Go to Setup Step 1 — Upload Examinee List →</button></div></div>';
 
     var modeRadios = '<div class="bv2-radio-box">' +
       '<label class="bv2-radio' + (state.form.resMode !== "all" ? " active" : "") + '" title="Safe default: students missing from the file are NOT marked FAILED"><input type="radio" name="bv2_resMode" value="passers" data-bv2-f="resMode"' + (state.form.resMode !== "all" ? " checked" : "") + '><span>Passers only</span></label>' +
@@ -964,13 +1028,261 @@
     h += '<div class="bv2-actions">' +
       btn("Preview Emails", "previewEmails", "emPrev", "btn-bv2-main") +
       '<button type="button" class="btn-bv2-main" id="bv2SendMailBtn" data-bv2-special="sendEmails" title="Send emails from last Preview (FAILED held unless ticked)" disabled>Send Emails</button>' +
+      '<button type="button" class="btn-bv2-sec" data-bv2-special="openEmailTpl">Edit / Save Email Templates</button>' +
       '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL PROGRAMS" title="View EMAIL PROGRAMS below">PROGRAMS ↓</button>' +
       '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL INSTITUTES" title="View EMAIL INSTITUTES below">INSTITUTES ↓</button>' +
       "</div>";
     h += '<div id="bv2MailSendHint" style="display:none;margin:4px 0;"></div>';
     h += outBox("emPrev") + outBox("emSend") + "</div></div>";
 
+    h += '<div id="bv2EmailTplArea">' + emailTplAreaHtml() + "</div>";
     return h;
+  }
+
+  // ---------------- Email Setup Editor (writes ONLY to V2 `EMAIL TEMPLATE`, `EMAIL PROGRAMS`, `EMAIL INSTITUTES`) ----------------
+  function emailTplAreaHtml() {
+    if (!state.emailTpl.open) return outBox("emTpl") + outBox("emProg") + outBox("emInst");
+    var t = state.emailTpl.tab || "templates";
+    var subBtn = function (key, label) {
+      return '<button type="button" class="bv2-tab' + (t === key ? " active" : "") + '" data-email-tpl-tab="' + key + '">' + esc(label) + "</button>";
+    };
+    var body = "";
+    if (t === "templates") {
+      body += '<div style="font-size:0.8rem;font-weight:600;margin-bottom:5px;">18 valid placeholders — click a chip to insert it</div>' +
+        '<div class="bv2-pchips" style="margin-bottom:12px;">' + emailTplChipsHtml() + "</div>" +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px;">' +
+          '<div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">' +
+            '<div style="font-weight:700;font-size:0.84rem;margin-bottom:8px;color:var(--teal-dark);">PASSED Template</div>' +
+            emailTextInputHtml("etPasSubj", "PASSED Subject", "Subject line — e.g. Result Update: Congratulations [Name]", "text") +
+            emailTextAreaHtml("etPasBody", "PASSED Body", "Body of PASSED email — use chips above like [Name], [Program], [Grade]...") +
+          "</div>" +
+          '<div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">' +
+            '<div style="font-weight:700;font-size:0.84rem;margin-bottom:8px;color:#b91c1c;">FAILED Template</div>' +
+            emailTextInputHtml("etFailSubj", "FAILED Subject", "Subject line for FAILED emails", "text") +
+            emailTextAreaHtml("etFailBody", "FAILED Body", "Body of FAILED email — write peso fees directly like P350 (no [Fee Amount] token)") +
+          "</div>" +
+        "</div>" +
+        '<div class="bv2-actions" style="margin-top:12px;">' +
+          '<button type="button" class="btn-bv2-main" data-bv2-special="saveEmailTpl">Save Email Templates</button>' +
+          '<button type="button" class="btn-bv2-sec" data-bv2-special="reloadEmailTpl">Reload from V2</button>' +
+        "</div>" + outBox("emTpl");
+    } else if (t === "programs") {
+      var rMap = {};
+      (state.emailTpl.readiness || []).forEach(function (r) { if (r && r.program) rMap[String(r.program).toUpperCase()] = r; });
+      var focusBadges = ["CFAS", "QB&XA"].map(function (code) {
+        var r = rMap[code];
+        if (!r) return '<span class="bv2-badge bv2-badge-muted">' + code + " — not loaded yet</span>";
+        var ok = !!r.readyForEmails;
+        var tip = ok ? "Ready for emails — no missing template/program/institute details" : ("Missing / unresolved: " + ((r.missingTokens || r.missingFields || []).join(", ") || "program details"));
+        return '<span class="bv2-badge ' + (ok ? "bv2-badge-ok" : "bv2-badge-bad") + '" title="' + esc(tip) + '">' + esc(code) + (ok ? " ✓ Ready" : " ✖ Missing details") + "</span>";
+      }).join("");
+      var otherBadges = Object.keys(rMap).filter(function (c) { return c !== "CFAS" && c !== "QB&XA"; }).map(function (c) {
+        var r = rMap[c], ok = !!r.readyForEmails;
+        return '<span class="bv2-badge ' + (ok ? "bv2-badge-ok" : "bv2-badge-muted") + '">' + esc(c) + (ok ? " ✓" : " (" + Number(r.missingCount || 0) + ")") + "</span>";
+      }).join(" ");
+      var pCodes = emailProgramCodeOptions();
+      var curP = String(state.form.etProgPick || pCodes[0] || "CFAS");
+      body += '<div style="margin-bottom:10px;"><div style="font-size:0.78rem;font-weight:600;margin-bottom:6px;">Program email readiness badges (blank fields stay blank — fill in your real details):</div><div class="bv2-pchips">' + focusBadges + "</div>" +
+        (otherBadges ? '<div class="bv2-pchips" style="margin-top:6px;">' + otherBadges + "</div>" : "") + "</div>" +
+        '<div class="bv2-field" style="max-width:340px;margin-bottom:10px;"><label>Program to Edit (`EMAIL PROGRAMS`)</label><select class="bv2-select" data-bv2-f="etProgPick" id="bv2EtProgPick">';
+      pCodes.forEach(function (c) { body += '<option value="' + esc(c) + '"' + (c === curP ? " selected" : "") + ">" + esc(c) + "</option>"; });
+      body += "</select></div><div class=\"bv2-grid\">";
+      EP_UI_FIELDS.forEach(function (f) {
+        body += emailProgFieldHtml(f, state.form[f], curP);
+      });
+      body += "</div>" +
+        '<div class="bv2-actions">' +
+          '<button type="button" class="btn-bv2-main" data-bv2-special="saveEmailProgram">Save Program Details</button>' +
+          '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL PROGRAMS">EMAIL PROGRAMS ↓</button>' +
+        "</div>" + outBox("emProg");
+    } else {
+      var iCodes = [], instSeen = {};
+      (state.emailTpl.institutes || []).forEach(function (row) {
+        var code = String((row && row.institute) || "").trim().toUpperCase();
+        if (code && !instSeen[code]) { instSeen[code] = 1; iCodes.push(code); }
+      });
+      var curI = String(state.form.etInstPick || (iCodes[0] || "__new__"));
+      var iOpts = iCodes.map(function (c) { return '<option value="' + esc(c) + '"' + (c === curI ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") +
+        '<option value="__new__"' + (curI === "__new__" ? " selected" : "") + ">Add new</option>";
+      body += '<div class="bv2-field" style="max-width:340px;margin-bottom:10px;"><label>Institute (`EMAIL INSTITUTES`)</label><select class="bv2-select" data-bv2-f="etInstPick" id="bv2EtInstPick">' + iOpts + "</select></div>" +
+        '<div class="bv2-grid">';
+      EI_UI_FIELDS.forEach(function (f) { body += emailInstFieldHtml(f, state.form[f]); });
+      body += "</div>" +
+        '<div class="bv2-actions">' +
+          '<button type="button" class="btn-bv2-main" data-bv2-special="saveEmailInstitute">Save Institute Details</button>' +
+          '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="EMAIL INSTITUTES">EMAIL INSTITUTES ↓</button>' +
+        "</div>" + outBox("emInst");
+    }
+
+    var statusHtml = "";
+    if (state.emailTpl.loading) statusHtml = '<div class="bv2-banner bv2-banner-info" style="margin-bottom:10px;">Loading current templates, programs, and institutes directly from V2 (`EMAIL TEMPLATE`, `EMAIL PROGRAMS`, `EMAIL INSTITUTES`)...</div>';
+    else if (state.emailTpl.loadError) statusHtml = '<div class="bv2-banner bv2-banner-danger" style="margin-bottom:10px;">' + mdLite(state.emailTpl.loadError) + "</div>";
+
+    return '<div class="bv2-card" id="bv2EmailTplBox">' +
+      '<div class="bv2-card-head"><h3>Email Setup Editor (Saves Directly to V2 Sheets)</h3>' +
+        '<div class="bv2-card-head-right"><button type="button" class="btn-bv2-sec" data-bv2-special="closeEmailTpl" style="padding:4px 10px;font-size:0.75rem;">Close ✕</button></div></div>' +
+      '<div class="bv2-card-body">' +
+        statusHtml +
+        '<div class="bv2-tabs" style="margin-bottom:12px;">' +
+          subBtn("templates", "Templates (PASSED & FAILED)") + subBtn("programs", "Programs (EMAIL PROGRAMS)") + subBtn("institutes", "Institutes (EMAIL INSTITUTES)") +
+        "</div>" +
+        body +
+      "</div></div>";
+  }
+
+  function emailTplChipsHtml() {
+    var list = (state.emailTpl.placeholders && state.emailTpl.placeholders.length) ? state.emailTpl.placeholders : FALLBACK_PLACEHOLDERS;
+    return list.map(function (p) {
+      var tok = p.token || ("[" + p.name + "]");
+      return '<button type="button" class="btn-bv2-sec" data-bv2-email-chip="' + esc(tok) + '" title="Insert ' + esc(tok) + '" style="padding:4px 10px;font-size:0.74rem;">' + esc(tok) + "</button>";
+    }).join("");
+  }
+
+  function emailTextInputHtml(f, label, ph, type) {
+    var v = state.form[f] === undefined || state.form[f] === null ? "" : String(state.form[f]);
+    return '<div class="bv2-field" style="margin-bottom:8px;"><label>' + esc(label) + '</label><input class="bv2-input" type="' + esc(type || "text") + '" data-bv2-f="' + esc(f) + '" value="' + esc(v) + '" placeholder="' + esc(ph || "") + '"></div>';
+  }
+  function emailTextAreaHtml(f, label, ph) {
+    var v = state.form[f] === undefined || state.form[f] === null ? "" : String(state.form[f]);
+    return '<div class="bv2-field bv2-ta-field" style="margin-bottom:0;"><label>' + esc(label) + '</label><textarea class="bv2-textarea" data-bv2-f="' + esc(f) + '" rows="12" style="min-height:260px;" placeholder="' + esc(ph || "") + '">' + esc(v) + "</textarea></div>";
+  }
+
+  function emailProgramCodeOptions() {
+    var seen = {}, codes = [];
+    ALL_PROGRAMS.forEach(function (p) { if (!seen[p.code]) { seen[p.code] = 1; codes.push(p.code); } });
+    (state.emailTpl.programs || []).forEach(function (o) {
+      var c = String((o && o.program) || "").trim().toUpperCase();
+      if (c && !seen[c]) { seen[c] = 1; codes.push(c); }
+    });
+    return codes;
+  }
+
+  function emailProgFieldHtml(fMeta, val, curCode) {
+    var v = val === undefined || val === null ? "" : String(val);
+    var extraAttr = fMeta.k === "program" ? ' style="background:#f8fafc;"' : "";
+    return '<div class="bv2-field">' +
+      '<label>' + esc(fMeta.label) + "</label>" +
+      '<input class="bv2-input" type="text" data-bv2-f="' + esc(fMeta.f) + '" value="' + esc(v) + '" placeholder="' + esc(fMeta.ph) + '"' + extraAttr + ">" +
+      "</div>";
+  }
+  function emailInstFieldHtml(fMeta, val) {
+    var v = val === undefined || val === null ? "" : String(val);
+    return '<div class="bv2-field">' +
+      '<label>' + esc(fMeta.label) + "</label>" +
+      '<input class="bv2-input" type="text" data-bv2-f="' + esc(fMeta.f) + '" value="' + esc(v) + '" placeholder="' + esc(fMeta.ph) + '">' +
+      "</div>";
+  }
+
+  function populateEmailFormFromSetup(res) {
+    res = res || {};
+    state.emailTpl.programs = Array.isArray(res.programs) ? res.programs : [];
+    state.emailTpl.institutes = Array.isArray(res.institutes) ? res.institutes : [];
+    state.emailTpl.readiness = Array.isArray(res.programReadiness) ? res.programReadiness : [];
+    state.emailTpl.placeholders = Array.isArray(res.placeholders) && res.placeholders.length ? res.placeholders : FALLBACK_PLACEHOLDERS;
+    var tp = (res.templates && res.templates.PASSED) || {};
+    var tf = (res.templates && res.templates.FAILED) || {};
+    state.form.etPasSubj = tp.subject || "";
+    state.form.etPasBody = tp.body || "";
+    state.form.etFailSubj = tf.subject || "";
+    state.form.etFailBody = tf.body || "";
+
+    var pCodes = emailProgramCodeOptions();
+    var curP = String(state.form.etProgPick || "");
+    if (!curP || pCodes.indexOf(curP) < 0) curP = pCodes.indexOf("CFAS") >= 0 ? "CFAS" : (pCodes[0] || "CFAS");
+    state.form.etProgPick = curP;
+    loadProgramFieldsToForm(curP);
+
+    var iCodes = state.emailTpl.institutes.map(function (o) { return String(o.institute || "").trim().toUpperCase(); }).filter(Boolean);
+    var curI = String(state.form.etInstPick || "");
+    if (curI !== "__new__" && iCodes.indexOf(curI) < 0) curI = iCodes[0] || "__new__";
+    state.form.etInstPick = curI;
+    loadInstituteFieldsToForm(curI);
+  }
+
+  function loadProgramFieldsToForm(code) {
+    code = String(code || "").trim().toUpperCase();
+    var found = null;
+    (state.emailTpl.programs || []).forEach(function (o) {
+      if (!found && String(o.program || "").trim().toUpperCase() === code) found = o;
+    });
+    EP_UI_FIELDS.forEach(function (fm) {
+      state.form[fm.f] = found ? (found[fm.k] === undefined || found[fm.k] === null ? "" : String(found[fm.k])) : "";
+    });
+    state.form.epProgram = code;
+  }
+
+  function loadInstituteFieldsToForm(codeOrNew) {
+    var key = String(codeOrNew || "");
+    var found = null;
+    if (key !== "__new__") {
+      (state.emailTpl.institutes || []).forEach(function (o) {
+        if (!found && String(o.institute || "").trim().toUpperCase() === key.trim().toUpperCase()) found = o;
+      });
+    }
+    EI_UI_FIELDS.forEach(function (fm) {
+      state.form[fm.f] = found ? (found[fm.k] === undefined || found[fm.k] === null ? "" : String(found[fm.k])) : "";
+    });
+  }
+
+  function paintEmailTplArea(skipSync) {
+    if (!skipSync && state.root && state.emailTpl.open) syncFormFromRoot();
+    var area = byId("bv2EmailTplArea");
+    if (area) {
+      area.innerHTML = emailTplAreaHtml();
+      restoreMainSlots();
+    }
+    updateActionButtonsState();
+  }
+
+  function loadEmailSetupIntoEditor() {
+    state.emailTpl.loading = true;
+    state.emailTpl.loadError = "";
+    paintEmailTplArea(true);
+    return callGs("emailSetupRead", {}).then(function (res) {
+      if (!state.active) return res;
+      state.emailTpl.loading = false;
+      state.emailTpl.loaded = !!(res && res.ok !== false);
+      if (res && res.ok !== false) {
+        state.emailTpl.loadError = "";
+        populateEmailFormFromSetup(res);
+      } else {
+        state.emailTpl.loadError = "Could not load V2 email setup tabs (" + String((res && (res.error || res.message)) || "unknown error") + "). Nothing was changed.";
+      }
+      paintEmailTplArea(true);
+      return res;
+    });
+  }
+
+  function knownPlaceholderKeyMap() {
+    var map = {};
+    FALLBACK_PLACEHOLDERS.forEach(function (p) { map[p.name.toUpperCase()] = p.token; });
+    (state.emailTpl.placeholders || []).forEach(function (p) { if (p && p.name) map[String(p.name).toUpperCase()] = p.token || ("[" + p.name + "]"); });
+    return map;
+  }
+
+  function findBadTemplateTokens(textStr, knownMap) {
+    var bad = [], seen = {}, re = /\[([^\[\]\r\n]{1,60})\]/g, m;
+    while ((m = re.exec(String(textStr || ""))) !== null) {
+      var whole = m[0], inner = m[1];
+      if (!/^[A-Za-z]/.test(inner)) continue;
+      var k = inner.toUpperCase().replace(/\s+/g, " ").trim();
+      if (knownMap[k]) continue;
+      if (!seen[k]) { seen[k] = true; bad.push({ whole: whole, k: k }); }
+    }
+    return bad;
+  }
+
+  function localTemplateTokenWarnings(pasS, pasB, failS, failB) {
+    var knownMap = knownPlaceholderKeyMap();
+    var probs = [];
+    [["PASSED subject", pasS], ["PASSED body", pasB], ["FAILED subject", failS], ["FAILED body", failB]].forEach(function (pair) {
+      findBadTemplateTokens(pair[1], knownMap).forEach(function (b) {
+        if (b.k === "STUDENT NAME" || b.k === "FULL NAME" || b.k === "STUDENT FULL NAME") probs.push("Field `" + pair[0] + "` used **`" + b.whole + "`** — V2 does NOT have that token! Use **`[Name]`** instead.");
+        else if (/FEE|PAYMENT|AMOUNT|RATE|PRICE|TUITION|COST/i.test(b.k)) probs.push("Field `" + pair[0] + "` used **`" + b.whole + "`** — there is **NO `[Fee Amount]` token** in V2! Type the exact peso amount directly in the text (for example **`P350`** or **`P1,000`**).");
+        else probs.push("Field `" + pair[0] + "` used **`" + b.whole + "`** — not one of the 18 supported placeholders! Click a real placeholder chip above (like `[Name]`, `[First Name]`, `[Program]`, `[Grade]`, `[Exam Date]`, `[Forms Link]`) to insert exact spelling.");
+      });
+    });
+    return probs;
   }
 
   function mailChipsHtml() {
@@ -1227,6 +1539,7 @@
       delFailGroup: ab, delFailProgram: "ALL", delFailAllowDrafts: false, delFailAllowMissingGrade: false,
       guardIdsText: "",
       certProgram: ap, certBatch: ab, certKind: "certificate", certConfirmDiff: false, certFillForIdList: false,
+      examUpProgram: "", examUpBatch: "", examUpDate: "", examUpSheet: "",
       viewerTab: "STUDENTS", viewerSearch: "", viewerPage: 0
     };
     Object.keys(defaults).forEach(function (k) {
@@ -1550,8 +1863,78 @@
     syncSource: function () {
       runAction({
         action: "syncSource", params: {}, slot: "sSync", label: "Sync SOURCE & PROGRAM mirrors",
-        afterDone: function (res) { if (res && res.ok !== false) loadOptions(true); }
+        afterDone: function (res) {
+          if (res && res.ok !== false) {
+            // Step 1 uploaded batches persist on V2 `EXAM LIST UPLOADS` — after `Sync` refreshes
+            // V2 `PROGRAM` mirror from `18Rk`, put uploaded GROUPS rows back so the batch never disappears.
+            callGs("reapplyExamList", {}).then(function () { loadOptions(true); });
+          }
+        }
       });
+    },
+
+    previewExamList: function () {
+      if (!state.examFile || !state.examFile.base64) {
+        putLocalMsg("exPrev", "Choose Examinee List File First", "Pick your pre-exam examinee list (`.xlsx` or `.csv`, e.g. `-EXAMLIST` with `FIRST NAME`, `LAST NAME`, `EMAIL ADDRESS`, `GROUPS`) in the file box above first, then click **Preview Examinee List**.");
+        return;
+      }
+      state.lastPrev.exam = null;
+      var params = examListCommonParams();
+      runAction({
+        action: "previewExamList", params: params, slot: "exPrev", label: "Previewing Examinee List (zero writes)", isPreview: true,
+        afterDone: function (res) {
+          if (res && res.ok !== false && res.previewHash) {
+            state.lastPrev.exam = {
+              previewHash: res.previewHash,
+              inputKey: examInputKeyNow(),
+              sheetName: res.sheetName || "",
+              summary: res.summary || null
+            };
+            if (Array.isArray(res.sheets)) state.examSheets = res.sheets.slice();
+            refreshExamSheetDropdownOnly();
+            refreshExamBadgeNote("Previewed `" + (res.sheetName || "") + "` — ready to review and click Save Examinee List to V2.");
+          } else {
+            refreshExamBadgeNote("");
+          }
+        }
+      });
+    },
+
+    applyExamList: function () {
+      if (!state.examFile || !state.examFile.base64) {
+        putLocalMsg("exApply", "No Examinee File Selected", "Pick your `.xlsx` or `.csv` examinee file above and click **Preview Examinee List** first.");
+        return;
+      }
+      var lock = state.lastPrev.exam;
+      if (!lock || !lock.previewHash) {
+        putLocalMsg("exApply", "Preview First Before Saving", "Click **Preview Examinee List** above first — this lets you verify names, batches (`GROUPS`), program codes, and `SOURCE` registration matches (2X2, school, consent) before anything is written to V2.");
+        return;
+      }
+      if (lock.inputKey !== examInputKeyNow()) {
+        putLocalMsg("exApply", "Preview Again — Inputs Changed", "You changed the file, workbook tab, fallback program, batch/GROUPS, or exam date after your last Preview. Please click **Preview Examinee List** again so Save matches your exact reviewed list.");
+        return;
+      }
+      var sm = lock.summary || {};
+      var msg = "Save **" + (sm.totalRows || "these") + "** examinee(s) from tab **`" + (lock.sheetName || "") + "`** into **V2 `Blogger Auto V2` only** (" + (lock.summary ? (sm.batchesFound + " batch(es)") : "") + "):" +
+        "\n\n• **`STUDENTS`** — add/update roster details; existing `PAGE ID`, `RESULT`, `GRADE`, `CERT NO.` kept." +
+        "\n• **`PROGRAM` `GROUPS` (col D)** — puts this batch in every Group/Batch dropdown." +
+        "\n• **`FOR POSTER`** — merged cleanly; existing `RESULT` (col Q) kept." +
+        "\n• No external sheet is written to. Continue?";
+      confirmDialog({ title: "Save Examinee List to V2 (Step 1)?", okLabel: "Save Examinee List to V2", message: msg }).then(function (yes) {
+        if (!yes || !state.active) return;
+        var params = examListCommonParams();
+        params.previewHash = lock.previewHash;
+        runAction({
+          action: "applyExamList", params: params, slot: "exApply", label: "Saving examinee list to V2 (STUDENTS, PROGRAM GROUPS, FOR POSTER)", isPreview: false, isApply: true,
+          afterDone: function (res) {
+            if (res && res.ok !== false) loadOptions(true);
+          }
+        });
+      });
+    },
+
+    reapplyExamList: function () {
+      runAction({ action: "reapplyExamList", params: {}, slot: "exReapply", label: "Reapplying uploaded examinee GROUPS to V2 PROGRAM" });
     },
     refreshMaps: function () {
       runAction({ action: "refreshMaps", params: {}, slot: "sMaps", label: "Refresh V2 `maps` suggestions" });
@@ -1889,6 +2272,12 @@
     else state.form[f] = el.value;
 
     if (afterChange) {
+      if (f === "etPasSubj" || f === "etPasBody" || f === "etFailSubj" || f === "etFailBody") state.emailTpl.lastField = f;
+      if (f === "etProgPick") { loadProgramFieldsToForm(state.form.etProgPick); paintEmailTplArea(true); return; }
+      if (f === "etInstPick") { loadInstituteFieldsToForm(state.form.etInstPick); paintEmailTplArea(true); return; }
+    }
+
+    if (afterChange) {
       // Update radio button wrapper `.active` class in its parent `.bv2-radio-box`:
       if (t === "radio" && el.parentNode && el.parentNode.parentNode) {
         var box = el.parentNode.parentNode, kids = box.children || [];
@@ -1960,6 +2349,116 @@
     try { reader.readAsDataURL(file); } catch (_) {
       if (note) { note.textContent = "Read failed — use Sheet link"; note.style.display = "block"; }
     }
+  }
+
+  // ---------------- Step 1 Examinee Upload client helpers ----------------
+  function examFileBadgeText() {
+    if (!state.examFile) return "";
+    var kb = Math.round((Number(state.examFile.size) || (state.examFile.base64.length * 0.75)) / 1024);
+    return '<span class="bv2-badge bv2-badge-ok">' + esc(state.examFile.filename) + " (~" + kb + " KB)</span>";
+  }
+  function refreshExamBadgeNote(extraHtml) {
+    var html = examFileBadgeText();
+    if (extraHtml) html += (html ? " " : "") + '<span class="bv2-badge bv2-badge-muted">' + extraHtml + "</span>";
+    setMiniNote("bv2ExamFileBadge", html);
+  }
+  function examListCommonParams() {
+    var p = {
+      file: { filename: (state.examFile && state.examFile.filename) || "examinees.xlsx", base64: (state.examFile && state.examFile.base64) || "" },
+      program: String(state.form.examUpProgram || "").trim(),
+      batch: String(state.form.examUpBatch || "").trim(),
+      examDate: String(state.form.examUpDate || "").trim()
+    };
+    if (String(state.form.examUpSheet || "").trim()) p.sheetName = String(state.form.examUpSheet).trim();
+    return p;
+  }
+  function examInputKeyNow() {
+    return JSON.stringify([
+      state.examFile ? String(state.examFile.filename || "") : "",
+      state.examFile ? String(state.examFile.size || 0) : 0,
+      state.examFile ? String(state.examFile.base64 || "").slice(-96) : "",
+      String(state.form.examUpProgram || "").trim().toUpperCase(),
+      String(state.form.examUpBatch || "").trim().toUpperCase(),
+      String(state.form.examUpDate || "").trim(),
+      String(state.form.examUpSheet || "").trim()
+    ]);
+  }
+  function refreshExamSheetDropdownOnly() {
+    if (!state.root) return;
+    var sel = null;
+    walkNodes(state.root, function (n) {
+      if (!sel && n.getAttribute && n.getAttribute("data-bv2-f") === "examUpSheet") sel = n;
+    });
+    if (!sel) return;
+    var cur = String(state.form.examUpSheet || "");
+    var items = [{ value: "", label: "Auto — pick -EXAMLIST / examinee name tab (never PASSED or QUIZ grids)" }].concat((state.examSheets || []).map(function (sn) { return { value: String(sn), label: String(sn) }; }));
+    var foundCur = items.some(function (o) { return o.value === cur; });
+    if (!foundCur) items.push({ value: cur, label: cur });
+    var h = "";
+    items.forEach(function (o) { h += '<option value="' + esc(o.value) + '"' + (o.value === cur ? " selected" : "") + ">" + esc(o.label) + "</option>"; });
+    sel.innerHTML = h;
+  }
+
+  function handleExamFilePick(el) {
+    var fList = el && el.files;
+    var file = fList && fList[0];
+    if (!file) return;
+    var size = Number(file.size) || 0;
+    state.lastPrev.exam = null;
+    if (size > MAX_UPLOAD_BYTES) {
+      state.examFile = null;
+      var mb = (size / (1024 * 1024)).toFixed(2);
+      setMiniNote("bv2ExamFileBadge", '<span class="bv2-badge bv2-badge-bad">' + esc(mb) + " MB is larger than the 2.5 MB limit — save as `.csv` or split by batch and pick again</span>");
+      try { el.value = ""; } catch (_) {}
+      return;
+    }
+    if (typeof FileReader === "undefined") {
+      setMiniNote("bv2ExamFileBadge", '<span class="bv2-badge bv2-badge-bad">Browser file reader unavailable</span>');
+      return;
+    }
+    var FR = (typeof window !== "undefined" && window.FileReader) ? window.FileReader : FileReader;
+    var reader = new FR();
+    reader.onload = function () {
+      if (!state.active) return;
+      var out = String(reader.result || "");
+      var comma = out.indexOf(",");
+      var b64 = comma >= 0 ? out.slice(comma + 1) : out;
+      state.examFile = { filename: String(file.name || "examinees.xlsx"), base64: b64, size: size || Math.round(b64.length * 0.75) };
+      state.examSheets = [];
+      state.lastPrev.exam = null;
+      state.form.examUpSheet = "";
+      walkNodes(state.root, function (n) { if (n.getAttribute && n.getAttribute("data-bv2-f") === "examUpSheet") n.value = ""; });
+      refreshExamSheetDropdownOnly();
+      refreshExamBadgeNote("");
+    };
+    reader.onerror = function () {
+      state.examFile = null;
+      setMiniNote("bv2ExamFileBadge", '<span class="bv2-badge bv2-badge-bad">Could not read that file — please pick it again</span>');
+    };
+    try { reader.readAsDataURL(file); } catch (_) {
+      state.examFile = null;
+      setMiniNote("bv2ExamFileBadge", '<span class="bv2-badge bv2-badge-bad">Could not read that file</span>');
+    }
+  }
+
+  function insertPlaceholderToken(tok) {
+    if (!state.emailTpl.open) state.emailTpl.open = true;
+    if (state.emailTpl.tab !== "templates") { state.emailTpl.tab = "templates"; paintEmailTplArea(); }
+    var fieldKeys = ["etPasSubj", "etPasBody", "etFailSubj", "etFailBody"];
+    var targetField = (state.emailTpl.lastField && fieldKeys.indexOf(state.emailTpl.lastField) >= 0) ? state.emailTpl.lastField : "etPasBody";
+    // Prefer the input/textarea element with real cursor selection if available:
+    var elNode = null;
+    if (state.root) walkNodes(state.root, function (n) { if (!elNode && n.getAttribute && n.getAttribute("data-bv2-f") === targetField) elNode = n; });
+    var curVal = String(state.form[targetField] === undefined || state.form[targetField] === null ? "" : state.form[targetField]);
+    var nextVal;
+    if (elNode && typeof elNode.selectionStart === "number" && elNode.selectionStart >= 0 && elNode.selectionStart <= curVal.length) {
+      var sPos = elNode.selectionStart, ePos = (typeof elNode.selectionEnd === "number") ? elNode.selectionEnd : sPos;
+      nextVal = curVal.slice(0, sPos) + tok + curVal.slice(ePos);
+    } else {
+      nextVal = curVal + (curVal && curVal.slice(-1) !== " " ? " " : "") + tok;
+    }
+    state.form[targetField] = nextVal;
+    if (elNode) elNode.value = nextVal;
   }
 
   // ---------- `▶ Start Here` guided walkthrough (OFF by default on mount) ----------
@@ -2053,6 +2552,8 @@
     if (!TABS.some(function (t) { return t.key === key; })) return;
     syncFormFromRoot();
     state.view = key;
+    if (!state.emailTpl) state.emailTpl = { open: false, tab: "templates", loading: false, loaded: false, loadError: "", placeholders: [], programs: [], institutes: [], readiness: [], instituteReady: {} };
+    state.emailTpl.open = false; // every tab switch returns to clean Button-First idle HTML
     if (state.root) {
       // Update tab strip `.active` classes:
       var tabs = [];
@@ -2077,6 +2578,11 @@
     if (!state.active) return;
     var target = e && e.target ? e.target : null;
     if (!target || !state.root) return;
+
+    if (target.getAttribute) {
+      var tfClick = target.getAttribute("data-bv2-f");
+      if (tfClick === "etPasSubj" || tfClick === "etPasBody" || tfClick === "etFailSubj" || tfClick === "etFailBody") state.emailTpl.lastField = tfClick;
+    }
 
     // 0. Details icon (`ⓘ`) — shows instructions ONLY inside a popup on demand:
     var helpBtn = closestByAttr(target, "data-bv2-help-card", state.root);
@@ -2111,6 +2617,25 @@
         state.guideOn = false;
         paintGuide(false);
       }
+      return;
+    }
+
+    // Email Setup Editor sub-tabs (`Templates` / `Programs` / `Institutes`):
+    var etTabBtn = closestByAttr(target, "data-email-tpl-tab", state.root);
+    if (etTabBtn) {
+      if (e.preventDefault) e.preventDefault();
+      syncFormFromRoot();
+      state.emailTpl.tab = etTabBtn.getAttribute("data-email-tpl-tab") || "templates";
+      if (state.emailTpl.tab !== "templates") state.emailTpl.open = true;
+      paintEmailTplArea();
+      return;
+    }
+
+    // Placeholder chip click -> inserts `[Name]` etc. into the active Subject/Body textarea:
+    var chipBtn = closestByAttr(target, "data-bv2-email-chip", state.root);
+    if (chipBtn) {
+      if (e.preventDefault) e.preventDefault();
+      insertPlaceholderToken(chipBtn.getAttribute("data-bv2-email-chip") || "[Name]");
       return;
     }
 
@@ -2164,6 +2689,105 @@
       }
       if (sp === "reloadOptions") {
         loadOptions(false);
+        return;
+      }
+      if (sp === "goExamUpload") {
+        if (state.view !== "setup") switchView("setup");
+        var fiInput = byId("bv2ExamFileInput");
+        if (fiInput && typeof fiInput.scrollIntoView === "function") {
+          try { fiInput.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+        }
+        if (fiInput && typeof fiInput.focus === "function") { try { fiInput.focus(); } catch (_) {} }
+        return;
+      }
+      if (sp === "openEmailTpl" || sp === "reloadEmailTpl") {
+        if (state.view !== "emails") switchView("emails");
+        if (sp === "reloadEmailTpl" || !state.emailTpl.tab) state.emailTpl.tab = sp === "openEmailTpl" && !state.emailTpl.open ? "templates" : (state.emailTpl.tab || "templates");
+        state.emailTpl.open = true;
+        loadEmailSetupIntoEditor();
+        return;
+      }
+      if (sp === "closeEmailTpl") {
+        state.emailTpl.open = false;
+        paintEmailTplArea();
+        return;
+      }
+      if (sp === "saveEmailTpl") {
+        syncFormFromRoot();
+        var pS = String(state.form.etPasSubj || "").trim(), pB = String(state.form.etPasBody || "").replace(/\r\n/g, "\n").trim();
+        var fS = String(state.form.etFailSubj || "").trim(), fB = String(state.form.etFailBody || "").replace(/\r\n/g, "\n").trim();
+        var emptyErrs = [];
+        if (!pS || !pB) emptyErrs.push("PASSED Subject and Body cannot be empty.");
+        if (!fS || !fB) emptyErrs.push("FAILED Subject and Body cannot be empty.");
+        if (emptyErrs.length) { putLocalMsg("emTpl", "Email Templates Not Saved", emptyErrs.join(" ")); return; }
+        var tokWarns = localTemplateTokenWarnings(pS, pB, fS, fB);
+        if (tokWarns.length) {
+          putLocalMsg("emTpl", "Stop — Invalid `[...]` Tokens (Nothing Saved)", tokWarns.join("\n\n") + "\n\nValid placeholders are ONLY the 18 chips above (`[Name]`, `[First Name]`, `[Grade]`, `[Exam Date]`, `[Result]`, `[Program]`, `[Program Name]`, `[Exam Name]`, `[Designation]`, `[Forms Link]`, `[Membership Email]`, `[Application Subject]`, `[FB Group]`, `[Institute]`, `[Institute Name]`, `[Bank Name]`, `[Account Name]`, `[Account Number]`). Fix the text and click **Save Email Templates** again.");
+          return;
+        }
+        confirmDialog({
+          title: "Save PASSED & FAILED Email Templates?",
+          okLabel: "Save Email Templates",
+          message: "This writes directly to V2 **`EMAIL TEMPLATE`** (`SUBJECT` in col B, `BODY` in col C — the exact cells Preview Emails and Send Emails read). Never Supabase, never a Google Doc, never the old V1 `EMAIL TEMPLATES` tab.\n\nContinue?"
+        }).then(function (yes) {
+          if (!yes || !state.active) return;
+          runAction({
+            action: "emailTemplateSave",
+            params: { passed: { subject: pS, body: pB }, failed: { subject: fS, body: fB } },
+            slot: "emTpl", label: "Saving PASSED & FAILED templates into V2 EMAIL TEMPLATE", isPreview: false, isApply: true,
+            afterDone: function (res) {
+              if (res && res.ok !== false && res.templates) {
+                if (res.templates.PASSED) { state.form.etPasSubj = res.templates.PASSED.subject || ""; state.form.etPasBody = res.templates.PASSED.body || ""; }
+                if (res.templates.FAILED) { state.form.etFailSubj = res.templates.FAILED.subject || ""; state.form.etFailBody = res.templates.FAILED.body || ""; }
+              }
+            }
+          });
+        });
+        return;
+      }
+      if (sp === "saveEmailProgram") {
+        syncFormFromRoot();
+        var objP = { program: String(state.form.epProgram || state.form.etProgPick || "").trim().toUpperCase() };
+        EP_UI_FIELDS.slice(1).forEach(function (fm) { objP[fm.k] = String(state.form[fm.f] === undefined || state.form[fm.f] === null ? "" : state.form[fm.f]); });
+        objP.program = objP.program || String(state.form.etProgPick || "");
+        if (!objP.program) { putLocalMsg("emProg", "Program Code Required", "Choose or enter a program code like `CFAS` or `QB&XA`."); return; }
+        runAction({
+          action: "emailProgramSave", params: { program: objP }, slot: "emProg",
+          label: "Saving EMAIL PROGRAMS for `" + objP.program + "` to V2", isPreview: false, isApply: true,
+          afterDone: function (res) {
+            if (res && res.ok !== false && res.program) {
+              var codeSaved = String(res.program.program || objP.program).toUpperCase();
+              var updatedList = [], foundIdx = -1;
+              (state.emailTpl.programs || []).forEach(function (o) { if (String(o.program || "").toUpperCase() === codeSaved) foundIdx = updatedList.length; updatedList.push(o); });
+              if (foundIdx >= 0) updatedList[foundIdx] = res.program; else updatedList.push(res.program);
+              state.emailTpl.programs = updatedList;
+              loadOptions(true);
+            }
+          }
+        });
+        return;
+      }
+      if (sp === "saveEmailInstitute") {
+        syncFormFromRoot();
+        var objI = {};
+        EI_UI_FIELDS.forEach(function (fm) { objI[fm.k] = String(state.form[fm.f] === undefined || state.form[fm.f] === null ? "" : state.form[fm.f]); });
+        objI.institute = String(objI.institute || "").trim().toUpperCase();
+        if (!objI.institute) { putLocalMsg("emInst", "Institute Code Required", "Type a short Institute code in the first box (like `NCBI`) — programs link to it via `INSTITUTE` in `EMAIL PROGRAMS`."); return; }
+        runAction({
+          action: "emailInstituteSave", params: { institute: objI }, slot: "emInst",
+          label: "Saving EMAIL INSTITUTES for `" + objI.institute + "` to V2", isPreview: false, isApply: true,
+          afterDone: function (res) {
+            if (res && res.ok !== false && res.institute) {
+              var instSaved = String(res.institute.institute || objI.institute).toUpperCase();
+              var il = (state.emailTpl.institutes || []).filter(function (o) { return String(o.institute || "").toUpperCase() !== instSaved; });
+              il.push(res.institute);
+              state.emailTpl.institutes = il;
+              state.form.etInstPick = instSaved;
+              state.emailTpl.tab = "institutes";
+              paintEmailTplArea(true);
+            }
+          }
+        });
         return;
       }
       if (sp === "stopRun") {
@@ -2271,6 +2895,10 @@
       handleFilePick(t);
       return;
     }
+    if (t.id === "bv2ExamFileInput" || (t.getAttribute && t.getAttribute("id") === "bv2ExamFileInput")) {
+      handleExamFilePick(t);
+      return;
+    }
     if (t.getAttribute) {
       if (t.getAttribute("data-bv2-mailrow") !== null && t.getAttribute("data-bv2-mailrow") !== undefined) {
         handleMailRowTick(t); return;
@@ -2308,6 +2936,9 @@
     state.formTouched = {};
     state.guideOn = false;
     state.guideIdx = 0;
+    state.examFile = null;
+    state.examSheets = [];
+    state.emailTpl = { open: false, tab: "templates", loading: false, loaded: false, loadError: "", placeholders: [], programs: [], institutes: [], readiness: [], instituteReady: {}, lastField: "etPasBody" };
 
     if (!state.root) return null;
 
