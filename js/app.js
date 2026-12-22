@@ -852,12 +852,11 @@ function renderDashboard(el) {
    ========================================================================== */
 let voucherDraft = null;
 function renderVoucher(el) {
-  const ref = "V-" + new Date().getFullYear() + "-" + String(state.vouchers.length + 1).padStart(4, "0");
   const today = new Date().toISOString().split("T")[0];
 
   const draft = lsLoad("voucher_draft");
   if (draft) voucherDraft = draft;
-  else voucherDraft = { ref, date: today, payee: "", particular: "", amount: "", type: "expense", status: "draft" };
+  else voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", type: "expense", status: "draft" };
 
   el.innerHTML = `
     <div class="module-header">
@@ -888,6 +887,18 @@ function renderVoucher(el) {
             <select id="vType">${['expense','income'].map(t => `<option ${voucherDraft.type===t?'selected':''}>${t}</option>`).join("")}</select>
           </div>
           <div class="field">
+            <label>Account (COA)</label>
+            <select id="vAccount">
+              <option value="">— none (blank form) —</option>
+              <optgroup label="Expenses">
+                ${DV_COA_EXPENSE.map(a => `<option value="${a[0]}" ${voucherDraft.account===a[0]?'selected':''}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}
+              </optgroup>
+              <optgroup label="Income">
+                ${DV_COA_INCOME.map(a => `<option value="${a[0]}" ${voucherDraft.account===a[0]?'selected':''}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}
+              </optgroup>
+            </select>
+          </div>
+          <div class="field">
             <label>Payee / Payer</label>
             <input type="text" id="vPayee" value="${escapeHtml(voucherDraft.payee)}" placeholder="Who received or paid">
           </div>
@@ -900,9 +911,10 @@ function renderVoucher(el) {
             <input type="number" id="vAmount" value="${escapeHtml(voucherDraft.amount)}" step="0.01" min="0" placeholder="0.00">
           </div>
         </div>
-        <div style="margin-top:12px;display:flex;gap:8px;">
+        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn-sm teal" onclick="appSaveVoucherDraft()">Save Draft</button>
           <button class="btn-sm" onclick="appPostVoucher()" ${voucherDraft.status==='posted'?'disabled':''}>Post Voucher</button>
+          <button class="btn-sm teal" onclick="appPrintDraftVoucher()">Print Voucher</button>
           <button class="btn-sm" onclick="appClearVoucher()">New</button>
         </div>
         <div id="voucherMsg" class="hint" style="margin-top:8px;"></div>
@@ -920,7 +932,7 @@ function renderVoucher(el) {
     </div>
   `;
 
-  const fields = ["vRef","vDate","vType","vPayee","vParticular","vAmount"];
+  const fields = ["vRef","vDate","vType","vAccount","vPayee","vParticular","vAmount"];
   fields.forEach(f => {
     const inp = $q("#"+f);
     if (inp) inp.addEventListener("input", () => appAutoSaveVoucher());
@@ -937,6 +949,7 @@ function appAutoSaveVoucher() {
     ref: refEl.value || voucherDraft.ref,
     date: $q("#vDate").value,
     type: $q("#vType").value,
+    account: ($q("#vAccount") || {}).value || "",
     payee: $q("#vPayee").value,
     particular: $q("#vParticular").value,
     amount: $q("#vAmount").value,
@@ -960,8 +973,8 @@ function appSaveVoucherDraft() {
 
 function appClearVoucher() {
   if (!confirm("Clear the draft voucher?")) return;
-  const ref = "V-" + new Date().getFullYear() + "-" + String(state.vouchers.length + 1).padStart(4, "0");
-  voucherDraft = { ref, date: new Date().toISOString().split("T")[0], payee: "", particular: "", amount: "", type: "expense", status: "draft" };
+  const today = new Date().toISOString().split("T")[0];
+  voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", type: "expense", status: "draft" };
   lsSave("voucher_draft", voucherDraft);
   renderVoucher($q("#appContent"));
   showVoucherMsg("New draft started");
@@ -976,6 +989,7 @@ function appPostVoucher() {
     ref: d.ref,
     date: d.date,
     type: d.type,
+    account: d.account || "",
     payee: d.payee,
     particular: d.particular,
     amount: Number(d.amount),
@@ -1003,85 +1017,341 @@ function appPostVoucher() {
   notif(currentUser ? currentUser.id : "all", `Voucher ${entry.ref} posted (${fmtMoney(entry.amount)})`, "voucher");
 }
 
+/* ==========================================================================
+   MODULE: AUTO VOUCHER — Disbursement Voucher printing (ACTI form format,
+   replicates the reference 'SAMPLE VOUCHER.pdf' layout)
+   ========================================================================== */
+const DV_CASH = ["0-1101-00", "CASH IN BANK - BPI"];
+const DV_COA_EXPENSE = [
+  ["4-1000-00", "SERVICE FEE- ICPAR"],
+  ["4-2000-00", "WEB HOSTING EXPENSE"],
+  ["4-3000-00", "WEBSITE DESIGN AND DEVELOPMENT"],
+  ["5-1101-00", "SALARIES & WAGES"],
+  ["5-1101-01", "SALARIES & WAGES - CONTRACTUAL"],
+  ["5-1102-00", "13TH MONTH PAY"],
+  ["5-1103-00", "SSS, MED, EC & OTHER CONT."],
+  ["5-1104-00", "HDMF CONTRIBUTION"],
+  ["5-1105-00", "EMPLOYEES ALLOWANCE & BENEFITS"],
+  ["5-1106-00", "OFFICERS ALLOWANCE & BENEFITS"],
+  ["5-1107-00", "PHILHEALTH CONTRIBUTION"],
+  ["5-1201-00", "LEGAL, AUDIT & OTHER PROF FEE"],
+  ["5-1202-00", "DEPRECIATION EXPENSE - OFFICE EQUIPMENT"],
+  ["5-1202-01", "DEPRECIATION EXPENSE - BUILDING AND OTHER STRUCTURES"],
+  ["5-1202-02", "DEPRECIATION EXPENSE - INFORMATION AND COMMUNICATION EQUIPMENT"],
+  ["5-1202-03", "DEPRECIATION EXPENSE - LEASEHOLD IMPROVEMENTS"],
+  ["5-1202-04", "DEPRECIATION EXPENSE - FURNITURE AND FIXTURES"],
+  ["5-1202-05", "DEPRECIATION EXPENSE - OTHER PROPERTY, PLANT & EQUIPMENT"],
+  ["5-1204-00", "REPAIRS & MAINT - BLDG. RENT"],
+  ["5-1205-01", "SERVICE FEE - SECURITY"],
+  ["5-1205-02", "SERVICE FEE - JANITORIAL"],
+  ["5-1206-00", "TAXES,LICENSES & PERMIT"],
+  ["5-1206-01", "INCOME TAX EXPENSE"],
+  ["5-1206-02", "DOCUMENTARY STAMP"],
+  ["5-1207-01", "REGISTRATION, TRANSFER & MORTGAGE"],
+  ["5-1207-02", "INSURANCE EXPENSE"],
+  ["5-1207-03", "DUES & SUBSCRIPTION"],
+  ["5-1207-04", "NOTARIAL FEE"],
+  ["5-1210-00", "OVERTIME EXPENSES"],
+  ["5-1302-00", "OFFICE SUPPLIES EXPENSE"],
+  ["5-1303-00", "TRAVELLING, GAS & OIL EXPENSE"],
+  ["5-1304-00", "LIGHTS & WATER"],
+  ["5-1305-00", "TELEPHONE, TELEGRAPH & POSTAGE EXPENSE"],
+  ["5-1306-00", "RENT EXPENSE"],
+  ["5-1307-00", "REPAIRS & MAINTENANCE - VEHICLE"],
+  ["5-1308-00", "OTHER CONTROLLABLE EXPENSES"],
+  ["5-1308-01", "MEETINGS & CONFERENCE EXPENSES"],
+  ["5-1308-02", "REPRESENTATION EXPENSE"],
+  ["5-1308-04", "ADVERTISING EXPENSE"],
+  ["5-1308-05", "HONORARIA EXPENSE"],
+  ["5-1308-08", "BANK CHARGES"],
+  ["5-1308-11", "MISCELLANEOUS EXPENSE"],
+  ["5-1308-12", "OTHER EXPENSE"],
+  ["5-1308-13", "INTEREST EXPENSE"]
+];
+const DV_COA_INCOME = [
+  ["3-1000-00", "CERTIFICATION AND TRAINING INCOME"],
+  ["3-2000-00", "MISCELLANEOUS INCOME"],
+  ["6-0001-00", "INTEREST INCOME FROM S/A"]
+];
+
+/* DVYY-MM-NNNNN — running number resets every month (per the voucher spec) */
+function nextDvRef(dateStr) {
+  const d = dateStr ? new Date(dateStr + "T00:00:00") : new Date();
+  const yy = String(d.getFullYear()).slice(-2);
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const prefix = "DV" + yy + "-" + mm + "-";
+  const n = state.vouchers.filter(v => String(v.ref || "").startsWith(prefix)).length + 1;
+  return prefix + String(n).padStart(5, "0");
+}
+
+function dvLongDate(iso) {
+  if (!iso) return "";
+  const s = String(iso);
+  const d = new Date(s.length === 10 ? s + "T00:00:00" : s);
+  if (isNaN(d.getTime())) return s;
+  return d.toLocaleDateString("en-PH", { year: "numeric", month: "long", day: "numeric" });
+}
+
 function appPrintVoucher(id) {
   const v = state.vouchers.find(x => x.id === id);
   if (!v) { alert("Voucher not found"); return; }
-  const win = window.open("", "_blank");
-  if (!win) { alert("Please allow popups to print vouchers."); return; }
+  openDisbursementPrint({
+    ref: v.ref,
+    date: v.date || v.createdAt,
+    type: v.type,
+    payee: v.payee,
+    particular: v.particular,
+    amount: v.amount,
+    account: v.account || ""
+  });
+}
+
+function appPrintDraftVoucher() {
+  appAutoSaveVoucher();
+  const d = voucherDraft;
+  if (!d) { alert("No draft voucher."); return; }
+  if (!d.payee || !d.amount) { showVoucherMsg("Fill payee and amount first."); return; }
+  openDisbursementPrint(d);
+}
+
+function openDisbursementPrint(d) {
+  const logo = new URL("assets/acti-logo.png", location.href).href;
+  const e = escapeHtml;
+  const amtNum = Number(d.amount || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const dateStr = dvLongDate(d.date);
+  const isExp = d.type !== "income";
+  const sel = d.account ? DV_COA_EXPENSE.concat(DV_COA_INCOME).find(a => a[0] === d.account) : null;
+  const hasJe = !!(sel && Number(d.amount) > 0);
+
+  /* Accounting Entry body — balanced pair when an account is selected,
+     otherwise the blank template marks (₱) like the reference form */
+  let jeAT = "", jeAC = "", jeDR = "", jeCR = "", jeTot = "";
+  if (hasJe) {
+    const r1 = isExp ? sel : DV_CASH;
+    const r2 = isExp ? DV_CASH : sel;
+    jeAT = `<div class="je-l">${e(r1[1])}</div><div class="je-l">${e(r2[1])}</div>`;
+    jeAC = `<div class="je-l">${e(r1[0])}</div><div class="je-l">${e(r2[0])}</div>`;
+    jeDR = `<div class="je-l je-ad">₱ ${amtNum}</div><div class="je-l">&nbsp;</div>`;
+    jeCR = `<div class="je-l">&nbsp;</div><div class="je-l je-ac">₱ ${amtNum}</div>`;
+    jeTot = `<div class="je-total"><span>₱</span><span>${amtNum}</span></div>`;
+  } else {
+    jeDR = `<div class="je-peso">₱</div>`;
+    jeTot = `<div class="je-total"><span>₱</span><span>-</span></div>`;
+  }
+
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Voucher ${escapeHtml(v.ref)} — ACTI Control Center</title>
+<title>Disbursement Voucher ${e(d.ref || "")} — ACTI Control Center</title>
 <style>
-  body { font-family: 'Poppins', system-ui, -apple-system, sans-serif; padding: 25px; color: #1e293b; background: #fff; max-width: 800px; margin: 0 auto; font-size: 11px; }
-  .header { display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #086375; padding-bottom: 12px; margin-bottom: 20px; }
-  .logo-wrap { display: flex; align-items: center; gap: 12px; }
-  .logo-wrap img { width: 54px; height: 54px; border-radius: 50%; }
-  .title-wrap h1 { margin: 0; font-size: 13px; color: #086375; font-weight: 700; }
-  .title-wrap p { margin: 2px 0 0; font-size: 10px; color: #64748b; }
-  .ref-box { text-align: right; }
-  .ref-box .ref-num { font-size: 14px; font-weight: 700; color: #086375; }
-  .ref-box .ref-date { font-size: 10px; color: #64748b; margin-top: 2px; }
-  .voucher-type-badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-weight: 600; font-size: 10px; text-transform: uppercase; background: ${v.type === 'income' ? '#e8f5e9' : '#e0f2f1'}; color: ${v.type === 'income' ? '#059669' : '#086375'}; margin-bottom: 16px; }
-  table.details { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
-  table.details th, table.details td { padding: 8px 12px; border: 1px solid #cbd5e1; text-align: left; font-size: 11px; }
-  table.details th { background: #f8fafc; font-weight: 600; width: 25%; color: #475569; }
-  .amount-highlight { font-size: 14px; font-weight: 700; color: #086375; }
-  .signatures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 40px; }
-  .sig-block { text-align: center; }
-  .sig-line { border-top: 1.5px solid #94a3b8; margin-top: 35px; padding-top: 4px; font-size: 10px; font-weight: 600; color: #475569; }
-  .sig-sub { font-size: 9px; color: #94a3b8; }
-  .footer-note { margin-top: 30px; font-size: 9px; color: #94a3b8; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 8px; }
-  @media print { body { padding: 0; } }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  @page { size: letter; margin: 0.55in; }
+  body { font-family:"Times New Roman", Times, serif; color:#000; background:#fff; padding:14px; }
+  @media print { body { padding:0; } }
+  table.dv { border-collapse:collapse; table-layout:fixed; width:474.9pt; margin:0 auto;
+             border:1.6px solid #000; }
+  table.dv td { border:1.6px solid #000; padding:0; vertical-align:middle;
+                font-family:"Times New Roman", Times, serif; color:#000; }
+  /* row heights (measured from the reference PDF) */
+  .r-hdr>td{height:54pt} .r-title>td{height:29.35pt} .r-mode>td{height:37.05pt}
+  .r-payee>td,.r-addr>td{height:18pt} .r-ph>td{height:15.15pt}
+  .r-pbody>td{height:107.25pt} .r-due>td{height:15.35pt} .r-ael>td{height:15.1pt}
+  .r-jeh>td{height:11pt} .r-jeb>td{height:66.4pt} .r-ch>td{height:15.3pt}
+  .r-cb>td{height:45pt} .r-sig>td{height:12.25pt} .r-pn>td{height:21.75pt}
+  .r-pos>td{height:11.55pt} .r-date>td{height:11.3pt} .r-rcpt>td{height:11.55pt}
+  .r-last>td{height:15.65pt} .r-note>td{height:16pt}
+  /* header */
+  .r-hdr>td{position:relative; vertical-align:top}
+  .hdr-logo{position:absolute; left:6pt; top:2.5pt; width:48pt; height:48pt}
+  .co1{font-size:13.85pt; font-weight:bold; color:#0099cc; text-align:center; line-height:16pt; padding-top:2pt}
+  .co2{font-size:13.11pt; font-weight:bold; color:#0099cc; text-align:center; line-height:17pt}
+  .co3{font-size:6.88pt; text-align:center; line-height:8.6pt}
+  .co4{font-size:6.9pt; text-align:center; line-height:8.85pt}
+  /* title */
+  .c-title{font-size:14.09pt; font-weight:bold; text-align:center}
+  .c-dv{vertical-align:top; padding:1.4pt 0 0 2pt}
+  .dv-l1{font-size:7.12pt; font-weight:bold; line-height:13.3pt}
+  .dv-l2{font-size:7.31pt; font-weight:bold; line-height:13.3pt}
+  /* mode of payment */
+  .mode-lab{font-size:7.33pt; font-weight:bold; text-align:center; line-height:8.8pt;
+            padding-top:9.7pt; vertical-align:top}
+  .mode-val{font-size:7.5pt; font-weight:bold; line-height:12.4pt; padding-left:2.25pt; vertical-align:top}
+  /* payee / address */
+  .c-lab{font-size:7.3pt; font-weight:bold; text-align:center}
+  .v-payee{font-size:8.48pt; font-weight:bold; padding-left:2.25pt}
+  .v-tin{font-size:7.38pt; padding-left:3.85pt}
+  /* particulars / amount */
+  .c-ph{font-size:7.52pt; font-weight:bold; text-align:center}
+  .c-amt-h{font-size:7.44pt; font-weight:bold; text-align:center}
+  .c-part{font-size:7.6pt; line-height:10.5pt; padding:2pt 8pt 0 4.35pt; vertical-align:top}
+  .c-due{font-size:7.42pt; font-weight:bold; text-align:center}
+  .amt-row{display:flex; justify-content:space-between; font-size:7.6pt}
+  .r-pbody .c-amt{vertical-align:top}
+  .r-pbody .amt-row{padding:0.5pt 11.85pt 0 2.8pt}
+  .r-due .amt-row{padding:0 11.85pt 0 2.8pt}
+  /* accounting entry */
+  .c-ael{font-size:7.45pt; font-weight:bold; padding-left:9.65pt}
+  .c-jh{font-size:7.3pt; text-align:center}
+  .r-jeb>td{vertical-align:top}
+  .je-l{font-size:7.5pt; line-height:10pt; padding-left:4pt}
+  .je-ad{text-align:right; padding:0 3.5pt 0 0}
+  .je-ac{text-align:right; padding:0 11.85pt 0 0}
+  .je-peso{font-size:7.6pt; line-height:10pt; padding-left:36pt}
+  .c-jc{position:relative}
+  .je-total{position:absolute; bottom:0.7pt; left:2.15pt; right:11.85pt;
+            display:flex; justify-content:space-between; font-size:7.6pt; line-height:9pt}
+  /* certified / approved */
+  .c-cert{font-size:7.25pt; font-weight:bold; padding-left:8.25pt}
+  .c-appr{font-size:7.51pt; font-weight:bold; padding-left:3.4pt}
+  .r-cb>td{vertical-align:top}
+  .c-cb{padding:8.5pt 0 0 9.35pt}
+  .cb-line{display:flex; align-items:flex-start; gap:4.5pt}
+  .cbx{flex:none; display:inline-flex; align-items:center; justify-content:center;
+       width:11.5pt; height:7.6pt; border:0.9px solid #000; font-size:6.4pt;
+       line-height:1; margin-top:1.2pt}
+  .cb-t{font-size:7.42pt; line-height:9.5pt; padding-right:8pt}
+  .cb-line+.cb-line{margin-top:0}
+  .cb-line2 .cb-t{line-height:9pt}
+  .cb-line3{padding-left:16pt}
+  .cb-line3 .cb-t{line-height:9pt}
+  .mgr-wrap{margin-left:34pt; width:166.3pt; text-align:center}
+  .mgr-name{font-size:7.56pt; font-weight:bold; line-height:10pt; padding-top:26pt;
+            border-bottom:0.9px solid #000}
+  .mgr-pos{font-size:7.48pt; line-height:8.5pt; padding-top:0.7pt}
+  /* signature rows */
+  .c-lbl{font-size:7.3pt; padding-left:8.25pt; text-align:left}
+  .c-lbl-c{text-align:center; padding-left:0}
+  .c-pn{font-size:7.5pt; font-weight:bold; text-align:center; vertical-align:bottom}
+  .r-pos .c-val{font-size:7.45pt; text-align:center}
+  /* receipt / JEV */
+  .c-rcpt{font-size:7.43pt; font-weight:bold; padding-left:8.45pt}
+  .c-jev{font-size:7.86pt; font-weight:bold; padding-left:3.85pt}
+  .c-nsg{font-size:6.91pt; padding-left:2.85pt}
+  .c-dl{font-size:7.04pt; padding-left:3.8pt}
+  /* note */
+  .c-note{font-size:6.9pt; padding-left:8.25pt}
+  .c-note b{font-size:7.08pt}
 </style>
 </head>
 <body>
-  <div class="header">
-    <div class="logo-wrap">
-      <img src="assets/acti-logo.png" alt="ACTI Seal">
-      <div class="title-wrap">
-        <h1>ACTI CONTROL CENTER</h1>
-        <p>Accounting Certification &amp; Training Institute</p>
+<table class="dv">
+  <colgroup>
+    <col style="width:63.6pt"><col style="width:149.55pt"><col style="width:68.05pt"><col style="width:41.05pt">
+    <col style="width:41.2pt"><col style="width:41.95pt"><col style="width:8.45pt"><col style="width:61.05pt">
+  </colgroup>
+  <tr class="r-hdr">
+    <td colspan="8">
+      <img class="hdr-logo" src="${logo}" alt="ACTI Seal">
+      <div class="co1">ACCOUNTING CERTIFICATION AND TRAINING INSTITUTE,</div>
+      <div class="co2">INC.</div>
+      <div class="co3">2nd Floor Vicente Manlapaz Bldg., District I, Cauayan City, Isabela</div>
+      <div class="co4">TIN: 602-580-815-0000</div>
+    </td>
+  </tr>
+  <tr class="r-title">
+    <td colspan="5" class="c-title">DISBURSEMENT VOUCHER</td>
+    <td colspan="3" class="c-dv">
+      <div class="dv-l1">Date: ${e(dateStr)}</div>
+      <div class="dv-l2">DV No. : ${e(d.ref || "")}</div>
+    </td>
+  </tr>
+  <tr class="r-mode">
+    <td class="mode-lab">Mode of<br>Payment</td>
+    <td colspan="7" class="mode-val">
+      Bank Account: Bank of the Philippine Island - Cauayan Branch<br>
+      Check No.:<br>
+      Check Date:
+    </td>
+  </tr>
+  <tr class="r-payee">
+    <td class="c-lab">Payee</td>
+    <td colspan="2" class="v-payee">${e(d.payee || "")}</td>
+    <td colspan="5" class="v-tin">TIN/Employee No.:</td>
+  </tr>
+  <tr class="r-addr">
+    <td class="c-lab">Address</td>
+    <td colspan="2"></td>
+    <td colspan="5"></td>
+  </tr>
+  <tr class="r-ph">
+    <td colspan="7" class="c-ph">PARTICULARS</td>
+    <td class="c-amt-h">AMOUNT</td>
+  </tr>
+  <tr class="r-pbody">
+    <td colspan="7" class="c-part">${e(d.particular || "")}</td>
+    <td class="c-amt"><div class="amt-row"><span>₱</span><span>${amtNum}</span></div></td>
+  </tr>
+  <tr class="r-due">
+    <td colspan="7" class="c-due">Amount Due</td>
+    <td class="c-amt"><div class="amt-row"><span>₱</span><span>${amtNum}</span></div></td>
+  </tr>
+  <tr class="r-ael"><td colspan="8" class="c-ael">Accounting Entry:</td></tr>
+  <tr class="r-jeh">
+    <td colspan="2" class="c-jh">Account Title</td>
+    <td colspan="2" class="c-jh">Account Code</td>
+    <td colspan="2" class="c-jh">Debit</td>
+    <td colspan="2" class="c-jh">Credit</td>
+  </tr>
+  <tr class="r-jeb">
+    <td colspan="2" class="c-jat">${jeAT}</td>
+    <td colspan="2" class="c-jac">${jeAC}</td>
+    <td colspan="2" class="c-jd">${jeDR}</td>
+    <td colspan="2" class="c-jc">${jeCR}${jeTot}</td>
+  </tr>
+  <tr class="r-ch">
+    <td colspan="2" class="c-cert">Certified:</td>
+    <td colspan="6" class="c-appr">Approved for Payment:</td>
+  </tr>
+  <tr class="r-cb">
+    <td colspan="2" class="c-cb">
+      <div class="cb-line"><span class="cbx">&#10003;</span><span class="cb-t">Cash available</span></div>
+      <div class="cb-line cb-line2"><span class="cbx">&#10003;</span><span class="cb-t">Supporting documents complete and amount claimed proper</span></div>
+    </td>
+    <td colspan="6">
+      <div class="mgr-wrap">
+        <div class="mgr-name">PATRICIA FAE C. RAMEL</div>
+        <div class="mgr-pos">MANAGER</div>
       </div>
-    </div>
-    <div class="ref-box">
-      <div class="ref-num">${escapeHtml(v.ref)}</div>
-      <div class="ref-date">Date: ${fmtDate(v.date || v.createdAt)}</div>
-    </div>
-  </div>
-
-  <div class="voucher-type-badge">${v.type === 'income' ? 'Official Receipt / Income Voucher' : 'Disbursement / Expense Voucher'}</div>
-
-  <table class="details">
-    <tr><th>Payee / Payer</th><td><strong>${escapeHtml(v.payee)}</strong></td></tr>
-    <tr><th>Particulars</th><td>${escapeHtml(v.particular || 'N/A')}</td></tr>
-    <tr><th>Amount</th><td class="amount-highlight">${fmtMoney(v.amount)}</td></tr>
-    <tr><th>Status</th><td>${escapeHtml(v.status ? v.status.toUpperCase() : 'POSTED')}</td></tr>
-    <tr><th>Prepared By</th><td>${escapeHtml(v.createdBy || 'Authorized Officer')}</td></tr>
-  </table>
-
-  <div class="signatures">
-    <div class="sig-block">
-      <div class="sig-line">${escapeHtml(v.createdBy || 'Prepared By')}</div>
-      <div class="sig-sub">Prepared By</div>
-    </div>
-    <div class="sig-block">
-      <div class="sig-line">Chamie D. / ACTI Admin</div>
-      <div class="sig-sub">Verified &amp; Approved</div>
-    </div>
-    <div class="sig-block">
-      <div class="sig-line">${escapeHtml(v.payee)}</div>
-      <div class="sig-sub">Received By</div>
-    </div>
-  </div>
-
-  <div class="footer-note">
-    Official Office Management Record • Control Center • Printed on ${new Date().toLocaleString('en-PH')}
-  </div>
-  <script>window.print();</script>
+    </td>
+  </tr>
+  <tr class="r-sig">
+    <td class="c-lbl">Signature</td><td></td>
+    <td class="c-lbl c-lbl-c">Signature</td><td colspan="5"></td>
+  </tr>
+  <tr class="r-pn">
+    <td class="c-lbl">Printed Name</td><td class="c-pn">DANICA R. TULIAO</td>
+    <td class="c-lbl c-lbl-c">Printed Name</td><td colspan="5" class="c-pn">REYGIE P. LOPEZ</td>
+  </tr>
+  <tr class="r-pos">
+    <td class="c-lbl">Position</td><td class="c-val">TREASURER</td>
+    <td class="c-lbl c-lbl-c">Position</td><td colspan="5" class="c-val">PRESIDENT</td>
+  </tr>
+  <tr class="r-date">
+    <td class="c-lbl">Date</td><td></td>
+    <td class="c-lbl c-lbl-c">Date</td><td colspan="5"></td>
+  </tr>
+  <tr class="r-rcpt">
+    <td colspan="6" class="c-rcpt">Receipt of Payment:</td>
+    <td colspan="2" class="c-jev">JEV No.</td>
+  </tr>
+  <tr class="r-last">
+    <td class="c-nsg">Name &amp; Signature :</td><td></td>
+    <td colspan="4" class="c-dl">Date</td><td colspan="2"></td>
+  </tr>
+  <tr class="r-note">
+    <td colspan="8" class="c-note"><b>Note:</b>&nbsp;</td>
+  </tr>
+</table>
+<script>
+window.addEventListener("load", function () {
+  setTimeout(function () { window.print(); }, 150);
+});
+</script>
 </body>
 </html>`;
+  const win = window.open("", "_blank");
+  if (!win) { alert("Please allow popups to print vouchers."); return; }
   win.document.write(html);
   win.document.close();
 }
@@ -6741,6 +7011,7 @@ Object.assign(window, {
   appClearVoucher,
   appPostVoucher,
   appPrintVoucher,
+  appPrintDraftVoucher,
   appDeleteVoucher,
   appSyncVouchersToCashFlow,
   appOpenSOAUpload,
