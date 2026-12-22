@@ -851,12 +851,26 @@ function renderDashboard(el) {
    MODULE: AUTO VOUCHER (with auto-save)
    ========================================================================== */
 let voucherDraft = null;
+/* Auto Voucher tabs: voucher details + payment schedule reminders */
+let voucherTab = "details"; // "details" | "sched"
+let paymentSched = null;
+
+function schedData() {
+  if (!paymentSched) paymentSched = lsLoad("payment_sched", []) || [];
+  return paymentSched;
+}
+function schedPersist() { lsSave("payment_sched", paymentSched); }
+
 function renderVoucher(el) {
   const today = new Date().toISOString().split("T")[0];
 
   const draft = lsLoad("voucher_draft");
   if (draft) voucherDraft = draft;
   else voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", type: "expense", status: "draft" };
+
+  const sched = schedData();
+  const pend = sched.filter(s => s.status === "pending").length;
+  const over = sched.filter(s => s.status === "pending" && s.date < today).length;
 
   el.innerHTML = `
     <div class="module-header">
@@ -870,6 +884,37 @@ function renderVoucher(el) {
       </div>
     </div>
 
+    <div class="module-tabs">
+      <button class="tab-btn ${voucherTab === 'details' ? 'active' : ''}" onclick="appSwitchVoucherTab('details')">
+        <span>🧾 Voucher Details</span>
+      </button>
+      <button class="tab-btn ${voucherTab === 'sched' ? 'active' : ''}" onclick="appSwitchVoucherTab('sched')">
+        <span>📅 Payment Schedule</span>
+        ${over > 0 ? `<span class="badge" style="padding:2px 6px;font-size:0.68rem;background:var(--error);color:#fff;">${over} overdue</span>`
+          : pend > 0 ? `<span class="badge badge-warning" style="padding:2px 6px;font-size:0.68rem;">${pend} pending</span>` : ''}
+      </button>
+    </div>
+
+    <div id="voucherTabContent"></div>
+  `;
+
+  renderVoucherTabBody();
+}
+
+function renderVoucherTabBody() {
+  const c = $q("#voucherTabContent");
+  if (!c) return;
+  if (voucherTab === "sched") renderPaymentSched(c);
+  else renderVoucherDetails(c);
+}
+
+function appSwitchVoucherTab(tab) {
+  voucherTab = tab;
+  renderVoucher($q("#appContent"));
+}
+
+function renderVoucherDetails(el) {
+  el.innerHTML = `
     <div class="card">
       <div class="card-header"><h3>Voucher Details</h3></div>
       <div class="card-body">
@@ -940,6 +985,159 @@ function renderVoucher(el) {
 
   renderVoucherList();
   showVoucherMsg("Draft loaded — details auto-save as you type.");
+}
+
+/* ---------------- Payment Schedule (reminders for upcoming vouchers) --------- */
+function schedReminder(s, today) {
+  if (s.status === "done") return { text: "Done", style: "badge-success" };
+  if (s.date < today) return { text: "Overdue", style: "", error: true };
+  if (s.date === today) return { text: "Due today", style: "badge-warning" };
+  const d = Math.round((Date.parse(s.date + "T00:00:00") - Date.parse(today + "T00:00:00")) / 86400000);
+  return { text: d === 1 ? "Tomorrow" : "In " + d + " days", style: "badge-bg" };
+}
+
+function schedAccountLabel(code) {
+  if (!code) return "—";
+  const hit = DV_COA_EXPENSE.concat(DV_COA_INCOME).find(a => a[0] === code);
+  return hit ? hit[0] : code;
+}
+
+function renderPaymentSched(el) {
+  const today = new Date().toISOString().split("T")[0];
+  const rows = schedData().slice().sort((a, b) => {
+    if (a.status !== b.status) return a.status === "pending" ? -1 : 1;
+    return String(a.date).localeCompare(String(b.date));
+  });
+
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-header"><h3>Add Scheduled Payment</h3></div>
+      <div class="card-body">
+        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">
+          <div class="field">
+            <label>Due Date</label>
+            <input type="date" id="scDate" value="${today}">
+          </div>
+          <div class="field">
+            <label>Payee</label>
+            <input type="text" id="scPayee" placeholder="Who will be paid">
+          </div>
+          <div class="field">
+            <label>Particulars / what voucher?</label>
+            <input type="text" id="scDesc" placeholder="e.g. December payroll, rent, supplier...">
+          </div>
+          <div class="field">
+            <label>Amount (₱)</label>
+            <input type="number" id="scAmount" step="0.01" min="0" placeholder="0.00">
+          </div>
+          <div class="field">
+            <label>Account (COA)</label>
+            <select id="scAccount">
+              <option value="">— none —</option>
+              <optgroup label="Expenses">
+                ${DV_COA_EXPENSE.map(a => `<option value="${a[0]}">${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}
+              </optgroup>
+              <optgroup label="Income">
+                ${DV_COA_INCOME.map(a => `<option value="${a[0]}">${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}
+              </optgroup>
+            </select>
+          </div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn-sm teal" onclick="appSchedAdd()">Add to Schedule</button>
+        </div>
+        <div id="schedMsg" class="hint" style="margin-top:8px;"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px;">
+      <div class="card-header"><h3>Schedule List</h3><div class="card-actions"><span class="hint">Pending on top, sorted by due date</span></div></div>
+      <div class="card-body">
+        <table>
+          <thead><tr><th>Due Date</th><th>Reminder</th><th>Payee</th><th>Particulars</th><th>Amount</th><th>Account</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${rows.map(s => {
+              const r = schedReminder(s, today);
+              return `
+              <tr>
+                <td><strong>${escapeHtml(s.date)}</strong></td>
+                <td><span class="badge ${r.style}" ${r.error ? 'style="background:var(--error);color:#fff;"' : ''}>${r.text}</span></td>
+                <td>${escapeHtml(s.payee || "—")}</td>
+                <td>${escapeHtml(s.desc || "")}</td>
+                <td>${s.amount !== "" && s.amount != null ? fmtMoney(Number(s.amount)) : "—"}</td>
+                <td>${escapeHtml(schedAccountLabel(s.account))}</td>
+                <td><span class="badge ${s.status === 'done' ? 'badge-success' : 'badge-warning'}">${escapeHtml(s.status)}</span></td>
+                <td style="display:flex;gap:4px;flex-wrap:wrap;">
+                  ${s.status === "pending"
+                    ? `<button class="btn-sm teal" onclick="appSchedAction('${s.id}','done')" style="padding:3px 6px;font-size:0.72rem;">✓ Done</button>`
+                    : `<button class="btn-sm" onclick="appSchedAction('${s.id}','reopen')" style="padding:3px 6px;font-size:0.72rem;">↩ Reopen</button>`}
+                  <button class="btn-sm" onclick="appSchedAction('${s.id}','voucher')" style="padding:3px 6px;font-size:0.72rem;">🧾 Make Voucher</button>
+                  <button class="btn-sm" onclick="appSchedAction('${s.id}','delete')" style="padding:3px 6px;font-size:0.72rem;color:var(--error);">✕</button>
+                </td>
+              </tr>`;
+            }).join("") || `<tr><td colspan="8" style="text-align:center;color:var(--ink-dim);padding:14px;">No scheduled payments yet — add your payment schedule list here so you get reminded which vouchers to prepare.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function appSchedAdd() {
+  const date = ($q("#scDate") || {}).value || "";
+  const desc = ((($q("#scDesc") || {}).value) || "").trim();
+  const payee = ((($q("#scPayee") || {}).value) || "").trim();
+  const amount = ($q("#scAmount") || {}).value || "";
+  const account = ($q("#scAccount") || {}).value || "";
+  if (!date || !desc) {
+    const m = $q("#schedMsg");
+    if (m) m.textContent = "Fill Due Date and Particulars first.";
+    return;
+  }
+  schedData().push({ id: "s" + Date.now(), date, desc, payee, amount, account, status: "pending", createdAt: nowIso() });
+  schedPersist();
+  renderVoucher($q("#appContent"));
+  showToast("Added to payment schedule ✓", "ok");
+}
+
+function appSchedAction(id, act) {
+  const list = schedData();
+  const s = list.find(x => x.id === id);
+  if (!s) return;
+
+  if (act === "done" || act === "reopen") {
+    s.status = act === "done" ? "done" : "pending";
+    schedPersist();
+    renderVoucher($q("#appContent"));
+    showToast(act === "done" ? "Marked done ✓" : "Reopened ✓", "ok");
+    return;
+  }
+
+  if (act === "delete") {
+    if (!confirm("Delete this schedule entry?")) return;
+    paymentSched = list.filter(x => x.id !== id);
+    schedPersist();
+    renderVoucher($q("#appContent"));
+    showToast("Schedule entry deleted", "ok");
+    return;
+  }
+
+  if (act === "voucher") {
+    const today = new Date().toISOString().split("T")[0];
+    const draft = lsLoad("voucher_draft") ||
+      { ref: nextDvRef(s.date || today), date: today, account: "", payee: "", particular: "", amount: "", type: "expense", status: "draft" };
+    voucherDraft = Object.assign({}, draft, {
+      date: s.date || draft.date || today,
+      payee: s.payee || draft.payee || "",
+      particular: s.desc || draft.particular || "",
+      amount: s.amount || draft.amount || "",
+      account: s.account || draft.account || ""
+    });
+    lsSave("voucher_draft", voucherDraft);
+    voucherTab = "details";
+    renderVoucher($q("#appContent"));
+    showToast("Draft filled from schedule — review, then Print ✓", "ok");
+  }
 }
 
 function appAutoSaveVoucher() {
@@ -1129,7 +1327,7 @@ function openDisbursementPrint(d) {
   if (hasJe) {
     const r1 = isExp ? sel : DV_CASH;
     const r2 = isExp ? DV_CASH : sel;
-    jeAT = `<div class="je-l">${e(r1[1])}</div><div class="je-l">${e(r2[1])}</div>`;
+    jeAT = `<div class="je-l">${e(r1[1])}</div><div class="je-l je-l2">${e(r2[1])}</div>`;
     jeAC = `<div class="je-l">${e(r1[0])}</div><div class="je-l">${e(r2[0])}</div>`;
     jeDR = `<div class="je-l je-ad">₱ ${amtNum}</div><div class="je-l">&nbsp;</div>`;
     jeCR = `<div class="je-l">&nbsp;</div><div class="je-l je-ac">₱ ${amtNum}</div>`;
@@ -1146,11 +1344,11 @@ function openDisbursementPrint(d) {
 <title>Disbursement Voucher ${e(d.ref || "")} — ACTI Control Center</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
-  @page { size: letter; margin: 0.55in; }
+  @page { size: letter; margin: 0.4in; }
   body { font-family:"Times New Roman", Times, serif; color:#000; background:#fff; padding:14px; }
   @media print { body { padding:0; } }
   table.dv { border-collapse:collapse; table-layout:fixed; width:474.9pt; margin:0 auto;
-             border:1.6px solid #000; }
+             border:1.6px solid #000; zoom:1.16; }
   :where(table.dv td) { border:1.6px solid #000; padding:0; vertical-align:middle;
                 font-family:"Times New Roman", Times, serif; color:#000; }
   /* row heights (measured from the reference PDF) */
@@ -1186,7 +1384,7 @@ function openDisbursementPrint(d) {
   /* particulars / amount */
   .c-ph{font-size:7.52pt; font-weight:bold; text-align:center}
   .c-amt-h{font-size:7.44pt; font-weight:bold; text-align:center}
-  .c-part{font-size:7.6pt; line-height:10.5pt; padding:2pt 8pt 0 4.35pt; vertical-align:top}
+  .c-part{font-size:7.6pt; line-height:10.5pt; padding:0 8pt; text-align:center; vertical-align:middle}
   .c-due{font-size:7.42pt; font-weight:bold; text-align:center}
   .amt-row{display:flex; justify-content:space-between; font-size:7.6pt}
   .r-pbody .c-amt{vertical-align:top}
@@ -1196,7 +1394,10 @@ function openDisbursementPrint(d) {
   .c-ael{font-size:7.45pt; font-weight:bold; padding-left:9.65pt}
   .c-jh{font-size:7.3pt; text-align:center}
   .r-jeb>td{vertical-align:top}
-  .je-l{font-size:7.5pt; line-height:10pt; padding-left:4pt}
+  .je-l{font-size:7.5pt; line-height:10pt; padding-left:7pt}
+  .je-l2{padding-left:17pt}
+  .c-jac{text-align:center}
+  .c-jac .je-l{padding-left:0}
   .je-ad{text-align:right; padding:0 3.5pt 0 0}
   .je-ac{text-align:right; padding:0 11.85pt 0 0}
   .je-peso{font-size:7.6pt; line-height:10pt; padding-left:36pt}
@@ -7016,6 +7217,9 @@ Object.assign(window, {
   appPostVoucher,
   appPrintVoucher,
   appPrintDraftVoucher,
+  appSwitchVoucherTab,
+  appSchedAdd,
+  appSchedAction,
   appDeleteVoucher,
   appSyncVouchersToCashFlow,
   appOpenSOAUpload,
