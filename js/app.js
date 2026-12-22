@@ -1063,6 +1063,8 @@ function schedAccountLabel(code) {
   return hit ? hit[0] : code;
 }
 
+let schedPrintFor = null;
+
 function renderPaymentSched(el) {
   const today = new Date().toISOString().split("T")[0];
   const rows = schedData().slice().sort((a, b) => {
@@ -1133,9 +1135,27 @@ function renderPaymentSched(el) {
                     ? `<button class="btn-sm teal" onclick="appSchedAction('${s.id}','done')" style="padding:3px 6px;font-size:0.72rem;">✓ Done</button>`
                     : `<button class="btn-sm" onclick="appSchedAction('${s.id}','reopen')" style="padding:3px 6px;font-size:0.72rem;">↩ Reopen</button>`}
                   <button class="btn-sm" onclick="appSchedAction('${s.id}','voucher')" style="padding:3px 6px;font-size:0.72rem;">🧾 Make Voucher</button>
+                  <button class="btn-sm teal" onclick="appSchedAction('${s.id}','print')" style="padding:3px 6px;font-size:0.72rem;">🖨 Print</button>
                   <button class="btn-sm" onclick="appSchedAction('${s.id}','delete')" style="padding:3px 6px;font-size:0.72rem;color:var(--error);">✕</button>
                 </td>
-              </tr>`;
+              </tr>${schedPrintFor === s.id ? `
+              <tr>
+                <td colspan="8" style="background:rgba(70,105,165,0.08);padding:10px 12px;">
+                  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+                    <div class="field" style="margin:0;min-width:150px;">
+                      <label>Voucher Date</label>
+                      <input type="date" id="spDate" value="${s.date || today}">
+                    </div>
+                    <div class="field" style="margin:0;min-width:150px;">
+                      <label>Check No. (optional)</label>
+                      <input type="text" id="spCheckNo" placeholder="e.g. 329350">
+                    </div>
+                    <button class="btn-sm teal" onclick="appSchedAction('${s.id}','printgo')">🖨 Print DV — auto no. ${nextDvRef(s.date || today)}</button>
+                    <button class="btn-sm" onclick="appSchedAction('${s.id}','printcancel')">Cancel</button>
+                  </div>
+                  <div class="hint" style="margin-top:6px;">DV number is auto-assigned from the voucher date. Printing saves the voucher (posted) and opens the print dialog.</div>
+                </td>
+              </tr>` : ""}`;
             }).join("") || `<tr><td colspan="8" style="text-align:center;color:var(--ink-dim);padding:14px;">No scheduled payments yet — add your payment schedule list here so you get reminded which vouchers to prepare.</td></tr>`}
           </tbody>
         </table>
@@ -1180,6 +1200,74 @@ function appSchedAction(id, act) {
     schedPersist();
     renderVoucher($q("#appContent"));
     showToast("Schedule entry deleted", "ok");
+    return;
+  }
+
+  if (act === "print") {
+    schedPrintFor = schedPrintFor === id ? null : id;
+    renderVoucher($q("#appContent"));
+    return;
+  }
+
+  if (act === "printcancel") {
+    schedPrintFor = null;
+    renderVoucher($q("#appContent"));
+    return;
+  }
+
+  if (act === "printgo") {
+    const today = new Date().toISOString().split("T")[0];
+    const date = ($q("#spDate") || {}).value || s.date || today;
+    const checkNo = ((($q("#spCheckNo") || {}).value) || "").trim();
+    if (!s.payee || !s.amount) {
+      showToast("Schedule entry needs payee and amount to print a voucher.", "warn");
+      return;
+    }
+    const ref = nextDvRef(date);
+    if (!confirm("Print " + ref + "?\n\nPayee: " + s.payee + "\nAmount: " + fmtMoney(Number(s.amount)) + "\nDate: " + date + (checkNo ? "\nCheck No.: " + checkNo : ""))) return;
+    const entry = {
+      id: "v" + Date.now(),
+      ref,
+      date,
+      type: "expense",
+      account: s.account || "",
+      payee: s.payee,
+      particular: s.desc || "",
+      amount: Number(s.amount),
+      checkNo,
+      remarks: "",
+      status: "posted",
+      createdBy: currentUser ? currentUser.email : ADMIN_EMAIL,
+      createdAt: nowIso()
+    };
+    state.vouchers.unshift(entry);
+    state.cashflow.unshift({
+      id: "c" + Date.now(),
+      date,
+      type: "out",
+      category: "Payment",
+      amount: Number(s.amount),
+      ref,
+      note: entry.particular,
+      source: "voucher"
+    });
+    audit("voucher_printed", ref, "printed from schedule: " + entry.payee + " ₱" + entry.amount);
+    persist();
+    notif(currentUser ? currentUser.id : "all", "Voucher " + ref + " posted (" + fmtMoney(entry.amount) + ")", "voucher");
+    schedPrintFor = null;
+    renderVoucher($q("#appContent"));
+    openDisbursementPrint({
+      ref,
+      date,
+      type: "expense",
+      payee: entry.payee,
+      particular: entry.particular,
+      amount: entry.amount,
+      account: entry.account,
+      checkNo,
+      remarks: ""
+    });
+    showToast(ref + " auto-numbered & sent to print ✓", "ok");
     return;
   }
 
