@@ -789,6 +789,39 @@
     return state.opts.groupsSourceNote ? ("Batch groups list: *" + state.opts.groupsSourceNote + "*") : "";
   }
 
+  // Shared `FOR POSTER (.xlsx)` direct download block (`fpDlBatch` + slot `fpDlOut`).
+  // Rendered in `Setup & Sync` (Step 1 card) OR `Poster & This Week` (`FOR POSTER` card) — one view at a time.
+  function fpDlBatchSelectHtml() {
+    if (state.form.fpDlBatch === undefined || state.form.fpDlBatch === null || String(state.form.fpDlBatch).trim() === "") {
+      state.form.fpDlBatch = "ALL";
+    }
+    var opts = [{ value: "ALL", label: "ALL batches — lahat ng laman ng FOR POSTER" }];
+    var seen = { ALL: true };
+    function addG(g) {
+      var v = String(g === undefined || g === null ? "" : g).trim();
+      if (!v || seen[v]) return;
+      seen[v] = true;
+      opts.push({ value: v, label: v });
+    }
+    if (state.opts) {
+      (state.opts.groups || []).forEach(addG);
+      if (state.opts.activeBatch) addG(state.opts.activeBatch);
+      Object.keys(state.opts.scopesOnStudents || {}).forEach(addG);
+    }
+    return optHtmlPlain("fpDlBatch", "Batch to download (ALL batches or one batch lang)", opts);
+  }
+
+  function forPosterDownloadBlockHtml() {
+    var h = '<div style="margin-top:14px;padding-top:12px;border-top:1px solid #cbd5e1;">';
+    h += '<div style="font-size:0.82rem;font-weight:700;margin-bottom:4px;">Download FOR POSTER (.xlsx) — after Upload EXAM LIST</div>';
+    h += '<div class="bv2-muted" style="margin-bottom:8px;">Pagkatapos mag-<strong>Save Examinee List to V2</strong> (Step 1), automatic nang may laman ang <code>FOR POSTER</code>. Piliin ang <strong>ALL batches</strong> o <strong>isang batch lang</strong> sa dropdown, tapos i-click ang Download — <strong><code>FOR POSTER</code> lang</strong> ang laman ng malinis na <strong>.xlsx</strong> file na direktang bumababa sa Downloads folder ng PC mo. Hindi magbubukas ng Google Sheet tabs, at <strong>read-only</strong> lang.</div>';
+    h += '<div class="bv2-grid">' + fpDlBatchSelectHtml() + '</div>';
+    h += '<div class="bv2-actions">' +
+      btn("Download FOR POSTER (.xlsx)", "downloadForPoster", "fpDlOut", "btn-bv2-main", ' title="Download only V2 FOR POSTER as a direct .xlsx file to your computer — read-only, 17 columns preserved"') +
+      "</div>" + outBox("fpDlOut") + "</div>";
+    return h;
+  }
+
   // ---------------- Panel 1 · Setup & Sync ----------------
   function panel_setup() {
     var h = '';
@@ -814,7 +847,7 @@
       btn("Reapply Uploaded GROUPS", "reapplyExamList", "exReapply", "btn-bv2-sec", ' title="Re-add uploaded batches into V2 PROGRAM col D GROUPS if Sync SOURCE overwrote them"') +
       '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="STUDENTS" title="View V2 STUDENTS below">STUDENTS ↓</button>' +
       '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="PROGRAM" title="View V2 PROGRAM (GROUPS) below">PROGRAM ↓</button>' +
-      "</div>" + outBox("exPrev") + outBox("exApply") + outBox("exReapply") + "</div></div>";
+      "</div>" + outBox("exPrev") + outBox("exApply") + forPosterDownloadBlockHtml() + outBox("exReapply") + "</div></div>";
 
     h += cardOpen("Health & Setup",
       "**Run Health Check** calls the Apps Script `health` action — a read-only check (`openById` / `getDisplayValues`, Blogger `GET` only, Drive folder info, and `MailApp` daily quota). It **does not upload anything, update any page, or send any email**. It checks access to the V2 workbook, the three external sources (`SOURCE` in `1Yzru0`, master `PROGRAM` in `18Rk`, and `16ZF`), the Blogger blog, and the QR Drive folder (it only appends 1 line to the V2 `RUN LOG` tab, like other actions).\n\n• The top status bar refreshes automatically afterwards. If reference lists are missing or incomplete, click **Load 136 SCHOOLS & 127 COURSES** — this refreshes the V2 `SCHOOLS` and `COURSES` tabs from built-in verified reference lists (it does **not** change `maps`).");
@@ -859,7 +892,7 @@
       btn("Build FOR POSTER", "buildPoster", "pBuild", "btn-bv2-main") +
       '<button type="button" class="btn-bv2-sec" data-bv2-open-tab="FOR POSTER" title="View FOR POSTER in table below">FOR POSTER ↓</button>' +
       "</div>";
-    h += outBox("pPrev") + outBox("pBuild") + "</div></div>";
+    h += outBox("pPrev") + outBox("pBuild") + forPosterDownloadBlockHtml() + "</div></div>";
 
     h += cardOpen("THIS WEEK",
       "Writes to the V2 **`FOR POSTER (THIS WEEK)`** tab (16 columns A–P — no `RESULT` column for that Canva template). It selects students whose `SCHEDULE` exam date (`EXTENDED DATE` if set, otherwise `EXAM DATE`) falls in the window from your start date through `days` days after it.\n\n**Reminder:** This overwrites data rows **A2:P only** on V2 `FOR POSTER (THIS WEEK)` (headers A1:P1 stay in place). Because it relies on `SCHEDULE` dates, if V2 `SCHEDULE` has no exam dates yet you will get **0** rows here — add exam dates in V2 `SCHEDULE` first (use the View button below or the Tab Viewer at the bottom)!");
@@ -1539,7 +1572,7 @@
       delFailGroup: ab, delFailProgram: "ALL", delFailAllowDrafts: false, delFailAllowMissingGrade: false,
       guardIdsText: "",
       certProgram: ap, certBatch: ab, certKind: "certificate", certConfirmDiff: false, certFillForIdList: false,
-      examUpProgram: "", examUpBatch: "", examUpDate: "", examUpSheet: "",
+      examUpProgram: "", examUpBatch: "", examUpDate: "", examUpSheet: "", fpDlBatch: "ALL",
       viewerTab: "STUDENTS", viewerSearch: "", viewerPage: 0
     };
     Object.keys(defaults).forEach(function (k) {
@@ -1935,6 +1968,18 @@
 
     reapplyExamList: function () {
       runAction({ action: "reapplyExamList", params: {}, slot: "exReapply", label: "Reapplying uploaded examinee GROUPS to V2 PROGRAM" });
+    },
+    downloadForPoster: function () {
+      var b = String(state.form.fpDlBatch === undefined || state.form.fpDlBatch === null ? "ALL" : state.form.fpDlBatch).trim() || "ALL";
+      runAction({
+        action: "downloadForPoster", params: { batch: b }, slot: "fpDlOut",
+        label: "Downloading FOR POSTER `.xlsx` from V2 (read-only, no sheet writes)", isPreview: false,
+        afterDone: function (res) {
+          if (res && res.ok !== false && res.isDownload && res.base64) {
+            downloadBlob(res.base64, res.fileName, res.mimeType);
+          }
+        }
+      });
     },
     refreshMaps: function () {
       runAction({ action: "refreshMaps", params: {}, slot: "sMaps", label: "Refresh V2 `maps` suggestions" });
