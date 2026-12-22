@@ -866,7 +866,7 @@ function renderVoucher(el) {
 
   const draft = lsLoad("voucher_draft");
   if (draft) voucherDraft = draft;
-  else voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", type: "expense", status: "draft" };
+  else voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", checkNo: "", remarks: "", type: "expense", status: "draft" };
 
   const sched = schedData();
   const pend = sched.filter(s => s.status === "pending").length;
@@ -955,6 +955,14 @@ function renderVoucherDetails(el) {
             <label>Amount (₱)</label>
             <input type="number" id="vAmount" value="${escapeHtml(voucherDraft.amount)}" step="0.01" min="0" placeholder="0.00">
           </div>
+          <div class="field">
+            <label>Check No. (optional)</label>
+            <input type="text" id="vCheckNo" value="${escapeHtml(voucherDraft.checkNo || "")}" placeholder="e.g. 329350">
+          </div>
+          <div class="field">
+            <label>Remarks (printed at bottom)</label>
+            <input type="text" id="vRemarks" value="${escapeHtml(voucherDraft.remarks || "")}" placeholder="Optional note on the print">
+          </div>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn-sm teal" onclick="appSaveVoucherDraft()">Save Draft</button>
@@ -967,17 +975,17 @@ function renderVoucherDetails(el) {
     </div>
 
     <div class="card" style="margin-top:16px;">
-      <div class="card-header"><h3>Voucher Register</h3><div class="card-actions"><button class="btn-sm" onclick="appNavigate('voucher')">Refresh</button></div></div>
+      <div class="card-header"><h3>Voucher Register</h3><div class="card-actions"><button class="btn-sm teal" onclick="appExportVoucherList()">⬇ Download List</button><button class="btn-sm" onclick="appNavigate('voucher')">Refresh</button></div></div>
       <div class="card-body">
         <table>
-          <thead><tr><th>Ref</th><th>Date</th><th>Type</th><th>Payee / Payer</th><th>Particulars</th><th>Amount</th><th>Status</th><th>Posted By</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Ref</th><th>Check No.</th><th>Date</th><th>Type</th><th>Payee / Payer</th><th>Particulars</th><th>Amount</th><th>Status</th><th>Posted By</th><th>Actions</th></tr></thead>
           <tbody id="voucherList"></tbody>
         </table>
       </div>
     </div>
   `;
 
-  const fields = ["vRef","vDate","vType","vAccount","vPayee","vParticular","vAmount"];
+  const fields = ["vRef","vDate","vType","vAccount","vPayee","vParticular","vAmount","vCheckNo","vRemarks"];
   fields.forEach(f => {
     const inp = $q("#"+f);
     if (inp) inp.addEventListener("input", () => appAutoSaveVoucher());
@@ -985,6 +993,59 @@ function renderVoucherDetails(el) {
 
   renderVoucherList();
   showVoucherMsg("Draft loaded — details auto-save as you type.");
+}
+
+/* ---------------- Voucher list export (detailed CSV, their master-list style) */
+function appExportVoucherList() {
+  const rows = state.vouchers.slice().sort((a, b) =>
+    String(a.date || a.createdAt || "").localeCompare(String(b.date || b.createdAt || ""))
+  );
+  if (!rows.length) { showToast("No vouchers to export yet.", "warn"); return; }
+  const esc = (v) => {
+    const s = String(v == null ? "" : v);
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const acctName = (code) => {
+    if (!code) return "";
+    const all = [].concat(
+      (typeof DV_ASSETS !== "undefined" ? DV_ASSETS : []),
+      (typeof DV_LIAB !== "undefined" ? DV_LIAB : []),
+      (typeof DV_EQUITY !== "undefined" ? DV_EQUITY : []),
+      (typeof DV_INC !== "undefined" ? DV_INC : []),
+      (typeof DV_EXP !== "undefined" ? DV_EXP : [])
+    );
+    const hit = all.find(r => r[0] === code);
+    return hit ? hit[1] : "";
+  };
+  const head = ["DATE", "CHECK NUMBER", "DISBURSEMENT VOUCHER NO.", "TYPE", "ACCOUNT CODE", "ACCOUNT NAME", "PAYEE", "PARTICULARS", "AMOUNT DUE", "STATUS", "POSTED BY", "REMARKS"];
+  const lines = [head.map(esc).join(",")];
+  rows.forEach(v => {
+    lines.push([
+      v.date || String(v.createdAt || "").slice(0, 10),
+      v.checkNo || "",
+      v.ref,
+      v.type || "",
+      v.account || "",
+      acctName(v.account),
+      v.payee || "",
+      v.particular || "",
+      Number(v.amount || 0).toFixed(2),
+      v.status || "",
+      v.createdBy || "",
+      v.remarks || ""
+    ].map(esc).join(","));
+  });
+  const csv = "\uFEFF" + lines.join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "ACTI-Voucher-List-" + new Date().toISOString().slice(0, 10) + ".csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  showToast("Voucher list downloaded (" + rows.length + " rows) ✓", "ok");
 }
 
 /* ---------------- Payment Schedule (reminders for upcoming vouchers) --------- */
@@ -1151,6 +1212,8 @@ function appAutoSaveVoucher() {
     payee: $q("#vPayee").value,
     particular: $q("#vParticular").value,
     amount: $q("#vAmount").value,
+    checkNo: ($q("#vCheckNo") || {}).value || "",
+    remarks: ($q("#vRemarks") || {}).value || "",
     status: "draft"
   };
   lsSave("voucher_draft", voucherDraft);
@@ -1172,7 +1235,7 @@ function appSaveVoucherDraft() {
 function appClearVoucher() {
   if (!confirm("Clear the draft voucher?")) return;
   const today = new Date().toISOString().split("T")[0];
-  voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", type: "expense", status: "draft" };
+  voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", checkNo: "", remarks: "", type: "expense", status: "draft" };
   lsSave("voucher_draft", voucherDraft);
   renderVoucher($q("#appContent"));
   showVoucherMsg("New draft started");
@@ -1191,6 +1254,8 @@ function appPostVoucher() {
     payee: d.payee,
     particular: d.particular,
     amount: Number(d.amount),
+    checkNo: d.checkNo || "",
+    remarks: d.remarks || "",
     status: "posted",
     createdBy: currentUser ? currentUser.email : ADMIN_EMAIL,
     createdAt: nowIso()
@@ -1300,7 +1365,9 @@ function appPrintVoucher(id) {
     payee: v.payee,
     particular: v.particular,
     amount: v.amount,
-    account: v.account || ""
+    account: v.account || "",
+    checkNo: v.checkNo || "",
+    remarks: v.remarks || ""
   });
 }
 
@@ -1435,6 +1502,7 @@ function openDisbursementPrint(d) {
   /* note */
   .c-note{font-size:6.9pt; padding-left:8.25pt}
   .c-note b{font-size:7.08pt}
+  .c-remarks{font-size:7.08pt; padding:2pt 8pt 0 8.25pt; vertical-align:top}
 </style>
 </head>
 <body>
@@ -1465,7 +1533,7 @@ function openDisbursementPrint(d) {
     <td class="mode-lab">Mode of<br>Payment</td>
     <td colspan="7" class="mode-val">
       Bank Account: Bank of the Philippine Island - Cauayan Branch<br>
-      Check No.:<br>
+      Check No.: ${e(d.checkNo || "")}<br>
       Check Date:
     </td>
   </tr>
@@ -1547,6 +1615,9 @@ function openDisbursementPrint(d) {
   <tr class="r-note">
     <td colspan="8" class="c-note"><b>Note:</b>&nbsp;</td>
   </tr>
+  <tr class="r-remarks">
+    <td colspan="8" class="c-remarks" style="height:${d.remarks ? 16 : 24}pt"><b>Remarks:</b>&nbsp;${e(d.remarks || "")}</td>
+  </tr>
 </table>
 <script>
 window.addEventListener("load", function () {
@@ -1578,6 +1649,7 @@ function renderVoucherList() {
   t.innerHTML = state.vouchers.map(v => `
     <tr>
       <td><strong>${escapeHtml(v.ref)}</strong></td>
+      <td>${escapeHtml(v.checkNo || "")}</td>
       <td>${fmtDate(v.createdAt || v.date)}</td>
       <td><span class="badge ${v.type==='income'?'badge-success':'badge-info'}">${escapeHtml(v.type)}</span></td>
       <td>${escapeHtml(v.payee)}</td>
@@ -7220,6 +7292,7 @@ Object.assign(window, {
   appSwitchVoucherTab,
   appSchedAdd,
   appSchedAction,
+  appExportVoucherList,
   appDeleteVoucher,
   appSyncVouchersToCashFlow,
   appOpenSOAUpload,
