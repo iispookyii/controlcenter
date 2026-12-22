@@ -26,11 +26,12 @@
 
 const { json, preflight, readJson, requireAdmin, logAudit } = require("./_lib");
 
-// Local Vercel actions in `api/_bv2_local.js` that write DIRECTLY to the V2 workbook
-// (`1xaW06...`) via Google Sheets API (no Apps Script `Code.gs` redeploy needed).
+// Local Vercel actions in `api/_bv2_local.js` that access the V2 workbook
+// (`1xaW06...`) DIRECTLY via Google Sheets API (no Apps Script `Code.gs` redeploy needed).
+// Note: `downloadForPoster` here is strictly READ-ONLY (`GET` on `FOR POSTER` only).
 const LOCAL_ACTION_NAMES = new Set([
   "emailSetupRead", "emailTemplateSave", "emailProgramSave", "emailInstituteSave",
-  "previewExamList", "applyExamList", "reapplyExamList"
+  "previewExamList", "applyExamList", "reapplyExamList", "downloadForPoster"
 ]);
 const LOCAL_AUDIT_ACTIONS = new Set([
   "emailTemplateSave", "emailProgramSave", "emailInstituteSave", "applyExamList", "reapplyExamList"

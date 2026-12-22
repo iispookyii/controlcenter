@@ -722,3 +722,144 @@ test("Route `api/blogger-v2.js` serves the 7 local actions even when `BLOGGER_V2
     if (oldTok !== undefined) process.env.BLOGGER_V2_GAS_TOKEN = oldTok;
   }
 });
+
+// ---------------- `downloadForPoster` (read-only local V2 FOR POSTER .xlsx export) ----------------
+
+const FP_HEADS_17 = ["SOURCE EMAIL", "FIRST NAME", "MIDDLE NAME", "LAST NAME", "FULL NAME", "ELIGIBILITY", "COURSE", "SCHOOL", "ADDRESS", "2X2", "CONSENT", "REMARKS", "PROGRAM", "BATCH", "EXAM DATE", "WEEK", "RESULT"];
+function pad17(r) {
+  const out = [];
+  for (let i = 0; i < 17; i++) out.push(r && r[i] !== undefined && r[i] !== null ? String(r[i]) : "");
+  return out;
+}
+function fpFixtureRow(batch, first, last, extraIdx) {
+  const r = new Array(17).fill("");
+  r[0] = last.toLowerCase() + "@example.test";
+  r[1] = first; r[3] = last; r[4] = first + " " + last;
+  r[6] = "B.S. IN ACCOUNTANCY & FINANCE";
+  r[7] = "ISU — <Cauayan> Campus & Main";
+  r[9] = "https://drive.google.com/open?id=PHOTO_" + first + "_" + last;
+  r[11] = extraIdx ? ("Manual note #" + extraIdx) : "";
+  r[12] = batch.split(" ")[0]; r[13] = batch;
+  r[16] = extraIdx === 99 ? "PASSED" : "";
+  return r;
+}
+function readExportXlsx(b64) {
+  const { readSheets } = require(path.join(ROOT, "api/_xlsx.js"));
+  const sheets = readSheets(Buffer.from(String(b64 || ""), "base64"));
+  assert.equal(sheets.length, 1, "Downloaded .xlsx contains ONLY ONE sheet (`FOR POSTER`), never SETTINGS/STUDENTS/etc.");
+  assert.equal(sheets[0].sheetName, "FOR POSTER", "The single sheet is named `FOR POSTER`");
+  return sheets[0].rows;
+}
+
+test("Pure `selectForPosterExport`: exact 17 strings, skips blanks/repeated header, keeps `CFAS BATCH` separate from `CFAS BATCH 02`, no 80-row cap", () => {
+  const raw = [
+    FP_HEADS_17,
+    fpFixtureRow("CFAS BATCH 02", "ANA", "SANTOS", 1),
+    new Array(17).fill(""),
+    FP_HEADS_17.slice(),
+    fpFixtureRow("CFAS BATCH", "BERNIE", "CRUZ", 2),
+    fpFixtureRow("CSA BATCH 18", "CARA", "REYES", 99)
+  ];
+  const allSel = localMod.selectForPosterExport(raw, { batch: "ALL" });
+  assert.equal(allSel.allRows.length, 3, "Skips blank rows & repeated headers; returns all 3 real data rows");
+  assert.deepEqual(JSON.parse(JSON.stringify(allSel.rows)), raw.filter(r => r[0] && r[0] !== "SOURCE EMAIL"));
+
+  const cfas02 = localMod.selectForPosterExport(raw, { batch: "CFAS BATCH 02" });
+  assert.equal(cfas02.rows.length, 1, "`CFAS BATCH 02` must NOT pull the 2 bare `CFAS BATCH` rows");
+  assert.equal(cfas02.rows[0][4], "ANA SANTOS");
+  assert.equal(cfas02.fileName, "FOR POSTER - CFAS BATCH 02.xlsx");
+
+  const cfasBare = localMod.selectForPosterExport(raw, { batch: "cfas batch" }); // case-insensitive
+  assert.equal(cfasBare.rows.length, 1, "`cfas batch` matches bare `CFAS BATCH` only");
+  assert.equal(cfasBare.rows[0][4], "BERNIE CRUZ");
+
+  const big = [FP_HEADS_17];
+  for (let i = 1; i <= 135; i++) big.push(fpFixtureRow("CSA BATCH 18", "STU" + i, "LAST" + i, i));
+  const bigSel = localMod.selectForPosterExport(big, { batch: "CSA BATCH 18" });
+  assert.equal(bigSel.rows.length, 135, "Exports ALL matching rows (not capped to 80 preview sample rows)");
+});
+
+test("`LOCAL_ACTIONS.downloadForPoster` downloads valid .xlsx of ONLY V2 `FOR POSTER` (round-trip exact strings, special chars & URLs intact), `ALL` vs specific batch, 0 sheet/external writes, and clean 0-row refusal", async () => {
+  const prevFP = mockCtx.store.tabs["FOR POSTER"];
+  resetLog();
+  try {
+    const r1 = fpFixtureRow("CFAS BATCH 02", "JUANA", "DELA CRUZ", 0);
+    const r2 = fpFixtureRow("CFAS BATCH 02", "MARIA", "LÓPEZ", 99);
+    const r3 = fpFixtureRow("CFAS BATCH", "PEDRO", "GÓMEZ", 3);
+    mockCtx.store.tabs["FOR POSTER"] = [FP_HEADS_17, r1, r2, r3];
+
+    const resB = await localMod.LOCAL_ACTIONS.downloadForPoster({ batch: "CFAS BATCH 02" });
+    assert.equal(resB.ok, true, resB.error || "");
+    assert.equal(resB.isDownload, true);
+    assert.equal(resB.fileName, "FOR POSTER - CFAS BATCH 02.xlsx");
+    assert.equal(resB.mimeType, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    const parsedB = readExportXlsx(resB.base64);
+    assert.deepEqual(JSON.parse(JSON.stringify(pad17(parsedB[0]))), FP_HEADS_17, "Exact 17 headers A–Q");
+    assert.equal(parsedB.length - 1, 2, "Only the 2 CFAS BATCH 02 rows included");
+    assert.deepEqual(JSON.parse(JSON.stringify(pad17(parsedB[1]))), pad17(r1), "Row 1 exact cell-by-cell (`&` XML escaping, 2X2 URL intact)");
+    assert.deepEqual(JSON.parse(JSON.stringify(pad17(parsedB[2]))), pad17(r2), "Row 2 exact (accent `Ó` preserved, col Q `RESULT` intact)");
+    assert.deepEqual(JSON.parse(JSON.stringify(resB.groupCounts)), { "CFAS BATCH 02": 2 });
+
+    resetLog();
+    const resAll = await localMod.LOCAL_ACTIONS.downloadForPoster({ batch: "ALL" });
+    assert.equal(resAll.ok, true);
+    assert.equal(resAll.fileName, "FOR POSTER - ALL.xlsx");
+    const parsedAll = readExportXlsx(resAll.base64);
+    assert.equal(parsedAll.length - 1, 3, "ALL returns all 3 rows including bare CFAS BATCH");
+
+    assert.equal(mockCtx.log.valueWrites.length, 0, "ZERO values:batchUpdate writes");
+    assert.equal(mockCtx.log.gridWrites.length, 0, "ZERO sheets batchUpdate/grid writes");
+    assert.equal(mockCtx.log.externalWrites.length, 0, "ZERO external writes");
+    assert.ok(mockCtx.log.gets.length > 0, "It actually read from Sheets via GET");
+    assert.ok(mockCtx.log.gets.every(g => g.ssId === V2_ID && g.a1Full.includes("FOR POSTER")), "Every Sheets value read was V2 `FOR POSTER` only");
+
+    // Empty filter match:
+    resetLog();
+    const none = await localMod.LOCAL_ACTIONS.downloadForPoster({ batch: "NCB BATCH 155" });
+    assert.equal(none.ok, false);
+    assert.ok(!none.isDownload && !none.base64, "No empty file is downloaded when filter matches 0 rows");
+    assert.match(none.error, /NCB BATCH 155/);
+
+    // Whole tab headers-only (0 examinees — exactly the live V2 state right now!):
+    mockCtx.store.tabs["FOR POSTER"] = [FP_HEADS_17.slice()];
+    resetLog();
+    const emptyTab = await localMod.LOCAL_ACTIONS.downloadForPoster({ batch: "ALL" });
+    assert.equal(emptyTab.ok, false);
+    assert.ok(!emptyTab.isDownload && !emptyTab.base64);
+    assert.match(emptyTab.error, /Save Examinee List to V2|EXAM LIST/);
+    assert.equal(mockCtx.log.valueWrites.length, 0);
+    assert.equal(mockCtx.log.gridWrites.length, 0);
+  } finally {
+    mockCtx.store.tabs["FOR POSTER"] = prevFP;
+  }
+});
+
+test("Route `/api/blogger-v2` serves `downloadForPoster` locally (requires `bloggerv2` admin) with GAS env unset and ZERO sheet writes", async () => {
+  const prevFP = mockCtx.store.tabs["FOR POSTER"];
+  const oldUrl = process.env.BLOGGER_V2_GAS_URL, oldTok = process.env.BLOGGER_V2_GAS_TOKEN;
+  delete process.env.BLOGGER_V2_GAS_URL;
+  delete process.env.BLOGGER_V2_GAS_TOKEN;
+  try {
+    const r0 = fpFixtureRow("CAS BATCH", "LIZA", "SORTE", 1);
+    mockCtx.store.tabs["FOR POSTER"] = [FP_HEADS_17, r0];
+    resetLog();
+    const hReal = makeRouteHandler();
+    const r = await callLocalRoute(hReal, "downloadForPoster", { batch: "CAS BATCH" });
+    assert.equal(r.status, 200, "Local action responds HTTP 200 without `BLOGGER_V2_GAS_URL`");
+    assert.equal(r.body.ok, true, r.body.error || r.body.message || "");
+    assert.equal(r.body.isDownload, true);
+    assert.equal(r.body.fileName, "FOR POSTER - CAS BATCH.xlsx");
+    assert.ok(readExportXlsx(r.body.base64).length === 2);
+    assert.equal(mockCtx.log.valueWrites.length, 0);
+    assert.equal(mockCtx.log.gridWrites.length, 0);
+
+    // Non-local GAS actions still go to GAS gate (missingConfig when env unset), NOT to local handler:
+    const rOpt = await callLocalRoute(hReal, "previewPoster", {});
+    assert.equal(rOpt.status, 200);
+    assert.equal(rOpt.body.missingConfig, true, "GAS actions still require GAS config (proves `downloadForPoster` is specifically local)");
+  } finally {
+    mockCtx.store.tabs["FOR POSTER"] = prevFP;
+    if (oldUrl !== undefined) process.env.BLOGGER_V2_GAS_URL = oldUrl;
+    if (oldTok !== undefined) process.env.BLOGGER_V2_GAS_TOKEN = oldTok;
+  }
+});

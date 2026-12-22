@@ -1628,3 +1628,88 @@ test("Result Emails: clean idle until `Edit / Save Email Templates` clicked; loa
   assert.ok(!t.calls.some(c => JSON.stringify(c).includes("supabase")), "No Supabase action calls from browser");
   t.api.unmount();
 });
+
+test("`Download FOR POSTER (.xlsx)` works directly in Step 1 (after EXAM LIST flow) and in `Poster & This Week` — batch dropdown + ALL default, direct browser download + Download again button, no Google Sheet tab opened", async () => {
+  const t = loadApp({
+    optionsData: Object.assign({}, DEFAULT_OPTIONS, {
+      activeBatch: "CFAS BATCH 02",
+      groups: ["CFAS BATCH 02", "CFAS BATCH", "NCB BATCH 155"],
+      scopesOnStudents: {}
+    }),
+    reply(p) {
+      if (p.action === "downloadForPoster") {
+        const b = String(p.batch || "ALL");
+        return {
+          ok: true, isDownload: true, done: true, mode: "done",
+          fileName: "FOR POSTER - " + b + ".xlsx",
+          mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          base64: Buffer.from("PK\\x03\\x04mockFORPOSTER_" + b).toString("base64"),
+          sheetName: "FOR POSTER",
+          columnsInfo: "17 columns A–Q (SOURCE EMAIL → RESULT)",
+          title: "FOR POSTER .xlsx Ready — 2 row(s)",
+          summary: { rowsExported: 2 },
+          message: "Downloaded only FOR POSTER"
+        };
+      }
+    }
+  });
+  await t.mountFresh();
+
+  // 1) Visible right inside Step 1 on `Setup & Sync` (`setup` view):
+  assert.equal(t.root.querySelector(".bv2-tab.active").getAttribute("data-bv2-view"), "setup");
+  assert.ok(t.root.querySelector('button[data-bv2-run="downloadForPoster"]'), "`Download FOR POSTER (.xlsx)` button is in Step 1 card on `Setup & Sync`");
+  assert.ok(t.root.querySelector('select[data-bv2-f="fpDlBatch"]'), "Batch dropdown (`fpDlBatch`) is present");
+
+  // Default click downloads `ALL`:
+  t.clickButton("data-bv2-run", "downloadForPoster");
+  await t.settle();
+  assert.equal(t.countAction("downloadForPoster"), 1, "downloadForPoster called once");
+  assert.equal(t.lastAction("downloadForPoster").batch, "ALL", "Default scope is `ALL` rows on FOR POSTER");
+  assert.equal(t.downloads.length, 1, "Triggered exactly ONE browser .xlsx download");
+  assert.equal(t.downloads[0].name, "FOR POSTER - ALL.xlsx");
+  assert.ok(t.outHtml("fpDlOut").includes("✓ Ready to Download") || t.outHtml("fpDlOut").includes("FOR POSTER - ALL.xlsx"));
+  assert.ok(t.outHtml("fpDlOut").includes('data-bv2="redownload"'), "Has `Download again` button for the exact file");
+
+  // Pick specific batch (`CFAS BATCH 02`) — sends `batch` cleanly:
+  t.setField("fpDlBatch", "CFAS BATCH 02");
+  t.clickButton("data-bv2-run", "downloadForPoster");
+  await t.settle();
+  assert.equal(t.countAction("downloadForPoster"), 2);
+  assert.equal(t.lastAction("downloadForPoster").batch, "CFAS BATCH 02", "Sends selected batch filter to server");
+
+  // 2) Also present on `Poster & This Week` (`poster` view) `FOR POSTER` card:
+  t.openView("poster");
+  await t.settle();
+  assert.ok(t.root.querySelector('button[data-bv2-run="downloadForPoster"]'), "`Download FOR POSTER (.xlsx)` button is also in `Poster & This Week` `FOR POSTER` card");
+  t.clickButton("data-bv2-run", "downloadForPoster");
+  await t.settle();
+  assert.equal(t.countAction("downloadForPoster"), 3);
+  assert.equal(t.downloads.length, 3);
+
+  assert.ok(t.urlsCalled.every(u => u === "/api/blogger-v2"), "Every browser request goes ONLY to `/api/blogger-v2`");
+  assert.ok(!t.urlsCalled.some(u => /docs\\.google\\.com|script\\.google\\.com/.test(u)), "Download NEVER opens a Google Sheet tab in browser");
+  t.api.unmount();
+});
+
+test("`Download FOR POSTER (.xlsx)` shows clean read-only message (and triggers NO browser download) when `FOR POSTER` is still empty", async () => {
+  const t = loadApp({
+    reply(p) {
+      if (p.action === "downloadForPoster") {
+        return {
+          ok: false, done: true, mode: "done",
+          title: "FOR POSTER is still empty — 0 rows",
+          summary: { rowsExported: 0, totalOnForPoster: 0 },
+          error: "V2 `FOR POSTER` still has **0 examinee rows**. Upload your EXAM LIST first in **Upload Examinee List (Step 1)** above (**Save Examinee List to V2**).",
+          message: "Read-only: nothing was changed."
+        };
+      }
+    }
+  });
+  await t.mountFresh();
+  t.clickButton("data-bv2-run", "downloadForPoster");
+  await t.settle();
+  assert.equal(t.countAction("downloadForPoster"), 1);
+  assert.equal(t.downloads.length, 0, "Zero downloads when FOR POSTER is empty");
+  assert.match(t.outHtml("fpDlOut"), /FOR POSTER is still empty|Upload your EXAM LIST/);
+  t.api.unmount();
+});

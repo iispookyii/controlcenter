@@ -38,7 +38,7 @@
 const crypto = require("crypto");
 const google = require("./_google");
 const intake = require("./_intake");
-const { readSheets } = require("./_xlsx");
+const { readSheets, writeXlsx } = require("./_xlsx");
 const emailLib = require("./_email");
 
 const V2_SS_ID = "1xaW06oAS7CbrbIGk-Bkg6EWedyHK3m0l4GSwOUURWVY";
@@ -2111,6 +2111,116 @@ async function actionReapplyExamList(p) {
   };
 }
 
+/* ==========================================================================
+   DOWNLOAD FOR POSTER (.xlsx) — STRICTLY READ-ONLY on V2 `FOR POSTER` (17 cols A–Q).
+   Runs locally on Vercel via `v2Api()` (Google Sheets REST GET only — NO Apps Script
+   `Code.gs` change needed). Only `api.meta()` + `api.read("FOR POSTER", "A1:Q")` are
+   called: ZERO sheet writes (`writeBatchRaw`/`gridUpdate` are never called), `SCHEDULE`
+   is never touched, external sheets are never read for writing, and no file is saved
+   to Drive — the `.xlsx` bytes go straight back to the browser as base64.
+   ========================================================================== */
+const FP_DOWNLOAD_WIDTHS = [30, 20, 20, 24, 32, 30, 28, 34, 32, 42, 14, 34, 12, 24, 18, 18, 14];
+
+function cleanFilenamePart(s) {
+  return String(s || "")
+    .replace(/[\\/:*?"<>|\x00-\x1f]+/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[. ]+$/, "")
+    .slice(0, 80);
+}
+
+/* Pure selector (`rawVals` = A1:Q 2D values with header in row 1): never mutates `rawVals`. */
+function selectForPosterExport(rawVals, opts) {
+  var o = opts || {};
+  var wantB = cleanOneLine(o.batch || o.group || "");
+  var allB = !wantB || up(wantB) === "ALL";
+  var allRows = [];
+  (Array.isArray(rawVals) ? rawVals.slice(1) : []).forEach(function (r) {
+    var row17 = new Array(17);
+    for (var c = 0; c < 17; c++) {
+      var val = r && r[c] !== null && r[c] !== undefined ? r[c] : "";
+      row17[c] = text(val);
+    }
+    if (!row17.some(function (v) { return v !== ""; })) return; // skip blank spacer rows
+    if (up(row17[0]) === "SOURCE EMAIL" && up(row17[4]) === "FULL NAME") return; // skip accidental repeated header
+    allRows.push(row17);
+  });
+  var wantU = up(wantB);
+  var picked = allB ? allRows : allRows.filter(function (r) {
+    return up(String(r[13] || "").trim()) === wantU;
+  });
+  var groupCounts = {};
+  picked.forEach(function (r) {
+    var gk = r[13] || "(no BATCH label)";
+    groupCounts[gk] = (groupCounts[gk] || 0) + 1;
+  });
+  var labelClean = cleanFilenamePart(wantB) || "ALL";
+  return {
+    allRows: allRows,
+    rows: picked.map(function (r) { return r.slice(0, 17); }),
+    batchLabel: allB ? "ALL (all batches on FOR POSTER)" : wantB,
+    fileName: "FOR POSTER - " + (allB ? "ALL" : labelClean) + ".xlsx",
+    groupCounts: groupCounts
+  };
+}
+
+async function actionDownloadForPoster(p) {
+  p = p || {};
+  var wantB = cleanOneLine(p.batch || p.group || "");
+  var api = v2Api(); // V2 workbook ONLY — GET-only `.meta()` and `.read()` calls below
+  var meta = null, rawVals = [];
+  try {
+    var pair = await Promise.all([
+      api.meta().catch(function () { return null; }),
+      api.read("FOR POSTER", "A1:Q")
+    ]);
+    meta = pair[0];
+    rawVals = pair[1];
+  } catch (eRead) {
+    return {
+      ok: false, done: true, mode: "done",
+      title: "Download FOR POSTER — Could not read V2 `FOR POSTER`",
+      summary: { rowsExported: 0 },
+      error: String(eRead && eRead.message ? eRead.message : eRead),
+      message: "Read-only: nothing was written or changed. Check your access to the V2 `Blogger Auto V2` workbook and refresh Control Center."
+    };
+  }
+
+  var fpProp = meta ? findSheetProp(meta, "FOR POSTER") : null;
+  var links = [{ label: "Open V2 FOR POSTER (in Google Sheets)", url: fpProp ? v2SheetLink("FOR POSTER", fpProp.sheetId) : v2SheetLink("FOR POSTER") }];
+  var sel = selectForPosterExport(rawVals, { batch: wantB });
+
+  if (!sel.rows.length) {
+    return {
+      ok: false, done: true, mode: "done",
+      title: sel.allRows.length ? ("No FOR POSTER rows for `" + sel.batchLabel + "`") : "FOR POSTER is still empty — 0 rows",
+      summary: { rowsExported: 0, totalOnForPoster: sel.allRows.length },
+      error: sel.allRows.length
+        ? "No rows on V2 `FOR POSTER` match `BATCH` **`" + sel.batchLabel + "`**. Choose a different batch in the dropdown above, or choose **ALL** to download every row on `FOR POSTER`."
+        : "V2 `FOR POSTER` still has **0 examinee rows**. Upload your EXAM LIST first in **Upload Examinee List (Step 1)** above (**Preview Examinee List** → **Save Examinee List to V2**) — `FOR POSTER` fills right away, and you can download it here agad!",
+      message: "Read-only: nothing was changed and no empty file was downloaded.",
+      links: links
+    };
+  }
+
+  var sheetRows = [FP_HEADERS.slice()].concat(sel.rows);
+  var buf = writeXlsx([{ title: "FOR POSTER", rows: sheetRows, widths: FP_DOWNLOAD_WIDTHS }]);
+  return {
+    ok: true, done: true, mode: "done", isDownload: true,
+    fileName: sel.fileName,
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    base64: buf.toString("base64"),
+    sheetName: "FOR POSTER",
+    columnsInfo: "17 columns A–Q (SOURCE EMAIL → RESULT)",
+    title: "FOR POSTER (.xlsx) Ready — " + sel.rows.length + " row(s)",
+    summary: { rowsExported: sel.rows.length },
+    groupCounts: sel.groupCounts,
+    message: "Your browser is downloading **`" + sel.fileName + "`** directly to your computer — **only the `FOR POSTER` tab inside the file** (17 columns A–Q exact). Scope: **`" + sel.batchLabel + "`**. **READ-ONLY**: nothing was changed on V2 or any external sheet.",
+    links: links
+  };
+}
+
 const LOCAL_ACTIONS = {
   emailSetupRead: actionEmailSetupRead,
   emailTemplateSave: actionEmailTemplateSave,
@@ -2118,7 +2228,8 @@ const LOCAL_ACTIONS = {
   emailInstituteSave: actionEmailInstituteSave,
   previewExamList: actionPreviewExamList,
   applyExamList: actionApplyExamList,
-  reapplyExamList: actionReapplyExamList
+  reapplyExamList: actionReapplyExamList,
+  downloadForPoster: actionDownloadForPoster
 };
 
 module.exports = {
@@ -2142,6 +2253,7 @@ module.exports = {
   weekLabel: weekLabel,
   parseRowsToRawItems: parseRowsToRawItems,
   buildEnrichedItems: buildEnrichedItems,
+  selectForPosterExport: selectForPosterExport,
   parseSrcRow: parseSrcRow,
   buildSourceIndexes: buildSourceIndexes,
   findSrcMatch: findSrcMatch,
