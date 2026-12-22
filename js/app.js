@@ -1151,7 +1151,7 @@ function openDisbursementPrint(d) {
   @media print { body { padding:0; } }
   table.dv { border-collapse:collapse; table-layout:fixed; width:474.9pt; margin:0 auto;
              border:1.6px solid #000; }
-  table.dv td { border:1.6px solid #000; padding:0; vertical-align:middle;
+  :where(table.dv td) { border:1.6px solid #000; padding:0; vertical-align:middle;
                 font-family:"Times New Roman", Times, serif; color:#000; }
   /* row heights (measured from the reference PDF) */
   .r-hdr>td{height:54pt} .r-title>td{height:29.35pt} .r-mode>td{height:37.05pt}
@@ -1164,7 +1164,9 @@ function openDisbursementPrint(d) {
   /* header */
   .r-hdr>td{position:relative; vertical-align:top}
   .hdr-logo{position:absolute; left:6pt; top:2.5pt; width:48pt; height:48pt}
-  .co1{font-size:13.85pt; font-weight:bold; color:#0099cc; text-align:center; line-height:16pt; padding-top:2pt}
+  .hdr-text{padding-left:60pt}
+  .co1{font-size:13.85pt; font-weight:bold; color:#0099cc; text-align:center; line-height:16pt;
+       padding-top:2pt; white-space:nowrap}
   .co2{font-size:13.11pt; font-weight:bold; color:#0099cc; text-align:center; line-height:17pt}
   .co3{font-size:6.88pt; text-align:center; line-height:8.6pt}
   .co4{font-size:6.9pt; text-align:center; line-height:8.85pt}
@@ -1243,10 +1245,12 @@ function openDisbursementPrint(d) {
   <tr class="r-hdr">
     <td colspan="8">
       <img class="hdr-logo" src="${logo}" alt="ACTI Seal">
-      <div class="co1">ACCOUNTING CERTIFICATION AND TRAINING INSTITUTE,</div>
-      <div class="co2">INC.</div>
-      <div class="co3">2nd Floor Vicente Manlapaz Bldg., District I, Cauayan City, Isabela</div>
-      <div class="co4">TIN: 602-580-815-0000</div>
+      <div class="hdr-text">
+        <div class="co1">ACCOUNTING CERTIFICATION AND TRAINING INSTITUTE,</div>
+        <div class="co2">INC.</div>
+        <div class="co3">2nd Floor Vicente Manlapaz Bldg., District I, Cauayan City, Isabela</div>
+        <div class="co4">TIN: 602-580-815-0000</div>
+      </div>
     </td>
   </tr>
   <tr class="r-title">
