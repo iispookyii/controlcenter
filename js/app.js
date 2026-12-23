@@ -1954,7 +1954,7 @@ function openDisbursementPrint(d) {
     <td colspan="7" class="mode-val">
       Bank Account: Bank of the Philippine Island - Cauayan Branch<br>
       Check No.: ${e(d.checkNo || "")}<br>
-      Check Date:
+      Check Date: ${e(dateStr)}
     </td>
   </tr>
   <tr class="r-payee">
