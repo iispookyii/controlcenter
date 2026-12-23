@@ -898,6 +898,9 @@ function renderVoucher(el) {
         ${over > 0 ? `<span class="badge" style="padding:2px 6px;font-size:0.68rem;background:var(--error);color:#fff;">${over} overdue</span>`
           : pend > 0 ? `<span class="badge badge-warning" style="padding:2px 6px;font-size:0.68rem;">${pend} pending</span>` : ''}
       </button>
+      <button class="tab-btn ${voucherTab === 'template' ? 'active' : ''}" onclick="appSwitchVoucherTab('template')">
+        <span>✏️ Edit Template</span>
+      </button>
     </div>
 
     <div id="voucherTabContent"></div>
@@ -910,7 +913,43 @@ function renderVoucherTabBody() {
   const c = $q("#voucherTabContent");
   if (!c) return;
   if (voucherTab === "sched") renderPaymentSched(c);
+  else if (voucherTab === "template") renderVoucherTemplate(c);
   else renderVoucherDetails(c);
+}
+
+function renderVoucherTemplate(el) {
+  const t = voucherTemplate();
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-header"><h3>Edit Template — Signatories</h3><div class="card-actions"><span class="hint">these print on every voucher</span></div></div>
+      <div class="card-body">
+        <div class="vf-sheet" style="max-width:780px;">
+          <div class="vf-head">
+            <img src="assets/acti-logo.png" class="vf-logo" alt="ACTI">
+            <div class="vf-title">PRINT TEMPLATE <span class="vf-sub">— who signs the vouchers</span></div>
+          </div>
+          <div class="vf-row">
+            <div class="vf-cell"><span class="vf-lbl">Left — Certified (printed name)</span><input type="text" id="vtLeftName" class="vf-in" value="${escapeAttr(t.leftName)}" placeholder="e.g. DANICA R. TULIAO"></div>
+            <div class="vf-cell"><span class="vf-lbl">Left — Position</span><input type="text" id="vtLeftPos" class="vf-in" value="${escapeAttr(t.leftPos)}" placeholder="e.g. TREASURER"></div>
+          </div>
+          <div class="vf-row">
+            <div class="vf-cell"><span class="vf-lbl">Right — Approved for Payment (printed name)</span><input type="text" id="vtRightName" class="vf-in" value="${escapeAttr(t.rightName)}" placeholder="e.g. REYGIE P. LOPEZ"></div>
+            <div class="vf-cell"><span class="vf-lbl">Right — Position</span><input type="text" id="vtRightPos" class="vf-in" value="${escapeAttr(t.rightPos)}" placeholder="e.g. PRESIDENT"></div>
+          </div>
+          <div class="vf-row" style="border-bottom:none;">
+            <div class="vf-cell"><span class="vf-lbl">Manager — certification block (printed name)</span><input type="text" id="vtMgrName" class="vf-in" value="${escapeAttr(t.mgrName)}" placeholder="e.g. PATRICIA FAE C. RAMEL"></div>
+            <div class="vf-cell"><span class="vf-lbl">Manager — Position</span><input type="text" id="vtMgrPos" class="vf-in" value="${escapeAttr(t.mgrPos)}" placeholder="e.g. MANAGER"></div>
+          </div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn-sm teal" onclick="appSaveVoucherTemplate()">Save Template</button>
+          <button type="button" class="btn-sm" onclick="appResetVoucherTemplate()">Reset to defaults</button>
+          <button type="button" class="btn-sm" onclick="appSwitchVoucherTab('details')">← Back to Voucher</button>
+        </div>
+        <div id="voucherMsg" class="hint" style="margin-top:8px;"></div>
+        <div class="hint" style="margin-top:10px;"><b>Left</b> = Certified (Treasurer side) · <b>Right</b> = Approved for Payment (President side) · <b>Manager</b> = the certification checkbox block. Saved on this device; every printed voucher (Details, Register, Schedule) uses these.</div>
+      </div>
+    </div>`;
 }
 
 function appSwitchVoucherTab(tab) {
@@ -1457,6 +1496,40 @@ function refreshVoucherSheet() {
   if (n) n.textContent = "Amount Due: " + fmtMoney(voucherNet());
 }
 
+/* ---- Print template: editable signatories (Edit Template tab) ---- */
+function voucherTemplate() {
+  const d = lsLoad("voucher_template") || {};
+  return {
+    leftName: d.leftName || "DANICA R. TULIAO",
+    leftPos: d.leftPos || "TREASURER",
+    rightName: d.rightName || "REYGIE P. LOPEZ",
+    rightPos: d.rightPos || "PRESIDENT",
+    mgrName: d.mgrName || "PATRICIA FAE C. RAMEL",
+    mgrPos: d.mgrPos || "MANAGER"
+  };
+}
+
+function appSaveVoucherTemplate() {
+  const g = (id) => ((($q(id) || {}).value) || "").trim();
+  const t = {
+    leftName: g("#vtLeftName"), leftPos: g("#vtLeftPos"),
+    rightName: g("#vtRightName"), rightPos: g("#vtRightPos"),
+    mgrName: g("#vtMgrName"), mgrPos: g("#vtMgrPos")
+  };
+  if (!t.leftName || !t.rightName || !t.mgrName) {
+    showVoucherMsg("Signatory names cannot be blank.");
+    return;
+  }
+  lsSave("voucher_template", t);
+  showVoucherMsg("Signatories saved — they will appear on every printed voucher ✓");
+}
+
+function appResetVoucherTemplate() {
+  lsSave("voucher_template", null);
+  renderVoucher($q("#appContent"));
+  showVoucherMsg("Signatories reset to defaults ✓");
+}
+
 function appSaveVoucherDraft() {
   appAutoSaveVoucher();
   showVoucherMsg("Draft saved ✓");
@@ -1705,6 +1778,7 @@ function openDisbursementPrint(d) {
   const net = gross - sumLess;
   const grossNum = fmt2(gross), netNum = fmt2(net);
   const dateStr = dvLongDate(d.date);
+  const tmpl = voucherTemplate();
   const isExp = d.type !== "income";
   const sel = d.account ? DV_COA_EXPENSE.concat(DV_COA_INCOME).find(a => a[0] === d.account) : null;
   const hasJe = !!(sel && gross > 0);
@@ -1914,8 +1988,8 @@ function openDisbursementPrint(d) {
     </td>
     <td colspan="6">
       <div class="mgr-wrap">
-        <div class="mgr-name">PATRICIA FAE C. RAMEL</div>
-        <div class="mgr-pos">MANAGER</div>
+        <div class="mgr-name">${e(tmpl.mgrName)}</div>
+        <div class="mgr-pos">${e(tmpl.mgrPos)}</div>
       </div>
     </td>
   </tr>
@@ -1924,12 +1998,12 @@ function openDisbursementPrint(d) {
     <td class="c-lbl c-lbl-c">Signature</td><td colspan="5"></td>
   </tr>
   <tr class="r-pn">
-    <td class="c-lbl">Printed Name</td><td class="c-pn">DANICA R. TULIAO</td>
-    <td class="c-lbl c-lbl-c">Printed Name</td><td colspan="5" class="c-pn">REYGIE P. LOPEZ</td>
+    <td class="c-lbl">Printed Name</td><td class="c-pn">${e(tmpl.leftName)}</td>
+    <td class="c-lbl c-lbl-c">Printed Name</td><td colspan="5" class="c-pn">${e(tmpl.rightName)}</td>
   </tr>
   <tr class="r-pos">
-    <td class="c-lbl">Position</td><td class="c-val">TREASURER</td>
-    <td class="c-lbl c-lbl-c">Position</td><td colspan="5" class="c-val">PRESIDENT</td>
+    <td class="c-lbl">Position</td><td class="c-val">${e(tmpl.leftPos)}</td>
+    <td class="c-lbl c-lbl-c">Position</td><td colspan="5" class="c-val">${e(tmpl.rightPos)}</td>
   </tr>
   <tr class="r-date">
     <td class="c-lbl">Date</td><td></td>
@@ -7630,6 +7704,8 @@ Object.assign(window, {
   voucherNet,
   appEditVoucher,
   appUpdateVoucher,
+  appSaveVoucherTemplate,
+  appResetVoucherTemplate,
   appDeleteVoucher,
   appSyncVouchersToCashFlow,
   appOpenSOAUpload,
