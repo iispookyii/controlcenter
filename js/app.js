@@ -2101,6 +2101,7 @@ function renderCashFlow(el) {
         <button class="btn-sm teal" onclick="appSyncVouchersToCashFlow()">Sync from Vouchers</button>
         <button class="btn-sm" onclick="appOpenSOAUpload()">Upload SOA PDF</button>
         <button class="btn-sm" onclick="appAddCashFlowModal()">+ Entry</button>
+        <button type="button" class="btn-sm teal" onclick="appExportCashFlowList()">⬇ Download List</button>
         <button class="btn-sm" onclick="appNavigateBack()">Back</button>
       </div>
     </div>
@@ -2276,6 +2277,42 @@ function appDeleteCashFlow(id) {
 
 function appAddCashFlow() {
   appAddCashFlowModal();
+}
+
+/* ---------------- Cash flow export (detailed CSV, same style as the voucher list) */
+function appExportCashFlowList() {
+  const rows = state.cashflow.slice().sort((a, b) =>
+    String(a.date || a.createdAt || "").localeCompare(String(b.date || b.createdAt || ""))
+  );
+  if (!rows.length) { showToast("No cash flow entries to export yet.", "warn"); return; }
+  const esc = (v) => {
+    const s = String(v == null ? "" : v);
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const head = ["DATE", "TYPE", "CATEGORY", "REF", "AMOUNT", "NOTE", "SOURCE"];
+  const lines = [head.map(esc).join(",")];
+  rows.forEach(c => {
+    const amt = Number(c.amount || 0);
+    lines.push([
+      c.date || String(c.createdAt || "").slice(0, 10),
+      c.type === "in" ? "IN" : "OUT",
+      c.category || "",
+      c.ref || "",
+      (c.type === "out" ? -amt : amt).toFixed(2),
+      c.note || "",
+      c.source === "voucher" ? "voucher" : "manual"
+    ].map(esc).join(","));
+  });
+  const csv = "\uFEFF" + lines.join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "ACTI-CashFlow-" + new Date().toISOString().slice(0, 10) + ".csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 async function appOpenSOAUpload() {
@@ -7722,6 +7759,7 @@ Object.assign(window, {
   appResetVoucherTemplate,
   appDeleteVoucher,
   appSyncVouchersToCashFlow,
+  appExportCashFlowList,
   appOpenSOAUpload,
   appSaveSOA,
   appDownloadSOA,
