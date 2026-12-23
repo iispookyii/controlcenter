@@ -918,81 +918,75 @@ function appSwitchVoucherTab(tab) {
 function renderVoucherDetails(el) {
   el.innerHTML = `
     <div class="card">
-      <div class="card-header"><h3>Voucher Details</h3></div>
+      <div class="card-header"><h3>Voucher Details</h3><div class="card-actions"><span class="hint">fill it up like the printed form ✓</span></div></div>
       <div class="card-body">
-        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">
-          <div class="field">
-            <label>Voucher Ref</label>
-            <input type="text" id="vRef" value="${escapeHtml(voucherDraft.ref)}" readonly style="background:var(--surface-2);">
+        <div class="vf-sheet">
+          <div class="vf-head">
+            <img src="assets/acti-logo.png" class="vf-logo" alt="ACTI">
+            <div class="vf-title">DISBURSEMENT VOUCHER <span class="vf-sub">— same layout as the print</span></div>
           </div>
-          <div class="field">
-            <label>Date</label>
-            <input type="date" id="vDate" value="${escapeHtml(voucherDraft.date)}">
+          <div class="vf-row">
+            <div class="vf-cell" style="flex:1.3;"><span class="vf-lbl">DV No. (auto)</span><input type="text" id="vRef" class="vf-in" value="${escapeHtml(voucherDraft.ref)}" readonly></div>
+            <div class="vf-cell"><span class="vf-lbl">Type</span><select id="vType" class="vf-in">${['expense','income'].map(t => `<option ${voucherDraft.type===t?'selected':''}>${t}</option>`).join("")}</select></div>
+            <div class="vf-cell"><span class="vf-lbl">Date</span><input type="date" id="vDate" class="vf-in" value="${escapeHtml(voucherDraft.date)}"></div>
           </div>
-          <div class="field">
-            <label>Type</label>
-            <select id="vType">${['expense','income'].map(t => `<option ${voucherDraft.type===t?'selected':''}>${t}</option>`).join("")}</select>
+          <div class="vf-row">
+            <div class="vf-cell"><span class="vf-lbl">Company / Name (Payee)</span><input type="text" id="vPayee" class="vf-in" value="${escapeHtml(voucherDraft.payee)}" placeholder="Who received or paid"></div>
           </div>
-          <div class="field">
-            <label>Account (COA)</label>
-            <select id="vAccount">
-              <option value="">— none (blank form) —</option>
-              <optgroup label="Expenses">
-                ${DV_COA_EXPENSE.map(a => `<option value="${a[0]}" ${voucherDraft.account===a[0]?'selected':''}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}
-              </optgroup>
-              <optgroup label="Income">
-                ${DV_COA_INCOME.map(a => `<option value="${a[0]}" ${voucherDraft.account===a[0]?'selected':''}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}
-              </optgroup>
-            </select>
+          <div class="vf-row">
+            <div class="vf-cell"><span class="vf-lbl">Particulars</span><textarea id="vParticular" class="vf-in" rows="2" placeholder="Purpose / details">${escapeHtml(voucherDraft.particular)}</textarea></div>
           </div>
-          <div class="field">
-            <label>Payee / Payer</label>
-            <input type="text" id="vPayee" value="${escapeHtml(voucherDraft.payee)}" placeholder="Who received or paid">
+          <div class="vf-row">
+            <div class="vf-cell"><span class="vf-lbl">Mode of Payment</span><select id="vMode" class="vf-in"><option value="BPI" ${(voucherDraft.mode || "BPI") === "BPI" ? "selected" : ""}>BPI</option><option value="CASH" ${voucherDraft.mode === "CASH" ? "selected" : ""}>CASH</option></select></div>
+            <div class="vf-cell"><span class="vf-lbl">Check No. (optional)</span><input type="text" id="vCheckNo" class="vf-in" value="${escapeHtml(voucherDraft.checkNo || "")}" placeholder="e.g. 329350"></div>
           </div>
-          <div class="field">
-            <label>Particulars</label>
-            <input type="text" id="vParticular" value="${escapeHtml(voucherDraft.particular)}" placeholder="Purpose / details">
+          <div class="vf-amount">
+            <span class="vf-lbl">Amount</span>
+            <div class="vf-amt-main">₱ <input type="number" id="vAmount" class="vf-in amt" step="0.01" min="0" value="${escapeHtml(voucherDraft.amount)}" placeholder="0.00"></div>
+            <div class="vf-lines">
+              <div class="vf-lines-head"><span>Add Amount — extra amounts added to the base amount <span class="hint">(printed inside the AMOUNT box)</span></span><button class="btn-sm" onclick="appVoucherLineAdd('add')">＋ Add amount line</button></div>
+              ${(voucherDraft.adds || []).map((a, i) => `
+                <div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">
+                  <input type="text" value="${escapeHtml(a.label || "")}" placeholder="e.g. 13th month pro-rate" oninput="appVoucherLineEdit('add',${i},'label',this.value)" style="flex:2;min-width:150px;">
+                  <input type="number" value="${escapeHtml(a.amount || "")}" step="0.01" placeholder="0.00" oninput="appVoucherLineEdit('add',${i},'amount',this.value)" style="flex:1;min-width:100px;">
+                  <button class="btn-sm" onclick="appVoucherLineEdit('add',${i},'del')" style="color:var(--error);">✕</button>
+                </div>`).join("")}
+              <div class="vf-lines-head" style="margin-top:8px;"><span>Less Amount — deducted from the amount due (advances, loans, deductions); pick the account for the Accounting Entry</span><button class="btn-sm" onclick="appVoucherLineAdd('less')">＋ Less amount line</button></div>
+              ${(voucherDraft.lesses || []).map((l, i) => `
+                <div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">
+                  <input type="text" value="${escapeHtml(l.label || "")}" placeholder="e.g. CA 11-10" oninput="appVoucherLineEdit('less',${i},'label',this.value)" style="flex:2;min-width:130px;">
+                  <input type="number" value="${escapeHtml(l.amount || "")}" step="0.01" placeholder="0.00" oninput="appVoucherLineEdit('less',${i},'amount',this.value)" style="flex:1;min-width:95px;">
+                  <select onchange="appVoucherLineEdit('less',${i},'account',this.value)" style="flex:2;min-width:190px;">
+                    <option value="" ${!l.account ? "selected" : ""}>— account —</option>
+                    <optgroup label="Advances">${DV_COA_ADV.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
+                    <optgroup label="Expenses">${DV_COA_EXPENSE.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
+                    <optgroup label="Income">${DV_COA_INCOME.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
+                  </select>
+                  <button class="btn-sm" onclick="appVoucherLineEdit('less',${i},'del')" style="color:var(--error);">✕</button>
+                </div>`).join("")}
+            </div>
+            <div id="vNet" class="vf-amt-due">Amount Due: ${fmtMoney(voucherNet())}</div>
           </div>
-          <div class="field">
-            <label>Amount (₱)</label>
-            <input type="number" id="vAmount" value="${escapeHtml(voucherDraft.amount)}" step="0.01" min="0" placeholder="0.00">
-          </div>
-          <div class="field">
-            <label>Check No. (optional)</label>
-            <input type="text" id="vCheckNo" value="${escapeHtml(voucherDraft.checkNo || "")}" placeholder="e.g. 329350">
-          </div>
-          <div class="field">
-            <label>Remarks (printed at bottom)</label>
-            <input type="text" id="vRemarks" value="${escapeHtml(voucherDraft.remarks || "")}" placeholder="Optional note on the print">
-          </div>
-        </div>
-        <div style="margin-top:12px;border-top:1px solid rgba(120,140,170,0.35);padding-top:10px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-            <strong style="font-size:0.82rem;">Add / Less Amounts <span class="hint">(optional — printed inside the AMOUNT box)</span></strong>
-            <span id="vNet" style="font-size:0.85rem;font-weight:600;">Amount Due: ${fmtMoney(voucherNet())}</span>
-          </div>
-          <div class="hint" style="margin-top:6px;">Add Amount — extra amounts added to the base amount</div>
-          ${(voucherDraft.adds || []).map((a, i) => `
-            <div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">
-              <input type="text" value="${escapeHtml(a.label || "")}" placeholder="e.g. 13th month pro-rate" oninput="appVoucherLineEdit('add',${i},'label',this.value)" style="flex:2;min-width:150px;">
-              <input type="number" value="${escapeHtml(a.amount || "")}" step="0.01" placeholder="0.00" oninput="appVoucherLineEdit('add',${i},'amount',this.value)" style="flex:1;min-width:100px;">
-              <button class="btn-sm" onclick="appVoucherLineEdit('add',${i},'del')" style="color:var(--error);">✕</button>
-            </div>`).join("")}
-          <button class="btn-sm" onclick="appVoucherLineAdd('add')" style="margin-top:6px;">＋ Add amount line</button>
-          <div class="hint" style="margin-top:10px;">Less Amount — deducted from the amount due (advances, loans, deductions); pick the account for the Accounting Entry</div>
-          ${(voucherDraft.lesses || []).map((l, i) => `
-            <div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">
-              <input type="text" value="${escapeHtml(l.label || "")}" placeholder="e.g. CA 11-10" oninput="appVoucherLineEdit('less',${i},'label',this.value)" style="flex:2;min-width:130px;">
-              <input type="number" value="${escapeHtml(l.amount || "")}" step="0.01" placeholder="0.00" oninput="appVoucherLineEdit('less',${i},'amount',this.value)" style="flex:1;min-width:95px;">
-              <select onchange="appVoucherLineEdit('less',${i},'account',this.value)" style="flex:2;min-width:190px;">
-                <option value="" ${!l.account ? "selected" : ""}>— account —</option>
-                <optgroup label="Advances">${DV_COA_ADV.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
-                <optgroup label="Expenses">${DV_COA_EXPENSE.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
-                <optgroup label="Income">${DV_COA_INCOME.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
+          <div class="vf-row">
+            <div class="vf-cell"><span class="vf-lbl">Account (COA) — drives the Accounting Entry</span>
+              <select id="vAccount" class="vf-in">
+                <option value="">— none (blank form) —</option>
+                <optgroup label="Expenses">
+                  ${DV_COA_EXPENSE.map(a => `<option value="${a[0]}" ${voucherDraft.account===a[0]?'selected':''}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}
+                </optgroup>
+                <optgroup label="Income">
+                  ${DV_COA_INCOME.map(a => `<option value="${a[0]}" ${voucherDraft.account===a[0]?'selected':''}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}
+                </optgroup>
               </select>
-              <button class="btn-sm" onclick="appVoucherLineEdit('less',${i},'del')" style="color:var(--error);">✕</button>
-            </div>`).join("")}
-          <button class="btn-sm" onclick="appVoucherLineAdd('less')" style="margin-top:6px;">＋ Less amount line</button>
+            </div>
+          </div>
+          <div class="vf-je">
+            <span class="vf-lbl">Accounting Entry (auto — exactly what prints)</span>
+            <div id="jePreview">${voucherJePreviewHtml()}</div>
+          </div>
+          <div class="vf-row" style="border-bottom:none;">
+            <div class="vf-cell"><span class="vf-lbl">Remarks (printed at bottom)</span><input type="text" id="vRemarks" class="vf-in" value="${escapeHtml(voucherDraft.remarks || "")}" placeholder="Optional note on the print"></div>
+          </div>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn-sm teal" onclick="appSaveVoucherDraft()">Save Draft</button>
@@ -1017,7 +1011,7 @@ function renderVoucherDetails(el) {
     </div>
   `;
 
-  const fields = ["vRef","vDate","vType","vAccount","vPayee","vParticular","vAmount","vCheckNo","vRemarks"];
+  const fields = ["vRef","vDate","vType","vAccount","vPayee","vParticular","vAmount","vCheckNo","vRemarks","vMode"];
   fields.forEach(f => {
     const inp = $q("#"+f);
     if (inp) inp.addEventListener("input", () => appAutoSaveVoucher());
@@ -1341,12 +1335,14 @@ function appAutoSaveVoucher() {
     amount: $q("#vAmount").value,
     checkNo: ($q("#vCheckNo") || {}).value || "",
     remarks: ($q("#vRemarks") || {}).value || "",
+    mode: ($q("#vMode") && $q("#vMode").value) || (voucherDraft && voucherDraft.mode) || "BPI",
     adds: (voucherDraft && voucherDraft.adds) || [],
     lesses: (voucherDraft && voucherDraft.lesses) || [],
     _editId: (voucherDraft && voucherDraft._editId) || null,
     status: "draft"
   };
   lsSave("voucher_draft", voucherDraft);
+  refreshVoucherSheet();
   showVoucherMsg("Auto-saved draft ✓");
 }
 
@@ -1375,6 +1371,7 @@ function appVoucherLineEdit(kind, i, field, value) {
   if (n) n.textContent = "Amount Due: " + fmtMoney(voucherNet());
   lsSave("voucher_draft", voucherDraft);
   if (field === "del") renderVoucher($q("#appContent"));
+  else refreshVoucherSheet();
 }
 
 function appVoucherLineAdd(kind) {
@@ -1384,6 +1381,71 @@ function appVoucherLineAdd(kind) {
   arr.push(kind === "add" ? { label: "", amount: "" } : { label: "", amount: "", account: "0-1207-00" });
   lsSave("voucher_draft", voucherDraft);
   renderVoucher($q("#appContent"));
+  refreshVoucherSheet();
+}
+
+/* ---- Shared Accounting Entry builder: the PRINT and the live form preview
+   both read voucherJeRows, so what you see while filling = what prints ---- */
+function voucherJeRows(d) {
+  d = d || {};
+  const adds = Array.isArray(d.adds) ? d.adds : [];
+  const lesses = Array.isArray(d.lesses) ? d.lesses : [];
+  const sumAdds = adds.reduce((s, a) => s + Number(a.amount || 0), 0);
+  const sumLess = lesses.reduce((s, a) => s + Number(a.amount || 0), 0);
+  const gross = Number(d.amount || 0) + sumAdds;
+  const net = gross - sumLess;
+  const isExp = d.type !== "income";
+  const sel = d.account ? DV_COA_EXPENSE.concat(DV_COA_INCOME).find(a => a[0] === d.account) : null;
+  if (!sel || gross <= 0) return { rows: [], total: 0, isExp: isExp, gross: gross, net: net };
+  const title = (code) => {
+    const hit = DV_CASH.concat(DV_COA_ADV, DV_COA_EXPENSE, DV_COA_INCOME).find(a => a[0] === code);
+    return hit ? hit[1] : code;
+  };
+  const lines = [];
+  if (isExp) {
+    lines.push({ t: sel[1], c: sel[0], dr: gross });
+    const groups = new Map();
+    lesses.forEach(l => {
+      const amt = Number(l.amount || 0);
+      if (amt <= 0) return;
+      const code = l.account || "";
+      const key = code || ("__" + (l.label || "less"));
+      const g = groups.get(key) || { t: code ? title(code) : ("Less: " + (l.label || "Deduction")), c: code || "—", cr: 0 };
+      g.cr += amt;
+      groups.set(key, g);
+    });
+    groups.forEach(g => lines.push(g));
+    if (net !== 0) lines.push({ t: DV_CASH[1], c: DV_CASH[0], cr: net });
+    return { rows: lines, total: gross, isExp: isExp, gross: gross, net: net };
+  }
+  lines.push({ t: DV_CASH[1], c: DV_CASH[0], dr: net });
+  lines.push({ t: sel[1], c: sel[0], cr: net });
+  return { rows: lines, total: net, isExp: isExp, gross: gross, net: net };
+}
+
+function voucherJePreviewHtml() {
+  const je = voucherJeRows(voucherDraft || {});
+  if (!je.rows.length) {
+    return `<div class="je-empty">Set an Account (COA) + amount → the Accounting Entry builds here automatically (exactly what prints).</div>`;
+  }
+  const rows = je.rows.map((l, i) => `
+    <div class="vf-je-row${i > 0 ? " ind" : ""}">
+      <span class="vj-t">${escapeHtml(l.t)}</span>
+      <span class="vj-c">${escapeHtml(l.c)}</span>
+      <span class="vj-dr">${l.dr ? "₱ " + fmtMoney(l.dr) : ""}</span>
+      <span class="vj-cr">${l.cr ? "₱ " + fmtMoney(l.cr) : ""}</span>
+    </div>`).join("");
+  return `
+    <div class="vf-je-row hdr"><span>Account Title</span><span>Account Code</span><span>Debit</span><span>Credit</span></div>
+    ${rows}
+    <div class="vf-je-row tot"><span>TOTAL</span><span></span><span></span><span>₱ ${fmtMoney(je.total)}</span></div>`;
+}
+
+function refreshVoucherSheet() {
+  const je = $q("#jePreview");
+  if (je) je.innerHTML = voucherJePreviewHtml();
+  const n = $q("#vNet");
+  if (n) n.textContent = "Amount Due: " + fmtMoney(voucherNet());
 }
 
 function appSaveVoucherDraft() {
@@ -1421,6 +1483,7 @@ function appPostVoucher() {
     amount: Number(d.amount),
     checkNo: d.checkNo || "",
     remarks: d.remarks || "",
+    mode: d.mode || "BPI",
     adds: (d.adds || []).filter(a => a.label || Number(a.amount || 0)),
     lesses: (d.lesses || []).filter(a => a.label || Number(a.amount || 0)),
     net: netAmt,
@@ -1461,6 +1524,7 @@ function appEditVoucher(id) {
     amount: v.amount,
     checkNo: v.checkNo || "",
     remarks: v.remarks || "",
+    mode: v.mode || "BPI",
     adds: (v.adds || []).map(a => Object.assign({}, a)),
     lesses: (v.lesses || []).map(a => Object.assign({}, a)),
     status: v.status || "posted",
@@ -1494,6 +1558,7 @@ function appUpdateVoucher() {
   v.amount = Number(d.amount);
   v.checkNo = d.checkNo || "";
   v.remarks = d.remarks || "";
+  v.mode = d.mode || "BPI";
   v.adds = (d.adds || []).filter(a => a.label || Number(a.amount || 0));
   v.lesses = (d.lesses || []).filter(a => a.label || Number(a.amount || 0));
   v.net = netAmt;
@@ -1634,35 +1699,11 @@ function openDisbursementPrint(d) {
   const isExp = d.type !== "income";
   const sel = d.account ? DV_COA_EXPENSE.concat(DV_COA_INCOME).find(a => a[0] === d.account) : null;
   const hasJe = !!(sel && gross > 0);
-  const dvCoaTitle = (code) => {
-    const hit = DV_CASH.concat(DV_COA_ADV, DV_COA_EXPENSE, DV_COA_INCOME).find(a => a[0] === code);
-    return hit ? hit[1] : code;
-  };
-
-  /* Accounting Entry body — balanced pair when an account is selected,
-     otherwise the blank template marks (₱) like the reference form */
+  /* Accounting Entry body — lines come from the shared voucherJeRows (the same
+     builder the live form preview uses); blank template marks (₱) when no account */
   let jeAT = "", jeAC = "", jeDR = "", jeCR = "", jeTot = "";
   if (hasJe) {
-    /* line list: debit row first, then credit rows (less-accounts grouped), then cash for the net */
-    const lines = [];
-    if (isExp) {
-      lines.push({ t: sel[1], c: sel[0], dr: gross });
-      const groups = new Map();
-      lesses.forEach(l => {
-        const amt = Number(l.amount || 0);
-        if (amt <= 0) return;
-        const code = l.account || "";
-        const key = code || ("__" + (l.label || "less"));
-        const g = groups.get(key) || { t: code ? dvCoaTitle(code) : ("Less: " + (l.label || "Deduction")), c: code || "—", cr: 0 };
-        g.cr += amt;
-        groups.set(key, g);
-      });
-      groups.forEach(g => lines.push(g));
-      if (net !== 0) lines.push({ t: DV_CASH[1], c: DV_CASH[0], cr: net });
-    } else {
-      lines.push({ t: DV_CASH[1], c: DV_CASH[0], dr: net });
-      lines.push({ t: sel[1], c: sel[0], cr: net });
-    }
+    const lines = voucherJeRows(d).rows;
     jeAT = lines.map((l, i) => `<div class="je-l${i > 0 ? " je-l2" : ""}">${e(l.t)}</div>`).join("");
     jeAC = lines.map(l => `<div class="je-l">${e(l.c)}</div>`).join("");
     jeDR = lines.map(l => l.dr ? `<div class="je-l je-ad">₱ ${fmt2(l.dr)}</div>` : `<div class="je-l">&nbsp;</div>`).join("");
