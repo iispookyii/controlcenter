@@ -996,7 +996,9 @@ function renderVoucherDetails(el) {
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn-sm teal" onclick="appSaveVoucherDraft()">Save Draft</button>
-          <button class="btn-sm" onclick="appPostVoucher()" ${voucherDraft.status==='posted'?'disabled':''}>Post Voucher</button>
+          ${voucherDraft._editId
+            ? `<button class="btn-sm teal" onclick="appUpdateVoucher()">Update Voucher</button>`
+            : `<button class="btn-sm" onclick="appPostVoucher()" ${voucherDraft.status==='posted'?'disabled':''}>Post Voucher</button>`}
           <button class="btn-sm teal" onclick="appPrintDraftVoucher()">Print Voucher</button>
           <button class="btn-sm" onclick="appClearVoucher()">New</button>
         </div>
@@ -1341,6 +1343,7 @@ function appAutoSaveVoucher() {
     remarks: ($q("#vRemarks") || {}).value || "",
     adds: (voucherDraft && voucherDraft.adds) || [],
     lesses: (voucherDraft && voucherDraft.lesses) || [],
+    _editId: (voucherDraft && voucherDraft._editId) || null,
     status: "draft"
   };
   lsSave("voucher_draft", voucherDraft);
@@ -1443,6 +1446,67 @@ function appPostVoucher() {
   renderVoucher($q("#appContent"));
   showVoucherMsg("Voucher posted & cash flow updated ✓");
   notif(currentUser ? currentUser.id : "all", `Voucher ${entry.ref} posted (${fmtMoney(entry.net)})`, "voucher");
+}
+
+function appEditVoucher(id) {
+  const v = state.vouchers.find(x => x.id === id);
+  if (!v) { showVoucherMsg("Voucher not found."); return; }
+  voucherDraft = {
+    ref: v.ref,
+    date: v.date || String(v.createdAt || "").slice(0, 10),
+    type: v.type || "expense",
+    account: v.account || "",
+    payee: v.payee || "",
+    particular: v.particular || "",
+    amount: v.amount,
+    checkNo: v.checkNo || "",
+    remarks: v.remarks || "",
+    adds: (v.adds || []).map(a => Object.assign({}, a)),
+    lesses: (v.lesses || []).map(a => Object.assign({}, a)),
+    status: v.status || "posted",
+    _editId: v.id
+  };
+  lsSave("voucher_draft", voucherDraft);
+  voucherTab = "details";
+  renderVoucher($q("#appContent"));
+  showToast("Editing " + v.ref + " — change anything, then Update Voucher ✓", "ok");
+}
+
+function appUpdateVoucher() {
+  appAutoSaveVoucher();
+  const d = voucherDraft;
+  if (!d || !d._editId) return;
+  const v = state.vouchers.find(x => x.id === d._editId);
+  if (!v) { showVoucherMsg("Voucher no longer exists."); return; }
+  if (!d.payee || !d.amount) { showVoucherMsg("Fill payee and amount first."); return; }
+  if ((d.lesses || []).some(l => Number(l.amount || 0) > 0 && !l.account)) {
+    showVoucherMsg("Each Less amount needs an account (for the Accounting Entry).");
+    return;
+  }
+  const netAmt = voucherNet(d);
+  if (netAmt <= 0) { showVoucherMsg("Amount Due must be positive — check your Less amounts."); return; }
+  const oldNet = v.net != null ? Number(v.net) : Number(v.amount || 0);
+  v.date = d.date;
+  v.type = d.type;
+  v.account = d.account || "";
+  v.payee = d.payee;
+  v.particular = d.particular;
+  v.amount = Number(d.amount);
+  v.checkNo = d.checkNo || "";
+  v.remarks = d.remarks || "";
+  v.adds = (d.adds || []).filter(a => a.label || Number(a.amount || 0));
+  v.lesses = (d.lesses || []).filter(a => a.label || Number(a.amount || 0));
+  v.net = netAmt;
+  const cf = state.cashflow.find(c => c.ref === v.ref && c.source === "voucher");
+  if (cf) {
+    cf.amount = netAmt;
+    if (d.type === "income") { cf.type = "in"; cf.category = "Receipt"; }
+    else { cf.type = "out"; cf.category = "Payment"; }
+  }
+  audit("voucher_updated", v.ref, "Amount Due ₱" + oldNet + " → ₱" + netAmt);
+  persist();
+  renderVoucher($q("#appContent"));
+  showVoucherMsg("Voucher " + v.ref + " updated ✓ (Amount Due " + fmtMoney(netAmt) + ")");
 }
 
 /* ==========================================================================
@@ -1875,11 +1939,12 @@ function renderVoucherList() {
       <td><span class="badge badge-bg">${escapeHtml(v.status)}</span></td>
       <td style="font-size:0.75rem;color:var(--ink-dim);">${escapeHtml(v.createdBy)}</td>
       <td style="display:flex;gap:4px;">
+        <button class="btn-sm" onclick="appEditVoucher('${v.id}')" style="padding:3px 6px;font-size:0.72rem;">✏ Edit</button>
         <button class="btn-sm teal" onclick="appPrintVoucher('${v.id}')" style="padding:3px 6px;font-size:0.72rem;">Print</button>
         ${isAdmin() ? `<button class="btn-sm" onclick="appDeleteVoucher('${v.id}')" style="padding:3px 6px;font-size:0.72rem;color:var(--error);">Delete</button>` : ''}
       </td>
     </tr>
-  `).join("") || `<tr><td colspan="9" style="text-align:center;color:var(--ink-dim);padding:14px;">No vouchers yet</td></tr>`;
+  `).join("") || `<tr><td colspan="10" style="text-align:center;color:var(--ink-dim);padding:14px;">No vouchers yet</td></tr>`;
 }
 
 /* ==========================================================================
@@ -7513,6 +7578,8 @@ Object.assign(window, {
   appVoucherLineEdit,
   appVoucherLineAdd,
   voucherNet,
+  appEditVoucher,
+  appUpdateVoucher,
   appDeleteVoucher,
   appSyncVouchersToCashFlow,
   appOpenSOAUpload,
