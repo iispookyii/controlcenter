@@ -1060,7 +1060,6 @@ function renderVoucherDetails(el) {
   });
 
   renderVoucherList();
-  showVoucherMsg("Draft loaded — details auto-save as you type.");
 }
 
 /* ---------------- Voucher list export (detailed CSV, their master-list style) */
@@ -1388,7 +1387,7 @@ function appAutoSaveVoucher() {
   };
   lsSave("voucher_draft", voucherDraft);
   try { refreshVoucherSheet(); } catch (e) { /* preview is cosmetic — never block the action */ }
-  showVoucherMsg("Auto-saved draft ✓");
+  /* silent autosave: no per-keystroke message/toast — the header badge shows the state */
 }
 
 function showVoucherMsg(t) {
