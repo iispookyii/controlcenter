@@ -867,6 +867,8 @@ function renderVoucher(el) {
   const draft = lsLoad("voucher_draft");
   if (draft) voucherDraft = draft;
   else voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", checkNo: "", remarks: "", type: "expense", status: "draft" };
+  voucherDraft.adds = voucherDraft.adds || [];
+  voucherDraft.lesses = voucherDraft.lesses || [];
 
   const sched = schedData();
   const pend = sched.filter(s => s.status === "pending").length;
@@ -964,6 +966,34 @@ function renderVoucherDetails(el) {
             <input type="text" id="vRemarks" value="${escapeHtml(voucherDraft.remarks || "")}" placeholder="Optional note on the print">
           </div>
         </div>
+        <div style="margin-top:12px;border-top:1px solid rgba(120,140,170,0.35);padding-top:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:0.82rem;">Add / Less Amounts <span class="hint">(optional — printed inside the AMOUNT box)</span></strong>
+            <span id="vNet" style="font-size:0.85rem;font-weight:600;">Amount Due: ${fmtMoney(voucherNet())}</span>
+          </div>
+          <div class="hint" style="margin-top:6px;">Add Amount — extra amounts added to the base amount</div>
+          ${(voucherDraft.adds || []).map((a, i) => `
+            <div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">
+              <input type="text" value="${escapeHtml(a.label || "")}" placeholder="e.g. 13th month pro-rate" oninput="appVoucherLineEdit('add',${i},'label',this.value)" style="flex:2;min-width:150px;">
+              <input type="number" value="${escapeHtml(a.amount || "")}" step="0.01" placeholder="0.00" oninput="appVoucherLineEdit('add',${i},'amount',this.value)" style="flex:1;min-width:100px;">
+              <button class="btn-sm" onclick="appVoucherLineEdit('add',${i},'del')" style="color:var(--error);">✕</button>
+            </div>`).join("")}
+          <button class="btn-sm" onclick="appVoucherLineAdd('add')" style="margin-top:6px;">＋ Add amount line</button>
+          <div class="hint" style="margin-top:10px;">Less Amount — deducted from the amount due (advances, loans, deductions); pick the account for the Accounting Entry</div>
+          ${(voucherDraft.lesses || []).map((l, i) => `
+            <div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">
+              <input type="text" value="${escapeHtml(l.label || "")}" placeholder="e.g. CA 11-10" oninput="appVoucherLineEdit('less',${i},'label',this.value)" style="flex:2;min-width:130px;">
+              <input type="number" value="${escapeHtml(l.amount || "")}" step="0.01" placeholder="0.00" oninput="appVoucherLineEdit('less',${i},'amount',this.value)" style="flex:1;min-width:95px;">
+              <select onchange="appVoucherLineEdit('less',${i},'account',this.value)" style="flex:2;min-width:190px;">
+                <option value="" ${!l.account ? "selected" : ""}>— account —</option>
+                <optgroup label="Advances">${DV_COA_ADV.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
+                <optgroup label="Expenses">${DV_COA_EXPENSE.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
+                <optgroup label="Income">${DV_COA_INCOME.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
+              </select>
+              <button class="btn-sm" onclick="appVoucherLineEdit('less',${i},'del')" style="color:var(--error);">✕</button>
+            </div>`).join("")}
+          <button class="btn-sm" onclick="appVoucherLineAdd('less')" style="margin-top:6px;">＋ Less amount line</button>
+        </div>
         <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn-sm teal" onclick="appSaveVoucherDraft()">Save Draft</button>
           <button class="btn-sm" onclick="appPostVoucher()" ${voucherDraft.status==='posted'?'disabled':''}>Post Voucher</button>
@@ -1007,19 +1037,24 @@ function appExportVoucherList() {
   };
   const acctName = (code) => {
     if (!code) return "";
-    const all = [].concat(
-      (typeof DV_ASSETS !== "undefined" ? DV_ASSETS : []),
-      (typeof DV_LIAB !== "undefined" ? DV_LIAB : []),
-      (typeof DV_EQUITY !== "undefined" ? DV_EQUITY : []),
-      (typeof DV_INC !== "undefined" ? DV_INC : []),
-      (typeof DV_EXP !== "undefined" ? DV_EXP : [])
-    );
+    const all = DV_CASH.concat(DV_COA_ADV, DV_COA_EXPENSE, DV_COA_INCOME);
     const hit = all.find(r => r[0] === code);
     return hit ? hit[1] : "";
   };
-  const head = ["DATE", "CHECK NUMBER", "DISBURSEMENT VOUCHER NO.", "TYPE", "ACCOUNT CODE", "ACCOUNT NAME", "PAYEE", "PARTICULARS", "AMOUNT DUE", "STATUS", "POSTED BY", "REMARKS"];
+  const head = ["DATE", "CHECK NUMBER", "DISBURSEMENT VOUCHER NO.", "TYPE", "ACCOUNT CODE", "ACCOUNT NAME", "PAYEE", "PARTICULARS", "AMOUNT DUE", "GROSS AMOUNT", "ADD/LESS DETAIL", "STATUS", "POSTED BY", "REMARKS"];
   const lines = [head.map(esc).join(",")];
   rows.forEach(v => {
+    const base = Number(v.amount || 0);
+    const sA = (v.adds || []).reduce((s, a) => s + Number(a.amount || 0), 0);
+    const sL = (v.lesses || []).reduce((s, a) => s + Number(a.amount || 0), 0);
+    const due = v.net != null ? Number(v.net) : base + sA - sL;
+    const detail = [];
+    (v.adds || []).forEach(a => {
+      if (Number(a.amount || 0) || a.label) detail.push("add " + (a.label || "") + " " + Number(a.amount || 0).toFixed(2));
+    });
+    (v.lesses || []).forEach(a => {
+      if (Number(a.amount || 0) || a.label) detail.push("less " + (a.label || "") + " " + Number(a.amount || 0).toFixed(2) + (a.account ? " [" + a.account + "]" : ""));
+    });
     lines.push([
       v.date || String(v.createdAt || "").slice(0, 10),
       v.checkNo || "",
@@ -1029,7 +1064,9 @@ function appExportVoucherList() {
       acctName(v.account),
       v.payee || "",
       v.particular || "",
-      Number(v.amount || 0).toFixed(2),
+      due.toFixed(2),
+      (base + sA).toFixed(2),
+      detail.join(" | "),
       v.status || "",
       v.createdBy || "",
       v.remarks || ""
@@ -1302,6 +1339,8 @@ function appAutoSaveVoucher() {
     amount: $q("#vAmount").value,
     checkNo: ($q("#vCheckNo") || {}).value || "",
     remarks: ($q("#vRemarks") || {}).value || "",
+    adds: (voucherDraft && voucherDraft.adds) || [],
+    lesses: (voucherDraft && voucherDraft.lesses) || [],
     status: "draft"
   };
   lsSave("voucher_draft", voucherDraft);
@@ -1315,6 +1354,35 @@ function showVoucherMsg(t) {
   setTimeout(() => { if (m && m.textContent === t) m.textContent = ""; }, 2500);
 }
 
+function voucherNet(d) {
+  d = d || voucherDraft || {};
+  const base = Number(d.amount || 0);
+  const adds = (d.adds || []).reduce((s, a) => s + Number(a.amount || 0), 0);
+  const less = (d.lesses || []).reduce((s, a) => s + Number(a.amount || 0), 0);
+  return base + adds - less;
+}
+
+function appVoucherLineEdit(kind, i, field, value) {
+  if (!voucherDraft) return;
+  const key = kind === "add" ? "adds" : "lesses";
+  const arr = voucherDraft[key] = voucherDraft[key] || [];
+  if (field === "del") arr.splice(i, 1);
+  else if (arr[i]) arr[i][field] = value;
+  const n = $q("#vNet");
+  if (n) n.textContent = "Amount Due: " + fmtMoney(voucherNet());
+  lsSave("voucher_draft", voucherDraft);
+  if (field === "del") renderVoucher($q("#appContent"));
+}
+
+function appVoucherLineAdd(kind) {
+  if (!voucherDraft) return;
+  const key = kind === "add" ? "adds" : "lesses";
+  const arr = voucherDraft[key] = voucherDraft[key] || [];
+  arr.push(kind === "add" ? { label: "", amount: "" } : { label: "", amount: "", account: "0-1207-00" });
+  lsSave("voucher_draft", voucherDraft);
+  renderVoucher($q("#appContent"));
+}
+
 function appSaveVoucherDraft() {
   appAutoSaveVoucher();
   showVoucherMsg("Draft saved ✓");
@@ -1323,7 +1391,7 @@ function appSaveVoucherDraft() {
 function appClearVoucher() {
   if (!confirm("Clear the draft voucher?")) return;
   const today = new Date().toISOString().split("T")[0];
-  voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", checkNo: "", remarks: "", type: "expense", status: "draft" };
+  voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", checkNo: "", remarks: "", adds: [], lesses: [], type: "expense", status: "draft" };
   lsSave("voucher_draft", voucherDraft);
   renderVoucher($q("#appContent"));
   showVoucherMsg("New draft started");
@@ -1333,6 +1401,12 @@ function appPostVoucher() {
   appAutoSaveVoucher();
   const d = voucherDraft;
   if (!d || !d.payee || !d.amount) { showVoucherMsg("Fill payee and amount first."); return; }
+  if ((d.lesses || []).some(l => Number(l.amount || 0) > 0 && !l.account)) {
+    showVoucherMsg("Each Less amount needs an account (for the Accounting Entry).");
+    return;
+  }
+  const netAmt = voucherNet(d);
+  if (netAmt <= 0) { showVoucherMsg("Amount Due must be positive — check your Less amounts."); return; }
   const entry = {
     id: "v" + Date.now(),
     ref: d.ref,
@@ -1344,18 +1418,21 @@ function appPostVoucher() {
     amount: Number(d.amount),
     checkNo: d.checkNo || "",
     remarks: d.remarks || "",
+    adds: (d.adds || []).filter(a => a.label || Number(a.amount || 0)),
+    lesses: (d.lesses || []).filter(a => a.label || Number(a.amount || 0)),
+    net: netAmt,
     status: "posted",
     createdBy: currentUser ? currentUser.email : ADMIN_EMAIL,
     createdAt: nowIso()
   };
   state.vouchers.unshift(entry);
-  audit("voucher_posted", entry.ref, `${d.type} ₱${Number(d.amount)} to ${d.payee}`);
+  audit("voucher_posted", entry.ref, `${d.type} ₱${netAmt} to ${d.payee}`);
   state.cashflow.unshift({
     id: "c" + Date.now(),
     date: d.date,
     type: d.type === "income" ? "in" : "out",
     category: d.type === "income" ? "Receipt" : "Payment",
-    amount: Number(d.amount),
+    amount: netAmt,
     ref: entry.ref,
     note: d.particular,
     source: "voucher"
@@ -1365,7 +1442,7 @@ function appPostVoucher() {
   persist();
   renderVoucher($q("#appContent"));
   showVoucherMsg("Voucher posted & cash flow updated ✓");
-  notif(currentUser ? currentUser.id : "all", `Voucher ${entry.ref} posted (${fmtMoney(entry.amount)})`, "voucher");
+  notif(currentUser ? currentUser.id : "all", `Voucher ${entry.ref} posted (${fmtMoney(entry.net)})`, "voucher");
 }
 
 /* ==========================================================================
@@ -1373,6 +1450,9 @@ function appPostVoucher() {
    replicates the reference 'SAMPLE VOUCHER.pdf' layout)
    ========================================================================== */
 const DV_CASH = ["0-1101-00", "CASH IN BANK - BPI"];
+const DV_COA_ADV = [
+  ["0-1207-00", "Advances to Officers and Employees"],
+];
 const DV_COA_EXPENSE = [
   ["4-1000-00", "SERVICE FEE- ICPAR"],
   ["4-2000-00", "WEB HOSTING EXPENSE"],
@@ -1455,7 +1535,9 @@ function appPrintVoucher(id) {
     amount: v.amount,
     account: v.account || "",
     checkNo: v.checkNo || "",
-    remarks: v.remarks || ""
+    remarks: v.remarks || "",
+    adds: v.adds || [],
+    lesses: v.lesses || []
   });
 }
 
@@ -1464,33 +1546,76 @@ function appPrintDraftVoucher() {
   const d = voucherDraft;
   if (!d) { alert("No draft voucher."); return; }
   if (!d.payee || !d.amount) { showVoucherMsg("Fill payee and amount first."); return; }
+  if ((d.lesses || []).some(l => Number(l.amount || 0) > 0 && !l.account)) {
+    showVoucherMsg("Each Less amount needs an account (for the Accounting Entry).");
+    return;
+  }
+  if (voucherNet(d) <= 0) { showVoucherMsg("Amount Due must be positive — check your Less amounts."); return; }
   openDisbursementPrint(d);
 }
 
 function openDisbursementPrint(d) {
   const logo = new URL("assets/acti-logo.png", location.href).href;
   const e = escapeHtml;
-  const amtNum = Number(d.amount || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmt2 = (n) => Number(n || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const amtNum = fmt2(d.amount);
+  const adds = Array.isArray(d.adds) ? d.adds : [];
+  const lesses = Array.isArray(d.lesses) ? d.lesses : [];
+  const sumAdds = adds.reduce((s, a) => s + Number(a.amount || 0), 0);
+  const sumLess = lesses.reduce((s, a) => s + Number(a.amount || 0), 0);
+  const gross = Number(d.amount || 0) + sumAdds;
+  const net = gross - sumLess;
+  const grossNum = fmt2(gross), netNum = fmt2(net);
   const dateStr = dvLongDate(d.date);
   const isExp = d.type !== "income";
   const sel = d.account ? DV_COA_EXPENSE.concat(DV_COA_INCOME).find(a => a[0] === d.account) : null;
-  const hasJe = !!(sel && Number(d.amount) > 0);
+  const hasJe = !!(sel && gross > 0);
+  const dvCoaTitle = (code) => {
+    const hit = DV_CASH.concat(DV_COA_ADV, DV_COA_EXPENSE, DV_COA_INCOME).find(a => a[0] === code);
+    return hit ? hit[1] : code;
+  };
 
   /* Accounting Entry body — balanced pair when an account is selected,
      otherwise the blank template marks (₱) like the reference form */
   let jeAT = "", jeAC = "", jeDR = "", jeCR = "", jeTot = "";
   if (hasJe) {
-    const r1 = isExp ? sel : DV_CASH;
-    const r2 = isExp ? DV_CASH : sel;
-    jeAT = `<div class="je-l">${e(r1[1])}</div><div class="je-l je-l2">${e(r2[1])}</div>`;
-    jeAC = `<div class="je-l">${e(r1[0])}</div><div class="je-l">${e(r2[0])}</div>`;
-    jeDR = `<div class="je-l je-ad">₱ ${amtNum}</div><div class="je-l">&nbsp;</div>`;
-    jeCR = `<div class="je-l">&nbsp;</div><div class="je-l je-ac">₱ ${amtNum}</div>`;
-    jeTot = `<div class="je-total"><span>₱</span><span>${amtNum}</span></div>`;
+    /* line list: debit row first, then credit rows (less-accounts grouped), then cash for the net */
+    const lines = [];
+    if (isExp) {
+      lines.push({ t: sel[1], c: sel[0], dr: gross });
+      const groups = new Map();
+      lesses.forEach(l => {
+        const amt = Number(l.amount || 0);
+        if (amt <= 0) return;
+        const code = l.account || "";
+        const key = code || ("__" + (l.label || "less"));
+        const g = groups.get(key) || { t: code ? dvCoaTitle(code) : ("Less: " + (l.label || "Deduction")), c: code || "—", cr: 0 };
+        g.cr += amt;
+        groups.set(key, g);
+      });
+      groups.forEach(g => lines.push(g));
+      if (net !== 0) lines.push({ t: DV_CASH[1], c: DV_CASH[0], cr: net });
+    } else {
+      lines.push({ t: DV_CASH[1], c: DV_CASH[0], dr: net });
+      lines.push({ t: sel[1], c: sel[0], cr: net });
+    }
+    jeAT = lines.map((l, i) => `<div class="je-l${i > 0 ? " je-l2" : ""}">${e(l.t)}</div>`).join("");
+    jeAC = lines.map(l => `<div class="je-l">${e(l.c)}</div>`).join("");
+    jeDR = lines.map(l => l.dr ? `<div class="je-l je-ad">₱ ${fmt2(l.dr)}</div>` : `<div class="je-l">&nbsp;</div>`).join("");
+    jeCR = lines.map(l => l.cr ? `<div class="je-l je-ac">₱ ${fmt2(l.cr)}</div>` : `<div class="je-l">&nbsp;</div>`).join("");
+    jeTot = `<div class="je-total"><span>₱</span><span>${fmt2(isExp ? gross : net)}</span></div>`;
   } else {
     jeDR = `<div class="je-peso">₱</div>`;
     jeTot = `<div class="je-total"><span>₱</span><span>-</span></div>`;
   }
+
+  /* AMOUNT cell: base amount on top, then add:/less: lines (their spreadsheet style) */
+  let amtCell = `<div class="amt-row"><span>₱</span><span>${amtNum}</span></div>`;
+  const amtLines = (tag, items) => `<div class="amt-extra"><div class="amt-tag">${tag}:</div>` +
+    items.map(a => `<div class="amt-line"><span class="amt-lbl">${e(a.label || "")}</span><span>${fmt2(a.amount)}</span></div>`).join("") +
+    `</div>`;
+  if (adds.length) amtCell += amtLines("add", adds);
+  if (lesses.length) amtCell += amtLines("less", lesses);
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -1542,8 +1667,12 @@ function openDisbursementPrint(d) {
   .c-part{font-size:7.6pt; line-height:10.5pt; padding:0 8pt; text-align:center; vertical-align:middle}
   .c-due{font-size:7.42pt; font-weight:bold; text-align:center}
   .amt-row{display:flex; justify-content:space-between; font-size:7.6pt}
-  .r-pbody .c-amt{vertical-align:top}
+  .r-pbody .c-amt{vertical-align:top; overflow:hidden}
   .r-pbody .amt-row{padding:0.5pt 11.85pt 0 2.8pt}
+  .amt-extra{font-size:6.5pt; padding:0 11.85pt 0 2.8pt}
+  .amt-tag{line-height:8pt; padding-top:1pt}
+  .amt-line{display:flex; justify-content:space-between; line-height:8.4pt; gap:4pt}
+  .amt-lbl{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .r-due .amt-row{padding:0 11.85pt 0 2.8pt}
   /* accounting entry */
   .c-ael{font-size:7.45pt; font-weight:bold; padding-left:9.65pt}
@@ -1641,11 +1770,11 @@ function openDisbursementPrint(d) {
   </tr>
   <tr class="r-pbody">
     <td colspan="7" class="c-part">${e(d.particular || "")}</td>
-    <td class="c-amt"><div class="amt-row"><span>₱</span><span>${amtNum}</span></div></td>
+    <td class="c-amt">${amtCell}</td>
   </tr>
   <tr class="r-due">
     <td colspan="7" class="c-due">Amount Due</td>
-    <td class="c-amt"><div class="amt-row"><span>₱</span><span>${amtNum}</span></div></td>
+    <td class="c-amt"><div class="amt-row"><span>₱</span><span>${netNum}</span></div></td>
   </tr>
   <tr class="r-ael"><td colspan="8" class="c-ael">Accounting Entry:</td></tr>
   <tr class="r-jeh">
@@ -1742,7 +1871,7 @@ function renderVoucherList() {
       <td><span class="badge ${v.type==='income'?'badge-success':'badge-info'}">${escapeHtml(v.type)}</span></td>
       <td>${escapeHtml(v.payee)}</td>
       <td>${escapeHtml(v.particular)}</td>
-      <td>${fmtMoney(v.amount)}</td>
+      <td>${fmtMoney(v.net != null ? v.net : Number(v.amount || 0))}</td>
       <td><span class="badge badge-bg">${escapeHtml(v.status)}</span></td>
       <td style="font-size:0.75rem;color:var(--ink-dim);">${escapeHtml(v.createdBy)}</td>
       <td style="display:flex;gap:4px;">
@@ -7381,6 +7510,9 @@ Object.assign(window, {
   appSchedAdd,
   appSchedAction,
   appExportVoucherList,
+  appVoucherLineEdit,
+  appVoucherLineAdd,
+  voucherNet,
   appDeleteVoucher,
   appSyncVouchersToCashFlow,
   appOpenSOAUpload,
