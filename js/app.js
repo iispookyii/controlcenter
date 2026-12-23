@@ -864,9 +864,12 @@ function schedPersist() { lsSave("payment_sched", paymentSched); }
 function renderVoucher(el) {
   const today = new Date().toISOString().split("T")[0];
 
-  const draft = lsLoad("voucher_draft");
-  if (draft) voucherDraft = draft;
-  else voucherDraft = { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", checkNo: "", remarks: "", type: "expense", status: "draft" };
+  /* prefer the in-memory draft (it is kept in sync via lsSave on every change);
+     fall back to storage, then to a fresh one — never discard unsaved state */
+  if (!voucherDraft) {
+    const draft = lsLoad("voucher_draft");
+    voucherDraft = draft || { ref: nextDvRef(today), date: today, account: "", payee: "", particular: "", amount: "", checkNo: "", remarks: "", mode: "BPI", type: "expense", status: "draft" };
+  }
   voucherDraft.adds = voucherDraft.adds || [];
   voucherDraft.lesses = voucherDraft.lesses || [];
 
@@ -926,43 +929,43 @@ function renderVoucherDetails(el) {
             <div class="vf-title">DISBURSEMENT VOUCHER <span class="vf-sub">— same layout as the print</span></div>
           </div>
           <div class="vf-row">
-            <div class="vf-cell" style="flex:1.3;"><span class="vf-lbl">DV No. (auto)</span><input type="text" id="vRef" class="vf-in" value="${escapeHtml(voucherDraft.ref)}" readonly></div>
+            <div class="vf-cell" style="flex:1.3;"><span class="vf-lbl">DV No. (auto)</span><input type="text" id="vRef" class="vf-in" value="${escapeAttr(voucherDraft.ref)}" readonly></div>
             <div class="vf-cell"><span class="vf-lbl">Type</span><select id="vType" class="vf-in">${['expense','income'].map(t => `<option ${voucherDraft.type===t?'selected':''}>${t}</option>`).join("")}</select></div>
-            <div class="vf-cell"><span class="vf-lbl">Date</span><input type="date" id="vDate" class="vf-in" value="${escapeHtml(voucherDraft.date)}"></div>
+            <div class="vf-cell"><span class="vf-lbl">Date</span><input type="date" id="vDate" class="vf-in" value="${escapeAttr(voucherDraft.date)}"></div>
           </div>
           <div class="vf-row">
-            <div class="vf-cell"><span class="vf-lbl">Company / Name (Payee)</span><input type="text" id="vPayee" class="vf-in" value="${escapeHtml(voucherDraft.payee)}" placeholder="Who received or paid"></div>
+            <div class="vf-cell"><span class="vf-lbl">Company / Name (Payee)</span><input type="text" id="vPayee" class="vf-in" value="${escapeAttr(voucherDraft.payee)}" placeholder="Who received or paid"></div>
           </div>
           <div class="vf-row">
             <div class="vf-cell"><span class="vf-lbl">Particulars</span><textarea id="vParticular" class="vf-in" rows="2" placeholder="Purpose / details">${escapeHtml(voucherDraft.particular)}</textarea></div>
           </div>
           <div class="vf-row">
             <div class="vf-cell"><span class="vf-lbl">Mode of Payment</span><select id="vMode" class="vf-in"><option value="BPI" ${(voucherDraft.mode || "BPI") === "BPI" ? "selected" : ""}>BPI</option><option value="CASH" ${voucherDraft.mode === "CASH" ? "selected" : ""}>CASH</option></select></div>
-            <div class="vf-cell"><span class="vf-lbl">Check No. (optional)</span><input type="text" id="vCheckNo" class="vf-in" value="${escapeHtml(voucherDraft.checkNo || "")}" placeholder="e.g. 329350"></div>
+            <div class="vf-cell"><span class="vf-lbl">Check No. (optional — never required)</span><input type="text" id="vCheckNo" class="vf-in" value="${escapeAttr(voucherDraft.checkNo || "")}" placeholder="e.g. 329350"></div>
           </div>
           <div class="vf-amount">
             <span class="vf-lbl">Amount</span>
-            <div class="vf-amt-main">₱ <input type="number" id="vAmount" class="vf-in amt" step="0.01" min="0" value="${escapeHtml(voucherDraft.amount)}" placeholder="0.00"></div>
+            <div class="vf-amt-main">₱ <input type="number" id="vAmount" class="vf-in amt" step="0.01" min="0" value="${escapeAttr(voucherDraft.amount)}" placeholder="0.00"></div>
             <div class="vf-lines">
-              <div class="vf-lines-head"><span>Add Amount — extra amounts added to the base amount <span class="hint">(printed inside the AMOUNT box)</span></span><button class="btn-sm" onclick="appVoucherLineAdd('add')">＋ Add amount line</button></div>
+              <div class="vf-lines-head"><span>Add Amount — extra amounts added to the base amount <span class="hint">(printed inside the AMOUNT box)</span></span><button type="button" class="btn-sm" onclick="appVoucherLineAdd('add')">＋ Add amount line</button></div>
               ${(voucherDraft.adds || []).map((a, i) => `
                 <div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">
-                  <input type="text" value="${escapeHtml(a.label || "")}" placeholder="e.g. 13th month pro-rate" oninput="appVoucherLineEdit('add',${i},'label',this.value)" style="flex:2;min-width:150px;">
-                  <input type="number" value="${escapeHtml(a.amount || "")}" step="0.01" placeholder="0.00" oninput="appVoucherLineEdit('add',${i},'amount',this.value)" style="flex:1;min-width:100px;">
-                  <button class="btn-sm" onclick="appVoucherLineEdit('add',${i},'del')" style="color:var(--error);">✕</button>
+                  <input type="text" value="${escapeAttr(a.label || "")}" placeholder="e.g. 13th month pro-rate" oninput="appVoucherLineEdit('add',${i},'label',this.value)" style="flex:2;min-width:150px;">
+                  <input type="number" value="${escapeAttr(a.amount || "")}" step="0.01" placeholder="0.00" oninput="appVoucherLineEdit('add',${i},'amount',this.value)" style="flex:1;min-width:100px;">
+                  <button type="button" class="btn-sm" onclick="appVoucherLineEdit('add',${i},'del')" style="color:var(--error);">✕</button>
                 </div>`).join("")}
-              <div class="vf-lines-head" style="margin-top:8px;"><span>Less Amount — deducted from the amount due (advances, loans, deductions); pick the account for the Accounting Entry</span><button class="btn-sm" onclick="appVoucherLineAdd('less')">＋ Less amount line</button></div>
+              <div class="vf-lines-head" style="margin-top:8px;"><span>Less Amount — deducted from the amount due (advances, loans, deductions); pick the account for the Accounting Entry</span><button type="button" class="btn-sm" onclick="appVoucherLineAdd('less')">＋ Less amount line</button></div>
               ${(voucherDraft.lesses || []).map((l, i) => `
                 <div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap;">
-                  <input type="text" value="${escapeHtml(l.label || "")}" placeholder="e.g. CA 11-10" oninput="appVoucherLineEdit('less',${i},'label',this.value)" style="flex:2;min-width:130px;">
-                  <input type="number" value="${escapeHtml(l.amount || "")}" step="0.01" placeholder="0.00" oninput="appVoucherLineEdit('less',${i},'amount',this.value)" style="flex:1;min-width:95px;">
+                  <input type="text" value="${escapeAttr(l.label || "")}" placeholder="e.g. CA 11-10" oninput="appVoucherLineEdit('less',${i},'label',this.value)" style="flex:2;min-width:130px;">
+                  <input type="number" value="${escapeAttr(l.amount || "")}" step="0.01" placeholder="0.00" oninput="appVoucherLineEdit('less',${i},'amount',this.value)" style="flex:1;min-width:95px;">
                   <select onchange="appVoucherLineEdit('less',${i},'account',this.value)" style="flex:2;min-width:190px;">
                     <option value="" ${!l.account ? "selected" : ""}>— account —</option>
                     <optgroup label="Advances">${DV_COA_ADV.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
                     <optgroup label="Expenses">${DV_COA_EXPENSE.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
                     <optgroup label="Income">${DV_COA_INCOME.map(a => `<option value="${a[0]}" ${l.account === a[0] ? "selected" : ""}>${escapeHtml(a[0])} — ${escapeHtml(a[1])}</option>`).join("")}</optgroup>
                   </select>
-                  <button class="btn-sm" onclick="appVoucherLineEdit('less',${i},'del')" style="color:var(--error);">✕</button>
+                  <button type="button" class="btn-sm" onclick="appVoucherLineEdit('less',${i},'del')" style="color:var(--error);">✕</button>
                 </div>`).join("")}
             </div>
             <div id="vNet" class="vf-amt-due">Amount Due: ${fmtMoney(voucherNet())}</div>
@@ -985,16 +988,16 @@ function renderVoucherDetails(el) {
             <div id="jePreview">${voucherJePreviewHtml()}</div>
           </div>
           <div class="vf-row" style="border-bottom:none;">
-            <div class="vf-cell"><span class="vf-lbl">Remarks (printed at bottom)</span><input type="text" id="vRemarks" class="vf-in" value="${escapeHtml(voucherDraft.remarks || "")}" placeholder="Optional note on the print"></div>
+            <div class="vf-cell"><span class="vf-lbl">Remarks (printed at bottom)</span><input type="text" id="vRemarks" class="vf-in" value="${escapeAttr(voucherDraft.remarks || "")}" placeholder="Optional note on the print"></div>
           </div>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn-sm teal" onclick="appSaveVoucherDraft()">Save Draft</button>
+          <button type="button" class="btn-sm teal" onclick="appSaveVoucherDraft()">Save Draft</button>
           ${voucherDraft._editId
-            ? `<button class="btn-sm teal" onclick="appUpdateVoucher()">Update Voucher</button>`
-            : `<button class="btn-sm" onclick="appPostVoucher()" ${voucherDraft.status==='posted'?'disabled':''}>Post Voucher</button>`}
-          <button class="btn-sm teal" onclick="appPrintDraftVoucher()">Print Voucher</button>
-          <button class="btn-sm" onclick="appClearVoucher()">New</button>
+            ? `<button type="button" class="btn-sm teal" onclick="appUpdateVoucher()">Update Voucher</button>`
+            : `<button type="button" class="btn-sm" onclick="appPostVoucher()" ${voucherDraft.status==='posted'?'disabled':''}>Post Voucher</button>`}
+          <button type="button" class="btn-sm teal" onclick="appPrintDraftVoucher()">Print Voucher</button>
+          <button type="button" class="btn-sm" onclick="appClearVoucher()">New</button>
         </div>
         <div id="voucherMsg" class="hint" style="margin-top:8px;"></div>
       </div>
@@ -1325,32 +1328,38 @@ function appSchedAction(id, act) {
 function appAutoSaveVoucher() {
   const refEl = $q("#vRef");
   if (!refEl) return;
+  /* every read is null-safe: a missing field must never throw here —
+     Save Draft / Post / Print all run through this first */
+  const val = (sel, fallback) => (($q(sel) || {}).value) || fallback || "";
   voucherDraft = {
-    ref: refEl.value || voucherDraft.ref,
-    date: $q("#vDate").value,
-    type: $q("#vType").value,
-    account: ($q("#vAccount") || {}).value || "",
-    payee: $q("#vPayee").value,
-    particular: $q("#vParticular").value,
-    amount: $q("#vAmount").value,
-    checkNo: ($q("#vCheckNo") || {}).value || "",
-    remarks: ($q("#vRemarks") || {}).value || "",
-    mode: ($q("#vMode") && $q("#vMode").value) || (voucherDraft && voucherDraft.mode) || "BPI",
+    ref: refEl.value || (voucherDraft && voucherDraft.ref) || "",
+    date: val("#vDate"),
+    type: val("#vType", "expense"),
+    account: val("#vAccount"),
+    payee: val("#vPayee"),
+    particular: val("#vParticular"),
+    amount: val("#vAmount"),
+    checkNo: val("#vCheckNo"),
+    remarks: val("#vRemarks"),
+    mode: val("#vMode", null) || (voucherDraft && voucherDraft.mode) || "BPI",
     adds: (voucherDraft && voucherDraft.adds) || [],
     lesses: (voucherDraft && voucherDraft.lesses) || [],
     _editId: (voucherDraft && voucherDraft._editId) || null,
     status: "draft"
   };
   lsSave("voucher_draft", voucherDraft);
-  refreshVoucherSheet();
+  try { refreshVoucherSheet(); } catch (e) { /* preview is cosmetic — never block the action */ }
   showVoucherMsg("Auto-saved draft ✓");
 }
 
 function showVoucherMsg(t) {
   const m = $q("#voucherMsg");
-  if (!m) return;
-  m.textContent = t;
-  setTimeout(() => { if (m && m.textContent === t) m.textContent = ""; }, 2500);
+  if (m) {
+    m.textContent = t;
+    setTimeout(() => { if (m && m.textContent === t) m.textContent = ""; }, 6000);
+  }
+  /* also pop a centered toast so the result is impossible to miss */
+  try { showToast(t); } catch (e) {}
 }
 
 function voucherNet(d) {
