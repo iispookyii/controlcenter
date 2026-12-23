@@ -968,7 +968,7 @@ function renderVoucherDetails(el) {
             <div class="vf-title">DISBURSEMENT VOUCHER <span class="vf-sub">— same layout as the print</span></div>
           </div>
           <div class="vf-row">
-            <div class="vf-cell" style="flex:1.3;"><span class="vf-lbl">DV No. (auto)</span><input type="text" id="vRef" class="vf-in" value="${escapeAttr(voucherDraft.ref)}" readonly></div>
+            <div class="vf-cell" style="flex:1.3;"><span class="vf-lbl">DV No. (auto — editable)</span><input type="text" id="vRef" class="vf-in" value="${escapeAttr(voucherDraft.ref)}" placeholder="e.g. 26DV-12-00001"></div>
             <div class="vf-cell"><span class="vf-lbl">Type</span><select id="vType" class="vf-in">${['expense','income'].map(t => `<option ${voucherDraft.type===t?'selected':''}>${t}</option>`).join("")}</select></div>
             <div class="vf-cell"><span class="vf-lbl">Date</span><input type="date" id="vDate" class="vf-in" value="${escapeAttr(voucherDraft.date)}"></div>
           </div>
@@ -1548,6 +1548,12 @@ function appPostVoucher() {
   appAutoSaveVoucher();
   const d = voucherDraft;
   if (!d || !d.payee || !d.amount) { showVoucherMsg("Fill payee and amount first."); return; }
+  const ref = String(d.ref || "").trim();
+  if (!ref) { showVoucherMsg("DV No. cannot be blank."); return; }
+  if (state.vouchers.some(x => x.ref === ref)) {
+    showVoucherMsg("DV No. " + ref + " is already used — change it before posting.");
+    return;
+  }
   if ((d.lesses || []).some(l => Number(l.amount || 0) > 0 && !l.account)) {
     showVoucherMsg("Each Less amount needs an account (for the Accounting Entry).");
     return;
@@ -1556,7 +1562,7 @@ function appPostVoucher() {
   if (netAmt <= 0) { showVoucherMsg("Amount Due must be positive — check your Less amounts."); return; }
   const entry = {
     id: "v" + Date.now(),
-    ref: d.ref,
+    ref: ref,
     date: d.date,
     type: d.type,
     account: d.account || "",
@@ -1631,7 +1637,15 @@ function appUpdateVoucher() {
   }
   const netAmt = voucherNet(d);
   if (netAmt <= 0) { showVoucherMsg("Amount Due must be positive — check your Less amounts."); return; }
+  const oldRef = v.ref;
+  const newRef = String(d.ref || "").trim();
+  if (!newRef) { showVoucherMsg("DV No. cannot be blank."); return; }
+  if (newRef !== oldRef && state.vouchers.some(x => x.id !== v.id && x.ref === newRef)) {
+    showVoucherMsg("DV No. " + newRef + " is already used by another voucher.");
+    return;
+  }
   const oldNet = v.net != null ? Number(v.net) : Number(v.amount || 0);
+  v.ref = newRef;
   v.date = d.date;
   v.type = d.type;
   v.account = d.account || "";
@@ -1644,13 +1658,14 @@ function appUpdateVoucher() {
   v.adds = (d.adds || []).filter(a => a.label || Number(a.amount || 0));
   v.lesses = (d.lesses || []).filter(a => a.label || Number(a.amount || 0));
   v.net = netAmt;
-  const cf = state.cashflow.find(c => c.ref === v.ref && c.source === "voucher");
+  const cf = state.cashflow.find(c => c.ref === oldRef && c.source === "voucher");
   if (cf) {
+    cf.ref = newRef;
     cf.amount = netAmt;
     if (d.type === "income") { cf.type = "in"; cf.category = "Receipt"; }
     else { cf.type = "out"; cf.category = "Payment"; }
   }
-  audit("voucher_updated", v.ref, "Amount Due ₱" + oldNet + " → ₱" + netAmt);
+  audit("voucher_updated", newRef, (newRef !== oldRef ? oldRef + " → " + newRef + "; " : "") + "Amount Due ₱" + oldNet + " → ₱" + netAmt);
   persist();
   renderVoucher($q("#appContent"));
   showVoucherMsg("Voucher " + v.ref + " updated ✓ (Amount Due " + fmtMoney(netAmt) + ")");
